@@ -46,6 +46,19 @@ class ChangelogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '1.0.3.txt is missing'):
             self.versions(OUT | {'version': '1.0.3'})
 
+    def test_one_version_can_ship_on_each_platform_in_either_order(self):
+        for name in ('1.1.0', '1.1.0-linux'):
+            (self.folder / f'{name}.txt').write_text(NOTES, encoding='utf-8')
+        self.plan('# Planned for 1.1.0\n- More.\n')
+        for windows in (False, True):
+            for linux in (False, True):
+                state = OUT | {'version': '1.1.0' if windows else '1.0.1', 'linuxVersion': '1.1.0' if linux else '',
+                               'systems': ['windows', 'linux'] if linux else ['windows']}
+                data = changelog.changelog(self.repo, state)
+                newest = {e['version'] for e in data['released'] if e['newest']}
+                self.assertEqual(newest, {state['version']} | ({'1.1.0-linux'} if linux else set()))
+                self.assertEqual(bool(data['planned']), not windows)
+
     def test_linux_has_releases_of_its_own(self):
         for version in ('1.1.0-linux', '1.1.1-linux', '1.0.1-linux'):
             (self.folder / f'{version}.txt').write_text(NOTES, encoding='utf-8')

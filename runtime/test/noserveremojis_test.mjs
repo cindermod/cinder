@@ -60,6 +60,35 @@ check("the server sent as INITIAL_GUILD: sent like a joined one", last(), { guil
 const n = sent.length;
 flux("GUILD_DELETE", { id: "100", unavailable: true });
 check("a server going unavailable (outage) is kept", sent.length, n);
+// The pane can open a cached thread before the server identifies its channels. No second
+// CHANNEL_SELECT follows if the user stays in that thread.
+for (const [type, id, d] of [
+    ["THREAD_LIST_SYNC", "710", { guild_id: "100", threads: [{ id: "710", type: 11, parent_id: "110" }, { id: "711", type: 11, parent_id: "110" }] }],
+    ["THREAD_UPDATE", "712", { id: "712", guild_id: "100", type: 11, parent_id: "110" }],
+    ["CHANNEL_UPDATE", "713", { id: "713", guild_id: "100", type: 0 }],
+]) {
+    C.paneChannel(id);
+    const before = sent.length;
+    flux(type, d);
+    C.paneChannel(id);
+    const patch = sent[before];
+    check(`${type}: map the open channel as soon as its server arrives`,
+        [sent.length - before, Object.keys(patch?.guilds ?? {}), patch?.guilds?.["100"]?.channels.includes(id)], [1, ["100"], true]);
+    if (type === "THREAD_LIST_SYNC")
+        check("a thread list maps the other thread in the same update", patch?.guilds?.["100"]?.channels.includes("711"), true);
+}
+const alreadyMapped = sent.length;
+flux("THREAD_LIST_SYNC", { guild_id: "100", threads: [{ id: "711", type: 11 }] });
+flux("CHANNEL_UPDATE", { id: "713", guild_id: "100", name: "renamed", type: 0 });
+flux("THREAD_UPDATE", { id: "712", guild_id: "100", type: 11, thread_metadata: { archived: true } });
+flux("THREAD_LIST_SYNC", { guild_id: "100", threads: [] });
+flux("THREAD_LIST_SYNC", { guild_id: "300", threads: [{ id: "315", type: 11 }] });
+flux("CHANNEL_UPDATE", { id: "900", type: 1 });
+check("known threads, metadata, servers without emoji and DMs need no new snapshot", sent.length, alreadyMapped);
+flux("THREAD_DELETE", { id: "712", guild_id: "100", type: 11 });
+check("a deleted thread is forgotten", last().guilds?.["100"]?.channels.includes("712"), false);
+flux("THREAD_UPDATE", { id: "712", guild_id: "100", type: 11, parent_id: "110" });
+check("a thread learned again is mapped again", last().guilds?.["100"]?.channels.includes("712"), true);
 C.paneChannel("900");
 check("a DM: no selected server (the native side then hides every server emoji, as Vencord with no guild)", last(), { selected: null });
 
@@ -73,12 +102,15 @@ check("native side keyed to the plugin, its setting and its helper",
     [/static NativePatch reg\{"NoServerEmojis", start, true\}/.test(native), /cinder_plugin_enabled\("NoServerEmojis", false\)/.test(native),
      /cinder_setting\("NoServerEmojis", "shownEmojis"\)/.test(native), /NativeHelper h\{"NoServerEmojis", "setGuilds"/.test(native)],
     [true, true, true, true]);
-for (const sym of ["emoji_search", "emoji_rows_drop"])
+for (const sym of ["emoji_search", "emoji_search_scoped", "emoji_rows_drop"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
         [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "w", "")`)], [true, true]);
 check("rows of another shape: still cut to the limit", /if \(!read_rows\(ptr, len, kinds\.data\(\), ids\.data\(\)\)\) return truncate\(v, len, ptr, limit\);/.test(native), true);
 check("currentServer: the search's 3rd argument (its channel) picks the server", /filter\(\(RVec\*\)a1, shown, a3,/.test(native) && /nse::current\(g_guilds, channel\)/.test(native), true);
 check("the search runs without its row limit, then the filter applies it", /g_orig\(a1, a2, a3, a4, a5, a6, a7, a8, a9, 0, a11, a12\);\s+filter\(\(RVec\*\)a1, shown, a3, \(size_t\)a10\)/.test(native), true);
+check("2.0.102335's search: a server's is left alone, the channel is its 4th argument and the limit its 11th",
+    /\(a3 & 1\) \|\| [^;]+ return g_scoped_orig\(PASS13\);/.test(native)
+        && /g_scoped_orig\(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, 0, a12, a13\);\s+filter\(\(RVec\*\)a1, shown, a4, \(size_t\)a11\)/.test(native), true);
 check("removed rows: the Vec shrinks, then Phoenix's drop frees them", /v->len = len - count;\s+g_drop\(first, count\)/.test(native), true);
 // The row logic itself runs in test/noserveremojis_filter_test.cpp (filter.h on made-up rows).
 

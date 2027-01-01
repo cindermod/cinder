@@ -31,8 +31,9 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { openUserProfile } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
-import { accountGeneration } from "cinder/stores";
-import { Button, ChannelStore, NavigationRouter, RelationshipStore, RestAPI, showToast, Toasts, UserAffinitiesStore, UserStore, UserUtils, useEffect, useRef, useState } from "@webpack/common";
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, accountGeneration, currentLogin } from "cinder/stores";
+import { Button, ChannelStore, NavigationRouter, RelationshipStore, RestAPI, showToast, Toasts, UserAffinitiesStore, UserStore, UserUtils, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 export const PAGE = 25;
 
@@ -58,12 +59,13 @@ const avatarOf = (u: any, id: string) => u?.avatar
 
 // Discord's Message button: the DM if there is one, else POST /users/@me/channels makes it (no
 // message is sent), then it is opened. If the account changed meanwhile, nothing is opened or shown.
-export async function openDm(userId: string) {
-    const gen = accountGeneration();
+export async function openDm(userId: string, active = () => true) {
+    if (!active() || !accountCertain()) return;
+    const gen = accountGeneration(), session = currentLogin();
     let id = ChannelStore.getDMFromUserId?.(userId);
     if (!id) {
         const res = await RestAPI.post({ url: "/users/@me/channels", body: { recipients: [userId] } }).catch(() => null);
-        if (accountGeneration() !== gen) return;
+        if (!active() || accountGeneration() !== gen || currentLogin() !== session || !accountCertain()) return;
         id = res?.body?.id;
     }
     if (!id) return void showToast("Couldn't open a DM with that user", Toasts.Type.FAILURE);
@@ -74,54 +76,71 @@ function ImplicitList() {
     const [state, setState] = useState<"loading" | "failed" | "ready">(UserAffinitiesStore.getState().lastFetched ? "ready" : "loading");
     const [shown, setShown] = useState(PAGE);
     const [, setTick] = useState(0);
-    const users = useRef(new Map<string, any>());    // users fetched over REST (null: Discord doesn't know them)
-    const asked = useRef(new Set<string>());
-    const gen = accountGeneration();
+    const gen = accountGeneration(), session = currentLogin(), certain = accountCertain();
+    // Discard both the names and click handlers of the previous view before drawing a new one.
+    const revision = useRef(0);
+    const view = useMemo(() => ({ active: true, revision: revision.current, users: new Map<string, any>(), asked: new Set<string>() }), [gen, session, certain, revision.current]);
+    const { users, asked } = view;
+    const here = () => view.active && view.revision === revision.current && certain && accountCertain() && currentLogin() === session && accountGeneration() === gen;
     const load = (force = false) => {
+        if (!here()) return;
         if (force || !UserAffinitiesStore.getState().lastFetched) setState("loading");
         // An answer for an account that's no longer in is left alone: its switch started a new load.
-        const done = (s: "ready" | "failed") => { if (accountGeneration() === gen) setState(s); };
+        const done = (s: "ready" | "failed") => { if (here()) setState(s); };
         UserAffinitiesStore.fetch(force).then(ok => done(ok ? "ready" : "failed"), () => done("failed"));
     };
     // Drawn again when the store changes (an answer, an account switch).
     useEffect(() => {
         const redraw = () => setTick(t => t + 1);
         UserAffinitiesStore.addChangeListener(redraw);
-        return () => UserAffinitiesStore.removeChangeListener(redraw);
+        const stop = onAccountsChange(() => {
+            // A pause and recovery may both arrive before the next render.
+            revision.current++;
+            redraw();
+        });
+        return () => {
+            stop();
+            UserAffinitiesStore.removeChangeListener(redraw);
+        };
     }, []);
     // On open, and again for the new account after a switch (what was looked up was for the old one).
     useEffect(() => {
-        users.current = new Map();
-        asked.current = new Set();
+        view.active = true;
         setShown(PAGE);
         load();
-    }, [gen]);
-    const list = state === "ready" ? sortImplicit(implicitAffinities(), settings.store.sortByAffinity, users.current) : [];
+        return () => { view.active = false; };
+    }, [view]);
+    const list = certain && state === "ready" ? sortImplicit(implicitAffinities(), settings.store.sortByAffinity, users) : [];
     const page = list.slice(0, shown);
+    // A native click can arrive one frame late. Give new occupants of a row
+    // fresh IDs, but keep the same IDs while only a name or picture changes.
+    const clickSequence = useRef(0);
+    const order = JSON.stringify(page.map(a => a.otherUserId));
+    const clicks = useMemo(() => ++clickSequence.current, [view, state, order]);
     // The rows shown whose user Cinder hasn't seen: looked up one after another, once each.
-    const missing = page.map(a => a.otherUserId).filter(id => !UserStore.getUser(id) && !asked.current.has(id));
+    const missing = page.map(a => a.otherUserId).filter(id => !UserStore.getUser(id) && !asked.has(id));
     useEffect(() => {
         if (!missing.length) return;
-        for (const id of missing) asked.current.add(id);
-        // Stopped by an account switch (the generation goes up at once; the panel resets after).
-        const into = users.current, g = accountGeneration();
-        const stale = () => accountGeneration() !== g || users.current !== into;
+        // Reserve this batch so a redraw cannot start a second copy. A change of login
+        // or account certainty discards the entire view, including unfinished reservations.
+        for (const id of missing) asked.add(id);
         (async () => {
             for (const id of missing) {
-                if (stale()) return;
+                if (!here()) return;
                 const u = await UserUtils.getUser(id).catch(() => null);
-                if (stale()) return;
-                into.set(id, u);
+                if (!here()) return;
+                users.set(id, u);
                 setTick(t => t + 1);
             }
         })();
-    }, [missing.join(",")]);
+    }, [missing.join(","), view]);
 
+    if (!certain) return <span style={{ color: "var(--text-muted)" }}>Waiting for Discord to confirm the active account.</span>;
     if (state === "loading") return <span style={{ color: "var(--text-muted)" }}>Loading the people you talk to most...</span>;
     if (state === "failed") return (
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ color: "var(--text-muted)" }}>Couldn't load your affinities from Discord.</span>
-            <Button size="small" variant="secondary" onClick={() => load(true)}>Retry</Button>
+            <Button data-click-revision={clicks} size="small" variant="secondary" onClick={() => load(true)}>Retry</Button>
         </div>
     );
     if (!list.length) return <span style={{ color: "var(--text-muted)" }}>No implicit relationships: everyone Discord counts as close is already a friend, pending, blocked or ignored.</span>;
@@ -130,19 +149,19 @@ function ImplicitList() {
             <span style={{ fontWeight: 600, fontSize: 14 }}>{`Implicit — ${list.length}`}</span>
             {page.map(a => {
                 const id = a.otherUserId;
-                const u = UserStore.getUser(id) ?? users.current.get(id);
-                const name = nameOf(u) ?? (users.current.has(id) ? "Unknown user" : "Loading...");
+                const u = UserStore.getUser(id) ?? users.get(id);
+                const name = nameOf(u) ?? (users.has(id) ? "Unknown user" : "Loading...");
                 return (
                     <div key={id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
                         <img src={avatarOf(u, id)} width={24} height={24} style={{ borderRadius: "50%" }} />
                         <span style={{ fontSize: 14, flexGrow: 1 }}>{name}</span>
                         {a.communicationRank != null && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{`#${a.communicationRank}`}</span>}
-                        <Button size="small" variant="secondary" onClick={() => openDm(id)}>Message</Button>
-                        <Button size="small" variant="secondary" onClick={() => openUserProfile(id)}>Profile</Button>
+                        <Button data-click-revision={clicks} size="small" variant="secondary" onClick={() => { void openDm(id, here); }}>Message</Button>
+                        <Button data-click-revision={clicks} size="small" variant="secondary" onClick={() => { if (here()) openUserProfile(id); }}>Profile</Button>
                     </div>
                 );
             })}
-            {list.length > shown && <Button size="small" variant="secondary" onClick={() => setShown(n => n + PAGE)}>{`Show more (${list.length - shown})`}</Button>}
+            {list.length > shown && <Button data-click-revision={clicks} size="small" variant="secondary" onClick={() => { if (here()) setShown(n => n + PAGE); }}>{`Show more (${list.length - shown})`}</Button>}
         </div>
     );
 }

@@ -2,15 +2,16 @@
 // of a release (g++ 11, tools/build_linux_release.sh) throws there for every letter outside ASCII, and that ends Discord for
 // somebody whose home folder has one in its name; the newer compiler of a developer doesn't. cinder_wide(path.native()) and wpath(text)
 // (core/wpath.h) do it. This finds what the text of the source shows; test/linux_start_test.sh asks the finished library.
+// Also: what is built for macOS doesn't use Cinder's folder as wide text, which isn't there. Few people build that one.
 // Run: node runtime/test/wide_paths_test.mjs
 import fs from "node:fs";
 import path from "node:path";
 import { check, done, ok, R } from "./harness.mjs";
 import { WINDOWS_ONLY } from "../tools/seh_lint.mjs";
 
-// What of a condition is known when Linux's library is built: true, false, or undefined (both sides are looked at).
-const KNOWN = { __linux__: true, _WIN32: false, __APPLE__: false, _M_ARM64: false, _MSC_VER: false, _M_X64: false };
-function holds(line) {
+// What of a condition is known when a library is built: true, false, or undefined (both sides are looked at).
+const LINUX = { __linux__: true, _WIN32: false, __APPLE__: false, _M_ARM64: false, _MSC_VER: false, _M_X64: false }, MAC = { ...LINUX, __linux__: false, __APPLE__: true };
+function holds(line, KNOWN) {
     const [, word, rest] = /^\s*#\s*(ifdef|ifndef|if|elif)\s+(.*)$/.exec(line);
     if (word === "ifdef") return KNOWN[rest.trim()];
     if (word === "ifndef") return KNOWN[rest.trim()] === undefined ? undefined : !KNOWN[rest.trim()];
@@ -19,21 +20,23 @@ function holds(line) {
     return /^(?:true|false|[!&|()\s])+$/.test(expr) ? Boolean(new Function(`return ${expr}`)()) : undefined;
 }
 
-// The lines of a source that Linux's compiler sees, without comments, and with nothing but the quotes left of a text. The
+// The lines of a source that this system's compiler sees, without comments, and with nothing but the quotes left of a text. The
 // others stay as empty lines.
-function forLinux(source) {
-    const text = source.replace(/\/\/[^\n]*|\/\*[^]*?\*\/|R"(\w*)\([^]*?\)\1"|"(?:\\[^]|[^"\\\n])*"|(?<!\w)'(?:\\[^]|[^'\\\n])+'/g,
+function linesFor(source, known) {
+    const text = source.replaceAll("\r\n", "\n").replace(/\/\/[^\n]*|\/\*[^]*?\*\/|R"(\w*)\([^]*?\)\1"|"(?:\\[^]|[^"\\\n])*"|(?<!\w)'(?:\\[^]|[^'\\\n])+'/g,
         m => (m[0] === "/" ? " " : m[0] === "'" ? "' '" : '""') + m.replace(/[^\n]/g, ""));
     const open = [];    // of each #if: whether this part counts, and whether an earlier one surely did
     return text.split("\n").map(line => {
-        if (/^\s*#\s*if/.test(line)) { const v = holds(line); open.push({ on: v !== false, was: v === true }); }
-        else if (/^\s*#\s*elif/.test(line)) { const o = open.at(-1), v = holds(line); o.on = !o.was && v !== false; o.was ||= v === true; }
+        if (/^\s*#\s*if/.test(line)) { const v = holds(line, known); open.push({ on: v !== false, was: v === true }); }
+        else if (/^\s*#\s*elif/.test(line)) { const o = open.at(-1), v = holds(line, known); o.on = !o.was && v !== false; o.was ||= v === true; }
         else if (/^\s*#\s*else/.test(line)) { const o = open.at(-1); o.on = !o.was; }
         else if (/^\s*#\s*endif/.test(line)) open.pop();
         else if (open.every(o => o.on)) return line;
         return "";
     });
 }
+
+const forLinux = source => linesFor(source, LINUX);
 
 const PATH = String.raw`(?:(?:std::)?filesystem|(?:\w+::)*fs)::path`, WIDE = String.raw`std::wstring`;
 const all = (lines, pattern) => lines.flatMap(l => [...l.matchAll(new RegExp(pattern, "g"))].map(m => m[1]));
@@ -91,6 +94,8 @@ check("a part for Linux and one that depends on something else are looked at", l
     "#ifdef _WIN32", "#else", "x = p.wstring();", "#endif", "#if defined(_WIN32) || defined(__linux__)", "x = p.wstring();", "#endif", "#ifdef CINDER_PROBES", "x = p.wstring();", "#endif",
 ].join("\n")), [3, 6, 9]);
 
+check("Windows line endings keep the same Linux branches", look("#ifdef _WIN32\r\n#else\r\nx = p.wstring();\r\n#endif\r\n"), [3]);
+
 // ---- Cinder's own
 const files = new Map(fs.readdirSync(R, { recursive: true }).map(f => f.replace(/\\/g, "/"))
     .filter(f => /^(core|ui|plugins|platform\/linux)\/.*\.(cpp|h)$/.test(f) && !/(^|\/)test\//.test(f) && !WINDOWS_ONLY.includes(f)).sort()
@@ -99,4 +104,13 @@ const known = functions(files);
 ok("the sources and what they call are there", files.has("core/vpcore.cpp") && files.has("platform/linux/os.cpp") && !files.has("core/platform_win.cpp") &&
     known.wide.has("native_page_cinder_dir") && known.takes.has("cinder_import_vencord_file"), JSON.stringify([...known.wide]));
 check("no path meets wide text in what is built for Linux", [...files].flatMap(([f, l]) => meetings(l, known).map(m => `${f}:${m}`)), []);
+
+// ---- macOS: core/wpath.h and native_page_cinder_dir() (core/vpcore.cpp) aren't part of its library, plat::data_dir() is
+const onMac = source => linesFor(source, MAC).flatMap((l, i) => /\b(?:wpath|native_page_cinder_dir)\s*\(/.test(l) && !/^\s*extern\b/.test(l) ? [i + 1] : []);
+check("a use that macOS sees is found, others aren't", onMac([
+    "extern std::wstring native_page_cinder_dir();", "a = wpath(b);", "#ifdef __APPLE__", "#else", "a = wpath(b);", "#endif", "#ifndef __APPLE__", "c = native_page_cinder_dir();", "#endif", "c = native_page_cinder_dir();",
+].join("\n")), [2, 10]);
+const built = [.../^SRCS=\(([^)]*)\)/m.exec(fs.readFileSync(path.join(R, "platform/mac/build.sh"), "utf8"))[1].matchAll(/\S+\.cpp/g)].map(m => m[0]).filter(f => !f.startsWith("out/"));
+ok("what macOS builds is known", built.includes("ui/native_page.cpp") && built.length > 10, built.join(" "));
+check("nothing that macOS builds needs them", built.flatMap(f => onMac(fs.readFileSync(path.join(R, f), "utf8")).map(n => `${f}:${n}`)), []);
 done();

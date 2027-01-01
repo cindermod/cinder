@@ -35,6 +35,7 @@ const settings = definePluginSettings({
     },
     showInHoverCard: {
         type: OptionType.BOOLEAN,
+        displayName: "Show In User Menu",
         description: "Show how long a user has been connected when right-clicking them while they are in a voice channel",
         default: true,
     },

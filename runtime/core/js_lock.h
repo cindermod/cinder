@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 #include "core/js_budget.h"
 
@@ -150,7 +151,12 @@ auto js_inside(JsLock& lock, Fn&& fn) {
         bool back = false;
         ~Inside() { if (!back) lock.kill(); }
     } in{lock};
-    auto r = fn();
+    // Called through a pointer that the compiler can't see through: MSVC (/EHsc) takes it that a C function such as JS_Call
+    // throws nothing, and would leave out ~Inside, which is only there for when it does.
+    using F = std::remove_reference_t<Fn>;
+    using R = decltype(fn());
+    R (*volatile call)(F&) = [](F& f) -> R { return f(); };
+    auto r = call(fn);
     in.back = true;
     return r;
 }
@@ -320,8 +326,13 @@ unsigned js_feed_ahead(JsLock& lock, JsQueue& q, Run&& run, uint32_t budget_ms =
 // gateway asks for a heartbeat about every 41 s (HELLO's heartbeat_interval) and closes the
 // connection when none comes, and READY is parsed on the task that would send it: so READY never
 // waits near that long. 10 s covers a slow machine's whole startup (Cinder's hooks, then every
-// plugin's start, each with a budget of 3 s), and a plugin that hangs costs at most this once.
+// plugin's start, each with a budget of 3 s), and a plugin that hangs costs at most this once (and what IDENTIFY waited, below).
 constexpr uint32_t kReadyStartupWaitMs = 10000;
+// IDENTIFY waits for the startup too, when a plugin that is on changes it: it carries your status and activities
+// (IgnoreActivities, CustomIdle). On a busy computer Discord connects before the plugins have started, and it then went out
+// without their changes. READY waits for the same startup, but only comes after IDENTIFY: the sign-in is later by the time that
+// Discord takes to answer. What Discord sends after an IDENTIFY that waits (heartbeats) goes behind it, on the same task.
+constexpr uint32_t kIdentifyStartupWaitMs = 5000;
 // The dispatches that carry what is there at sign-in, once per connection: they wait for the plugins'
 // startup. Since 2.0.101989 the server that is open at start comes as INITIAL_GUILD, ahead of a READY
 // without it: rewritten before ShowHiddenChannels had started, it kept its hidden channels out until
@@ -338,6 +349,7 @@ constexpr uint32_t kReadyLateLockMs = 7500;
 constexpr uint32_t kReadyLateLockMs = 3500;
 #endif
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
+constexpr uint32_t kGatewayReadyAgainMs = 1000;     // a second go without the plugin that used all of that up
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;
 constexpr uint32_t kJsRequestBudgetMs = 150;        // a request's handlers (js.cpp cinder_js_http)
@@ -368,7 +380,7 @@ struct JsFrameWait {
 // gateway hook is in on Windows, Linux and macOS) until every plugin that is on has started
 // (cinder_js_start's sync). The sync takes the JS lock once per plugin, so a click, a menu, a REST
 // body or a gateway rewrite waiting for the lock gets in between two plugins rather than after all
-// of them (the rewrite then runs the plugins started so far). READY alone must see every plugin
+// of them (the rewrite then runs the plugins started so far). READY alone (and IDENTIFY, above) must see every plugin
 // started: fakeNitro, Experiments and ShowHiddenChannels change it for the whole session. Its flux
 // job is ordered already (the JS thread starts after the sync); its rewrite waits here
 // (js_lock_after_startup), at most kReadyStartupWaitMs.
@@ -383,6 +395,19 @@ public:
     void begin() {
         std::lock_guard<std::mutex> lk(mu_);
         running_ = true;
+    }
+    // What the plugins do is known from here (js.cpp g_plugins_loaded).
+    void loaded() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            loaded_ = true;
+        }
+        cv_.notify_all();
+    }
+    // Waits for that, or for the startup's end, at most until t.
+    void wait_loaded(std::chrono::steady_clock::time_point t) {
+        std::unique_lock<std::mutex> lk(mu_);
+        if (!late_) cv_.wait_until(lk, t, [this] { return loaded_ || !running_; });
     }
     // One of them has started (or failed to: it had its turn).
     void started(const std::string& name) {
@@ -427,7 +452,7 @@ public:
 private:
     std::mutex mu_;
     std::condition_variable cv_;
-    bool running_ = false, late_ = false;
+    bool running_ = false, loaded_ = false, late_ = false;
     std::vector<std::string> pending_;
 };
 

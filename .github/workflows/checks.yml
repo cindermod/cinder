@@ -1,5 +1,5 @@
-# Every change: type checks and linters (only new findings count), and the tests that the changed files can affect
-# (tools/checks.py; the same command works on your computer). Everything else runs every night: nightly.yml.
+# Plan from the actual diff before starting workers. Skips are checked by name at the end.
+# tools/checks.py makes the same choices locally. Everything also runs every night (nightly.yml).
 # "checks" at the end is the only job the branch rules ask for. It always reports, so nothing waits for a job that never ran.
 #
 # A pull request from a fork runs this with a read-only token and without secrets. There are no secrets here at all, and there
@@ -29,13 +29,52 @@ permissions:
 # then. It must not be skipped there (if: "!cancelled()"): GitHub counts a skipped job as passed, and with a new title the commit is the same.
 
 env:
-  # The branch this change goes to. Only ever used as "$BASE": a branch can have any name.
-  BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+  # All workers compare the same commits, even if the base branch advances while they wait.
+  BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  # The event base can lag the target used by GitHub's test merge. Check both parents on every runner.
+  PR_HEAD: ${{ github.event.pull_request.head.sha }}
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
-  lint:
+  plan:
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-plan
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.pick.outputs.jobs }}
+      linux_build: ${{ steps.pick.outputs.linux_build }}
+      windows_build: ${{ steps.pick.outputs.windows_build }}
+      linux_install: ${{ steps.pick.outputs.linux_install }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name == 'pull_request'
+        with:
+          node-version: 26
+      - name: Commit titles and private details
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node tools/commit-title.mjs "$PR_TITLE"
+          node tools/commit-title.mjs --range "$BASE..$HEAD_SHA"
+          node tools/private-check.mjs --range "$BASE..$HEAD_SHA"
+      - name: Check GitHub YAML syntax
+        run: ruby -rpsych -e 'Dir[".github/**/*.{yml,yaml}"].each { |file| Psych.parse_file(file) }'
+      - name: Decide which jobs to run
+        id: pick
+        run: python3 tools/checks.py plan --base "$BASE"
+
+  lint:
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['lint'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-lint
       cancel-in-progress: true
@@ -52,15 +91,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Commit titles and private details
-        if: github.event_name == 'pull_request'
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          node tools/commit-title.mjs "$PR_TITLE"
-          node tools/commit-title.mjs --range "$BASE..$HEAD_SHA"
-          node tools/private-check.mjs --range "$BASE..$HEAD_SHA"
       - name: Install the tools
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --prefix tools/lint
@@ -69,7 +99,8 @@ jobs:
         run: python tools/lint.py --base "$BASE"
 
   linux:
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['linux'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-linux
       cancel-in-progress: true
@@ -87,9 +118,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Which tests, and what is left out
-        id: pick
-        run: python tools/checks.py pick --base "$BASE" --list
       - name: Install packages
         run: |
           npm ci --no-audit --no-fund --prefix runtime/tools
@@ -100,22 +128,24 @@ jobs:
             sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
           fi
       - name: The runtime builds   # first: some C++ tests link what it made
-        if: steps.pick.outputs.build == 'true'
+        if: needs.plan.outputs.linux_build != 'false'
         run: sh runtime/build.sh
-      - name: JS and Linux tests   # --within: it stops and lists what failed before the job's limit does. The slowest run took 13.5 minutes
-        run: python tools/checks.py run --base "$BASE" --only js,sh --within 23
+      - name: JS and Linux tests   # --within: it stops and lists what failed before the job's limit does. --at-once: one after another they took more than 23 minutes on a slow runner
+        run: python tools/checks.py run --base "$BASE" --only js,sh --at-once 3 --within 23
       - name: Dry runs of install.sh
+        if: needs.plan.outputs.linux_install != 'false'
         run: |
           python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
           sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
 
   linux-python:      # beside linux: these tests take as long as its others, and none of them uses the built runtime
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['linux-python'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-linux-python
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,11 +163,12 @@ jobs:
           npm ci --no-audit --no-fund --prefix runtime/tools
           python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
           sudo sysctl -w vm.mmap_rnd_bits=28   # test_sanitize_preload starts a program with ASan
-      - name: The Python tests   # the slowest run took 15.5 minutes
-        run: python tools/checks.py run --base "$BASE" --only py --within 25
+      - name: The Python tests   # one after another all of them took 20 to 27 minutes. The nightly run still does it that way
+        run: python tools/checks.py run --base "$BASE" --only py --at-once 3 --within 37
 
   scanner:      # Rust's tests need nothing of the others, and compiling takes as long as the runner is slow
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['scanner'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-scanner
       cancel-in-progress: true
@@ -155,7 +186,8 @@ jobs:
         run: python tools/checks.py run --base "$BASE" --only cargo --within 12
 
   windows-launcher:
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['windows-launcher'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-launcher
       cancel-in-progress: true
@@ -186,7 +218,8 @@ jobs:
         run: python tools/checks.py run --base $env:BASE --only py --windows-py launcher --within 37
 
   windows-longest:
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['windows-longest'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-longest
       cancel-in-progress: true
@@ -217,7 +250,8 @@ jobs:
         run: python tools/checks.py run --base $env:BASE --only py --windows-py longest --within 37
 
   windows-python:      # beside the two above and windows-native: together they take longer than one job should
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['windows-python'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-python
       cancel-in-progress: true
@@ -248,7 +282,8 @@ jobs:
         run: python tools/checks.py run --base $env:BASE --only py --windows-py rest --within 37
 
   windows-native:
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['windows-native'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-native
       cancel-in-progress: true
@@ -275,18 +310,25 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }   # pwsh only looks at the last command
           python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Does the runtime have to be built?
-        id: pick
-        run: python tools/checks.py pick --base $env:BASE --only native,ps1
       - name: The runtime builds
-        if: steps.pick.outputs.build == 'true'
+        if: needs.plan.outputs.windows_build != 'false'
         shell: cmd
         run: runtime\build.cmd
+      # For a look at a pull request in a real Discord, in our own machine. Unsigned, public like every file here, gone after a day.
+      - name: Keep the built runtime for a day
+        if: github.event_name == 'pull_request' && needs.plan.outputs.windows_build != 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows-runtime
+          path: runtime/out/cindercore.dll
+          if-no-files-found: error
+          retention-days: 1
       - name: Native tests and installer tests
         run: python tools/checks.py run --base $env:BASE --only native,ps1 --within 32
 
   windows-install:
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['windows-install'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-install
       cancel-in-progress: true
@@ -303,14 +345,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Did install.ps1 change, or what its dry runs need?
-        id: pick
-        run: python tools/checks.py pick --base $env:BASE --only ps1
       - name: Install packages
-        if: steps.pick.outputs.install != 'false'      # without an answer they run
         run: python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
       - name: Dry runs of install.ps1 with PowerShell 7 and with Windows' own
-        if: steps.pick.outputs.install != 'false'
         run: |
           $fixtures = Join-Path $env:RUNNER_TEMP 'install-fixtures'
           python install/tests/make_fixtures.py $fixtures
@@ -323,7 +360,8 @@ jobs:
           exit $bad
 
   website:
-    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    needs: plan
+    if: ${{ needs.plan.result == 'success' && fromJSON(needs.plan.outputs.jobs)['website'] }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-website
       cancel-in-progress: true
@@ -337,19 +375,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Which of its tests
-        id: pick
-        run: python3 tools/checks.py pick --base "$BASE" --only website
       - name: Install packages
-        if: steps.pick.outputs.website == 'true'
         run: |
           npm ci --no-audit --no-fund --prefix runtime/tools   # its examples are built with Cinder's own tools
           npm ci --ignore-scripts --no-audit --no-fund --prefix website
       - name: Its tests and examples
-        if: steps.pick.outputs.website == 'true'
         run: python3 tools/checks.py run --base "$BASE" --only website --within 8
       - name: It builds
-        if: steps.pick.outputs.website == 'true'
         run: |
           cd website
           npm run build
@@ -357,20 +389,34 @@ jobs:
 
   checks:
     if: always()
-    needs: [lint, linux, linux-python, scanner, windows-launcher, windows-longest, windows-python, windows-native, windows-install, website]
+    needs: [plan, lint, linux, linux-python, scanner, windows-launcher, windows-longest, windows-python, windows-native, windows-install, website]
     runs-on: ubuntu-24.04
     timeout-minutes: 120     # it may wait for a full run
     permissions:
       actions: read
       contents: read
     steps:
-      - name: Every job above has passed      # always(): also when this run is stopped while the job is going on
+      - name: Every planned job passed and only the others were skipped
         if: ${{ always() && !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          RESULTS: ${{ toJSON(needs) }}
+        shell: python3 {0}
         run: |
-          echo "$RESULTS"
-          [ "$RESULTS" = "success success success success success success success success success success" ]
+          import json, os
+
+          results = json.loads(os.environ["RESULTS"])
+          plan = results.pop("plan")
+          if plan["result"] != "success":
+              raise SystemExit("The plan did not succeed")
+          jobs = json.loads(plan["outputs"]["jobs"])
+          if not jobs or jobs.keys() != results.keys():
+              raise SystemExit("The plan and the jobs do not match")
+          for name, due in jobs.items():
+              expected = "success" if due else "skipped"
+              actual = results[name]["result"]
+              print(f"{name}: {actual} (expected {expected})")
+              if type(due) is not bool or actual != expected:
+                  raise SystemExit(f"Unexpected result for {name}")
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base }}
         with:

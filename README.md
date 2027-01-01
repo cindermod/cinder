@@ -66,7 +66,8 @@ It asks before it changes anything. You can read [the script](install/install.sh
 
 Discord stops each version of Phoenix 14 days after it was made. If Cinder downloaded yours, it also gets the newer ones by
 itself: about 340 MB each, usually every one to two weeks. To be asked first, run `~/.local/bin/cinder --updates notify`.
-Discord opens Phoenix to some accounts only, and on Linux Cinder doesn’t change that.
+Discord opens Phoenix to some accounts only. Cinder lets the others in where it can; to leave Discord’s “No Access” page as it
+is, run `~/.local/bin/cinder --app-access off`.
 
 Cinder is an independent client mod based on [Vencord](https://github.com/Vendicated/Vencord).
 Discord didn’t make or endorse it. Using a modified client is against
@@ -92,8 +93,8 @@ On Linux, PinDMs and FavoriteEmojiFirst don’t work yet, and SilentTyping and S
 On Windows and Linux, try [a small JSON theme](docs/themes.md). In **Cinder Settings → Themes**, choose
 **Open Themes Folder**, put the file there, choose **Reload Themes** and switch it on.
 
-The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 86 as done,
-9 built into Cinder and 52 with partial support. These ratings refer to Windows unless a row says otherwise.
+The [progress table](PROGRESS.md) covers 203 plugins and features. It counts 86 as done,
+9 built into Cinder and 53 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy
@@ -102,7 +103,9 @@ Cinder leaves the original Discord app files in place. On Windows and macOS it r
 separate copy. On Linux it loads Cinder when you start Discord through the launcher.
 
 Discord opens Phoenix to some accounts only. On Windows, both installers change that check in Cinder’s copy, on the
-versions the patch was made for. You can turn that off: a checkbox in the installer window, a question or `-Gate Leave` in `install.ps1`. On Linux and Mac, Cinder doesn’t change the check. [SECURITY.md](SECURITY.md) has the details.
+versions the patch was made for. You can turn that off: a checkbox in the installer window, a question or `-Gate Leave` in `install.ps1`. On Linux, Cinder changes it in
+the running Discord, where it finds the exact place, and leaves Discord’s files alone. The installer says so before it downloads anything.
+`~/.local/bin/cinder --app-access off` keeps Discord’s check, from Discord’s next start on. On Mac, Cinder doesn’t change it. [SECURITY.md](SECURITY.md) has the details.
 
 For a source build, the Windows launcher gives you a separate way to open Cinder.
 On Linux, use `./install-linux.sh --desktop-id none` to leave your current menu entry
@@ -134,7 +137,7 @@ translation provider. Only install plugins you trust.
 Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
 
 - `cinder.inimi.dev/dl` (on Linux `cinder.inimi.dev/dl/linux`) for new Cinder versions: every 6 hours on Windows and Linux, and when Discord has updated.
-  On Windows only while Discord is open, as nothing of Cinder starts with Windows.
+  On Windows, the updater runs with Discord. Replace follows Discord's existing startup preference.
   A Mac only checks after a Discord update, and only if you installed Cinder with the shell command. On Linux,
   `cinder --updates off` turns the 6-hour check off. On Windows, `"updates": "off"` in
   `%LOCALAPPDATA%\Cinder\launcher.json` stops Cinder from looking for and installing new versions. It still reads the
@@ -158,7 +161,7 @@ nothing about your account or messages.
 Plugins you turn on can contact other services. SpotifyControls and SpotifyShareCommands, for example, ask Spotify
 about what you play, with the Spotify account you connected to Discord.
 
-Cinder switches off Discord’s own crash reports in the copy or session it starts. The built-in NoTrack plugin removes
+Cinder switches off Discord’s crash reports (Sentry) in the copy or session it starts. The built-in NoTrack plugin removes
 most of Discord’s analytics. [SECURITY.md](SECURITY.md#what-cinder-contacts) has the details.
 
 Cinder stores settings and logs on your device. Check logs for personal information

@@ -31,7 +31,7 @@ The addresses come from `patcher/phxpatch.py`:
 - **Discord's own elements for people** (`patcher/look_elements.py`: `look_*`, Windows): the avatar and the display name that
   `runtime/ui/user_look.cpp` puts into Cinder's trees. The runtime writes fields into them, so an address alone isn't enough: the
   whole constructor, the setters and what the render reads have to be those of one known layout. The map gets the size of the struct
-  (`look_avatar_size`, `look_name_size`), and `runtime/ui/user_look_layout.h` has the offsets for each size. After an update that changed
+  (`look_avatar_size`, `look_name_size`; a second layout of the same size has a 1 above it, 0x10118), and `runtime/ui/user_look_layout.h` has the offsets for each size. After an update that changed
   one of them the finder refuses it, people stand still in Cinder's windows, and nothing else is lost. For a new layout, add its
   constructor and offsets to both files (`patcher/tests/test_look_elements.py` compares them).
 
@@ -313,9 +313,13 @@ own check before they ship.
 - RenderImage's fields all sit 8 bytes later: it starts with a new field, an Arc of nothing (0x10
   bytes, counts 1 and 1) that RenderImage::new (inlined; 0xb813d80, 0xea4de15) always sets. The
   patcher reads the shift from those constructors (field `render_image_shift`, 0 before) and
-  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, its own
-  never-freed Arc first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0,
-  plus the shift). Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
+  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, an Arc of its
+  own first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0, plus the shift).
+  Linux has the same layout on 2.0.101686, 101989, 102170 and 102204 (scanner/src/finders/pictures.rs reads it).
+  The Arc says whether the image is alive: a window keeps a Weak of it with the image's id, and takes
+  the image out of its sprite atlas once the Arc is gone. So each image has its own, and Cinder ends it
+  when it gives the image's memory back. One that is shared and never ends leaves every picture in the
+  atlas for as long as the window is open. Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
   themes) and several plugin helpers have no finder on this build yet. The window's redraw token
   is not found in the new window procedure, so a plugin element changes on Phoenix's next redraw.
 - The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
@@ -361,8 +365,8 @@ own check before they ship.
 ## What changes on Linux after 2.0.102204
 
 Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
-finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either. This
-list is about Linux only.
+finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either, nor on the
+newer Canary builds up to 2.0.102335. This list is about Linux only.
 
 - **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
   borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
@@ -383,13 +387,196 @@ list is about Linux only.
 - The server list's items no longer hold the code of `rail/pending.rs`.
 - Moved, and read from each build: `app_pending_updates`, `app_propagate`, `tokio_context`, `rest_future_size`,
   `theme_def_id`, `settings_page_off`, `ui_window_viewport`, `window_modifiers` and the button's fields. Unchanged: the style
-  box, element ids, the sizes of Switch and Select, RequestOpts (0x2b8), message rows, the channel, group and server menus.
+  box, element ids, the sizes of Switch and Select, message rows, and up to 2.0.102220 the items of the channel, group and
+  server menus. Of their builders, the channel's no longer gets the menu's name (4 arguments, before 6), and the group's has
+  a flag as a new third one (4, before 3). Cinder reads the first two, which are the same, and hands on all others as they are.
 - **Themes, since 2.0.102220** (the only change that mattered from 2.0.102218 to it). Discord's setters of a theme first ask
   for the theme of a window, with a function that looks just like the one for the theme of the app. `theme_current` is the one
   after which a setter falls back to the built-in theme. The setters are a sixth smaller, and a handle to a colour table can
   lead to another handle (tag 3), which the runtime follows before it writes a theme's colours.
+- **Menus, since 2.0.102221.** An item of a menu can have a second icon, and everything that holds one grew. Cinder makes items
+  of these sizes itself, so it reads the sizes and places from the build: the `menu_item_*`, `menu_record_*` and `menu_chain_*`
+  fields. A build with one of the layouts that the runtime knows has none of them.
+  - An item of the message, user, channel, group, role, profile and search menus is 0x270 bytes (0x220 before): label +0xf8,
+    id +0x110, icon +0x240, second icon +0x246, disabled +0x251, red +0x25c. Discord's own items carry the same icon in both
+    places, and so do Cinder's.
+  - The builder of the message menu gets the context itself, not a pointer to it. Read the old way, every message id is wrong
+    without an error. So the function that walks the entries is `message_menu_collect_direct` in such a map, and not
+    `message_menu_collect`: a Cinder that doesn't know about it leaves its entries out.
+  - An item of the server menu is 0x500 bytes (0x4b0 before): id +0x1e8, label +0x200, disabled +0x4ec, red +0x4f8. By
+    2.0.102237 the function that ends this menu ends other menus too. The server menu reaches it through a jump, which is
+    `menu_guild_finish`. Nothing that the builder calls gets there, so a list that arrives while it runs is the server menu's.
+  - The emoji picker's menu is a list of those same items, with the icon at +0x4de and a second one at +0x4e2. Cinder adds
+    to it with `menu_emoji_open` and `menu_emoji_click`, as on Windows. 2.0.102204's picker shows such a list too, with the
+    records of 0x4b0 bytes. A map of it that lacks the two was made by an older Cinder: plugins' entries don't show there.
+  - An item of that older kind of emoji menu is 0x130 bytes (0xe8 before) and the place for its element is at +0xd8
+    (+0x38 before).
+  - The arguments of the builders of all other menus and what a click hands on are as on 2.0.102220, and so are the
+    functions for a click on a message.
+- **Modals, since 2.0.102240.** There is one more way to open a modal: a hook with a slot of its own (0xb98 on 2.0.102247),
+  whose opener gets a key that is already made. `smol_str_new` was the one call that all openers without options share, and
+  this one doesn't make it, so none was left. Now only openers of the same slot are compared, and the function has to look
+  like one that makes a SmolStr. The slots of open and close moved (0x668 to 0x648 and 0x6b0 to 0x690) and are read from each
+  build. The code of `modal_open`, `modal_close`, `workspace_lookup` and `smol_str_new` is the same as before.
+  The one miss took eight other names with it, those for redraws and the text of toasts among them. Each has a search of its
+  own now, and so has each part of `modal_install`: without the lookup or the key there are no modals, but redraws go on, and
+  so do toasts without the lookup (their text needs `smol_str_new`).
+- **Cinder's own requests.** RequestOpts has the 0x2e0 bytes that Windows' Canary has since 2.0.102155 (`core/request_opts.h`), on
+  2.0.102220 already. `rest_encode_body` reads both newer layouts alike, and the finder said 0x2b8: the first request of a
+  plugin ended in a fault and turned Cinder's requests off. `rest_opts_size` now also reads how many bytes a
+  request future copies when it makes its own copy of the opts.
+- Moved between 2.0.102220 and 2.0.102247 without a change for Cinder: a Theme has 8 more bytes at +0x40, behind the two handles
+  the runtime reads, and keeps a second set of resolved colour tables; the state of a text field is 8 bytes longer at its end;
+  `ui_field_set_value_call` takes a plain String (the 8 bytes behind it are no longer read); the rows of the server list's
+  view moved behind +0x728, not its list (+0x370/+0x380).
+- **Since 2.0.102251.** Eight names were lost or wrong with the finders for 2.0.102247, and no field has another value.
+  - No panic location of `user_menu/builders.rs` is left in the function that makes a user menu's items of one kind, and it
+    took the other user menus with it. It is found as the one function with both "Mark As Read" and "make-dm-owner".
+  - The send button is made of nodes, and `composer_buttons.rs` is gone from its code. Each button of the message box is
+    handed to one function with a number for its kind. The apps button (4) says which function that is, and the builder
+    with number 5 is the send button's.
+  - The typing row is made of nodes too. The function with its strings still exists but gets the view as its first argument
+    and gives a node back, where before it wrote an element to that argument. The finder still found it, without
+    an error, and Cinder would have written to the view as soon as a plugin added something there. `ui_site_typing` is now the
+    function further up that turns the node into an element.
+  - So that this can't happen unseen again, every `ui_site_*` function has to give back its first argument, the place it
+    writes the element to. If one doesn't, that is an error.
+- **Since 2.0.102253.** The function that draws a settings page makes parts of it of nodes, but still takes and gives the
+  same. Nothing in it names `host/section.rs` any more, and all of Cinder's settings pages hung on that name. The place of
+  the page in the settings' state now comes from the function that compares it with the page of the last time, and the
+  drawing function is the one that jumps by that place.
+- **Since 2.0.102305.** The finders for 2.0.102253 missed 42 functions and 20 fields, most of them because of `ui_div` alone.
+  - `ui_div` is the call right before most calls of `Div::flex`. A setter of the width is now called there more than a third as often,
+    which was too close to be sure. A setter copies the whole Div it is given, so setters are no longer counted.
+  - `rail.rs` is gone from the function that builds an item of the server list, and the typing row moved to a crate of its
+    own, `discord-desktop-chat-composer-view`, with a new name for the component. What both functions take is the same.
+  - The server menu's builder has its list at the very bottom of its stack (`mov rdi, rsp`, no `lea`). Its records are 0x548
+    bytes (0x500 before): everything from the id on is 0x48 further down, and the map says so as before.
+  - The painter of a span of rich text gets the span's text with another instruction.
+  - A second short function names the type of a button. The one Cinder needs is the one that also makes an AnyElement of it.
+  - Hardly anything calls `ui_text_input_placeholder` any more, as most text fields have it built in. It is there with the same
+    code, and is found by that now. `ui_update_entity` gets its arguments in another order.
+  - **The server list's render** no longer writes to a place its caller gives it. It was (out, view, window, cx) and is
+    (view, window, cx), and returns what it made. The function itself was found without an error, so a hook with the old
+    arguments would have looked for the list inside the window. It has another name in such a map, `rail_render_direct` in
+    place of `rail_render`, and a hook of its own. An older Cinder finds neither, and its own windows wait for the first
+    chat. The finder reads from the code which argument the list, the window and the App come from and what is returned, and
+    any other mix is an error.
+  - The builder of the channel menu has one argument more, in front of the last one (5 now).
+  - The settings' state has 0x60 more bytes in front of the page (`settings_page_off`, `settings_prev_off`).
+- **Since 2.0.102310.** An item of the server menu has one more byte in front of its red one, which is at +0x541 now (+0x540
+  on 2.0.102305). The item is as large as before, so its size alone says nothing. The map has the place, read from the build.
+  What was at +0x541 and is "none" (0xff) in a new item is at +0x542. The other functions Cinder uses take and give the same as
+  on 2.0.102305.
+- **A theme's background for chats and the Friends page** is not there on these builds (`chat_column`, `chat_column_background` and
+  `friends_page` are missing). Since 2.0.102247 at the latest, the chat area no longer gets its colours through a setter that hands the
+  Div back, and on 2.0.102344 the Friends page is drawn without one. Since 2.0.102318 `ui/chat_column.rs` is in the crate
+  `discord-desktop-shell-view`. Cinder needs other hooks for both, not only other finders.
+- **Since 2.0.102346** (not on 2.0.102344) the views of the settings' pages are at +0x50 of their struct, +0x48 before.
+  `settings_page_has_view` is found with either. Without it there is no Cinder category in the settings.
+- `ui_div` also has to make the box that a Div's style lies in (it allocates and moves the same number of bytes, and the style's
+  place is inside). Being called most often before `Div::flex` is no longer enough.
+- **Changed, but not used on Linux.** These are in no map for Linux. Who adds a finder for one has to give the newer form the
+  name it has on Windows, with Linux's own numbers (2.0.102204, then 2.0.102305):
+  - The time of a message (`header_time_build_21`): 19 arguments, then 20. The visible time is the tenth in both, the date for
+    the tooltip the 17th, then the 18th.
+  - A DM's row (`dm_row_render_view`): 5 arguments, then 4, (out, &view, window, app).
+  - The typing dots' animation (`typing_dots_anim_r9`): what it plays is the second argument (rsi), then the fourth (rcx).
+  - The GIF tab (`gif_tab_new_cx6`): 4 arguments, then 6.
+  - The settings' sidebar: 5 arguments, then 6, with a flag as the new fourth one.
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
-  same way: this one stops connecting on 8 January 2027.
+  same way: 2.0.102218 stops connecting on 8 January 2027, and each newer build 14 days after it was made.
+
+## What changes on Windows in canary 2.0.102307
+
+Discord's interface moved into new crates (`desktop-user-settings-view`, `desktop-shell-view` and more), so the source files that
+some finders go by have other names or are gone. Not everything is found yet.
+
+- **Settings.** `host/section.rs` is gone: the page's offset (0x428, before 0x3e8) comes from on_page_changed, and the body
+  dispatcher from its jump table. The staff pages are views of their own now, as on Linux since 2.0.102218:
+  `settings_page_has_view` is the same question there, and Cinder answers it the same way. Older Cinders have no settings on such
+  a build, and say so in the log.
+- **Buttons, switches and text fields.** A Button is 0x378 bytes, as on Linux, with its icon, size and look at 0x352, 0x369 and
+  0x370. Two more constructors start like Button::new, of much smaller values. The row around a switch is gone here too
+  (`ui_child_switch`). The closures that make a text field are the same code, each with its own copy of a TypeId.
+- **The settings footer** is found as since 2.0.102219, its last call now goes through two jumps.
+- **Message menu.** An item is 0x270 bytes, and its builder gets the menu's context itself, not a pointer to where that is. Read
+  the old way, every message id is wrong without an error. So the function that walks the entries has another name in such a
+  map, `message_menu_collect_direct`: a Cinder that doesn't know about it leaves its entries out.
+- **Menu items and server menu records** (0x270 and 0x548 bytes) have every part somewhere else and a second icon. The map says
+  where (`menu_item_*`, `menu_record_*`); up to 0x220 and 0x4b0 bytes `runtime/core/menu_layout.h` knows it. Items: Discord has
+  a small function for each part. Records: what the functions that make them write.
+- **The box of several lines.** A TextArea is 0x1c0 bytes (0x1b0 before), with one more number at +0x58, so all behind it is
+  8 bytes further on. The runtime writes the numbers of rows itself: the map says where, `ui_text_area_rows`.
+- **DM row.** `dm_row_render` is `(out, &view, window, app)`: the row and the DM are one struct, which the render only borrows
+  (name at +0x80, channel +0x90, user +0x38). Before it was `(out, &DmRowView, &row, window, cx)`. The older hook would take
+  the window for the row, so its finder refuses fewer than 5 arguments, and this form is `dm_row_render_view`.
+- **Names in voice channels.** `voice_name_leaf` and `role_text_color` change the element in its place: `(div, env)` and
+  `(div, rgba)`, with the element back in rax. Before they were `(out, in, env)` and `(out, in, rgba)`. The older hook would
+  take the env for the element, so these are `voice_name_leaf_in_place` and `role_text_color_in_place`. The row is the same.
+- **Reply previews.** `reply_quote` is there twice: the crate that draws the timeline has a copy of its own. Both write the
+  same, and the second is `reply_quote_b`.
+- **Server list items and the send button.** Both take the same arguments as before, but name fewer source files: the items only
+  `rail/items.rs` (found with "rail-home" and the bounds check it begins with), the send button none (found by what it hands back).
+- **GIF tab.** `GifTab::new` has its context as argument 6 instead of 4. The older hook hands on argument 4, so this form is
+  `gif_tab_new_cx6`.
+- **Typing dots.** The animation driver has two more arguments before its spec, which is now in r9 instead of rdx. The
+  older hook reads the spec from rdx, so this form is `typing_dots_anim_r9`.
+- **Opened spoilers.** The lookup has two more callers, which compare two whole sets of opened spoilers. They don't count.
+- **Time of a message.** `header_time_build` takes 21 arguments: the date for the tooltip is argument 18 (17 before), the
+  visible time still argument 10. The older hook passes on 20, so this form is `header_time_build_21`.
+- **Server list.** Its render has no `out` argument any more: `(RailView, window, cx)`, and it returns what it made. It is still
+  found the same way, so the finder reads from its code which argument is which, and calls it `rail_render_direct`.
+- **Server menu.** The builder made some items itself that now come from functions of their own.
+- **User menu.** Built as since 2.0.101989, and the arguments are the same, but the per-kind builder no longer names
+  `builders.rs`. It is the function with "Mark As Read" that the list builder calls back; the menu's builder still names the file.
+  The short menu of a DM (`dm_menu.rs`) is inside the menu's builder now and hands its list to the same collector.
+
+## What changes on Windows in canary 2.0.102318
+
+Two more places are made of nodes (`f(node, ..) -> node`, docs/ui-inject-research.md) instead of Divs that a function fills in, and some
+names and files that finders go by are gone.
+
+- **Above the account panel and the member list.** The first card and the list go in through `child(node, child) -> node`. These calls are
+  `user_panels_child_node_call` and `member_list_child_node_call`, and what they call has the name without `_call`. The slot goes in as
+  a keyed element before, as above a message. The account panel's right-click layer needs a Div and is off there.
+- **Quick reactions.** The selector is called without a closure. In the hover bar's step the message's id goes through two registers.
+- **Secret ringtone.** The same roll with a third set of bytes, which the runtime has to know (`kRolls`).
+- **Attachment links.** The click checks the link through a small function of its own.
+- **Emoji autocomplete.** The search takes 13 arguments and has a second caller, so `emoji_search` is absent. `emoji_query` takes the same
+  eight arguments and has the same three callers.
+- **GIF picker.** The handler uses the insert flag's register for something else after the callback has the flag, on a path that never
+  gets to the flag's test.
+
+## What changes on Windows in canary 2.0.102335
+
+- **Emoji autocomplete.** The search takes what to search for, (0, channel id) or (1, server id), where it took a channel's id, so all
+  arguments behind it are one further: the row limit is the 11th. `emoji_query` passes a channel. The second caller (since 2.0.102318)
+  passes a server and is left alone. The older hook would clear the wrong argument, so this form is `emoji_search_scoped`.
+- **Emoji menu.** The picker's menu is made of the server menu's records, as since 2.0.101989 (`menu_emoji_open`, `menu_emoji_click`).
+  The older chain (`menu_emoji_build`, `menu_chain_*`) is not found any more, and isn't needed there.
+- **The author's name.** What makes the name above a message gets the name and its colour in other structs. The colour and plugins'
+  author names stay off there (`kComparedNameColor` in `runtime/core/compared_builds.h`).
+- **Avatar and DisplayName.** An Avatar is 0x1c8 bytes, 8 more from +0x88 on. A DisplayName still has 0x118, but the last flags are in
+  other places, so its key in the map is 0x10118 and a Cinder that knows only the older layout leaves it alone. There is a second
+  `into_any` of the Avatar, which leaves the element in `out` instead of boxing it; the finder takes only the one that boxes it.
+- **Styled names.** The canvas and the effect painter are one function now (0x109227a1), so the letters of a styled name can't be reached
+  where they were: `display_name_*`, `paint_glyph*` and `window_content_masks` are absent, and icons in styled names stay off.
+- **PinDMs.** The order of the DM list is one large function now, which works on the whole state, for an event. The key of a channel is made
+  the same way (0xdfde3a0). No function was found that sorts the list again and says whether it changed
+  (`dm_order_rebuild`), so after a pin nothing would move the channel. `dm_sort_key`, `dm_order_update` and `dm_order_rebuild` are
+  absent and the plugin stays off.
+
+## What changes on Windows in canary 2.0.102344
+
+Nearly all of it is 2.0.102335's code: of the 240 functions in both maps, 194 are the same to the instruction. What finders had to learn:
+
+- **Message menu.** `message_menu_collect_direct` reads the menu's context once before the first entry, not for each one.
+- **Quick reactions.** One of the functions on the way to the hover bar's selector has 141 instructions (90 before).
+- **PinDMs.** `dm_order_rebuild` and `dm_order_update` are functions of their own again, with 2.0.102170's arguments, key and way to
+  say that the order changed, so the plugin works there.
+- **Friend requests.** The cached counts are used only after one more check, else they are counted as before, in the same way.
+- **Author's name, styled names.** As on 2.0.102335.
 
 ## Discord's own updates
 
@@ -433,6 +620,10 @@ python3 patcher/check.py phx/Discord.app --baseline old-map.json --out new-map.j
 - `--json` prints the machine report instead of the text one.
 - `patcher/check.py` also reads a Linux binary (with the Python Linux finders, the Rust scan's
   oracle: same report, ~45 s); on 2.0.101989 both print the same text and JSON byte for byte.
+- No scan covers two of libc's functions that Cinder stands in front of on Linux: `_exit()` (`runtime/platform/linux/exit.cpp`:
+  the last changes are written when Discord quits) and `flock()` (`first.cpp`: Discord opened again right after a quit gets
+  Cinder). On a new Linux build `nm -D bin/discord-phoenix` has to list both, `grep -c app.lock` has to find that name in the
+  program, and when you quit Discord and open it again at once, ten times, Cinder has to be in it each time.
 - Exit codes:
   - 0: every required symbol was found;
   - 1: a required symbol is missing;

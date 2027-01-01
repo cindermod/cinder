@@ -69,7 +69,8 @@ static uint32_t seen(const char* name) { uint32_t c = 0; return themes_colour(na
 static void reset(const char* name, bool gradient, bool theme_on) {
     g_case = name;
     g_tables.clear(); g_tokens.clear(); g_token_idx.clear(); g_header.clear(); g_plugin_over.clear();
-    g_screen = nullptr; g_ready = false; g_start = S_LOOK; g_builtins_done = false; g_sure = 0; g_detour = nullptr; g_resolve_orig = nullptr;
+    for (auto& d : g_defaults) d.clear();
+    g_screen = nullptr; g_theme_app = nullptr; g_ready = false; g_start = S_LOOK; g_builtins_done = false; g_sure = 0; g_detour = nullptr; g_resolve_orig = nullptr;
     g_look = kLooks; g_seen.clear(); g_told = 0; g_queue.clear(); g_gradient = gradient;
     for (int b = 0; b < 4; b++) {
         for (int i = 0; i < 200; i++) ((uint32_t*)(g_defs[b].b + 0x60))[i] = own(b, i);
@@ -83,6 +84,15 @@ static void discord() {
     uint64_t out[5] = {};
     (g_detour ? g_detour : &fake_resolve)(out, (uint8_t*)&g_mana);
     g_mana.tag = out[0]; g_mana.table = (uint8_t*)out[1];
+}
+// Something with a theme of its own opens, as a picture shown large: Discord resolves that one and goes on with its own.
+static void large_view(int base, bool gradient) {
+    Mana its{0, g_defs[base].b, 0, nullptr};
+    uint64_t out[5] = {};
+    const bool was = g_gradient;
+    g_gradient = gradient;
+    g_detour(out, (uint8_t*)&its);
+    g_gradient = was;
 }
 static void between_frames() { auto q = std::move(g_queue); g_queue.clear(); for (auto& f : q) f(nullptr, &g_app, nullptr); }
 static void frame() { between_frames(); themes_look(&g_app); themes_first_frame(&g_app); }
@@ -137,6 +147,47 @@ int main() {
             check(seen("text-default") == own(1, kText) && g_told == told + 3, "and out");
             themes_look(nullptr);
         }
+
+    // What a page is drawn with goes into the table that Discord draws with, whichever it resolved last.
+    for (bool gradient : {false, true})
+        for (bool other : {false, true}) {
+            reset(gradient ? "after a large picture, gradient" : "after a large picture", gradient, true);
+            themes_init(nullptr); discord(); frame(); frame();
+            auto lent = [] { ThemesDrawWith colour("text-default", 0x556677ff); return shown(kText); };
+            check(lent() == 0x556677ff && shown(kText) == own(3, kText), "(a page's colour, and Discord's again)");
+            large_view(0, other);
+            check(lent() == 0x556677ff, "in the same frame");
+            check(themes_on_screen("text-default") == shown(kText), "and the colour on the screen is the page's");
+            for (int i = 0; i < 3; i++) frame();
+            check(lent() == 0x556677ff && shown(kText) == own(3, kText), "and after it is closed");
+            check(g_screen == table_of(g_mana.tag, g_mana.table) && g_last_base == 3, "the theme on the screen is known again");
+            check(own(0, kText) == ((uint32_t*)(g_defs[0].b + 0x60))[kText], "the other table is left alone");
+            g_mana.def = g_defs[1].b; discord();
+            check(lent() == 0x556677ff && shown(kText) == own(1, kText), "light, at once");
+            const Mana was = g_mana;
+            g_mana.def = g_defs[2].b; g_mana.tag = 0; g_mana.table = g_defs[2].b + 0x60;   // a window with a theme of its own draws
+            check(lent() == 0x556677ff && shown(kText) == own(2, kText), "another window's own");
+            g_mana = was;
+            check(lent() == 0x556677ff, "and the first one's");
+        }
+
+    // A plugin's colours for the darker theme: instead of its dark ones, which the others keep.
+    reset("colours for darker", false, false);
+    themes_init(nullptr); discord(); frame(); frame();
+    const nlohmann::json own_colours = nlohmann::json::parse(themes_defaults_json());
+    check(own_colours.contains("darker") && own_colours["darker"][kText] == own(3, kText) && own_colours["light"][kText] == own(1, kText), "darker's own colours are told, as light's");
+    themes_set_plugin_colors("b", {{"text-default", 0x111111ff}, {"a-007", 0x222222ff}}, {}, {{"text-default", 0x333333ff}});
+    frame(); frame();
+    check(seen("text-default") == 0x333333ff && seen("a-007") == own(3, kColor), "darker: only its own");
+    check(nlohmann::json::parse(themes_defaults_json())["darker"][kText] == own(3, kText), "and Discord's are still told");
+    g_mana.def = g_defs[2].b; discord(); frame(); frame();
+    check(seen("text-default") == 0x111111ff && seen("a-007") == 0x222222ff, "midnight: the dark ones");
+    themes_set_plugin_colors("b", {{"text-default", 0x111111ff}}, {});
+    g_mana.def = g_defs[3].b; discord(); frame(); frame();
+    check(seen("text-default") == 0x111111ff, "darker without its own: the dark ones");
+    themes_set_plugin_colors("b", {}, {}, {});
+    frame(); frame();
+    check(seen("text-default") == own(3, kText), "cleared");
 
     reset("Reload Themes without a way to the UI thread", false, true);
     themes_init(nullptr); discord(); frame(); frame();

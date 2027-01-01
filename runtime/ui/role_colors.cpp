@@ -10,6 +10,8 @@
 // The row pre-hook records whose row is being built; the leaf post-hook applies the plugin colour
 // the way the leaf itself does (a later text_color replaces the earlier one). Speaking keeps
 // Phoenix's colour.
+// Since canary 2.0.102307 the leaf and text_color change the Div in its place and hand it back: leaf(Div*, Env*) and
+// text_color(Div*, rgba), in the map as voice_name_leaf_in_place and role_text_color_in_place.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -30,6 +32,7 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
 uint64_t cinder_js_open_guild();   // core/js.cpp
 bool cinder_js_user_color_texts(std::string& out);                                     // core/js.cpp
+void native_page_request_redraw();                                                     // ui/native_page.cpp
 
 namespace {
 using u64 = uint64_t;
@@ -44,6 +47,10 @@ using text_color_t = void* (__fastcall*)(void* out, void* in, uint32_t rgba);
 row_t g_row = nullptr;
 leaf_t g_leaf = nullptr;
 text_color_t g_text_color = nullptr;
+using leaf_in_place_t = void* (__fastcall*)(void* div, void** env);
+using text_color_in_place_t = void* (__fastcall*)(void* div, uint32_t rgba);
+leaf_in_place_t g_leaf_in_place = nullptr;
+text_color_in_place_t g_text_color_in_place = nullptr;
 
 thread_local u64 t_guild = 0, t_user = 0;
 
@@ -86,20 +93,33 @@ u64 __fastcall row_hook(ARGS12) {
     return r;
 }
 
-void* __fastcall leaf_hook(void* out, void* in, void** env) {
-    void* r = g_leaf(out, in, env);
-    if (!t_user || !t_guild || !out) return r;
+// The plugins' colour for the name in the row that is being built, as text_color takes it, or 0 to leave it.
+uint32_t name_rgba(void** env) {
+    if (!t_user || !t_guild) return 0;
     u64 speaking_ptr = 0;
     uint8_t speaking = 0;
-    if (!env || !read_u64((u64)env, &speaking_ptr) || !read_u8(speaking_ptr, &speaking) || speaking) return r;
+    if (!env || !read_u64((u64)env, &speaking_ptr) || !read_u8(speaking_ptr, &speaking) || speaking) return 0;
     int32_t rgb = color_for("voice", t_guild, t_user);
-    if (rgb <= 0) return r;
-    alignas(16) uint8_t tmp[kDivSize];
-    memcpy(tmp, out, kDivSize);   // moved into text_color, which builds `out` again
-    g_text_color(out, tmp, ((uint32_t)rgb << 8) | 0xff);
+    if (rgb <= 0) return 0;
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 3) vp_log("colors: voice user name coloured (%06x)", rgb);
+    return ((uint32_t)rgb << 8) | 0xff;
+}
+
+void* __fastcall leaf_hook(void* out, void* in, void** env) {
+    void* r = g_leaf(out, in, env);
+    const uint32_t rgba = out ? name_rgba(env) : 0;
+    if (!rgba) return r;
+    alignas(16) uint8_t tmp[kDivSize];
+    memcpy(tmp, out, kDivSize);   // moved into text_color, which builds `out` again
+    g_text_color(out, tmp, rgba);
     return r;
+}
+
+void* __fastcall leaf_in_place_hook(void* div, void** env) {
+    void* r = g_leaf_in_place(div, env);
+    const uint32_t rgba = r ? name_rgba(env) : 0;
+    return rgba ? g_text_color_in_place(r, rgba) : r;
 }
 
 bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
@@ -122,13 +142,18 @@ struct Wanted {
 // Read for every painted text, so without a lock.
 std::atomic<bool> g_wanted_any{false};        // some started plugin colours names
 std::atomic<ULONGLONG> g_wanted_next{0};
+std::atomic<int> g_wanted_tries{0};   // another server was opened: how many more frames may be asked for until JS answers
 
 void refresh_wanted() {
     ULONGLONG now = GetTickCount64();
     if (now < g_wanted_next.load(std::memory_order_relaxed)) return;
     std::string s;
-    if (!cinder_js_user_color_texts(s)) return;   // JS is busy: ask at the next text
+    if (!cinder_js_user_color_texts(s)) {   // JS is busy: ask at the next text
+        if (g_wanted_tries.load(std::memory_order_relaxed) > 0 && g_wanted_tries.fetch_sub(1) > 0) native_page_request_redraw();
+        return;
+    }
     g_wanted_next.store(now + 1000, std::memory_order_relaxed);
+    g_wanted_tries.store(0, std::memory_order_relaxed);
     if (s == "?") return;   // names keep their colour; asked again in a second, not at every text
     Wanted w;
     const bool any = !s.empty();
@@ -137,11 +162,24 @@ void refresh_wanted() {
         w.all_headers = !j.is_object() || !j.contains("headers") || !j["headers"].is_array();
         if (!w.all_headers) for (const auto& n : j["headers"]) if (n.is_string()) w.headers.insert(n.get<std::string>());
     }
+    bool news;
     {
         std::lock_guard<std::mutex> lk(g_mu);
+        news = w.all_headers != g_wanted.all_headers || w.headers != g_wanted.headers;
         g_wanted = std::move(w);
     }
     g_wanted_any.store(any, std::memory_order_release);
+    // Headers that were drawn with the names before have Discord's colour, and nothing else draws the member list again.
+    if (news && any) native_page_request_redraw();
+}
+
+// Another server is open (core/js.cpp): its roles have other names, so the list is read now, not up to a second later. Its
+// member list can be on screen already, drawn with the last server's names.
+void role_colors_guild_open() {
+    g_wanted_next.store(0, std::memory_order_relaxed);
+    if (!g_wanted_any.load(std::memory_order_acquire)) return;
+    g_wanted_tries.store(120, std::memory_order_relaxed);
+    native_page_request_redraw();
 }
 
 // The colour for a name Phoenix paints as text (plugins' userColor(kind, { name })): "mention" for a
@@ -168,9 +206,12 @@ bool role_colors_install() {
     if (!exe) return false;
     // Div::text_color(u32) has two identical copies; it is only called, so either will do.
     uint8_t* tc = cinder_symbol_opt("role_text_color");
-    if (!tc) { vp_log("colors: Div::text_color not found, voice colours off"); return false; }
+    uint8_t* in_place = tc ? nullptr : cinder_symbol_opt("role_text_color_in_place");
+    if (!tc && !in_place) { vp_log("colors: Div::text_color not found, voice colours off"); return false; }
     g_text_color = (text_color_t)tc;
+    g_text_color_in_place = (text_color_in_place_t)in_place;
     // The leaf first, so the row hook never sets state that nothing reads.
-    if (!hook_at(exe, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf)) return false;
+    if (!(in_place ? hook_at(exe, "voice_name_leaf_in_place", (void*)&leaf_in_place_hook, (void**)&g_leaf_in_place)
+                   : hook_at(exe, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf))) return false;
     return hook_at(exe, "voice_user_row", (void*)&row_hook, (void**)&g_row);
 }

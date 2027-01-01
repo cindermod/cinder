@@ -1,9 +1,9 @@
 """macOS launcher decision logic (launcher/cinder_mac.py): which Phoenix, is a rebuild needed,
-what `open` gets. Only temp dirs and fake files; nothing is built or started. Runs anywhere:
-`python -m pytest launcher/tests/test_cinder_mac.py`.
+what `open` gets. Uses temporary folders and test files. Run with
+`python -m pytest launcher/tests/test_cinder_mac.py`. One test needs a Mac: it compiles and signs a tiny made-up app.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import hashlib, json, os, plistlib, sys
+import hashlib, json, os, plistlib, re, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cinder_mac as cm  # noqa: E402
@@ -302,12 +302,37 @@ def test_parse_args_urls_and_takeover():
     assert cm.parse_args(["--stock"]).stock and cm.parse_args(["--redirect-watch"]).redirect_watch
 
 
+def test_login_item_and_redirect_keep_start_minimized():
+    flag = "--start-minimized"
+    host, app = "/Applications/Discord.app", "/Applications/Cinder.app"
+    item = {"Label": "com.discord.launcher", "ProgramArguments": ["/usr/bin/open", "-a", host, "--args", flag]}
+    rewritten = cm.takeover.login_item_rewrite(item, [host], app)
+    assert rewritten is not None
+    assert rewritten["ProgramArguments"] == ["/usr/bin/open", "-a", app, "--args", flag]
+    url = "discord://-/channels/@me"
+    for argv, urls in [(rewritten["ProgramArguments"][4:], []),
+                       (cm.takeover.forward_args([flag, url, "--multi-instance"]), [url]),
+                       (["-psn_0_1", flag, flag, url], [url]),
+                       ([flag, "--", flag], [])]:
+        a = cm.parse_args(argv)
+        assert a.discord_args == [flag] and a.urls == urls
+        cmd = cm.launch_command("/b/Discord.app", "/b/libcinder.dylib", {}, a.discord_args, a.urls)
+        assert cmd[cmd.index("--args") + 1:] == ["-ApplePersistenceIgnoreState", "YES", flag, *urls]
+    assert cm.parse_args([flag, "--", "--example"]).discord_args == [flag, "--example"]
+    assert cm.parse_args(["--", "--example", flag]).discord_args == ["--example", flag]
+
+
 def test_start_patched_brings_a_running_copy_forward(monkeypatch, tmp_path):
     ran = []
     monkeypatch.setattr(cm, "run", lambda cmd, **kw: ran.append(cmd) or type("R", (), {"returncode": 0})())
     build = str(tmp_path / "builds" / "phoenix-2.0.2")
     old = str(tmp_path / "builds" / "phoenix-2.0.1" / "Discord.app")
     monkeypatch.setattr(cm, "running_copy_list", lambda out: [(7, old + "/Contents/MacOS/Discord")])
+    cm.start_patched(build, ["--start-minimized"])
+    assert not ran                                           # the login item must not bring a running copy to the front
+    cm.start_patched(build, ["--start-minimized"], ["discord://a"])
+    assert ran == [["/usr/bin/open", "-a", old, "discord://a"]]
+    ran.clear()
     cm.start_patched(build, ["--x"], ["discord://a"])
     assert ran == [["/usr/bin/open", "-a", old, "discord://a"]]   # no second instance, no new env
 
@@ -327,6 +352,27 @@ def test_stock_start_lets_the_watcher_pass_it(monkeypatch, tmp_path):
     monkeypatch.setattr(cm, "STOCK_HOSTS", (host,))
     cm.start_stock(["discord://a"])
     assert allowed and ran == [["/usr/bin/open", "-a", host, "discord://a"]]
+
+
+def test_paused_login_item_keeps_discord_minimized(monkeypatch, tmp_path):
+    ran = []
+    host = str(tmp_path / "Discord.app")
+    os.makedirs(host)
+    monkeypatch.setattr(cm, "STOCK_HOSTS", (host,))
+    monkeypatch.setattr(cm, "run", lambda cmd, **kw: ran.append(cmd))
+    monkeypatch.setattr(cm, "report_result", lambda *a: None)
+    monkeypatch.setattr(cm, "find_source", lambda folder: ("phoenix-2.0.5", host))
+    monkeypatch.setattr(cm, "is_paused", lambda name: True)
+    monkeypatch.setattr(cm.takeover, "allow_stock", lambda: None)
+    monkeypatch.setattr(cm.takeover, "option_key_held", lambda: False)
+
+    for argv, expected in [(["--start-minimized"], ["-g", host, "--args", "--start-minimized"]),
+                           (["--start-minimized", "discord://a"], ["-a", host, "discord://a"]),
+                           (["--", "--example"], [host]), ([], [host])]:
+        a = cm.parse_args(["--out", str(tmp_path), *argv])
+        assert cm.launch_checked(a) == 0
+        assert ran.pop() == ["/usr/bin/open", *expected]
+    assert not ran
 
 
 def test_symbol_map_progress_counts_over_both_finders(monkeypatch):
@@ -476,6 +522,65 @@ def test_install_sh_knows_the_permission_wait():
     sh = open(os.path.join(os.path.dirname(__file__), "..", "..", "install", "install.sh"), encoding="utf-8").read()
     assert f'MAC_WAIT_TEXT="{cm.WAIT_TEXT}"' in sh
     assert f"MAC_WAIT_SECONDS={cm.WAIT_SECONDS}" in sh
+
+
+def test_codesign_gives_the_same_app_the_same_hash(monkeypatch, tmp_path):
+    """macOS knows Cinder's copy only by the CDHash of its signature. So build() makes and signs the same app twice, from two
+    folders, and codesign signs it once more in a third one: one hash. With another Info.plist it is another hash.
+
+    What this doesn't prove: that two versions of macOS give the same hash (an update of macOS can change how codesign hashes,
+    and this only sees the one it runs on), and that it holds for the real Discord. The app here is a made-up one with one
+    library in it. Nothing is started, no certificate or keychain is needed, and LaunchServices doesn't hear of the app."""
+    if sys.platform != "darwin":
+        import pytest
+        pytest.skip("needs macOS's codesign")
+    _redirect(monkeypatch, tmp_path)
+    c = write(str(tmp_path / "made_up.c"), "int made_up(void) { return 7; }\nint main(void) { return made_up() - 7; }\n")
+    program, library = str(tmp_path / "program"), str(tmp_path / "library")
+    for more in (["-o", program], ["-dynamiclib", "-install_name", "@rpath/libmadeup.dylib", "-o", library]):
+        subprocess.run(["clang", c, *more], check=True, capture_output=True, text=True)
+    out, third, real_run = str(tmp_path / "builds"), str(tmp_path / "third" / "Discord.app"), cm.run
+
+    def run(cmd, **kw):
+        if cmd[0] == cm.takeover.LSREGISTER:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "/usr/bin/codesign" and not os.path.exists(third):     # the app as it is now, signed in another folder too
+            cm.shutil.copytree(cmd[-1], third, symlinks=True)
+            assert real_run([*cmd[:-1], third], **kw).returncode == 0
+        return real_run(cmd, **kw)
+    monkeypatch.setattr(cm, "run", run)
+    monkeypatch.setattr(cm, "signed_map", lambda name, exe: (None, None, None))
+    monkeypatch.setattr(cm, "scan_symbols", lambda app: ({"symbols": {n: {"rva": 1, "head": "00"} for n in cm.REQUIRED}, "fields": {}}, [], None))
+
+    def hashes(app):
+        """The CDHash of the app and of the library in it."""
+        found = []
+        for path in (app, os.path.join(app, "Contents", "Frameworks", "libmadeup.dylib")):
+            said = subprocess.run(["/usr/bin/codesign", "-dvvv", path], check=True, capture_output=True, text=True).stderr
+            assert "Signature=adhoc" in said and "linker-signed" not in said, "codesign didn't sign it"
+            found += re.findall(r"^CDHash=([0-9a-f]{40})$", said, flags=re.M)
+        assert len(found) == 2
+        return found
+
+    def built(source, **more):
+        """Builds always at the same place, as a repair does: the place is part of Info.plist (copy_environment)."""
+        app = str(tmp_path / source / "Discord.app")
+        for name, made in (("MacOS/Discord", program), ("Frameworks/libmadeup.dylib", library)):
+            with open(made, "rb") as f:
+                path = write(os.path.join(app, "Contents", *name.split("/")), f.read())
+            os.chmod(path, 0o755)
+        write(os.path.join(app, "Contents", "Info.plist"), plistlib.dumps(
+            {"CFBundleExecutable": "Discord", "CFBundleIdentifier": "com.example.made-up", "CFBundleShortVersionString": "2.0.7", **more}))
+        assert cm.build("phoenix-2.0.7", app, out, library, PHASH) == (True, "")
+        return hashes(os.path.join(out, "phoenix-2.0.7", "Discord.app"))
+
+    first = built("one")
+    time.sleep(1.1)     # a time in the signature would show
+    assert built("two") == first, "the same app, signed again, has another hash"
+    assert hashes(third) == first, "the same app has another hash in another folder"
+    other = built("three", CFBundleVersion="8")
+    assert other[0] != first[0], "another Info.plist, and still the same hash: this test sees nothing"
+    assert other[1] == first[1], "the library in it is the same"
 
 
 if __name__ == "__main__":   # without pytest

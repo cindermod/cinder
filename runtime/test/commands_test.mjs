@@ -6,10 +6,13 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const dialogs = [];   // open dialogs' ids, answered with answer()
 let names = null;   // what the core was told (__native.commandNames)
-const C = bootCinder({ now: () => 1000, commandNames: t => { names = JSON.parse(t); }, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
+let held = false;
+const C = bootCinder({ changesHeld: () => held, now: () => 1000, commandNames: t => { names = JSON.parse(t); }, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
     { allowErrors: /executing command "hold" \(a text\)$/ });
 const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
+const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "me" }, guilds: [] } }));
+login("1");
 const T = { SUB: 1, STRING: 3, BOOLEAN: 5 };
 const cmd = { name: "x", options: [{ name: "a", type: T.SUB }, { name: "b", type: T.SUB, options: [{ name: "n", type: T.STRING, required: true }] }] };
 check("subcommand without options", parseArgs(cmd, "a"), [{ name: "a", type: T.SUB, options: [], focused: undefined }]);
@@ -23,6 +26,23 @@ check("commands without subcommands parse as before", parseArgs({ options: [{ na
 const plain = { options: [{ name: "user", type: 6, required: true }, { name: "count", type: 4 }, { name: "loud", type: T.BOOLEAN }] };
 check("commands without subcommands: name:value options as before", parseArgs(plain, 'loud:yes user:<@123456789012345678> count:3'),
     [{ name: "user", type: 6, value: "123456789012345678", focused: undefined }, { name: "count", type: 4, value: 3, focused: undefined }, { name: "loud", type: T.BOOLEAN, value: true, focused: undefined }]);
+
+// SilentTyping toggles when its only option is omitted. Bad input must not count as
+// omission, or as false, since either can turn off hiding your typing.
+const toggle = { options: [{ name: "value", type: T.BOOLEAN }] };
+check("no argument still toggles", parseArgs(toggle, "   "), []);
+for (const [value, words] of [[true, ["true", "YES", "1", "on"]], [false, ["false", "No", "0", "OFF"]]]) {
+    for (const word of words)
+        check("boolean " + word, parseArgs(toggle, " value:" + word + " "), [{ name: "value", type: T.BOOLEAN, value, focused: undefined }]);
+}
+check("quoted boolean", parseArgs(toggle, 'value:"false"')[0].value, false);
+const rejected = (cmd, input) => {
+    try { parseArgs(cmd, input); return false; }
+    catch (e) { return String(e).includes("true") && String(e).includes("false"); }
+};
+for (const input of ["value:treu", "true", "value:", 'value:""', "hidden:true", "value:true extra", "value:true value:false", "x-value:false"])
+    check("reject " + input, rejected(toggle, input), true);
+check("invalid boolean beside another option", rejected(plain, "user:123456789012345678 loud:maybe"), true);
 
 // ATTACHMENT options: named on their own ("image", "image:", or with any value), they come with no
 // value; runCommand asks for the file with the Open dialog before execute() (petpet_test.mjs).
@@ -109,6 +129,77 @@ await settle();
 globalThis.__cinderFileDone(dialogs.shift(), "", "", undefined);
 await settle();
 check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
+
+// Switching to another login must not hand over the file or the text.
+C.runCommand("/gone file", "10");
+await settle();
+login("2");
+answer("previous.png");
+await settle();
+check("a previous login cannot add an upload", [ran, files()], [1, []]);
+C.runCommand("/gone file", "10");
+await settle();
+held = true; C.accountsChanged();
+held = false; C.accountsChanged();
+answer("mixed.png");
+await settle();
+check("two accounts during the picker invalidate its reply", [ran, files()], [1, []]);
+C.runCommand("/gone file", "10");
+login("3");
+await settle();
+check("a switch before the first callback opens no dialog", dialogs, []);
+registerCommand({ name: "pair", description: "x", options: [{ name: "one", type: 11 }, { name: "two", type: 11 }], execute() { ran++; } });
+C.runCommand("/pair one two", "10");
+await settle();
+answer("one.png");
+await settle();
+check("a partial selection stays outside the shared store", [dialogs.length, files()], [1, []]);
+C.http("req:POST /auth/logout", "/auth/logout", 0, "");
+answer("two.png");
+await settle();
+check("logout during the second picker cancels the entire command", [ran, files()], [1, []]);
+login("3");
+const before = bot.length;
+registerCommand({ name: "delayed", description: "x", execute() { return new Promise((_, reject) => gates.push(reject)); } });
+C.runCommand("/delayed", "10");
+await settle();
+login("4");
+gates.shift()(new Error("previous account"));
+await settle();
+check("a late failure stays out of the next chat", bot.length, before);
+held = true;
+check("ambiguous command is consumed, never posted as text", C.runCommand("/gone file", "10"), true);
+await settle();
+check("no dialog or invocation until sign-in is confirmed", [dialogs, ran], [[], 1]);
+held = false;
+
+read.length = 0;
+C.runCommand("/hold file", "10");
+await settle();
+answer("previous.png");
+await settle();
+login("5");
+C.runCommand("/gone file", "10");
+await settle();
+check("a paused reader prevents a new login from refilling the store", [dialogs, files()], [[], []]);
+gates.shift()();
+await settle();
+check("the old reader sees no file", read, [null]);
+C.runCommand("/gone file", "10");
+await settle();
+answer("current.png");
+await settle();
+check("the new login can pick a file when the previous reader returns", [ran, files()], [2, []]);
+
+C.runCommand("/hold", "10");
+await settle();
+login("6");
+C.runCommand("/gone file", "10");
+await settle();
+check("an optional file reader also protects the shared store", [dialogs, files()], [[], []]);
+gates.shift()();
+await settle();
+check("no file from the new account reaches an optional reader", read, [null, null]);
 
 // The core keeps the names, so that a command isn't posted as a message when JavaScript can't run it.
 check("the core knows every command", names, [...C.commands.keys()]);

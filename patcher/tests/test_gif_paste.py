@@ -25,10 +25,11 @@ def call(at, target):
 
 
 def handler(arg=0xb8, tested=True, sends_on="zero", reads=None, closure=True, forward=1, jcc="je",
-            leaves=False):
+            leaves=False, reuse=None):
     """push rbp; push rbx; sub rsp, 0x100; lea rbp, [rsp + 0x80] (the 5th argument at
     rbp + 0xb8, an 8th at 0xd0); mov bl, [rbp + arg]; `forward` times the picker callback
-    (mov r9d, ebx; call [rip + 0]), or "other" (mov ecx, ebx); test bl, bl; je SEND_BLOCK;
+    (mov r9d, ebx; call [rip + 0]), or "other" (mov ecx, ebx); `reuse`, code that ends in a jump to the last ret (or is taken
+    as it is when it has "stay"); test bl, bl; je SEND_BLOCK;
     lea rax, [rip + VTABLE]; ret; SEND_BLOCK: (ret if `leaves`) call SEND; ret."""
     code = bytearray(bytes.fromhex("55" "53" "4881ec00010000" "488dac2480000000"))
     if reads is not None:
@@ -38,6 +39,12 @@ def handler(arg=0xb8, tested=True, sends_on="zero", reads=None, closure=True, fo
         code += bytes.fromhex("89d9")
     else:
         code += bytes.fromhex("4189d9" "ff1500000000") * forward
+    left = None
+    if reuse is not None:
+        code += bytes.fromhex(reuse.removesuffix("stay"))
+        if not reuse.endswith("stay"):
+            left = len(code)
+            code += b"\xe9\0\0\0\0"
     code += bytes.fromhex("84db") if tested else bytes.fromhex("9090")
     je = len(code)
     code += bytes.fromhex({"je": "0f84", "jne": "0f85"}[jcc]) + b"\0\0\0\0"
@@ -53,6 +60,8 @@ def handler(arg=0xb8, tested=True, sends_on="zero", reads=None, closure=True, fo
     if leaves:
         code += b"\xc3"
     code += call(HANDLER + len(code), SEND)
+    if left is not None:
+        code[left + 1:left + 5] = struct.pack("<i", len(code) - (left + 5))
     return bytes(code + b"\xc3")
 
 
@@ -134,6 +143,20 @@ def good(**kw):
 
 def test_found():
     assert _find(good()) == HANDLER
+
+
+def test_the_flags_register_used_anew():
+    """Canary 2.0.102318: after the callback has the flag, its register holds something else on a path that never gets to the test."""
+    lea, use, half, own, jump = "488d5d20", "4889d9", "bb01000000", "488d5b20", "7400"
+    assert _find(good(reuse=lea + use)) == HANDLER                       # lea rbx, [rbp + 0x20]; mov rcx, rbx; jmp
+    for code in (use,                                                    # the flag itself, once more
+                 half + use,                                             # mov ebx, 1
+                 own,                                                    # lea rbx, [rbx + 0x20]: made of the flag
+                 lea + jump,                                             # a je before the jmp: it may get to the test
+                 lea + "stay"):                                          # goes on to the test
+        assert "before its test" in str(_refused(good(reuse=code))), code
+    assert "before its test" in str(_refused(good(reuse=lea, forward="other")))
+    assert "before its test" in str(_refused(good(reuse=lea, forward=2)))
 
 
 def test_refusals():

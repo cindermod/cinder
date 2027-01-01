@@ -42,6 +42,7 @@ const N = (globalThis as any).__native;
 export interface UpdateInfo {
     supported: boolean;      // this platform has the self-update (Windows and Linux for now)
     platform?: string;       // "windows", "linux", "macos" (absent from older runtimes: Windows)
+    handlesLinks?: boolean;  // Windows Stable in Replace mode
     installed: boolean;      // an installed Cinder (app\Cinder.exe; Linux: a one-line installer install), not a dev build
     build: string;           // the running Discord build ("phoenix-2.0.101321")
     pagesReady: boolean;     // Cinder's settings pages work on this build
@@ -81,6 +82,7 @@ export interface View {
     build?: string;          // the exact build of latest (update.json latest_build)
     notes?: string;
     notesUrl?: string;
+    startupAdvice?: string;
     last?: { version: string; result: string; at?: string; why?: string; kept?: string; left?: string; crashed?: boolean; };
 }
 
@@ -101,6 +103,15 @@ const command = (mode: string) => `~/.local/bin/cinder --updates ${mode} in a te
 const offLine = (info: UpdateInfo | null) => isLinux(info) ? `Updates are off. To turn them on, run ${command("auto")}.`
     : "Updates are off in launcher.json (\"updates\": \"off\").";
 
+// A 1.0.1 self-update leaves Windows sign-in as it was. A later manual install
+// can leave the same history on disk, so the update has to be the one to the running version.
+function startupAdvice(info: UpdateInfo) {
+    const last = info.state?.last;
+    if (info.platform === "windows" && info.handlesLinks === true &&
+        last?.result === "ok" && last.version === version && typeof last.from === "string" && /^1[.]0[.]1(?:[+][0-9a-f]+)?$/.test(last.from))
+        return `If Discord starts without Cinder at sign-in, open the ${version} installer, keep Replace selected and choose Repair / Update.`;
+}
+
 // What the page and the notices show for a state. Pure: tested in test/updater_test.mjs.
 export function describe(info: UpdateInfo | null, now = Date.now()): View {
     if (!info) return { status: "The updater is not available in this Cinder build.", action: null, busy: false };
@@ -113,12 +124,13 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const st = info.state ?? {};
     const latest = typeof st.latest === "string" && st.latest ? st.latest : undefined;
     const build = latest && (typeof st.latest_build === "string" && st.latest_build ? st.latest_build : latest);
-    const name = latest ? `Cinder ${latest}` : "A Cinder update";
+    const urgent = st.urgent === true && (st.state === "available" || st.state === "staged");
+    const name = latest ? `Cinder ${latest}${urgent ? " (urgent)" : ""}` : "A Cinder update";
     const notes = typeof st.notes === "string" && st.notes.trim() ? st.notes : undefined;
     const notesUrl = typeof st.notes_url === "string" && st.notes_url.startsWith("https://") ? st.notes_url : undefined;
     const last = st.last && typeof st.last === "object" && typeof st.last.version === "string" ? st.last : undefined;
     const error = typeof st.error === "string" && st.error ? st.error : undefined;
-    const base = { latest, build, notes, notesUrl, last };
+    const base = { latest, build, notes, notesUrl, last, startupAdvice: startupAdvice(info) };
     const off = info.mode === "off";
     const check: Action = off ? null : "check";
     const checkedAt = typeof st.checked_at === "number" ? st.checked_at * 1000 : 0;
@@ -149,6 +161,8 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
         case "rollback-pending":
             return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher will try to restore your previous version of Cinder.", action: null, busy: false };
         case "staged":
+            // ("off": `cinder --update-now` asked for this one while updates were off, patcher/linux_update.py lets_in)
+            if (off && st.wanted === "off") return { ...base, status: `${name} is ready.`, detail: error ?? "It installs the next time Discord starts.", action: null, busy: false };
             if (off) return { ...base, status: `${name} is downloaded.`, detail: linux ? `It is not installed. ${OFF}` : `${OFF} It is not installed.`, action: null, busy: false };
             return { ...base, status: `${name} is ready.`, action: "restart", busy: false,
                 detail: error ?? (info.mode === "auto" || st.wanted
@@ -277,7 +291,7 @@ function Notes({ view }: { view: View; }) {
     // (headings bold, list dashes kept).
     const lines = (view.notes ?? "").split(/\r?\n/).filter((l, i, a) => l.trim() || (i > 0 && a[i - 1].trim()));
     return (
-        <Card className={Margins.top16}>
+        <Card defaultPadding className={Margins.top16}>
             <Heading tag="h5">{`What's new in Cinder ${view.latest}`}</Heading>
             <Flex flexDirection="column" gap={2} className={Margins.top8}>
                 {lines.map((l, i) => /^#+\s/.test(l)
@@ -315,7 +329,7 @@ export function UpdaterPage() {
             <Heading tag="h4" className={Margins.top16}>Updates</Heading>
             <Paragraph size="md" weight="medium">{view.status}</Paragraph>
             {view.detail && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{view.detail}</Paragraph>}
-            {view.last && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{lastLine(view.last)}{filesLine(view.last)}</Paragraph>}
+            {view.last && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{lastLine(view.last)}{filesLine(view.last)}{view.startupAdvice && " " + view.startupAdvice}</Paragraph>}
             <Flex gap={8} className={Margins.top8}>
                 {view.action && <Button size="small" onClick={() => act(view.action!)}>{label}</Button>}
                 {view.action === "restart" && <Button size="small" variant="secondary" onClick={() => act("check")}>Check for Updates</Button>}
@@ -393,20 +407,21 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
         out.line = `Cinder now updates by itself. You can change that ${info.pagesReady ? "in Plugins → Updater" : isLinux(info) ? `with ${command("notify")}` : "with \"updates\": \"notify\" in launcher.json"}.`;
     const st = info.state ?? {};
     const last = st.last;
+    const view = describe(info);
+    const advice = view.startupAdvice;
     // "retry" is not final: the launcher tries again, and only its last word is told.
     if (typeof last?.version === "string" && ["ok", "rolled-back", "not-installed"].includes(last.result)) {
         const key = `${last.version}|${last.result}|${last.at ?? ""}`;
         if (seen.result !== key) {
             out.seen.result = key;
-            if (seen.result !== undefined || !last.at || Date.now() - Date.parse(last.at) < 7 * 864e5)
+            if (advice || seen.result !== undefined || !last.at || Date.now() - Date.parse(last.at) < 7 * 864e5)
                 out.toast = last.result === "ok"
-                    ? { text: `Cinder updated to ${last.version}`, ok: true }
+                    ? { text: `Cinder updated to ${last.version}${advice ? ". " + advice : ""}`, ok: true }
                     : last.result === "not-installed"
                     ? { text: `Cinder ${last.version} could not be installed. Your previous version is still in place. See launcher.log for details.`, ok: false }
                     : { text: lastLine(last as NonNullable<View["last"]>), ok: false };
         }
     }
-    const view = describe(info);
     // (keyed by the build: a release published again under another build is told again, since a
     // yes for the old build does not install it)
     if (view.action === "restart" && view.latest) {
@@ -418,7 +433,7 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
         if (seen.notice !== key) {
             out.seen.notice = key;
             out.notice = { key, text: !byItself
-                ? `Cinder ${view.latest} is ready. Click Restart now to install it.`
+                ? `Cinder ${view.latest} is ready to install.`
                 : `Cinder ${view.latest} is ready. You don’t need to do anything: it installs ${installsWhen(info)}.${info.pagesReady && (view.notes || view.notesUrl) ? " What’s new: Plugins → Updater." : ""}`, button: "Restart now", action: "restart", offer: offerOf(view), quiet: byItself };
         }
     } else if (view.action === "install" && info.mode === "notify" && view.latest) {
@@ -433,7 +448,7 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
 
 export function notificationClick(action: Action, pagesReady: boolean, offer?: Offer): Sent {
     if (action === "restart" && pagesReady) {
-        showToast("Open User Settings → Cinder Settings → Plugins → Updater and select Restart to install the update.", Toasts.Type.MESSAGE);
+        showToast("To install it now: Cinder Settings → Plugins → Updater → Restart.", Toasts.Type.MESSAGE);
         return "sent";
     }
     const sent = request("install", offer);   // (the release the notice showed)
@@ -489,9 +504,12 @@ export function tellNow(given?: UpdateInfo | null) {
                 answered();
                 dismiss?.();
             },
-            // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
+            // Without Phoenix's notice bar (also on the login page) the notice is a system notification, clicked anywhere:
             // that click never closes Discord. It asks for the install (a download; it goes in when
-            // Discord closes), or with the settings pages, says where to act.
+            // Discord closes), or with the settings pages, says where to act. One that goes in by itself needs no click: without
+            // those pages it names none.
+            notificationButton: action !== "restart" ? undefined
+                : info?.pagesReady ? "See how to install it now" : quiet ? "" : `Install ${installsWhen(info)}`,
             onNotificationClick: () => {
                 if (notificationClick(action, !!info?.pagesReady, offer) !== "failed") answered();
             },

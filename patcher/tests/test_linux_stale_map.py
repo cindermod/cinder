@@ -106,6 +106,22 @@ def test_a_scan_takes_the_place_of_a_stale_map(folder):
     assert d.start() == SCAN and runs(folder) == 1 and source(d.root) == f"{SCAN_SOURCE} ({OLDER}; saved earlier)"
 
 
+def test_a_map_from_before_pictures_gives_way_to_a_scan(folder):
+    def old(phoenix, **fields):
+        return linux_map(phoenix, symbols={"paint_image": {"rva": "0x2000", "head": "55"}}, fields=fields,
+                         missing=[n for n in LOOKED_FOR if n != "paint_image"])
+    d = Discord(folder, old)
+    assert d.start() == SCAN and runs(folder) == 1 and source(d.root) == f"{SCAN_SOURCE} ({OLDER})"
+
+
+def test_a_map_from_before_pictures_is_used_without_a_scanner(folder):
+    d = Discord(folder, lambda phoenix: linux_map(phoenix, symbols={"paint_image": {"rva": "0x2000", "head": "55"}},
+                                                  missing=[n for n in LOOKED_FOR if n != "paint_image"]))
+    os.chmod(os.environ["CINDER_SCAN"], 0o644)
+    assert d.start() == {"paint_image"} and runs(folder) == 0 and "lacks 1 functions" in source(d.root)
+    assert f"[render_image_shift] not found, feature off: {mapapply.NOT_LOOKED_FOR}" in d.err
+
+
 def test_a_map_that_lacks_nothing_saves_the_scan(folder):
     d = Discord(folder, linux_map)
     assert d.start() == MAP and runs(folder) == 0 and source(d.root) == MAP_SOURCE + " (supported)"
@@ -267,6 +283,24 @@ def test_a_newer_map_takes_what_it_calls_wrong_out_of_a_saved_scan(folder):
             os.environ["CINDER_MAP_URL"] = base
             tree(srv, [linux_map(d.phoenix, made=5000, removed=["a", "b"])])
             assert d.refresh() == "none newer" and d.symbols() == {"a"}                       # Cinder can't do without it
+
+
+def test_a_map_that_comes_after_the_scan_ends_the_word_that_there_is_none(folder):
+    """The scan stays in use, with or without something that the map takes out of it."""
+    for removed, left in ((["b"], {"a"}), ([], SCAN)):
+        with tempfile.TemporaryDirectory(dir=folder) as t, tempfile.TemporaryDirectory() as srv:
+            d = Discord(t)
+            for name in os.listdir(d.path("maps")):
+                os.remove(d.path("maps", name))
+            assert d.start() == SCAN and linux.NO_MAP in d.status()
+            with serve(srv) as (base, _):
+                os.environ["CINDER_MAP_URL"] = base
+                tree(srv, [linux_map(d.phoenix, made=2000, removed=removed)])
+                assert d.refresh() == ("removed" if removed else "none newer") and d.symbols() == left
+            assert linux.NO_MAP not in d.status() and f"{SCAN_SOURCE} ({linux.LATE_MAP}; saved earlier)" in d.status()
+            os.remove(d.path("runtime", "stamp"))
+            os.environ["CINDER_MAP_URL"] = "off"
+            assert d.start() == left and linux.LATE_MAP in source(d.root)      # the same after the next start
 
 
 def test_a_map_that_comes_in_stale_is_not_on_trial_when_a_scan_takes_its_place(folder):

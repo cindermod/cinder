@@ -109,6 +109,16 @@ int wmain(int argc, wchar_t** argv) {
     fwprintf(stdout, L"%ls%ls\n", said.c_str(), held_said.empty() ? L"" : (L" [" + held_said + L"]").c_str());
 }
 """
+# What each of the scripts below needs, made once for all of them, because each test starts one or more: the functions and lists of
+# install.ps1 as they are written there, in one text, and the two calls into Windows, compiled.
+PARTS = r"""
+$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
+Add-Type -Namespace Test -Name Hive -OutputAssembly "$env:T_PARTS\hive.dll" -MemberDefinition '[DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern int RegLoadAppKeyW(string file, out IntPtr key, uint access, uint options, uint zero);
+[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr to);'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
+$all = @($ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) + @($ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -cmatch '^\$(Cinder(Dirs|Files|Data|DataFolders|Left|Unfinished|App[a-zA-Z]*)|DiscordLnks)$' }, $true))
+[IO.File]::WriteAllText("$env:T_PARTS\install-parts.txt", (($all | ForEach-Object { $_.Extent.Text }) -join "`n"))
+"""
 # install.ps1's own steps of an uninstall that delete, one after another as in Do-Uninstall, on the test's folders and keys.
 SCRIPT = r"""
 # (knows .cinder-keep)
@@ -122,8 +132,7 @@ foreach ($m in 'Management', 'Utility') {
 trap { "$_" | Out-File "$PSScriptRoot\..\script-failed.txt" -Encoding ascii; exit 1 }
 if (-not $env:LOCALAPPDATA -or $PSScriptRoot -ne "$env:LOCALAPPDATA\Cinder" -or -not $env:T_REG) { throw 'not in the test''s folder' }
 # the test's registry in the place of this process's HKCU: (Environment is in every user's real one)
-Add-Type -Namespace Test -Name Hive -MemberDefinition '[DllImport("advapi32.dll", CharSet = CharSet.Unicode)] public static extern int RegLoadAppKeyW(string file, out IntPtr key, uint access, uint options, uint zero);
-[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr to);'
+Add-Type -Path "$env:T_PARTS\hive.dll"
 $hive = [IntPtr]::Zero
 if (-not $env:T_HIVE) { throw 'no file for the test''s registry' }
 for ($more = 50; $failed = [Test.Hive]::RegLoadAppKeyW($env:T_HIVE, [ref]$hive, 0xF003F, 0, 0); $more--) {
@@ -131,9 +140,7 @@ for ($more = 50; $failed = [Test.Hive]::RegLoadAppKeyW($env:T_HIVE, [ref]$hive, 
     Start-Sleep -Milliseconds 100
 }
 if ([Test.Hive]::RegOverridePredefKey([IntPtr](-2147483647), $hive) -or (Test-Path -LiteralPath 'HKCU:\Environment')) { throw 'this is the user''s own registry' }
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
-foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
-foreach ($l in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -cmatch '^\$(Cinder(Dirs|Files|Data|DataFolders|Left|Unfinished|App[a-zA-Z]*)|DiscordLnks)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
+. ([scriptblock]::Create([IO.File]::ReadAllText("$env:T_PARTS\install-parts.txt")))
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Get-RegValue([string]$Key, [string]$Name) { try { (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { $null } }
 $DryRun = $false; $Purge = $false; $script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = ''
@@ -235,6 +242,10 @@ def exe():
         f'cl /nologo /MT /EHsc /std:c++20 /DUNICODE /D_UNICODE /I"{ROOT / "installer"}" last.cpp /Fe:last.exe /link /SUBSYSTEM:CONSOLE\n')
     r = subprocess.run(["cmd", "/c", os.path.join(d, "last.cmd")], capture_output=True, text=True, errors="replace")
     assert r.returncode == 0, r.stdout[-3000:]
+    Path(d, "parts.ps1").write_text(PARTS, encoding="ascii")
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(d, "parts.ps1")], capture_output=True, text=True, errors="replace",
+                       timeout=120, env=dict(os.environ, T_PARTS=d, T_SCRIPT=str(ROOT / "install" / "install.ps1")))
+    assert (r.returncode, r.stderr) == (0, "") and "function Remove-Cinder" in Path(d, "install-parts.txt").read_text(encoding="utf-8"), r.stdout + r.stderr
     yield os.path.join(d, "last.exe")
     shutil.rmtree(d)
 
@@ -250,7 +261,7 @@ class Pc:
         self.app_exe = os.path.join(self.home, "app", "CinderInstaller.exe")
         self.env = {k: v for k, v in os.environ.items() if k != "T_PURGE"}
         self.env.update(LOCALAPPDATA=os.path.join(self.top, "local"), T_REG=self.key, T_KNOWN=os.path.join(self.top, "known"),
-                        T_HIVE=os.path.join(self.top, "registry.dat"))
+                        T_HIVE=os.path.join(self.top, "registry.dat"), T_PARTS=os.path.dirname(exe))
         self.registry("put", "", {})
 
     def registry(self, do, key, *more):
@@ -299,7 +310,7 @@ class Pc:
         """What DO, some of install.ps1's own steps, ends with: "done" or "stopped: ..."."""
         Path(self.top, "steps.ps1").write_text(STEPS, encoding="ascii")
         return self.start(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(self.top, "steps.ps1")],
-                          T_DO=do, T_TOP=self.top, T_SCRIPT=str(ROOT / "install" / "install.ps1"), **env)
+                          T_DO=do, T_TOP=self.top, **env)
 
     def finish(self):
         """What the entry starts, from the disk and in a new process: afterwards nothing of the install is there."""
@@ -717,7 +728,7 @@ def test_a_link_with_a_name_that_windows_shortens(pc, name, keep, script):
     env = {"T_PURGE": "1"}
     if script:
         pc.put("install.ps1", SCRIPT)
-        env.update(T_SCRIPT=str(ROOT / "install" / "install.ps1"), T_OWNED=os.path.join(pc.home, "phoenix"))
+        env.update(T_OWNED=os.path.join(pc.home, "phoenix"))
     theirs = someone_elses(pc, *([".cinder-keep"] if keep == "behind" else []))
     before = files(theirs)
     at = os.path.join(pc.home, *tree.split("/")) + "\\" + name
@@ -736,7 +747,7 @@ def test_a_long_path_and_odd_names_go_and_a_kept_one_stays(pc, script):
     env = {"T_PURGE": "1"}
     if script:
         pc.put("install.ps1", SCRIPT)
-        env.update(T_SCRIPT=str(ROOT / "install" / "install.ps1"), T_OWNED=os.path.join(pc.home, "phoenix"))
+        env.update(T_OWNED=os.path.join(pc.home, "phoenix"))
     deep = "\\".join(["a" * 60] * 6)
     ours, kept = ["phoenix-2.0.7\\" + deep, "phoenix-2.0.7\\x ", "phoenix-2.0.7\\x"], ["phoenix-2.0.8\\" + deep, "phoenix-2.0.8\\x "]
     for d in ours + kept:
@@ -812,7 +823,7 @@ def test_cinders_folder_is_a_link(pc, cinder, known, script):
         if script:
             pc.put("phoenix/.cinder-phoenix")
             pc.put("install.ps1", SCRIPT)
-            env.update(T_SCRIPT=str(ROOT / "install" / "install.ps1"), T_OWNED=os.path.join(pc.home, "phoenix"))
+            env.update(T_OWNED=os.path.join(pc.home, "phoenix"))
         before = files(there)
         said = pc.start(f'"{pc.exe}" --uninstall', **env)
         assert not os.path.exists(os.path.join(pc.top, "local", "script-failed.txt")), Path(pc.top, "local", "script-failed.txt").read_text(errors="replace")
@@ -1252,7 +1263,7 @@ def test_the_scripts_uninstall_and_then_this_one(pc, where, stuck):
     for n in ("phoenix-2.0.9/Discord.exe", "install-state/phoenix.toml", ".cinder-phoenix", "mine.txt", "my films/a.mkv"):
         pc.put(f"{where}/{n}")
     pc.put("builds/phoenix-2.0.7/Discord.exe")
-    env = {"T_PURGE": "1", "T_SCRIPT": str(ROOT / "install" / "install.ps1"), "T_OWNED": os.path.join(pc.home, *where.split("/"))}
+    env = {"T_PURGE": "1", "T_OWNED": os.path.join(pc.home, *where.split("/"))}
     held = in_use(pc.put("settings.json")) if stuck else None
     said = pc.start(f'"{pc.exe}" --uninstall', **env)
     assert not os.path.exists(os.path.join(pc.top, "local", "script-failed.txt")), Path(pc.top, "local", "script-failed.txt").read_text(errors="replace")
@@ -1282,7 +1293,7 @@ def test_a_download_that_only_the_record_knows_stays(pc, where, script, purge):
     theirs = [f"{where}/{n}" for n in ("files/Discord.exe", "mine.txt")]
     for n in [*theirs, "builds/phoenix-2.0.7/Discord.exe", "updates/0.15.0/staged.json"]:
         pc.put(n)
-    env = {"T_SCRIPT": str(ROOT / "install" / "install.ps1"), "T_OWNED": owned, **({"T_PURGE": "1"} if purge else {})}
+    env = {"T_OWNED": owned, **({"T_PURGE": "1"} if purge else {})}
     want = sorted([*theirs, where + "/.cinder-keep"])
     for again in range(3):
         said = pc.start(f'"{pc.exe}" --uninstall', **env)

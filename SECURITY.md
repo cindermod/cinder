@@ -141,7 +141,10 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Access gate:** Discord opens Phoenix to some accounts only. On Windows the patcher can change that
   check in Cinder's copy of Discord. Both Windows installers turn this on unless you say no (a checkbox
   in the installer window; a question or `-Gate Leave` in `install.ps1`), and it only takes effect where the patcher finds the exact place; anything that doesn't fit is left alone.
-  Linux and macOS have no such patch.
+  On Linux, Cinder changes the same answer, 3 bytes, in the memory of the Discord that it starts, and only where it finds the exact
+  place. Discord's files stay as they are, and Cinder tells nobody about it. Only your choice is kept, on your computer. It is on unless you say no: `install.sh`
+  doesn't ask, but says it before the download. `~/.local/bin/cinder --app-access off` keeps Discord's check from Discord's next start
+  on, and `cinder --status` says whether the page is open. macOS has no such patch.
 - **Krisp's signature check:** Krisp, Discord's noise suppression, only runs in a program signed by Discord, and
   Cinder's copy no longer is. On Windows the patcher makes that one check in the copy's `discord_media_core.dll`
   always pass, so noise suppression keeps working. It changes no other signature check.
@@ -227,8 +230,8 @@ list also says which versions of Discord are known not to work with Cinder. If y
 
 Discord goes on talking to its own servers. Cinder changes this:
 
-- **Crash reports:** Cinder switches Discord's crash reports off in the Discord it starts, on Windows,
-  macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
+- **Crash reports:** Cinder switches Discord's crash reports (Sentry) off in the Discord it starts, on
+  Windows, macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
   crashes that may be Cinder's fault. There is no setting for it.
 - **Analytics:** NoTrack can't be turned off. By default it removes all analytics events but the ones
   Discord's badges count, and it empties Discord's metrics. Its settings can let the analytics through.

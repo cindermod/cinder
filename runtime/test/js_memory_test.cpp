@@ -6,7 +6,7 @@
 static int bad = 0;
 static void check(const char* what, bool pass) { printf("%s %s\n", pass ? "ok  " : "FAIL", what); bad += !pass; }
 
-// 180 MB that stay (as many large stores), then 40 MB a minute of objects that point at each other and are let go.
+// 370 MB that stay (as many large stores), then 40 MB a minute of objects that point at each other and are let go.
 // Returns the minutes until an allocation failed (30: none did).
 static int minutes(bool look, int* said) {
     JSRuntime* rt = JS_NewRuntime();
@@ -23,14 +23,18 @@ static int minutes(bool look, int* said) {
     size_t left = 0;
     int m = 0;
     *said = 0;
-    if (run("globalThis.kept = []; for (let i = 0; i < 180 * 8; i++) kept.push(new ArrayBuffer(131072)); 1"))
+    if (run("globalThis.kept = []; for (let i = 0; i < 370 * 8; i++) kept.push(new ArrayBuffer(131072)); 1")) {
+        JSMemoryUsage u;
+        JS_ComputeMemoryUsage(rt, &u);
+        JS_SetGCThreshold(rt, (size_t)u.malloc_size / 2 * 3);   // (as if it had just collected: where that was last is chance)
         for (; m < 30; m++) {
             if (look && memory.look(rt, 1000 + (uint64_t)m * JsMemory::kEveryMs, &left) && left) ++*said;
             if (!run("for (let i = 0; i < 40 * 8; i++) { const a = { b: new ArrayBuffer(131072) }; a.self = a; } 1")) break;
         }
+    }
     // a second big store: what is left after a collection is near the limit now
     if (look && m == 30) {
-        run("for (let i = 0; i < 30 * 8; i++) kept.push(new ArrayBuffer(131072)); 1");
+        run("for (let i = 0; i < 60 * 8; i++) kept.push(new ArrayBuffer(131072)); 1");
         for (int k = 0; k < 3; k++) {
             run("for (let i = 0; i < 30 * 8; i++) { const a = { b: new ArrayBuffer(131072) }; a.self = a; } 1");
             if (memory.look(rt, 1000 + (uint64_t)(31 + k) * JsMemory::kEveryMs, &left) && left) { ++*said; printf("     said at %zu MB\n", left >> 20); }
@@ -44,7 +48,7 @@ static int minutes(bool look, int* said) {
 int main() {
     int said = 0;
     const int without = minutes(false, &said), with = minutes(true, &said);
-    printf("     180 MB in use and 40 MB of garbage a minute: out of memory after %d minute(s) without, %s with\n", without, with == 30 ? "never" : "too");
+    printf("     370 MB in use and 40 MB of garbage a minute: out of memory after %d minute(s) without, %s with\n", without, with == 30 ? "never" : "too");
     check("(it is the case that fails without)", without < 5);
     check("the garbage is collected before the limit", with == 30);
     check("the log is told once, and only when what is in use is near the limit", said == 1);

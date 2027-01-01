@@ -95,6 +95,27 @@ def test_the_click_is_found():
     assert phxpatch._channel_list_click(img) == img.at["click"][0]
 
 
+@pytest.mark.parametrize("rows, args, keys, found", [
+    (["builder", "other"], {"builder": 4, "other": 7}, [], True),      # 2.0.102307: the voice row, the text row has 7
+    (["builder", "other"], {"builder": 4, "other": 4}, [], False),
+    (["builder"], {"builder": 7}, [], False),
+    (["builder"], {"builder": 4}, ["ch-inv-ix"], False),               # a build that still has one of the names
+])
+def test_a_row_whose_buttons_have_other_names(monkeypatch, rows, args, keys, found):
+    img = program()
+    at = {img.at[n][0]: k for n, k in args.items()}
+    monkeypatch.setattr(img, "strings", lambda key: [1] if key in keys else [], raising=False)
+    monkeypatch.setattr(img, "refs", lambda at: [at], raising=False)
+    monkeypatch.setattr(phxpatch, "funcs_referencing", lambda img, text: {img.at["builder"]} if text in keys else set())
+    monkeypatch.setattr(phxpatch, "_sidebar_rows", lambda img: {img.at[n][0] for n in rows})
+    monkeypatch.setattr(phxpatch, "_stack_args", lambda img, f: at[f])
+    if found:
+        assert phxpatch._channel_list_click(img) == img.at["click"][0]
+    else:
+        with pytest.raises(phxpatch.PatchError):
+            phxpatch._channel_list_click(img)
+
+
 @pytest.mark.parametrize("img", [
     program({"builder": [bytes.fromhex("49897818"), ("call", "box")]}),       # the channel at +0x18
     program(vtables={"row": (0x38, "once", "call", "call")}),                 # other captures

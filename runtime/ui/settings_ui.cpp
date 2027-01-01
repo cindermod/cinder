@@ -7,6 +7,8 @@
 // String/Number options are edited in an EDIT child laid over their field, Select options
 // through a popup menu; Boolean options toggle on click.
 #include "ui/settings_ui.h"
+#include "ui/option_number.h"
+#include "ui/option_state.h"
 #include "core/plugins.h"
 #include "core/plugin_notes.h"
 #include "core/settings.h"
@@ -18,8 +20,6 @@
 #include <gdiplus.h>
 #include <atomic>
 #include <cctype>
-#include <charconv>
-#include <cmath>
 #include <cstring>
 #include <cwctype>
 #include <string>
@@ -64,7 +64,15 @@ std::atomic<bool> g_show_pending{false};
 std::atomic<int> g_expand_pending{-1};
 
 enum HitKind { kEnable, kExpand, kOption, kField };   // kOption: Boolean row, kField: value field of the rest
-struct Hit { RECT r; HitKind kind; int plugin, option; };
+struct Hit {
+    RECT r;
+    HitKind kind;
+    int plugin, option;
+    uint64_t revision;
+    bool same_control(const Hit& other) const {
+        return kind == other.kind && plugin == other.plugin && option == other.option && revision == other.revision;
+    }
+};
 
 struct {
     UINT dpi = 96;
@@ -73,12 +81,17 @@ struct {
     std::vector<char> expanded;
     std::vector<Hit> hits;
     POINT mouse{-1, -1};   // client coords, (-1,-1) when outside
-    int hover = -1, pressed = -1;
+    int hover = -1;
+    std::optional<Hit> pressed;
     unsigned gen = 0;
+    uint64_t option_gen = 0, plugins_gen = 0;
     bool write_failed = false, tracking = false;
     // inline editor (String/Number): at most one, for plugins[edit_plugin].options[edit_option]
     HWND edit{};
     int edit_plugin = -1, edit_option = -1;
+    std::string edit_key;
+    uint64_t edit_revision = 0;
+    int edit_top = 0, edit_offset = 0;
     unsigned edit_seq = 0;   // bumped per edit end, so a stale kMsgEditEnd is ignored
     bool edit_multiline = false, edit_number = false, edit_invalid = false;
     HBRUSH field_brush{};   // WM_CTLCOLOREDIT background, == kInput
@@ -127,30 +140,11 @@ std::wstring to_lf(const std::wstring& s) {
     return r;
 }
 
-// Integer or decimal ("42", "-3.5", ".5", "1e3"; "," also works as the decimal point), surrounding
-// blanks ignored. Locale-independent. False for anything else, including inf/nan and out of range.
-bool parse_number(const std::wstring& w, double& out) {
-    size_t a = w.find_first_not_of(L" \t"), b = w.find_last_not_of(L" \t");
-    if (a == std::wstring::npos) return false;
-    std::string s;
-    for (size_t i = a; i <= b; i++) {
-        wchar_t c = w[i];
-        if (!wcschr(L"0123456789+-.,eE", c)) return false;
-        s += c == L',' ? '.' : (char)c;
-    }
-    if (s[0] == '+') s.erase(0, 1);   // from_chars takes '-' but not '+'
-    if (s.empty()) return false;
-    auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), out, std::chars_format::general);
-    return ec == std::errc() && end == s.data() + s.size() && std::isfinite(out);
-}
-
 // ---- settings access
-#if defined(_M_ARM64)
-// A plugin that can't run on Windows ARM64 (yet) shows as off, whatever is saved (it stays saved).
-bool enabled_of(const PluginDef& p) { return !p.off && !p.arm64_off && cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
-#else
-bool enabled_of(const PluginDef& p) { return !p.off && cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
-#endif
+bool enabled_of(const PluginDef& p) {
+    if (auto fixed = p.fixed_enabled()) return *fixed;
+    return cinder_setting_bool(p.name, "enabled", p.enabledByDefault);
+}
 
 json value_of(const PluginDef& p, const PluginOption& o) {
     json v = cinder_setting(p.name, o.key);
@@ -225,11 +219,11 @@ void round_rect(Gdiplus::Graphics& g, COLORREF c, int x, int y, int w, int h, in
 }
 
 // Discord-style switch: pill track, white knob with a check (on) or cross (off).
-RECT draw_switch(Gdiplus::Graphics& g, int x, int y, bool on) {
+RECT draw_switch(Gdiplus::Graphics& g, int x, int y, bool on, bool disabled = false) {
     int w = px(40), h = px(24), d = h - px(6), ky = y + px(3), kx = on ? x + w - px(3) - d : x + px(3);
-    COLORREF track = on ? kAccent : kOff;
+    COLORREF track = disabled ? kDivider : on ? kAccent : kOff;
     round_rect(g, track, x, y, w, h, h / 2);
-    Gdiplus::SolidBrush knob(gp(kKnob));
+    Gdiplus::SolidBrush knob(gp(disabled ? kMuted : kKnob));
     g.FillEllipse(&knob, kx, ky, d, d);
     Gdiplus::Pen pen(gp(track), (Gdiplus::REAL)px(2));
     pen.SetStartCap(Gdiplus::LineCapRound);
@@ -257,25 +251,27 @@ void draw_chevron(Gdiplus::Graphics& g, int cx, int cy, bool up) {
 
 // Text input look: rounded box with a 1px border; lighter on hover, accent (or red for a bad
 // number) while its EDIT is open. The EDIT draws the text then; begin_edit() lines it up with this.
-void draw_field(Gdiplus::Graphics& g, HDC dc, RECT f, const PluginOption& o, const json& v, bool open) {
-    const bool hot = !open && PtInRect(&f, S.mouse);
+void draw_field(Gdiplus::Graphics& g, HDC dc, RECT f, const PluginOption& o, const json& v, bool open, bool disabled) {
+    const bool hot = !disabled && !open && PtInRect(&f, S.mouse);
     const COLORREF border = open ? (S.edit_invalid ? kError : kAccent) : hot ? kOff : kDivider;
     const int w = f.right - f.left, h = f.bottom - f.top, r = px(4), b = px(1) > 0 ? px(1) : 1;
     round_rect(g, border, f.left, f.top, w, h, r);
     round_rect(g, hot ? kInputHover : kInput, f.left + b, f.top + b, w - 2 * b, h - 2 * b, r - b > 1 ? r - b : 1);
     const bool select = o.type == OptionType::Select;
-    if (select) draw_chevron(g, f.right - px(16), (f.top + f.bottom) / 2, false);
+    if (select && !disabled) draw_chevron(g, f.right - px(16), (f.top + f.bottom) / 2, false);
     if (open) return;
     RECT t{f.left + px(10), f.top, f.right - (select ? px(30) : px(10)), f.bottom};
     if (o.type == OptionType::String && o.multiline) {
         InflateRect(&t, 0, -px(8));
-        text(dc, S.body, kText, shown(o, v), t, DT_WORDBREAK | DT_EDITCONTROL);   // clipped to the field
+        text(dc, S.body, disabled ? kMuted : kText, shown(o, v), t, DT_WORDBREAK | DT_EDITCONTROL);   // clipped to the field
     } else {
-        text(dc, S.body, kText, shown(o, v), t, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        text(dc, S.body, disabled ? kMuted : kText, shown(o, v), t, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
 }
 
-void add_hit(RECT r, HitKind kind, int plugin, int option = -1) { S.hits.push_back({r, kind, plugin, option}); }
+void add_hit(RECT r, HitKind kind, int plugin, uint64_t revision, int option = -1) {
+    S.hits.push_back({r, kind, plugin, option, revision});
+}
 
 int hit_at(POINT pt) {
     for (size_t i = 0; i < S.hits.size(); i++)
@@ -290,16 +286,22 @@ struct OptRow {
     RECT field;        // value field (not Boolean); x absolute, y relative to the row top
 };
 
+std::wstring option_title(const PluginOption& o, bool disabled) {
+    auto title = o.title && *o.title ? widen(o.title) : title_of(o.key);
+    if (disabled && !o.unavailable) title += L" (disabled)";
+    return title;
+}
+
 // Boolean: switch on the right. String/Number/Select: a field on the right; a multiline String
 // gets a full-width box under its description. cx1 = right edge of the controls.
-OptRow measure_option(HDC dc, const PluginOption& o, int tx0, int cx1) {
+OptRow measure_option(HDC dc, const PluginOption& o, int tx0, int cx1, bool disabled) {
     const int sw = px(40), sh = px(24), fh = px(32);
     int fw = (cx1 - tx0) * 2 / 5;
     fw = fw < px(140) ? px(140) : fw > px(260) ? px(260) : fw;
     const bool multi = o.type == OptionType::String && o.multiline;
     OptRow r{};
     r.lx1 = o.type == OptionType::Boolean ? cx1 - sw - px(16) : multi ? cx1 : cx1 - fw - px(16);
-    r.lh = text_h(dc, S.label, title_of(o.key), r.lx1 - tx0);
+    r.lh = text_h(dc, S.label, option_title(o, disabled), r.lx1 - tx0);
     r.dh = text_h(dc, S.caption, widen(o.description), r.lx1 - tx0);
     const int texth = r.lh + px(2) + r.dh;
     if (multi) {
@@ -315,8 +317,19 @@ OptRow measure_option(HDC dc, const PluginOption& o, int tx0, int cx1) {
 }
 
 // ---- layout + paint (one pass: draws and records hit rects)
+bool end_edit(bool commit, bool keep_invalid);
+bool edit_current(const PluginList& plugins) {
+    const auto p = plugins.pin(S.edit_plugin);
+    if (!p || p->gone || p->revision != S.edit_revision || (size_t)S.edit_option >= p->options.size()) return false;
+    const auto& o = p->options[S.edit_option];
+    return S.edit_key == o.key && o.type == (S.edit_number ? OptionType::Number : OptionType::String) &&
+           !o.unavailable && option_states::editable(p->name, o.key);
+}
+
 void draw(HDC dc, int W, int H) {
     S.gen = cinder_settings_generation();
+    S.option_gen = option_states::generation();
+    S.plugins_gen = cinder_plugins_generation();   // (before the list is read)
     S.hits.clear();
     HBRUSH bg = CreateSolidBrush(kBg);
     RECT all{0, 0, W, H};
@@ -343,15 +356,20 @@ void draw(HDC dc, int W, int H) {
     y += text_h(dc, S.caption, sub, x1 - x0) + px(20);
 
     const auto& plugins = cinder_plugins();
+    if (S.edit && !edit_current(plugins)) end_edit(false, false);
     S.expanded.resize(plugins.size(), 0);
     for (int i = 0; i < (int)plugins.size(); i++) {
         const PluginDef& p = plugins[i];
+        if (p.gone) continue;
         const bool open = S.expanded[i], on = enabled_of(p);
-        const int tx0 = x0 + ip, tx1 = x1 - ip - sw - px(44);   // text column; right side: chevron + switch
+        const auto fixed = p.fixed_enabled();
+        const int control = fixed && *fixed ? px(80) : sw;
+        const int tx0 = x0 + ip, tx1 = x1 - ip - control - px(44);   // chevron and switch or status
         std::string says = p.off ? std::string(p.off) + "\n" : "", by;
         if (p.unchecked) says += std::string(p.unchecked) + "\n";
         std::wstring name = widen(plugin_notes::short_name(p.name)), desc = widen(says + p.description), meta = L"by ";
         if (!p.off && p.note) desc += L"\n" + widen(p.note);
+        if (p.swap) desc += L"\n" + widen(p.swap);
         for (const char* t : p.security) desc += L"\n" + widen(t);
         if (cinder_setting_bool("Cinder", "privacyNotes", true))
             for (const char* t : p.privacy) desc += L"\n" + widen(t);
@@ -372,14 +390,16 @@ void draw(HDC dc, int W, int H) {
         // option rows: label + description on the left, control on the right
         const int cx1 = x1 - ip, gap = px(16);
         std::vector<OptRow> rows;
+        const auto state = open ? option_states::read(p.name) : option_states::Options{};
         int body = 0;
         if (open) {
             body = ip;
             for (const PluginOption& o : p.options) {
-                rows.push_back(measure_option(dc, o, tx0, cx1));
+                if (state.hidden.count(o.key)) { rows.emplace_back(); continue; }
+                rows.push_back(measure_option(dc, o, tx0, cx1, o.unavailable || state.disabled.count(o.key)));
                 body += rows.back().h + gap;
             }
-            body += ip - gap;
+            body = body == ip ? 0 : body + ip - gap;
         }
 
         const RECT header{x0, y, x1, y + head};
@@ -389,13 +409,18 @@ void draw(HDC dc, int W, int H) {
         text(dc, S.name, kHeader, name, {tx0, ny, tx1, ny + nh});
         text(dc, S.body, kSubtle, desc, {tx0, ny + nh + px(4), tx1, ny + nh + px(4) + dh});
         text(dc, S.caption, kMuted, meta, {tx0, ny + nh + px(4) + dh + px(6), tx1, y + head});
-        RECT swr = draw_switch(g, x1 - ip - sw, ny + (nh - sh) / 2, on);
-        draw_chevron(g, swr.left - px(22), ny + nh / 2, open);
-        InflateRect(&swr, px(6), px(6));
-        add_hit(swr, kEnable, i);   // before the header so the switch wins
-        add_hit(header, kExpand, i);
+        const int left = x1 - ip - control;
+        if (fixed) {
+            text(dc, S.caption, kMuted, *fixed ? L"Required" : L"Off", {left, ny, x1 - ip, ny + nh}, DT_SINGLELINE | DT_RIGHT | DT_VCENTER);
+        } else {
+            RECT swr = draw_switch(g, left, ny + (nh - sh) / 2, on);
+            InflateRect(&swr, px(6), px(6));
+            add_hit(swr, kEnable, i, p.revision);   // before the header so the switch wins
+        }
+        draw_chevron(g, left - px(22), ny + nh / 2, open);
+        add_hit(header, kExpand, i, p.revision);
 
-        if (open) {
+        if (open && body) {
             HPEN pen = CreatePen(PS_SOLID, 1, kDivider);
             HGDIOBJ old = SelectObject(dc, pen);
             MoveToEx(dc, tx0, y + head, nullptr);
@@ -405,18 +430,26 @@ void draw(HDC dc, int W, int H) {
             int oy = y + head + ip;
             for (int j = 0; j < (int)p.options.size(); j++) {
                 const PluginOption& o = p.options[j];
+                if (state.hidden.count(o.key)) continue;
+                const bool disabled = o.unavailable || state.disabled.count(o.key);
                 const OptRow& r = rows[j];
-                text(dc, S.label, kText, title_of(o.key), {tx0, oy, r.lx1, oy + r.lh});
+                text(dc, S.label, disabled ? kMuted : kText, option_title(o, disabled), {tx0, oy, r.lx1, oy + r.lh});
                 text(dc, S.caption, kMuted, widen(o.description), {tx0, oy + r.lh + px(2), r.lx1, oy + r.lh + px(2) + r.dh});
                 if (o.unavailable) {   // its description says why: nothing to click
                 } else if (o.type == OptionType::Boolean) {
-                    draw_switch(g, cx1 - sw, oy + (r.h - sh) / 2, bool_of(p, o));
-                    add_hit({x0, oy - gap / 2, x1, oy + r.h + gap / 2}, kOption, i, j);   // whole row toggles
+                    draw_switch(g, cx1 - sw, oy + (r.h - sh) / 2, bool_of(p, o), disabled);
+                    if (!disabled) add_hit({x0, oy - gap / 2, x1, oy + r.h + gap / 2}, kOption, i, p.revision, j);   // whole row toggles
                 } else {
                     RECT f = r.field;
                     OffsetRect(&f, 0, oy);
-                    draw_field(g, dc, f, o, value_of(p, o), editing(i, j));
-                    add_hit(f, kField, i, j);   // only the field opens the editor
+                    // Hiding an earlier row moves the field. Keep the editor and its draft with it.
+                    if (editing(i, j) && !disabled && f.top != S.edit_top) {
+                        if (SetWindowPos(S.edit, nullptr, f.left + px(10), f.top + S.edit_offset, 0, 0,
+                                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE)) S.edit_top = f.top;
+                        else end_edit(false, false);
+                    }
+                    draw_field(g, dc, f, o, value_of(p, o), !disabled && editing(i, j), disabled);
+                    if (!disabled) add_hit(f, kField, i, p.revision, j);   // only the field opens the editor
                 }
                 oy += r.h + gap;
             }
@@ -451,14 +484,19 @@ std::wstring edit_text() {
 bool end_edit(bool commit, bool keep_invalid = false) {
     if (!S.edit) return true;
     if (commit) {
-        const PluginDef& p = cinder_plugins()[S.edit_plugin];
+        const auto record = cinder_plugins().pin(S.edit_plugin);
+        if (!record || record->gone || record->revision != S.edit_revision || (size_t)S.edit_option >= record->options.size()) return end_edit(false);
+        const PluginDef& p = *record;
         const PluginOption& o = p.options[S.edit_option];
+        // The plugin may have reloaded with a different option at this index.
+        if (S.edit_key != o.key || o.type != (S.edit_number ? OptionType::Number : OptionType::String) ||
+            o.unavailable || !option_states::editable(p.name, o.key)) return end_edit(false);
         const json cur = value_of(p, o);
         const std::wstring t = edit_text();
         bool ok = true;
         if (o.type == OptionType::Number) {
             double d;
-            if (parse_number(t, d)) {
+            if (read_option_number(t, o.minimum, o.maximum, d)) {
                 if ((!cur.is_number() || cur.get<double>() != d) && (ok = cinder_setting_set_number(p.name, o.key, d)))
                     native_page_setting_changed(p.name, o.key);
             } else if (keep_invalid) {
@@ -515,8 +553,8 @@ LRESULT CALLBACK edit_proc_safe(HWND e, UINT m, WPARAM wp, LPARAM lp) {
     SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
-void begin_edit(HWND w, const Hit& h) {
-    const PluginDef& p = cinder_plugins()[h.plugin];
+void begin_edit(HWND w, const Hit& h, const PluginDef& p) {
+    if ((size_t)h.option >= p.options.size()) return;
     const PluginOption& o = p.options[h.option];
     const bool multi = o.type == OptionType::String && o.multiline;
     const json v = value_of(p, o);
@@ -544,6 +582,10 @@ void begin_edit(HWND w, const Hit& h) {
     S.edit = e;
     S.edit_plugin = h.plugin;
     S.edit_option = h.option;
+    S.edit_key = o.key;
+    S.edit_revision = p.revision;
+    S.edit_top = r.top;
+    S.edit_offset = y - r.top;
     S.edit_multiline = multi;
     S.edit_number = o.type == OptionType::Number;
     S.edit_invalid = false;
@@ -554,8 +596,8 @@ void begin_edit(HWND w, const Hit& h) {
 }
 
 // Select: native popup menu under the field, current choice checked. Returns false on a failed write.
-bool pick_choice(HWND w, const Hit& h) {
-    const PluginDef& p = cinder_plugins()[h.plugin];
+bool pick_choice(HWND w, const Hit& h, const PluginDef& p) {
+    if ((size_t)h.option >= p.options.size()) return true;
     const PluginOption& o = p.options[h.option];
     if (o.choices.empty()) return true;
     const json cur = value_of(p, o);
@@ -573,6 +615,8 @@ bool pick_choice(HWND w, const Hit& h) {
                                     r.left, r.bottom, w, &tp);
     DestroyMenu(m);
     if (cmd <= 0 || cmd > (int)o.choices.size()) return true;   // 0: dismissed
+    // The popup has its own message loop. The plugin or its rules could have changed.
+    if (cinder_plugins().pin(h.plugin).get() != &p || o.unavailable || !option_states::editable(p.name, o.key)) return true;
     const json& nv = o.choices[cmd - 1].value;
     if (nv == cur) return true;
     if (!cinder_setting_set(p.name, o.key, nv)) return false;
@@ -610,17 +654,19 @@ void paint(HWND w) {
 
 void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, which rebuilds S.hits
     end_edit(true);
-    const PluginDef& p = cinder_plugins()[h.plugin];
+    const auto record = cinder_plugins().pin(h.plugin);
+    if (!record || record->revision != h.revision) return;
+    const PluginDef& p = *record;
     bool ok = true;
+    if (p.gone || (h.kind != kExpand && h.kind != kEnable && (size_t)h.option >= p.options.size())) return;   // changed under the click
+    if ((h.kind == kOption || h.kind == kField) &&
+        (p.options[h.option].unavailable || !option_states::editable(p.name, p.options[h.option].key))) return;
     if (h.kind == kExpand) S.expanded[h.plugin] ^= 1;
-    else if (h.kind == kEnable && p.off) ok = true;   // off for this version of Discord: the saved choice stays
-#if defined(_M_ARM64)
-    else if (h.kind == kEnable && p.arm64_off) {}   // can't run here: the card says why
-#endif
+    else if (h.kind == kEnable && p.fixed_enabled().has_value()) return;   // queued before the card changed
     else if (h.kind == kEnable) ok = cinder_setting_set_bool(p.name, "enabled", !enabled_of(p));
     else if (h.kind == kField) {
-        if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h);
-        else begin_edit(w, h);
+        if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h, p);
+        else if (p.options[h.option].type == OptionType::String || p.options[h.option].type == OptionType::Number) begin_edit(w, h, p);
     } else if (p.options[h.option].type == OptionType::Boolean) {
         if ((ok = cinder_setting_set_bool(p.name, p.options[h.option].key, !bool_of(p, p.options[h.option]))))
             native_page_setting_changed(p.name, p.options[h.option].key);
@@ -643,8 +689,8 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         SetWindowPos(w, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
-    case WM_TIMER:   // settings.json edited elsewhere -> repaint
-        if (cinder_settings_generation() != S.gen) InvalidateRect(w, nullptr, FALSE);
+    case WM_TIMER:   // settings, option rules or plugins changed elsewhere -> repaint
+        if (cinder_settings_generation() != S.gen || option_states::generation() != S.option_gen || cinder_plugins_generation() != S.plugins_gen) InvalidateRect(w, nullptr, FALSE);
         return 0;
     case WM_MOUSEMOVE: {
         if (!S.tracking) {
@@ -666,19 +712,22 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         break;
     case WM_LBUTTONDOWN: {
         int h = hit_at({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
-        if (h >= 0 && S.hits[h].kind == kField && editing(S.hits[h].plugin, S.hits[h].option)) {   // its own padding
+        if (h >= 0 && S.hits[h].kind == kField && editing(S.hits[h].plugin, S.hits[h].option) && edit_current(cinder_plugins())) {   // its own padding
             SetFocus(S.edit);
-            S.pressed = -1;
+            S.pressed.reset();
             return 0;
         }
-        end_edit(true);   // clicks here don't take the focus from the EDIT, so they would not end it
-        S.pressed = h;
+        // Ending an edit can rebuild the hit list before the mouse comes up.
+        if (h >= 0) S.pressed = S.hits[h];
+        else S.pressed.reset();
+        end_edit(true);
         return 0;
     }
     case WM_LBUTTONUP: {
         int h = hit_at({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
-        if (h >= 0 && h == S.pressed) activate(w, S.hits[h]);
-        S.pressed = -1;
+        const auto pressed = S.pressed;
+        S.pressed.reset();
+        if (h >= 0 && pressed && pressed->same_control(S.hits[h])) activate(w, *pressed);
         return 0;
     }
     case WM_MOUSEWHEEL: scroll_to(w, S.scroll - GET_WHEEL_DELTA_WPARAM(wp) * px(48) / WHEEL_DELTA); return 0;
@@ -688,7 +737,13 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:   // live check of a number being typed: red border while it doesn't parse
         if (S.edit && (HWND)lp == S.edit && HIWORD(wp) == EN_CHANGE && S.edit_number) {
             double d;
-            bool bad = !parse_number(edit_text(), d);
+            bool bad = true;
+            const auto p = cinder_plugins().pin(S.edit_plugin);
+            if (p && !p->gone && (size_t)S.edit_option < p->options.size()) {
+                const PluginOption& o = p->options[S.edit_option];
+                if (o.type == OptionType::Number && S.edit_key == o.key)
+                    bad = !read_option_number(edit_text(), o.minimum, o.maximum, d);
+            }
             if (bad != S.edit_invalid) { S.edit_invalid = bad; InvalidateRect(w, nullptr, FALSE); }
         }
         return 0;
@@ -724,7 +779,8 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         KillTimer(w, kTimerId);
         free_fonts();
         S.hits.clear();
-        S.hover = S.pressed = -1;
+        S.hover = -1;
+        S.pressed.reset();
         S.mouse = {-1, -1};
         S.tracking = false;
         g_wnd = nullptr;

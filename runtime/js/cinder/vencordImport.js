@@ -1,4 +1,5 @@
-// A Vencord settings export (Vencord Settings > Backup & Restore) into Cinder's settings.
+// A Vencord settings export (Vencord Settings > Backup & Restore) into Cinder's settings, or a backup of
+// Cinder's own, which takes the place of all of them.
 // The file is only read at first: Cinder's page draws what it would change (slot "import:vencord",
 // ui/native_page.cpp under Backup & Restore), and nothing is set before "Import these settings".
 // The settings as they were are saved to a file first; without that file nothing is imported.
@@ -7,6 +8,7 @@
 import { FormSwitch } from "@components/FormSwitch";
 import { Button } from "@components/Button";
 import { NoticeColors, showNotice } from "@api/Notices";
+import { graphemePrefix } from "cinder/graphemes";
 import { addSlotRenderer, removeSlotRenderer, renderAll } from "cinder/ui";
 
 const C = globalThis.__cinder;
@@ -15,10 +17,22 @@ const { h, OptionType } = C;
 const SLOT = "import:vencord";
 
 const isObject = v => !!v && typeof v === "object" && !Array.isArray(v);
-const LONG = 60, MANY = 50;
-const clip = s => { const all = Array.from(s.slice(0, 2 * LONG + 2).replace(/\s+/g, " ")); return all.length > LONG ? all.slice(0, LONG).join("") + "..." : all.join(""); };
+const LONG = 60, RULE = 300, MANY = 50;
+function clip(s, long = LONG) {
+    // The preview counts code points, even when a name contains emoji.
+    const text = graphemePrefix(s, 2 * long + 2).replace(/\s+/g, " ");
+    const points = Array.from(text);
+    return points.length > long || s.length > 2 * long + 2 ? graphemePrefix(text, points.slice(0, long).join("").length) + "..." : text;
+}
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Vencord exports names for these choices. Translate just those strings before
+// checking the option so the preview and the saved value always agree.
+const shikiChoices = {
+    tryDiscordHighlighter: { NEVER: 0, SECONDARY: 1, PRIMARY: 2, ALWAYS: 3 },
+    useDevIcon: { DISABLED: 0, GREYSCALE: 1, COLOR: 2 },
+};
 
 // Whether Cinder's option can take this value.
 function fits(def, value) {
@@ -61,18 +75,32 @@ export function planImport(text) {
         // A plugin renamed since that export, unless the export has the new name too.
         let name = theirName;
         const renamed = C.renamedPlugins?.get(theirName);
-        if (renamed && !isObject(own(theirs, renamed))) name = renamed;
+        if (renamed) {
+            if (own(theirs, renamed) !== undefined) continue;
+            name = renamed;
+        }
         const p = have.get(name);
         const enabled = own(values, "enabled");
         if (!p) { (enabled === true ? plan.unknownOn : plan.unknownOff).push(theirName); continue; }
         plan.matched++;
 
         const def = p.settings?.def ?? {};
-        for (const [key, value] of Object.entries(values)) {
-            if (key === "enabled" || value === null) continue;
+        const renamedKeys = C.renamedPluginSettings?.get(name);
+        for (const [theirKey, raw] of Object.entries(values)) {
+            if (theirKey === "enabled" || raw === null) continue;
+            const key = renamedKeys?.get(theirKey) ?? theirKey;
+            if (key !== theirKey && own(values, key) !== undefined) continue;
+            const choices = name === "ShikiCodeblocks" && own(shikiChoices, key);
+            const value = choices && typeof raw === "string" ? own(choices, raw) ?? raw : raw;
             const option = own(def, key);
             if (!option && !p.settings?.privateKeys?.includes(key)) { plan.unknownOptions.push({ plugin: name, key, why: "not in Cinder" }); continue; }
-            if (option && !valid(option, value, p.settings)) { plan.unknownOptions.push({ plugin: name, key, why: "a value Cinder doesn't take" }); continue; }
+            // The old MemberCount switches are import-only now. Keep the
+            // original boolean check even without a visible option definition.
+            const legacyCount = name === "MemberCount" && (key === "memberList" || key === "toolTip");
+            if ((legacyCount && typeof value !== "boolean") || (option && !valid(option, value, p.settings))) {
+                plan.unknownOptions.push({ plugin: name, key, why: "a value Cinder doesn't take" });
+                continue;
+            }
             const from = stored(name, key) ?? (option ? C.defaultOf(option) : undefined);
             if (!same(from, value)) plan.options.push({ plugin: name, key, from, to: value });
         }
@@ -87,13 +115,48 @@ export function planImport(text) {
     return plan;
 }
 
+/** The same for a backup of Cinder's own, which replaces everything: what it doesn't have goes back to its default. */
+export function planRestore(text) {
+    let file;
+    try { file = JSON.parse(text); } catch { return null; }
+    const theirs = isObject(file) && file.cinder === 1 && isObject(file.settings) ? file.settings.plugins : null;
+    if (!isObject(theirs) || !Object.values(theirs).every(isObject)) return null;
+
+    const have = new Set(C.plugins.map(p => p.name));
+    const plan = { cinder: true, on: [], off: [], options: [], unknownOn: [], unknownOff: [], unknownOptions: [], other: [] };
+    for (const p of C.plugins) {
+        // (a plugin renamed since that backup)
+        const values = { ...own(theirs, p.name) ?? own(theirs, [...C.renamedPlugins ?? []].find(([old, name]) => name === p.name && own(theirs, old))?.[0]) };
+        for (const [old, key] of C.renamedPluginSettings?.get(p.name) ?? []) {
+            if (own(values, old) !== undefined) values[key] = own(values, key) ?? values[old];
+            delete values[old];
+        }
+        const def = p.settings?.def ?? {};
+        for (const key of new Set([...Object.keys(def), ...p.settings?.privateKeys ?? [], ...Object.keys(values)])) {
+            if (key === "enabled") continue;
+            const option = own(def, key), usual = isObject(option) ? C.defaultOf(option) : undefined;
+            const from = stored(p.name, key) ?? usual, to = own(values, key) ?? usual;
+            if (!same(from, to)) plan.options.push({ plugin: p.name, key, from, to });
+        }
+        if (p.required) continue;
+        const on = v => typeof v === "boolean" ? v : C.onByDefault(p);
+        const now = on(stored(p.name, "enabled")), then = on(own(values, "enabled"));
+        if (now !== then) plan[then ? "on" : "off"].push(p.name);
+    }
+    for (const [name, values] of Object.entries(theirs))
+        if (!have.has(name) && !C.renamedPlugins?.has(name) && own(values, "enabled") === true) plan.unknownOn.push(name);
+    // (core/settings.cpp keep_switches)
+    plan.switches = ["developmentMode", "nativeCode"].some(key => own(own(theirs, "Cinder") ?? {}, key) !== undefined);
+    return plan;
+}
+
 // Cinder's own part works on the disk on a thread of its own and answers here ("": it failed).
 let asked = 0;
 const waiting = new Map();
-const ask = what => new Promise(done => {
+const ask = (what, ...args) => new Promise(done => {
     const id = String(++asked);
     waiting.set(id, done);
-    if (!N[what]?.(id)) { waiting.delete(id); done(""); }
+    if (!N[what]?.(id, ...args)) { waiting.delete(id); done(""); }
 });
 C.settingsDone = (id, answer) => { waiting.get(id)?.(answer); waiting.delete(id); };
 
@@ -108,21 +171,55 @@ export async function applyImport(plan, withOff, still = () => true) {
     if (!still()) return { ok: false, stale: true };
     // Options before switches, so a plugin that starts now starts with them.
     let ok = true;
-    const set = (...change) => { if (!N.settingSet(...change)) ok = false; };
+    const changed = new Set();
+    const set = (...change) => {
+        if (!N.settingSet(...change)) ok = false;
+        else if (change[1] !== "enabled") changed.add(change[0]);
+    };
     for (const { plugin, key, to } of plan.options) set(plugin, key, JSON.stringify(to));
     for (const name of plan.on) set(name, "enabled", "true");
     if (withOff) for (const name of plan.off) set(name, "enabled", "false");
     const written = ask("settingsFlush");   // (settingSet only takes the change; this writes the file)
     for (const name of new Set(plan.options.map(o => o.plugin))) C.refreshHidden(C.plugins.find(p => p.name === name)?.settings);
+    // Settings take effect in memory even if the subsequent flush fails.
+    for (const name of changed) if (C.redrawPluginRows(name)) break;
     if (!await written) ok = false;
     return { ok, backup };
 }
 
+/** Puts a backup of Cinder's own in the place of all settings. Resolves as applyImport; not ok: nothing was changed. */
+export async function applyRestore(text, still = () => true) {
+    const backup = await ask("settingsBackup");
+    if (!backup) return { ok: false };
+    if (!still()) return { ok: false, stale: true };
+    const ok = !!await ask("settingsImport", text);
+    if (ok) for (const p of C.plugins) C.refreshHidden(p.settings);
+    return { ok, backup };
+}
+
 // ---- the page ------------------------------------------------------------------------------------
-let shown = null;   // { text, plan, withOff, result, stale, problem, busy }
+let shown = null;   // { text, read, plan, withOff, result, stale, problem, busy }
 
 const SECRET = /key|token|bearer|secret|pass|pwd|auth|session|cookie|webhook|cred|login|private/i;
 const ADDRESS = /^\s*([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/is;
+// The rules of TextReplace that are new, each with what it finds and what it makes of it.
+const RULES = ["stringRules", "regexRules"];
+function ruleLines({ plugin, key, from, to }) {
+    if (plugin !== "TextReplace" || !RULES.includes(key) || !Array.isArray(to)) return [];
+    const say = r => ["find", "replace", "onlyIfIncludes"].map(k => JSON.stringify(clip(String(r[k] ?? ""), RULE)));
+    const had = new Set((Array.isArray(from) ? from : []).filter(isObject).map(r => JSON.stringify([r.find, r.replace, r.onlyIfIncludes])));
+    const rules = to.filter(r => isObject(r) && r.find && !had.has(JSON.stringify([r.find, r.replace, r.onlyIfIncludes])));
+    return [...rules.slice(0, MANY).map(r => { const [find, replace, only] = say(r); return `${key}: find ${find}, replace with ${replace}${r.onlyIfIncludes ? `, only if the message has ${only}` : ""}`; }),
+        ...(rules.length > MANY ? [`${key}: and ${count(rules.length - MANY, "more rule", "more rules")}`] : [])];
+}
+// What the plugins that go on say about privacy and security, as on their own pages.
+function noteLines(names) {
+    const privacy = N.settingGet("Cinder", "privacyNotes") !== "false";
+    return names.flatMap(name => {
+        const says = C.saysOf(C.plugins.find(p => p.name === name)), notes = [...says.security, ...(privacy ? says.privacy : [])];
+        return notes.length ? [`${name}: ${notes.join(" ")}`] : [];
+    });
+}
 // An address can hold a name and password, or a key: only the server is shown.
 function serverOf(v) {
     const [, scheme, host, rest] = ADDRESS.exec(v) ?? [];
@@ -141,7 +238,7 @@ function optionWords({ plugin, key, from, to }) {
     const def = own(C.plugins.find(p => p.name === plugin)?.settings?.def ?? {}, key);
     const say = v => def?.type === OptionType.SELECT ? def.options.find(o => o.value === v)?.label ?? words(key, v) : words(key, v);
     const a = say(from), b = say(to);
-    return a === b ? `${key}: changed` : `${key}: ${a} → ${b}`;
+    return `${clip(key)}: ${a === b ? "changed" : `${a} → ${b}`}`;
 }
 
 const MUTED = { color: "var(--text-muted)" };
@@ -149,10 +246,11 @@ const line = (text, style) => h("div", { style: { fontSize: 14, ...style } }, te
 const group = (title, ...lines) => h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } },
     h("div", { style: { fontSize: 14, fontWeight: 600 } }, title), ...lines);
 // These names, of `all`.
-const listed = (names, all = names.length) => names.slice(0, MANY).map(clip).join(", ") + (all > MANY ? ` and ${all - MANY} more` : "");
+const listed = (names, all = names.length) => names.slice(0, MANY).map(n => clip(n)).join(", ") + (all > MANY ? ` and ${all - MANY} more` : "");
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function LeftOut({ plan }) {
+    if (plan.cinder) return plan.unknownOn.length ? line(`On in the file, but this Cinder doesn't have them: ${listed(plan.unknownOn)}`, MUTED) : null;
     const byPlugin = new Map();
     for (const { plugin, key, why } of plan.unknownOptions.slice(0, MANY)) byPlugin.set(plugin, [...byPlugin.get(plugin) ?? [], why === "not in Cinder" ? clip(key) : `${clip(key)} (${why})`]);
     const more = plan.unknownOptions.length - MANY;
@@ -166,15 +264,18 @@ function LeftOut({ plan }) {
 }
 
 function ImportPage() {
-    const { plan, withOff, result, stale, problem, busy } = shown;
+    const { plan, from, withOff, result, stale, problem, busy } = shown;
     const close = h(Button, { size: "small", variant: "secondary", onClick: hide }, result?.backup ? "Close" : "Cancel");
     const box = (...children) => h("div", { style: { display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 8, background: "var(--background-secondary)" } }, ...children);
     if (problem) return box(line(problem), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
     if (!plan) return box(line("That file is not a Cinder or Vencord settings backup. Nothing was changed."), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
     if (result?.ok) return box(
-        group("Vencord settings imported", line("Restart Discord so that every plugin uses them."),
+        group(plan.cinder ? "Settings imported" : "Vencord settings imported", line("Restart Discord so that every plugin uses them."),
             line(`Your settings from before are in ${result.backup}. To go back, choose that file with Import Settings.`)),
         h(LeftOut, { plan }), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
+    if (result?.backup && plan.cinder) return box(
+        line("Could not import settings. Check that Cinder's folder is writable and has free space. Nothing was changed.", { color: "var(--status-danger)" }),
+        h("div", { style: { display: "flex", flexDirection: "row" } }, close));
     if (result?.backup) return box(
         line("Could not save imported settings. Check that Cinder's folder is writable and has free space.", { color: "var(--status-danger)" }),
         line(`Some of them may be set until Discord closes. Your settings from before are in ${result.backup}. To go back, choose that file with Import Settings.`),
@@ -182,17 +283,20 @@ function ImportPage() {
 
     const options = new Map();
     for (const o of plan.options) options.set(o.plugin, [...options.get(o.plugin) ?? [], optionWords(o)]);
-    const changes = plan.on.length + plan.options.length + (withOff ? plan.off.length : 0);
+    const changes = plan.cinder || plan.on.length + plan.options.length + (withOff ? plan.off.length : 0);
     return box(
         group("What this file would change",
-            line(`Nothing is changed yet, and nothing is sent anywhere. Cinder has ${count(plan.matched, "plugin", "plugins")} of this file.`, MUTED)),
+            plan.cinder ? line("Nothing is changed yet. Importing replaces all of Cinder's settings with the ones in this file, also those that aren't plugins' (notifications, themes).", MUTED)
+            : line(`Nothing is changed yet, and nothing is sent anywhere. Cinder has ${count(plan.matched, "plugin", "plugins")} of this file.`, MUTED),
+            plan.switches ? line("Development mode and \"Native code (C++)\" stay as they are.", MUTED) : null,
+            from === "file" ? line("To see this again after a restart, choose import-vencord.read.json in Cinder's folder with Import Settings.", MUTED) : null),
         stale ? line("Your settings have changed since this list was made. This is the new list, nothing was imported yet.", { color: "var(--status-danger)" }) : null,
-        plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", "))) : null,
-        plan.off.length ? h(FormSwitch, {
+        plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", ")), ...noteLines(plan.on).map(t => line(t, MUTED))) : null,
+        plan.off.length && plan.cinder ? group(`Switch off (${plan.off.length})`, line(plan.off.join(", "))) : plan.off.length ? h(FormSwitch, {
             title: `Also switch off (${plan.off.length})`, description: `On in Cinder, off in Vencord: ${plan.off.join(", ")}`,
             value: withOff, hideBorder: true, onChange: v => { shown.withOff = v; renderAll(); },
         }) : null,
-        options.size ? group(`Options (${plan.options.length})`, ...[...options].map(([plugin, list]) => line(`${plugin}: ${list.join("; ")}`))) : null,
+        options.size ? group(`Options (${plan.options.length})`, ...[...options].map(([plugin, list]) => line(`${plugin}: ${list.join("; ")}`)), ...plan.options.flatMap(ruleLines).map(t => line(t, MUTED))) : null,
         changes ? null : line("Your settings are like that already."),
         h(LeftOut, { plan }),
         result ? line("Your settings of now could not be saved to a file, so nothing was imported. Check Cinder's folder.", { color: "var(--status-danger)" }) : null,
@@ -205,7 +309,7 @@ async function confirm() {
     if (!at?.plan || at.result?.backup || at.busy) return;
     // The page can stay open while settings change elsewhere: only what was shown is imported.
     const still = () => {
-        const now = planImport(at.text);
+        const now = at.read(at.text);
         at.stale = !same(now, at.plan);
         if (at.stale) Object.assign(at, { plan: now, result: null });
         return !at.stale && at === shown;   // (another file may have been picked meanwhile)
@@ -213,7 +317,7 @@ async function confirm() {
     if (still()) {
         at.busy = true;
         renderAll();
-        const result = await applyImport(at.plan, at.withOff, still);
+        const result = await (at.plan.cinder ? applyRestore(at.text, still) : applyImport(at.plan, at.withOff, still));
         at.busy = false;
         if (!result.stale) at.result = result;
     }
@@ -229,17 +333,20 @@ const PROBLEMS = {
     big: "is larger than 4 MB, which is too large for a Vencord settings file",
     unreadable: "could not be read",
 };
-// From the native side (core/js.cpp cinder_js_preview_vencord): a file picked with Import Settings that isn't
-// Cinder's own ("page"), or import-vencord.json found at the start ("file": nobody is looking at the page
+// From the native side (core/js.cpp cinder_js_preview_vencord): a file picked with Import Settings
+// ("page"), or import-vencord.json found at the start ("file": nobody is looking at the page
 // then). why: one of PROBLEMS, and the text is empty.
 C.previewVencordImport = (text, from, why) => {
     hide();
+    text = text.replace(/^\ufeff/, "");   // (Notepad)
     const problem = why ? `${from === "file" ? "import-vencord.json in Cinder's folder" : "That file"} ${PROBLEMS[why] ?? PROBLEMS.unreadable}. Nothing was changed.` : null;
-    shown = { text, plan: problem ? null : planImport(text), withOff: false, result: null, stale: false, problem };
+    const read = t => (from === "file" ? null : planRestore(t)) ?? planImport(t);
+    shown = { text, read, from, plan: problem ? null : read(text), withOff: false, result: null, stale: false, problem };
     addSlotRenderer(SLOT, page);
     renderAll();
+    // (short: in a small window a second line makes Discord's bar too tight for its button)
     if (from === "file") showNotice({
-        message: problem ?? "Cinder found a Vencord settings file. See what it would change in User Settings → Cinder Settings, under Backup & Restore. Later, choose import-vencord.read.json there with Import Settings.",
+        message: problem ?? "Cinder found a Vencord settings file. See what it would change in Cinder Settings, under Backup & Restore.",
         color: NoticeColors.BRAND, buttonText: "OK", callback: ({ dismiss }) => dismiss(),
     });
 };

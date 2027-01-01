@@ -28,6 +28,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { TextInput, useState } from "@webpack/common";
+import { clickRevision } from "cinder/ui";
 
 interface Rule {
     name?: string;
@@ -60,7 +61,7 @@ const settings = definePluginSettings({
     replace: {
         type: OptionType.COMPONENT,
         component: () => (
-            <>
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
                 <TextReplaceTesting />
                 <TextReplace
                     title="Simple Replacements"
@@ -73,7 +74,7 @@ const settings = definePluginSettings({
                     ruleKey="regexRules"
                     isRegex
                 />
-            </>
+            </div>
         )
     },
     stringRules: {
@@ -122,6 +123,39 @@ function getRules(key: RuleKey): Rule[] {
     return Array.isArray(rules) ? rules : [];
 }
 
+// A settings import can replace both lists while the editor is already open. Keep unreadable
+// entries in their original positions. Missing names and conditions were valid in older versions.
+function readableRule(rule: Rule) {
+    return rule != null && typeof rule.find === "string" && typeof rule.replace === "string"
+        && (rule.name == null || typeof rule.name === "string")
+        && (rule.onlyIfIncludes == null || typeof rule.onlyIfIncludes === "string");
+}
+
+// The two lists share input ids and open sections. The first occurrence keeps its id.
+// Repair a list in one write and return the stored array so subsequent edits still save.
+function editorRules(key: RuleKey): Rule[] {
+    const rules = getRules(key);
+    const used = new Set<string>();
+    if (key === "regexRules") {
+        for (const rule of getRules("stringRules")) if (readableRule(rule)) used.add(rule.id);
+    }
+    let fixed: Rule[] | undefined;
+    for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i];
+        if (!readableRule(rule)) continue;
+        let { id } = rule;
+        if (typeof id !== "string" || !id.trim() || used.has(id)) {
+            do { id = randomId(); } while (used.has(id));
+            fixed ??= rules.slice();
+            fixed[i] = { ...rule, id };
+        }
+        used.add(id);
+    }
+    if (!fixed) return rules;
+    settings.store[key] = fixed;
+    return getRules(key);
+}
+
 function stringToRegex(str: string) {
     const match = str.match(/^(\/)?(.+?)(?:\/([gimsuyv]*))?$/); // Regex to match regex
     return match
@@ -152,7 +186,7 @@ function renderFindError(find: string) {
 function TextRow({ id, label, description, value, onChange }: { id: string; label: string; description: string; value: string; onChange(value: string): void; }) {
     return (
         <Flex alignItems="center" gap={16}>
-            <div style={{ width: 120 }}>
+            <div style={{ width: 120, flexShrink: 0 }}>
                 <TooltipContainer text={description}>
                     <Span weight="medium" size="md">{label}</Span>
                 </TooltipContainer>
@@ -168,7 +202,7 @@ function matchesRuleSearch(rule: Rule, query: string) {
     if (!query) return true;
 
     const normalizedQuery = query.trim().toLowerCase();
-    return [rule.name ?? "", rule.find, rule.replace, rule.onlyIfIncludes]
+    return [rule.name ?? "", rule.find, rule.replace, rule.onlyIfIncludes ?? ""]
         .some(value => value.toLowerCase().includes(normalizedQuery));
 }
 
@@ -183,7 +217,7 @@ function ruleTitle(rule: Rule, index: number) {
 const openRules = new Set<string>();
 
 // Vencord's ExpandableSection: a header that opens the rule's fields.
-function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rule: Rule; index: number; count: number; isRegex: boolean; rulesArray: Rule[]; canMove: boolean; }) {
+function RuleSection({ rule, index, count, isRegex, ruleKey, canMove }: { rule: Rule; index: number; count: number; isRegex: boolean; ruleKey: RuleKey; canMove: boolean; }) {
     // Open sections by rule id, as Vencord keys them: the open one stays open when rules move.
     const [, redraw] = useState(0);
     const open = openRules.has(rule.id);
@@ -192,18 +226,34 @@ function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rul
         redraw(n => n + 1);
     };
 
-    function onChange(value: string, key: keyof Rule) {
-        rulesArray[index][key] = value;
+    // After filtering, a Move button can even be in the old Delete position.
+    const action = clickRevision(rule) * 4;
+    function position(rules: Rule[]) {
+        return rules[index]?.id === rule.id ? index : rules.findIndex(item => item?.id === rule.id);
     }
 
-    function move(by: number) {
-        const [moved] = rulesArray.splice(index, 1);
-        rulesArray.splice(index + by, 0, moved);
+    function onChange(value: string, key: keyof Rule) {
+        const rules = getRules(ruleKey);
+        const at = position(rules);
+        if (at >= 0) rules[at][key] = value;
+    }
+
+    // Two clicks may arrive before the list is drawn again. A removed row stays gone,
+    // but a click on a second row still belongs to that row even if it has moved.
+    function changeOrder(by: -1 | 0 | 1) {
+        const rules = getRules(ruleKey);
+        const at = position(rules);
+        if (at < 0 || at + by < 0 || at + by >= rules.length) return;
+        const next = rules.slice();
+        const [moved] = next.splice(at, 1);
+        if (by) next.splice(at + by, 0, moved);
+        else openRules.delete(rule.id);
+        settings.store[ruleKey] = next;
     }
 
     return (
         <div style={{ background: "var(--background-secondary, #2b2d31)", borderRadius: 8 }}>
-            <Flex alignItems="center" justifyContent="space-between" style={{ padding: 12 }} onClick={() => setOpen(!open)}>
+            <Flex alignItems="center" justifyContent="space-between" style={{ padding: 12 }} data-click-revision={action} onClick={() => setOpen(!open)}>
                 <Paragraph weight="medium" size="md">{ruleTitle(rule, index)}</Paragraph>
                 <Span>{open ? "▴" : "▾"}</Span>
             </Flex>
@@ -233,21 +283,23 @@ function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rul
                     <TextRow
                         id={`tr-${rule.id}-only`}
                         label="Only if includes"
-                        description="Optionally, only apply this rule if the message includes this text."
-                        value={rule.onlyIfIncludes}
+                        description="Text the message must contain (optional)"
+                        value={rule.onlyIfIncludes ?? ""}
                         onChange={e => onChange(e, "onlyIfIncludes")}
                     />
                     {isRegex && renderFindError(rule.find)}
                     {canMove && (
                         <Flex gap={8}>
-                            <Button variant="secondary" size="small" disabled={index === 0} onClick={() => move(-1)}>Move Up</Button>
-                            <Button variant="secondary" size="small" disabled={index === count - 1} onClick={() => move(1)}>Move Down</Button>
+                            <Button variant="secondary" size="small" disabled={index === 0} data-click-revision={action + 1} onClick={() => changeOrder(-1)}>Move Up</Button>
+                            <Button variant="secondary" size="small" disabled={index === count - 1} data-click-revision={action + 2} onClick={() => changeOrder(1)}>Move Down</Button>
                         </Flex>
                     )}
                     <Button
                         variant="dangerPrimary"
                         style={{ width: "100%", textAlign: "center", marginTop: 12, marginBottom: 8 }}
-                        onClick={() => rulesArray.splice(index, 1)}
+                        data-click-once
+                        data-click-revision={action + 3}
+                        onClick={() => changeOrder(0)}
                     >
                         Delete Rule
                     </Button>
@@ -259,10 +311,11 @@ function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rul
 
 function TextReplace({ title, description, ruleKey, isRegex = false }: { title: string; description: string; ruleKey: RuleKey; isRegex?: boolean; }) {
     const [searchQuery, setSearchQuery] = useState("");
-    const store = getRules(ruleKey);   // the stored array: changes made in place are saved
+    const store = editorRules(ruleKey);
+    const unreadable = store.some(rule => !readableRule(rule));
 
     const filteredRules = store.reduce((acc: { rule: Rule; index: number; }[], rule, index) => {
-        if (matchesRuleSearch(rule, searchQuery)) acc.push({ rule, index });
+        if (readableRule(rule) && matchesRuleSearch(rule, searchQuery)) acc.push({ rule, index });
         return acc;
     }, []);
 
@@ -280,19 +333,20 @@ function TextReplace({ title, description, ruleKey, isRegex = false }: { title: 
                     />
                 </div>
             </div>
-            <Flex flexDirection="column" gap={8} style={{ paddingBottom: 20 }}>
+            <Flex flexDirection="column" gap={8} style={{ paddingTop: 8, paddingBottom: 20 }}>
                 {!filteredRules.length && searchQuery && (
                     <Paragraph>No rules match your search criteria.</Paragraph>
                 )}
+                {unreadable && <Paragraph>Some saved rules could not be read. They have been left unchanged.</Paragraph>}
                 {filteredRules.map(({ rule, index }) =>
-                    <RuleSection key={rule.id} rule={rule} index={index} count={store.length} isRegex={isRegex} rulesArray={store} canMove={!searchQuery} />
+                    <RuleSection key={rule.id} rule={rule} index={index} count={store.length} isRegex={isRegex} ruleKey={ruleKey} canMove={!searchQuery && !unreadable} />
                 )}
                 <Button
                     onClick={() => {
                         setSearchQuery("");
                         store.push(makeEmptyRule());
                     }}
-                    disabled={store.length > 0 && isEmptyRule(store[store.length - 1])}
+                    disabled={readableRule(store[store.length - 1]) && isEmptyRule(store[store.length - 1])}
                     style={{ textAlign: "center" }}
                 >
                     Add Rule
@@ -325,14 +379,14 @@ export function applyRules(content: string): string {
     }
 
     for (const rule of getRules("stringRules")) {
-        if (!rule.find) continue;
+        if (!readableRule(rule) || !rule.find) continue;
         if (rule.onlyIfIncludes && !content.includes(rule.onlyIfIncludes)) continue;
 
         content = ` ${content} `.replaceAll(rule.find, rule.replace.replaceAll("\\n", "\n")).replace(/^\s|\s$/g, "");
     }
 
     for (const rule of getRules("regexRules")) {
-        if (!rule.find) continue;
+        if (!readableRule(rule) || !rule.find) continue;
         if (rule.onlyIfIncludes && !content.includes(rule.onlyIfIncludes)) continue;
 
         try {
@@ -361,6 +415,8 @@ export default definePlugin({
 
     start() {
         migrateRules();
+        editorRules("stringRules");
+        editorRules("regexRules");
     },
 
     onBeforeMessageSend(channelId, msg) {

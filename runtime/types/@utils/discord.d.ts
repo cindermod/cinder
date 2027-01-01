@@ -24,8 +24,8 @@ export function openPrivateChannel(userId: string): void;
 export function openUserProfile(userId: string): Promise<void>;
 /** Opens an invite in the browser. */
 export function openInviteModal(code: string): Promise<void>;
-/** Adds a text at the end of the message box. Where that isn't possible it goes to the clipboard. */
-export function insertTextIntoChatInputBox(text: string): void;
+/** Adds a text at the end of the message box in use, or of `channelId`'s. Where that isn't possible it goes to the clipboard. */
+export function insertTextIntoChatInputBox(text: string, channelId?: string): void;
 export { fetchUserProfile } from "cinder/userLook";
 
 /** What `confirmAction()` asks. */

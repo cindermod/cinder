@@ -1,7 +1,10 @@
 import { SiteText } from '../../components/Site';
 import PlatformPicker from '../../components/PlatformPicker';
+import PowerShellCommand from '../../components/PowerShellCommand';
 import Platforms from '../../components/Platforms';
 import Copy from '../../components/Copy';
+import HaveApp from '../../components/HaveApp';
+import Installer from '../../components/Installer';
 import NotOut, { type Later } from '../../components/NotOut';
 import links from '../../components/links.json';
 import release from '../../components/release.json';
@@ -63,8 +66,8 @@ function LinuxAccess() {
   return (
     <>
       <p className="note">
-        <strong>Discord opens its new app to some accounts only.</strong> The others see “No Access” after they log in, and
-        on Linux Cinder doesn’t change that. <a href="/#access">What that means</a>.
+        <strong>Discord opens its new app to some accounts only.</strong> The others see “No Access” after they log in.
+        Cinder lets you in there where it can. <a href="/#access">What that means</a>.
       </p>
       <p className="note">
         <strong>Discord’s Terms of Service don’t allow client mods.</strong> Using Cinder puts your account at risk.{' '}
@@ -123,115 +126,24 @@ export default function Install() {
         <section className="setup-guide" id="windows">
           <div>
             <SetupHeading system="Windows" />
-            <fieldset className="methods">
-              <legend>Installation method</legend>
-              <input
-                className="sr"
-                type="radio"
-                name="windows-method"
-                id="windows-primary"
-                defaultChecked
-                autoComplete="off"
-              />
-              <label htmlFor="windows-primary">
-                PowerShell
-                <small>Works for everyone. It also gets Discord’s new app if you don’t have it.</small>
-              </label>
-              <input
-                className="sr"
-                type="radio"
-                name="windows-method"
-                id="windows-other"
-                autoComplete="off"
-              />
-              <label htmlFor="windows-other">
-                Windows installer<small>Only if you already have Discord’s new app.</small>
-              </label>
-              <div className="method-main">
-                <ol>
-                  <li>
-                    <h3>Open PowerShell</h3>
-                    <p>
-                      Open the Start menu, type <strong>PowerShell</strong> and press <kbd>Enter</kbd>. You won’t need
-                      administrator rights.
-                    </p>
-                  </li>
-                  <li>
-                    <h3>Paste the command</h3>
-                    {windows ? (
-                      <>
-                        <p>
-                          Copy this, paste it into the PowerShell window with <kbd>Ctrl</kbd> <kbd>V</kbd> and press{' '}
-                          <kbd>Enter</kbd>.
-                        </p>
-                        <Copy text={release.powershell} label="Copy the PowerShell command" />
-                      </>
-                    ) : (
-                      <p>
-                        Once it’s available, start the official <code>install.ps1</code> installer.
-                      </p>
-                    )}
-                  </li>
-                  <li>
-                    <h3>Answer the questions</h3>
-                    <p>
-                      If you don’t have Discord’s new app, the installer downloads it from Discord. <kbd>Enter</kbd>{' '}
-                      takes the suggested answer.
-                    </p>
-                    <p className="note">
-                      <strong>It also asks about “No Access”.</strong> The suggested answer is yes: Cinder then changes
-                      that check in its own copy of Discord. Choose no if you don’t want that.{' '}
-                      <a href="/#access">What that means</a>.
-                    </p>
-                  </li>
-                  <li>
-                    <h3>Open Discord</h3>
-                    <p>
-                      Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Discord</strong> in the
-                      Start menu. If Discord’s new app is new to you, log in there once.
-                    </p>
-                    <p className="note">
-                      <strong>Discord opens by itself with Windows?</strong> That’s your regular Discord, without
-                      Cinder. Click its icon, and Cinder asks to switch.
-                    </p>
-                  </li>
-                </ol>
-                <details>
-                  <summary>To give Cinder its own icon, or for PTB and Canary</summary>
-                  <p>
-                    Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
-                  </p>
-                  {windows && <Option text={withOptions}>Start with this longer command. Put the options behind it.</Option>}
-                  <Option text="-Channel ptb">For Discord PTB. Cinder always gets its own icon there.</Option>
-                  <Option text="-Channel canary">For Discord Canary. Cinder always gets its own icon there, too.</Option>
-                  <Option text="-Mode Replace">
-                    Your usual Discord icon opens Discord with Cinder. A first Stable install does this by default.
-                  </Option>
-                  <Option text="-Mode Alongside">
-                    Cinder gets its own icon, and Discord’s shortcuts stay as they are.
-                  </Option>
-                </details>
-              </div>
-              <div className="method-alt">
+            <HaveApp name="windows-method" yes="windows-other" no="windows-primary">
+              <div>
                 <ol>
                   <li>
                     <h3>Open Discord’s new app once</h3>
                     <p>
-                      Have it installed and opened once before. The installer finds the Discord apps on your PC.
+                      Make sure you’ve opened it at least once. The installer looks for the Discord apps on your PC.
                     </p>
                     <p className="note">
-                      <strong>Don’t have it?</strong> <a href="#windows-primary">Use the PowerShell way</a>. It gets the
-                      app for you.
+                      <strong>Don’t have it?</strong> <a href="#windows-primary">Install Cinder with PowerShell</a> instead.
+                      The command also downloads the app for you.
                     </p>
                   </li>
                   <li>
                     <h3>Open the installer</h3>
                     <p>
                       {windows ? (
-                        <>
-                          <a href={release.installer}>Download the installer</a> and open it. It’s on{' '}
-                          <a href={release.github}>GitHub’s release page</a>, too.
-                        </>
+                        'Download the installer and open it.'
                       ) : (
                         <>
                           Once the release is available, open <code>CinderInstaller.exe</code>.
@@ -239,7 +151,8 @@ export default function Install() {
                       )}{' '}
                       You won’t need administrator rights.
                     </p>
-                    <details>
+                    {windows && <Installer />}
+                    <details className="keep-file">
                       <summary>Edge doesn’t want to keep the file?</summary>
                       <p>
                         Edge may say the installer “isn’t commonly downloaded”. That’s because it’s new and we have no
@@ -285,23 +198,99 @@ export default function Install() {
                       Select <strong>Install</strong> and leave the window open until it says that Cinder is ready.
                       Then open Discord as usual.
                     </p>
+                    <p>
+                      Discord will ask you to sign in once. Cinder uses its own copy of Discord, and that copy can’t see
+                      your login. Your regular Discord stays signed in.
+                    </p>
                     <p className="note">
                       <strong>No icon there?</strong> Open <strong>Discord</strong> in the Start menu. If you chose
                       Alongside, open <strong>Cinder</strong> there instead.
                     </p>
                     <p className="note">
-                      <strong>Discord opens by itself with Windows?</strong> That’s your regular Discord, without
-                      Cinder. If you chose Replace, click its icon, and Cinder asks to switch.
+                      <strong>What happens when I sign in to Windows?</strong> If Discord uses its standard Windows startup entry,
+                      Replace opens it with Cinder. Alongside opens regular Discord and leaves Cinder closed.
+                      If Discord startup is off, Cinder leaves it off. If Discord changes the entry later, run Repair.
                     </p>
                     <p className="note">
                       <strong>The box about “No Access” is ticked.</strong> With it, Cinder changes that check in
                       its own copy of Discord. Untick it first if you don’t want that.{' '}
-                      <a href="/#access">What that means</a>.
+                      <a href="/#access">What Cinder does with “No Access”</a>.
                     </p>
                   </li>
                 </ol>
               </div>
-            </fieldset>
+              <div>
+                <ol>
+                  <li>
+                    <h3>Open PowerShell</h3>
+                    <p>
+                      Open the Start menu, type <strong>PowerShell</strong> and press <kbd>Enter</kbd>. You won’t need
+                      administrator rights.
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Paste the command</h3>
+                    {windows ? (
+                      <>
+                        <p>
+                          Copy this, paste it into the PowerShell window with <kbd>Ctrl</kbd> <kbd>V</kbd> and press{' '}
+                          <kbd>Enter</kbd>.
+                        </p>
+                        <PowerShellCommand />
+                      </>
+                    ) : (
+                      <p>
+                        Once it’s available, start the official <code>install.ps1</code> installer.
+                      </p>
+                    )}
+                  </li>
+                  <li>
+                    <h3>Answer the questions</h3>
+                    <p>
+                      If you don’t have Discord’s new app, the installer downloads it from Discord. <kbd>Enter</kbd>{' '}
+                      takes the suggested answer.
+                    </p>
+                    <p className="note">
+                      <strong>It also asks about “No Access”.</strong> The suggested answer is yes: Cinder then changes
+                      that check in its own copy of Discord. Choose no if you don’t want that.{' '}
+                      <a href="/#access">What Cinder does with “No Access”</a>.
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Open Discord</h3>
+                    <p>
+                      Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Discord</strong> in the
+                      Start menu.
+                    </p>
+                    <p>
+                      Discord will ask you to sign in once. Cinder uses its own copy of Discord, and that copy can’t see
+                      your login. Your regular Discord stays signed in.
+                    </p>
+                    <p className="note">
+                      <strong>What happens when I sign in to Windows?</strong> If Discord uses its standard Windows startup entry,
+                      Replace opens it with Cinder. Alongside opens regular Discord and leaves Cinder closed.
+                      If Discord startup is off, Cinder leaves it off. If Discord changes the entry later, run Repair.
+                    </p>
+                  </li>
+                </ol>
+                <details>
+                  <summary>To give Cinder its own icon, or for PTB and Canary</summary>
+                  <p>
+                    Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
+                  </p>
+                  {windows && <Option text={withOptions}>Start with this longer command and add the options after it.</Option>}
+                  <Option text="-Channel ptb">For Discord PTB. Cinder always gets its own icon there.</Option>
+                  <Option text="-Channel canary">For Discord Canary. Cinder always gets its own icon there, too.</Option>
+                  <Option text="-Mode Replace">
+                    Recognized Discord shortcuts open with Cinder. If Discord uses its standard Windows startup entry,
+                    it opens with Cinder too. Replace is the default for a new Stable installation.
+                  </Option>
+                  <Option text="-Mode Alongside">
+                    Cinder gets its own icon, and Discord’s shortcuts stay as they are.
+                  </Option>
+                </details>
+              </div>
+            </HaveApp>
           </div>
           <aside>
             <h3>Is my PC supported?</h3>
@@ -404,8 +393,11 @@ export default function Install() {
             <details>
               <summary>What happens on first launch?</summary>
               <p>
-                Cinder installs in <code>~/Applications</code> without an administrator password. Its
-                copy of Discord has separate login data, so you may need to sign in again.
+                Cinder installs in <code>~/Applications</code> without an administrator password.
+              </p>
+              <p>
+                Discord will ask you to sign in once. Cinder uses its own copy of Discord, and that copy can’t see your
+                login. Your regular Discord stays signed in.
               </p>
               <p>
                 Hold <strong>Option</strong> while starting Cinder to open regular Discord.
@@ -634,6 +626,14 @@ export default function Install() {
             <summary>Check for updates or install one</summary>
             <On systems="windows">
               <h3>Windows</h3>
+              <p>Cinder downloads new versions while Discord is open and installs them when you close it.</p>
+              <p>
+                <strong>Still on Cinder 1.0.0?</strong> This one time, you have to click <strong>Update now</strong>{' '}
+                yourself.
+              </p>
+              <p>
+                These steps are for 1.0.0, and for later versions if you turned <strong>Automatically update</strong> off:
+              </p>
               <ol>
                 <li>
                   Open <strong>Plugins → Updater</strong>.
@@ -652,12 +652,12 @@ export default function Install() {
               <details>
                 <summary>If a window asks about an update</summary>
                 <p>
-                  While Cinder is paused, a separate window may ask <strong>Install Cinder [version] now?</strong>
+                  While Cinder is paused, a separate window may ask <strong>Install Cinder [version] now?</strong> It
+                  doesn’t ask if you turned on <strong>Automatically update</strong> yourself.
                 </p>
                 <ul>
                   <li>
-                    <strong>Yes</strong> approves only the Cinder release and Discord build shown, in the default
-                    mode.
+                    <strong>Yes</strong> approves only the Cinder release and Discord build shown.
                   </li>
                   <li>
                     <strong>No</strong> leaves Cinder paused. Run the installer to update later.
@@ -665,15 +665,12 @@ export default function Install() {
                 </ul>
               </details>
               <details>
-                <summary>To update by itself, or never</summary>
-                <p>
-                  Cinder checks about every six hours while Discord is open. In the default notification mode, it
-                  tells you about a release and waits for you.
-                </p>
+                <summary>To be asked first, or never update</summary>
+                <p>Cinder looks for a new version about every six hours while Discord is open.</p>
                 <ul>
                   <li>
-                    <strong>By itself:</strong> turn on <strong>Automatically update</strong>. Cinder downloads
-                    releases while Discord is open and installs them when you close it.
+                    <strong>Ask first:</strong> turn off <strong>Automatically update</strong> in{' '}
+                    <strong>Plugins → Updater</strong>. Cinder then tells you about a new version and waits for you.
                   </li>
                   <li>
                     <strong>Never:</strong> to stop automatic checks, set this in <code>launcher.json</code>:

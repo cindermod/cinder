@@ -1,13 +1,14 @@
 // Node test: a Vencord settings export into Cinder (js/cinder/vencordImport.js), with made-up files.
 // Run: node runtime/test/vencordimport_test.mjs (needs tools/npm install).
+import { readFileSync } from "node:fs";
 import { setTimeout as later } from "node:timers";   // (the global one becomes Cinder's)
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const textOf = t => nodes(t).map(x => x.s ?? "").join("\n");
 
-const stored = new Map(), slots = new Map(), sets = [], backups = [], notices = [], noticeIds = [], sent = [];
-let backupWorks = true, setWorks = true, flushWorks = true, flushes = 0;
+const stored = new Map(), slots = new Map(), sets = [], backups = [], notices = [], noticeIds = [], sent = [], imports = [];
+let backupWorks = true, importWorks = true, setWorks = true, flushWorks = true, flushes = 0;
 // The disk: the answer comes later, from another thread.
 const answer = (id, what) => later(() => C.settingsDone(id, what), 1);
 const C = bootCinder({
@@ -17,12 +18,18 @@ const C = bootCinder({
     settingsFlush: id => { flushes++; answer(id, flushWorks ? "1" : ""); return true; },
     pluginEnabled: (p, def) => stored.has(`${p}.enabled`) ? stored.get(`${p}.enabled`) === "true" : !!def,
     settingsBackup: id => { backups.push(new Map(stored)); answer(id, backupWorks ? "C:/made up/Cinder/before.json" : ""); return true; },
+    settingsImport: (id, text) => {
+        imports.push(text);
+        if (importWorks) { stored.clear(); for (const [p, values] of Object.entries(JSON.parse(text).settings.plugins)) for (const [k, v] of Object.entries(values)) stored.set(`${p}.${k}`, JSON.stringify(v)); }
+        answer(id, importWorks ? "1" : "");
+        return true;
+    },
     uiSet: (slot, json) => slots.set(slot, json),
     noticeShow: (id, message) => { noticeIds.push(id); notices.push(message); return true; },
     rest: (...a) => { sent.push(a); return true; }, fetch: (...a) => { sent.push(a); return true; },
 });
-const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro"].map(n => `plugins/${n}`);
-const [{ planImport }] = await bundle(["cinder/vencordImport", ...real, { ts: `
+const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro", "shikiCodeblocks", "textReplace"].map(n => `plugins/${n}`);
+const [{ planImport, planRestore }] = await bundle(["cinder/vencordImport", ...real, { ts: `
     import { definePluginSettings } from "@api/Settings";
     import definePlugin, { OptionType } from "@utils/types";
     const settings = definePluginSettings({
@@ -37,7 +44,7 @@ const [{ planImport }] = await bundle(["cinder/vencordImport", ...real, { ts: `
         list: { type: OptionType.CUSTOM, default: [] },
     });
     export const Alpha = definePlugin({ name: "Alpha", description: "d", authors: [], settings });
-    export const Beta = definePlugin({ name: "Beta", description: "d", authors: [] });
+    export const Beta = definePlugin({ name: "Beta", description: "d", authors: [], privacy: ["Asks example.com."], security: [{ text: "Changes what you send." }] });
     export const Gamma = definePlugin({ name: "Gamma", description: "d", authors: [] });
     export const Core = definePlugin({ name: "Core", description: "d", authors: [], required: true });
 ` }], { imports: BOOT_IMPORTS });
@@ -86,6 +93,22 @@ const own = planImport(file({
 check("a plugin's private settings are known", [own.options.map(o => o.key), own.unknownOptions], [["profiles", "selectedProfileId", "appID", "multiGreetChoices"], []]);
 check("a plugin renamed since", own.on, ["ExpressionManager"]);
 check("the file's other parts", planImport(JSON.stringify({ quickCss: "a{}", settings: { plugins: {}, themeLinks: ["x"], enabledThemes: [], cloud: { url: "x" } } })).other, ["QuickCSS", "themes", "cloud settings"]);
+const shiki = values => file({ ShikiCodeblocks: values });
+for (const [key, names] of [
+    ["tryDiscordHighlighter", ["NEVER", "SECONDARY", "PRIMARY", "ALWAYS"]],
+    ["useDevIcon", ["DISABLED", "GREYSCALE", "COLOR"]],
+]) {
+    for (const [i, name] of names.entries()) {
+        const fromVencord = planImport(shiki({ [key]: name }));
+        const fromCinder = planImport(shiki({ [key]: i }));
+        check(`Shiki: ${name} maps to ${i}`, [fromVencord.options, fromVencord.unknownOptions], [fromCinder.options, []]);
+    }
+    for (const value of ["unknown", "0", names[0].toLowerCase(), [names[0]], names.length]) {
+        const other = planImport(shiki({ [key]: value }));
+        check(`Shiki: refuse an unknown ${key}`, [other.options, other.unknownOptions.map(o => o.key)], [[], [key]]);
+    }
+}
+check("Shiki: leave other strings alone", planImport(shiki({ customTheme: "COLOR" })).options.map(o => o.to), ["COLOR"]);
 check("looking changes nothing", [sets, backups.length], [[], 0]);
 
 // ---- the page ------------------------------------------------------------------------------------------
@@ -140,6 +163,70 @@ await new Promise(r => later(r, 30));
 check("settings changed while the copy was written: one copy, nothing imported unseen", [backups.length - once, sets], [1, []]);
 ok("... and it says so", page().includes("have changed since"), page());
 
+// ---- what to know before it ----------------------------------------------------------------------------------
+const rule = (find, replace, onlyIfIncludes = "") => ({ find, replace, onlyIfIncludes, id: find, name: "" });
+stored.delete("Beta.enabled");
+stored.set("TextReplace.stringRules", JSON.stringify([rule("old", "one")]));
+C.previewVencordImport(file({ Beta: { enabled: true }, TextReplace: { stringRules: [rule("old", "one"), rule("brb", "be right back"), rule("a", `${" ".repeat(700)}b`)], regexRules: [rule("/x+/g", "L".repeat(500), "cat"), rule("", "")] } }), "page");
+ok("new rules of TextReplace are shown, long ones cut", ['find "brb", replace with "be right back"', 'find "/x+/g", replace with "' + "L".repeat(300) + '...", only if the message has "cat"', 'find "a", replace with " ..."'].every(t => page().includes(t))
+    && !page().includes('find "old"') && !page().includes('find ""'), page());
+ok("and what a plugin that goes on says", page().includes("Beta: Changes what you send. Asks example.com."), page());
+stored.set("Cinder.privacyNotes", "false");
+C.previewVencordImport(file({ Beta: { enabled: true }, TextReplace: { stringRules: Array.from({ length: 52 }, (_, i) => rule(`w${i}`, "x")) } }), "page");
+ok("without privacy notes: security only", page().includes("Beta: Changes what you send.") && !page().includes("example.com"), page());
+ok("50 rules, then how many more", page().includes('find "w49"') && !page().includes('find "w50"') && page().includes("and 2 more rules"), page());
+stored.delete("Cinder.privacyNotes"); stored.delete("TextReplace.stringRules");
+await click("Cancel");
+
+// ---- a backup of Cinder's own ------------------------------------------------------------------------------
+const saved = new Map(stored), fresh = () => { stored.clear(); for (const [k, v] of [["Gamma.enabled", "true"], ["Alpha.name", '"mine"'], ["Alpha.size", "7"], ["Cinder.toasts", "true"]]) stored.set(k, v); };
+const backup = (plugins, more = {}) => JSON.stringify({ cinder: 1, settings: { plugins }, ...more });
+const mine = backup({ Alpha: { enabled: true, name: "theirs", apiKey: "sk-made-up-123" }, Gamma: {}, Core: { enabled: false }, NotHere: { enabled: true }, Cinder: { toasts: false } });
+fresh(); sets.length = 0;
+check("none of Cinder's: broken, another version, a plugin that isn't an object", ["{", "[]", backup([]), backup({ Alpha: 5 }), backup({}, { cinder: 2 }), file({})].map(planRestore), [null, null, null, null, null, null]);
+const all = planRestore(mine);
+check("what goes on and off, also by being absent", [all.on, all.off, all.unknownOn], [["Alpha"], ["Gamma"], ["NotHere"]]);
+check("options of the file, and those that go back to their defaults", all.options.map(o => [o.key, o.from, o.to]), [["size", 7, 5], ["name", "mine", "theirs"], ["apiKey", "", "sk-made-up-123"]]);
+const made = backups.length;
+C.previewVencordImport(mine, "page");
+ok("the page asks first", ["Nothing is changed yet", "replaces all", "Switch on (1)", "Switch off (1)", "Gamma", 'name: "mine" → "theirs"', "size: 7 → 5", "NotHere"].every(t => page().includes(t)) && !page().includes("sk-made-up"), page());
+check("... and nothing is changed", [imports, sets, backups.length - made], [[], [], 0]);
+await click("Cancel");
+check("Cancel: gone, nothing changed", [tree(), imports, sets, backups.length - made], [null, [], [], 0]);
+C.previewVencordImport(mine, "page");
+backupWorks = false;
+await click("Import these settings");
+backupWorks = true;
+check("no copy of the old settings: nothing is imported", [imports, page().includes("nothing was imported")], [[], true]);
+importWorks = false;
+await click("Import these settings");
+importWorks = true;
+ok("not imported: says so", page().includes("Could not import settings") && page().includes("Nothing was changed"), page());
+await click("Close");
+C.previewVencordImport(mine, "page");
+stored.set("Gamma.enabled", "false"); imports.length = 0;
+await click("Import these settings");
+check("settings changed while the page was open: nothing is imported unseen", [imports, page().includes("have changed since"), page().includes("Switch off")], [[], true, false]);
+const old = new Map(stored);
+await click("Import these settings");
+check("then the copy first, and the whole file", [[...backups.at(-1)], imports], [[...old], [mine]]);
+ok("the page names the copy", page().includes("Settings imported") && !page().includes("Vencord settings imported") && page().includes("C:/made up/Cinder/before.json"), page());
+await click("Close");
+for (const [what, values, says] of [["Development mode", { developmentMode: true }, true], ["Native code", { nativeCode: false }, true], ["neither", { toasts: true }, false]]) {
+    C.previewVencordImport(backup({ Cinder: values }), "page");
+    check(`a file with ${what}: whether the page says that the two switches stay`, page().includes("stay as they are"), says);
+}
+C.previewVencordImport(backup({ Alpha: { ["made\nup".padEnd(200, "x")]: 1 } }), "page");
+ok("a long name of an option is cut, on one line", page().includes(`made up${"x".repeat(53)}...: nothing → 1`), page());
+C.previewVencordImport("\ufeff" + mine, "page");
+ok("saved with Notepad", page().includes("replaces all"), page());
+C.previewVencordImport(mine, "file");
+C.noticeEvent(noticeIds.at(-1), "close");
+ok("import-vencord.json is for Vencord's only", page().includes("not a Cinder or Vencord settings backup"), page());
+for (const f of ["ui/native_page.cpp", "platform/mac/backup_mac.mm"])
+    ok(`${f} only shows a file`, !/cinder_settings_import\(/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")));
+stored.clear(); for (const [k, v] of saved) stored.set(k, v);
+
 // ---- what the page must not show ------------------------------------------------------------------------
 for (const [name, values, hidden, seen] of [
     ["a session", { kagiSession: "made-up-session" }, "made-up", "kagiSession: nothing → (hidden)"],
@@ -157,6 +244,11 @@ const many = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`Made$
 C.previewVencordImport(file({ ...many(53), ["L".repeat(500)]: { enabled: false }, ["two\n\nlines"]: { enabled: false } }), "page");
 ok("50 names, then how many more", page().includes("Made49up and 3 more") && !page().includes("Made50up"), page());
 ok("a long name is cut, and a name is one line", page().includes(`${"L".repeat(60)}..., two lines`) && !page().includes("L".repeat(61)), page());
+const emoji = "🙂".repeat(59);
+C.previewVencordImport(file({ [emoji + "e\u0301!"]: { enabled: false }, ["a".repeat(60)]: { enabled: true } }), "page");
+ok("a preview counts code points and keeps accents intact", page().includes(emoji + "...") && page().includes("a".repeat(60)), page());
+C.previewVencordImport(file({ ["prefix" + " ".repeat(115) + "🙂tail"]: { enabled: true } }), "page");
+ok("the preview's first cut also keeps whole characters", !page().includes("\ud83d") && page().includes("prefix"), page());
 C.previewVencordImport(file(many(50)), "page");
 ok("exactly 50: all of them", page().includes("Made49up") && !page().includes(" more"), page());
 C.previewVencordImport(file({ Alpha: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`new${i}${"x".repeat(100)}`, 1])) }), "page");
@@ -185,10 +277,27 @@ for (const [name, set, flush] of [["one was refused", false, true], ["the file c
     await click("Close");
 }
 
+// The names shown in the preview are the numeric settings saved by Cinder.
+sets.length = 0;
+const chosen = shiki({ tryDiscordHighlighter: "ALWAYS", useDevIcon: "COLOR" });
+C.previewVencordImport(chosen, "page");
+ok("Shiki: preview the chosen labels", page().includes(" → Always") && page().includes(" → Colored"), page());
+check("Shiki: preview has not written anything", sets, []);
+await click("Import these settings");
+check("Shiki: save both numeric choices", sets, [["ShikiCodeblocks", "tryDiscordHighlighter", "3"], ["ShikiCodeblocks", "useDevIcon", "2"]]);
+check("Shiki: the same export has no changes", planImport(chosen).options, []);
+await click("Close");
+
+ok("the page says that an export has the saved keys in it", /Settings Export contains:[\s\S]{0,900}keys that you saved for Translate and Last\.fm/.test(readFileSync(new URL("../ui/native_page.cpp", import.meta.url), "utf8")));
+
 notices.length = 0;
 C.previewVencordImport("not json", "page");
 ok("another file: says it isn't a backup", page().includes("not a Cinder or Vencord settings backup"), page());
 C.previewVencordImport(mixed, "file");
 check("a file found at the start: a note, as nobody looks at the page", notices.length, 1);
+ok("... that fits in one line of a small window, next to its button", notices[0].length <= 120, notices[0]);
+ok("the page says where the file is after a restart", page().includes("choose import-vencord.read.json"), page());
+C.previewVencordImport(mixed, "page");
+ok("... not for a file you picked yourself", page().includes("What this file would change") && !page().includes("import-vencord.read.json"), page());
 check("nothing was sent anywhere", sent, []);
 done();

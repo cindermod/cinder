@@ -12,14 +12,28 @@
  * what Cinder has seen of the message; results older than what was loaded may only carry the id.
  */
 
+import { migratePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { copyWithToast } from "@utils/discord";
 import definePlugin from "@utils/types";
 import { Menu } from "@webpack/common";
+import { accountCertain, currentLogin } from "cinder/stores";
 
+// Keep only the address and login. Resolve the text again on click so an
+// edit, deletion or switch while the menu is open cannot copy the old text.
+function copyResult(id: string, channel: string) {
+    const login = currentLogin();
+    return () => {
+        if (!accountCertain() || currentLogin() !== login) return;
+        const message = (globalThis as any).__cinder.findMessage?.(id);
+        if (message?.channel_id === channel && !message.deleted && message.content) copyWithToast(message.content);
+    };
+}
+
+migratePluginSettings("FullSearchContext", "SearchReply");
 export default definePlugin({
     name: "FullSearchContext",
-    description: "Makes the message context menu in message search results have all options you'd expect",
+    description: "Add plugin actions to search results and Copy Text when the message text is available.",
     tags: ["Utility"],
     authors: [Devs.Ven, Devs.Aria],
     privacy: [],
@@ -28,8 +42,8 @@ export default definePlugin({
     contextMenus: {
         // Discord's own Copy Text, which its search menu leaves out.
         "search-result"(children, { message }) {
-            if (!message?.content) return;
-            children.push(<Menu.MenuItem id="copy-text" label="Copy Text" icon="Copy" action={() => copyWithToast(message.content)} />);
+            if (!message?.content || message.deleted || !message.id || !message.channel_id || !accountCertain()) return;
+            children.push(<Menu.MenuItem id="copy-text" label="Copy Text" icon="Copy" action={copyResult(message.id, message.channel_id)} />);
         },
     },
 });

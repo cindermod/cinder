@@ -14,6 +14,7 @@ Everything a Cinder plugin can use, with a short example for each part. New to t
 - **Can I use C++?** See [native C++](/docs-native).
 - **How do I test it?** See [tests](/docs-testing).
 - **How do I bring a Vencord plugin over?** See [Vencord plugins](/docs-vencord).
+- **How do I make a theme?** See [Make a theme](/docs-themes). You don't need to write code.
 
 ## A whole plugin
 

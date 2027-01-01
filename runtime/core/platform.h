@@ -39,6 +39,8 @@ inline void clipboard_copy(const std::string& text, std::function<void(bool ok, 
 #endif
 // Whether one of this process's windows is the active one.
 bool app_focused();
+// Whether the system says to show less movement. Linux asks the desktop over D-Bus: not on the UI thread.
+bool reduced_motion();
 // Whether the pointer is over a window of this process: 1 yes, 0 no, -1 unknown this time, -2 this system can never tell.
 int pointer_inside();
 
@@ -49,8 +51,16 @@ bool decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::strin
 // name "" when cancelled. Files over 500 MB are refused.
 void pick_file(const std::string& title, std::function<void(std::string name, std::string error, std::string bytes)> done);
 
+// The system "Save" dialog with this name in it, then the file is written where the user said; done(saved, error) on another
+// thread. Not saved and no error: cancelled.
+void save_file(const std::string& title, const std::string& name, std::string bytes, std::function<void(bool saved, std::string error)> done);
+
 // Runs fn on a new detached thread with at least `stack` bytes of stack.
 void start_thread(size_t stack, std::function<void()> fn);
+
+// Calls changed(), on another thread, soon after anything in this folder or in the ones below it has changed. The system says
+// so, nothing looks again and again. Once with true: the folder is gone or can't be watched, and that was the last call.
+void watch_folder(const fs::path& folder, std::function<void(bool over)> changed);
 
 // Opens an http(s) link in the default browser.
 bool open_url(const std::string& url);

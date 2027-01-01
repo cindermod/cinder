@@ -13,11 +13,11 @@
  * ask Spotify for them (loadTrack), and only then; /track needs no ids.
  */
 
-import { ApplicationCommandInputType, findOption, OptionalMessageOption, sendBotMessage } from "@api/Commands";
+import { ApplicationCommandInputType, type CommandContext, findOption, OptionalMessageOption, sendBotMessage } from "@api/Commands";
 import { Devs } from "@utils/constants";
 import { sendMessage } from "@utils/discord";
 import definePlugin from "@utils/types";
-import { FluxDispatcher, MessageActions, PendingReplyStore, SpotifyStore } from "@webpack/common";
+import { SpotifyStore } from "@webpack/common";
 
 function makeCommand(name: string, formatUrl: (track: any) => string, needsIds = true) {
     return {
@@ -25,9 +25,10 @@ function makeCommand(name: string, formatUrl: (track: any) => string, needsIds =
         description: `Share your current Spotify ${name} in chat`,
         inputType: ApplicationCommandInputType.BUILT_IN,
         options: [OptionalMessageOption],
-        async execute(options: any[], { channel }: any) {
+        async execute(options: any[], { channel, isCurrent }: CommandContext) {
             const track = needsIds ? await SpotifyStore.loadTrack() : SpotifyStore.getTrack();
-            if (track === undefined) return;   // another account signed in while Spotify was asked
+            // The account can reconnect or the plugin can restart while the store is waiting.
+            if (track === undefined || isCurrent?.() === false) return;
             if (!track) {
                 return sendBotMessage(channel.id, {
                     content: "You're not listening to any music."
@@ -49,15 +50,8 @@ function makeCommand(name: string, formatUrl: (track: any) => string, needsIds =
             }
             const message = findOption(options, "message");
 
-            // Note: Due to how Discord handles commands, we need to manually create and send the message
-            sendMessage(
-                channel.id,
-                { content: message ? `${message} ${data}` : data },
-                false,
-                MessageActions.getSendMessageOptionsForReply(PendingReplyStore.getPendingReply(channel.id))
-            ).then(() => {
-                FluxDispatcher.dispatch({ type: "DELETE_PENDING_REPLY", channelId: channel.id });
-            });
+            // Phoenix keeps its own reply bar. A share is a plain message.
+            await sendMessage(channel.id, { content: message ? `${message} ${data}` : data });
         }
     };
 }

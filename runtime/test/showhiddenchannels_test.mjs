@@ -17,7 +17,7 @@ let enabled = true;
 let redraws = 0;
 const closed = [];
 const C = bootCinder({
-    requestRedraw: () => { redraws++; },
+    channelNamesChanged: () => { redraws++; },
     now: () => now, pluginEnabled: name => name !== "ShowHiddenChannels" || enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => "{}", dataSave: () => { },
@@ -73,7 +73,7 @@ const early = gw("INITIAL_GUILD", { id: "9", name: "viewed", owner_id: "7", role
     channels: [{ id: "900", type: 0, name: "lobby", permission_overwrites: [] }, { id: "901", type: 0, name: "mods", permission_overwrites: [{ ...hide, id: "9" }] }],
     members: [{ user: { id: ME, username: "u" }, roles: [] }] });
 check("INITIAL_GUILD before READY: passed on as it came", mine(early.channels[1]), null);
-gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), ...["9", "19"].map(id => ({ id, name: "viewed", owner_id: "7", roles: [{ id, permissions: VIEW }] }))], merged_members: [[{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }]] });
+gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), ...["19", "29", "9"].map(id => ({ id, name: "viewed", owner_id: "7", roles: [{ id, permissions: VIEW }] }))], merged_members: Array(4).fill([{ user_id: ME, roles: [] }]) });
 check("READY without its channels: the guild revealed before it stays marked", C.channelListName("191", "mods"), "[icons/Lock.svg] mods");
 injected.length = 0;
 await advance(50);
@@ -316,6 +316,23 @@ refused("200");
 select("200");
 await settle();
 check("same selection: not again", modal(), undefined);
+
+// Another server and back: Discord selects the server's last channel again.
+const opens = async id => { uiSlots.clear(); select(id); await settle(); const m = modal(); if (m) C.modalClosed(m.slice(6)); uiSlots.clear(); return m; };
+gw("GUILD_CREATE", { ...guild(), id: "4", channels: [{ id: "4100", type: 0, name: "elsewhere", permission_overwrites: [] }, { id: "4200", type: 0, name: "closed", permission_overwrites: [{ ...hide, id: "4" }] }], roles: [{ id: "4", permissions: VIEW }] });
+await opens("4100");
+check("another server and back to the hidden channel: not again", await opens("200"), undefined);
+check("a hidden channel of that other server: its lock screen", await opens("4200"), "modal:shc-lock-4200");
+check("...and back: not again", await opens("200"), undefined);
+await opens(null);
+check("private messages and back: not again", await opens("200"), undefined);
+await opens("100");
+check("another channel of the server, then the hidden one: again", await opens("200"), "modal:shc-lock-200");
+await opens("100");
+await opens("4100");
+await opens("100");
+check("the hidden one opened anew after a visit elsewhere: again", await opens("200"), "modal:shc-lock-200");
+gw("GUILD_DELETE", { id: "4" });
 
 select("100");
 await settle();

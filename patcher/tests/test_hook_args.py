@@ -93,6 +93,11 @@ def test_the_channel_row():
         assert not in_the_map("channel_list_item", None, scan_finds)
 
 
+def test_the_dm_row():
+    assert in_the_map("dm_row_render", 5)
+    assert not in_the_map("dm_row_render", 4)          # canary 2.0.102307: its third argument is the window
+
+
 def test_every_hook_of_the_list():
     for name, n in P.HOOK_ARGS.items():
         assert in_the_map(name, n) and not in_the_map(name, n + 1), name
@@ -101,15 +106,22 @@ def test_every_hook_of_the_list():
 # {symbols: (the file with their hook, the hook)}
 HOOKS = {
     "channel_list_item": ("ui/channel_list.cpp", "item_hook"), "channel_list_label": ("ui/channel_list.cpp", "label_hook"),
-    "dm_row_render": ("ui/dm_row.cpp", "row_hook"), "dm_order_update": ("plugins/pinDms/native.cpp", "update_hook"),
+    "dm_row_render": ("ui/dm_row.cpp", "row_hook"), "dm_row_render_view": ("ui/dm_row.cpp", "view_hook"), "dm_order_update": ("plugins/pinDms/native.cpp", "update_hook"),
     "hover_bar_render": ("plugins/showAllMessageButtons/native.cpp", "render_hook"),
+    "hover_bar_quick": ("ui/message_popover.cpp", "quick_hook"),
+    "quick_reactions_list": ("plugins/moreQuickReactions/native.cpp", "list_hook"),
+    "quick_reactions_take": ("plugins/moreQuickReactions/native.cpp", "take_hook"),
     "rtc_panel_text": ("plugins/callTimer/native.cpp", "panel_hook"), "rtc_status_label": ("plugins/callTimer/native.cpp", "label_hook"),
     "char_counter_render": ("plugins/characterCounter/native.cpp", "render_hook"),
     "emoji_query": ("plugins/favoriteEmojiFirst/native.cpp", "hook"),
+    "reply_quote": ("plugins/replyTimestamp/native.cpp", "hook"), "reply_quote_b": ("plugins/replyTimestamp/native.cpp", "hook_b"),
     "gif_picker_new": ("plugins/betterGifPicker/native.cpp", "new_hook"),
     "profile_roles_section": ("plugins/alwaysExpandRoles/native.cpp", "section_hook"),
     "header_author_name": ("ui/message_header.cpp", "name_hook"), "header_time_build": ("ui/message_header.cpp", "time_hook"),
+    "header_time_build_21": ("ui/message_header.cpp", "time_hook_21"),
+    "tile_paint": ("ui/theme_home.cpp", "tile_hook"), "tile_paint_5": ("ui/theme_home.cpp", "tile_hook_5"),
     "ui_site_rail_item": ("ui/ui_inject.cpp", "site_hook"), "ui_site_typing": ("ui/ui_inject.cpp", "site_hook"),
+    "ui_site_channel_toolbar": ("ui/ui_inject.cpp", "site_hook"),
     **{f"ui_site_chatbar_{kind}": ("ui/ui_inject.cpp", "chat_hook") for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
 }
 

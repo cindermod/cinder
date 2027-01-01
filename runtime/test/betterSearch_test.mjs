@@ -21,6 +21,12 @@ check("the rest of the text is kept, spaces tidied", extractFilters(`hello  repl
 check("names in any case, a space after the colon", extractFilters(`INCLUDENSFW: TRUE cat`), { content: "cat", params: [["include_nsfw", "true"]] });
 check("not a valid value: left in the text", extractFilters(`repliedToUserId:123 slop:101 includeNsfw:maybe`),
     { content: "repliedToUserId:123 slop:101 includeNsfw:maybe", params: [] });
+check("a boolean must be a complete value", extractFilters("includeNsfw:trueish mentionEveryone:false1 cat"),
+    { content: "includeNsfw:trueish mentionEveryone:false1 cat", params: [] });
+check("a decimal is not a slop count", extractFilters("slop:2.5 includeNsfw: FALSE"),
+    { content: "slop:2.5", params: [["include_nsfw", "false"]] });
+check("an ID must be complete", extractFilters(`commandId:${ID}-bad slop:100`),
+    { content: `commandId:${ID}-bad`, params: [["slop", "100"]] });
 check("only after a space or at the start (xslop:5 is text)", extractFilters("xslop:5 a"), { content: "xslop:5 a", params: [] });
 check("unknown filters and Phoenix's own are left alone", extractFilters("from:someone has:link foo:bar"), { content: "from:someone has:link foo:bar", params: [] });
 

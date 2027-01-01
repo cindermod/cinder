@@ -15,7 +15,7 @@ C.sync();
 const msg = (id, content, more = {}) => ({ id, channel_id: "20", content, author: { id: "8", username: "u" }, timestamp: "2026-12-18T09:00:00Z", attachments: [], embeds: [], ...more });
 const post = m => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: m }));
 const click = (id, keys = { ctrl: true }, clicks = 1) => C.messageClick(JSON.stringify({ id }), String(clicks), JSON.stringify(keys));
-const items = m => (JSON.parse(C.messageMenu("RevealAllSpoilers", JSON.stringify(m)) || "null")?.add ?? []).filter(i => i.id.includes("reveal-spoilers"));
+const items = m => JSON.parse(C.messageMenu("RevealAllSpoilers", JSON.stringify(m)) || "null")?.add ?? [];
 const fresh = () => { C.dispatchFlux("CHANNEL_SELECT", { channelId: null }); C.dispatchFlux("CHANNEL_SELECT", { channelId: "20" }); given = null; };
 
 const two = msg("101", "||a|| and ||b\nc||"), plain = msg("102", "no || spoiler"), embed = msg("103", "", { embeds: [{ type: "rich", description: "||x||" }] });
@@ -49,8 +49,11 @@ check("another channel: closed again", given, []);
 fresh();
 check("menu: on a message with a spoiler", items(two).map(i => i.label), ["Reveal Spoilers"]);
 check("menu: not without one", items(plain), []);
-given = null;
-C.menuAction("RevealAllSpoilers", items(two)[0].id);
+const held = items(embed)[0], current = items(two)[0];
+given = null;   // building the menu asks the host about the current set
+C.menuAction("RevealAllSpoilers", held.id);
+check("a delayed click cannot reveal another message", given, null);
+C.menuAction("RevealAllSpoilers", current.id);
 check("menu: opens it", given, ["101"]);
 check("menu: gone once open", items(two), []);
 fresh();

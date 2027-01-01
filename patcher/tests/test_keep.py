@@ -69,6 +69,39 @@ def test_one_that_appears_in_between_is_not_written_over(tmp_path, monkeypatch):
     assert names(folder) == {"a": b"quicker", "a.kept-1": b"mine"}
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_another_writers_temporary_name_is_never_used_or_removed(tmp_path, monkeypatch, existing):
+    src, folder = put(tmp_path / "src", b"mine"), tmp_path / "backup"
+    folder.mkdir()
+    if existing:
+        (folder / "a").write_bytes(b"mine")
+    (folder / "a.11223344.part").write_bytes(b"other writer")
+    monkeypatch.setattr(keep.os, "urandom", lambda n: bytes.fromhex("11223344"))
+    if existing:
+        assert keep.keep(src, str(folder), "a") == str(folder / "a")
+    else:
+        with pytest.raises(FileExistsError):
+            keep.keep(src, str(folder), "a")
+    assert (folder / "a.11223344.part").read_bytes() == b"other writer"
+    assert (folder / "a").exists() == existing
+
+
+def test_a_temporary_name_reused_just_after_rename_is_left_alone(tmp_path, monkeypatch):
+    folder = tmp_path / "backup"
+
+    def rename_then_reuse(part, path):
+        os.rename(part, path)
+        with open(part, "xb") as f:
+            f.write(b"other writer")
+        return "renamed"
+
+    monkeypatch.setattr(keep, "_name", rename_then_reuse)
+    path = keep.keep(put(tmp_path / "src", b"mine"), str(folder), "a")
+    assert path == str(folder / "a")
+    assert (folder / "a").read_bytes() == b"mine"
+    assert [p.read_bytes() for p in folder.glob("*.part")] == [b"other writer"]
+
+
 @pytest.mark.parametrize("theirs", [b"theirs", b"mine"])
 def test_two_at_once_leave_each_others_file_alone(tmp_path, monkeypatch, theirs):
     """The second one does all of its work while the first one's copy is written and has no name yet."""

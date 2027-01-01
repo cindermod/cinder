@@ -11,10 +11,11 @@ damaged settings with defaults.
 
 ## On Linux: Discord with Cinder's plugins off, this once
 
-A plugin or a theme that makes Discord crash or hang can be turned off again from Discord itself. Quit Discord, right-click its
-icon in the app menu and choose **Start with Cinder's plugins off**, or run `cinder --safe`. Cinder and its settings pages are there, and your
-plugins and themes are off for this start. What you turned on stays saved. Turn off what you added or changed last, on Cinder's own pages in
-Discord's settings, then restart Discord. After two crashes in a row Cinder does this by itself.
+A plugin or a theme that makes Discord crash or hang can be turned off again from Discord itself. Quit Discord and run
+`cinder --safe`, or right-click its icon in the app menu and choose **Start with Cinder's plugins off** (not every desktop has that
+there). Cinder and its settings pages are there, and your plugins and themes are off for this start. What you turned on stays saved.
+Turn off what you added or changed last, on Cinder's own pages in Discord's settings, then restart Discord. After two crashes in a
+row Cinder does this by itself.
 
 Only what Cinder itself needs stays as it was, and NoTrack. Other plugins that protect something of yours, for example by not sending
 that you are typing, are off too: a notice in Discord names the ones you had turned on.
@@ -73,7 +74,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **A Cinder update is still waiting,** because Windows was shut down while Discord was open, or you open Discord again right after closing it | Yes, after the update | "Cinder is putting in its update. Discord opens when it is done." If the update fails, Discord opens too |
 | **Nothing seems to happen at the very first start,** because Windows checks the new Discord file | Yes | After a moment "Discord is starting", until Discord's own window is there. This can take a few minutes once. Another click only brings that window to the front. After 5 minutes, another click offers Discord without Cinder |
 | **You start Cinder twice** | Yes | The second start says "Cinder is already getting Discord ready" and has the same button. It ends by itself when Discord opens. The link you clicked isn't lost, unless you close that window |
-| **Your regular Discord is open already,** maybe only in the tray, and its icon opens Cinder (Replace) | Yes | "Discord is open without Cinder. Close it and open it with Cinder?" **Keep it open** brings it to the front. **Open with Cinder** closes it, by force if it doesn't close by itself, and a call in it ends. If that doesn't work, or its updater is running, Cinder says "Discord is still open, so Cinder didn't open a second one." Quit Discord with its icon next to the clock, then open it again. If Discord opens by itself with Windows, that is your regular Discord, without Cinder |
+| **Your regular Discord is open already,** maybe only in the tray, and its icon opens Cinder (Replace) | Yes | "Discord is open without Cinder. Close it and open it with Cinder?" **Keep it open** brings it to the front. **Open with Cinder** closes it, by force if it doesn't close by itself, and a call in it ends. If that doesn't work, or its updater is running, Cinder says "Discord is still open, so Cinder didn't open a second one." Quit Discord with its icon next to the clock, then open it again. If an update rewrote your Discord startup entry, use Repair / Update to apply Replace again |
 | **Discord closes twice in a row** within 90 seconds after a start with Cinder | Yes, if you say so | "Start Discord without Cinder?" Yes: until either one updates, or **Cinder (try again)**. No: another try now. Ending Discord yourself doesn't count |
 | **Your usual Discord shortcut opens Discord without Cinder again** (Replace) | Yes, without Cinder | The regular Discord can write its shortcuts anew when it starts. Its icon in the Start menu is read-only with Replace, so that this one stays Cinder's. For the others, or when it still happens: start Discord with Cinder once, from another shortcut (desktop, taskbar, "Discord Inc" in the Start menu): Cinder then points the usual one at itself again, within about 2 minutes. To have an icon that opens Discord without Cinder, choose Alongside in the installer. If all of them open Discord without Cinder, run the installer again, or `install.ps1` with `-Repair` |
 | **Cinder has its own icon although you chose Replace,** because the shortcuts could not be set up, or the installer window was closed before it was done | Yes, with Cinder from that icon | The window says that the shortcuts could not be set up the way you chose, if it is still open. Meanwhile, open **Cinder** in the Start menu. To retry, select **Repair / Update** in the installer |
@@ -94,7 +95,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **The check for a new version gets no answer** | Yes | After 2 seconds "Getting Discord ready. It opens in a moment.", after 10 seconds at most it goes on without the check. `cinder --status` says so |
 | **You start Cinder twice** while it gets ready | Yes, both | The second waits for the first, 30 seconds at most (60 while a Cinder update is installed), and then opens Discord with its own link. If that isn't enough: "Cinder is still getting ready", and Discord opens without it this time |
 | **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, with plugins and themes off for this start | "Cinder's plugins and themes are off this time". Turn off what you added or changed last, then restart Discord. Ending Discord yourself doesn't count, nor does the system ending it (logout, too little memory) |
-| **It crashes with plugins off as well** | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates. To try sooner: right-click its icon in the app menu and choose **Try again with Cinder**, or run `cinder --retry` |
+| **It crashes with plugins off as well** | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates. To try sooner: run `cinder --retry`, or right-click its icon in the app menu and choose **Try again with Cinder** (not every desktop has that there: XFCE doesn't) |
 | **It crashes twice in a row right after Cinder updated itself** (only with the one-line installer) | Yes, with the Cinder from before | "Cinder ... was taken back". That version isn't installed again; the next one is. Only until the new version once ran for 90 seconds. `cinder --status` and the Updater page say it too |
 | **It crashes twice in a row with a new patch map** | Yes, with Cinder | "Cinder is getting ready". Cinder scans Discord itself, which can take a minute, and doesn't use that map again |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
@@ -123,6 +124,8 @@ This is the same on both systems.
 - **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
 - **There is no room for the copy:** saving is paused, and the page says so. Changes count until you close Discord.
 - **Another file of Cinder's can't be written** (`datastore.json` with the plugins' data, `notification-log.json`): what is new stays in memory and is written as soon as it works again. Closing Discord before that loses it. `cindercore.log` says when it starts and when it works again.
+- **What you see when saving fails:** after three tries in a row, about 3 seconds, Discord shows a message, once. While it lasts, the Cinder, Plugins and Themes pages have a card on top that says what isn't saved and in which folder. Another message says when it works again. This is for `settings.json` and for `datastore.json`, the plugins' data. For the notification log there is only the line in the log.
+- **`datastore.json` can't be read, and not renamed either:** plugins start without their data, and Cinder writes nothing for them until you restart Discord, so that the file stays as it is. The same card and message say so.
 - **`settings.json` is a link** to a file somewhere else: it is read, but Cinder never writes to it. Changes aren't saved then, and the page says so.
 
 ## Where to look

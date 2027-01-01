@@ -69,6 +69,8 @@ const d = new Date(1700000000 * 1000);
 const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 check("timestamp styles t, T, d", [words("<t:1700000000:t>"), words("<t:1700000000:T>"), words("<t:1700000000:d>")],
     [hm, `${hm}:${String(d.getSeconds()).padStart(2, "0")}`, d.toLocaleDateString()]);
+check("timestamp styles s, S", [words("<t:1700000000:s>"), words("<t:1700000000:S>")],
+    [`${d.toLocaleDateString()} ${hm}`, `${d.toLocaleDateString()} ${hm}:${String(d.getSeconds()).padStart(2, "0")}`]);
 check("timestamp default (f)", words("<t:1700000000>"), `${d.toDateString().slice(4)} ${hm}`);
 check("relative timestamps", [formatTimestamp(100, "R", 160000), formatTimestamp(1000, "R", 400000), formatTimestamp(1, "R", 1000)],
     ["1 minute ago", "in 10 minutes", "now"]);
@@ -139,7 +141,10 @@ const adversarial = {
     "||": k => "||a".repeat(k / 3), "`": k => "`a".repeat(k / 2), "mixed": k => "*_~[<|`".repeat(k / 7), "||\n": k => "||a\n".repeat(k / 4),
 };
 let salt = 0;
-const timeParse = text => { const t = performance.now(); Parser.parse(`${text} <t:${salt++}>`); return performance.now() - t; };
+// The processor time of this process: on a busy computer others get their turn in the middle of a long line, and hardly
+// ever in a short one. Windows counts it in steps of 16 ms, which is too coarse.
+const spent = () => { if (process.platform === "win32") return performance.now(); const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+const timeParse = text => { const t = spent(); Parser.parse(`${text} <t:${salt++}>`); return spent() - t; };
 // The best of a few runs of each, taken in turn. Other programs can only make a run slower, so a line that
 // looks slow is measured on; one that is quadratic stays so.
 function growth(make) {

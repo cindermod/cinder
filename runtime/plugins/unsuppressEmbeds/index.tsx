@@ -56,6 +56,7 @@ export default definePlugin({
                     label={isEmbedSuppressed ? "Unsuppress Embeds" : "Suppress Embeds"}
                     color={isEmbedSuppressed ? undefined : "danger"}
                     icon={isEmbedSuppressed ? "Image" : "EyeSlash"}
+                    freshMessageAction
                     action={() =>
                         RestAPI.patch({
                             url: `/channels/${message.channel_id}/messages/${message.id}`,

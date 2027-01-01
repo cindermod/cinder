@@ -77,42 +77,48 @@ def keep(src, folder, name):
     want = _content(src)
     drop_parts(folder, name, LEFT)
     part = os.path.join(folder, f"{name}.{os.urandom(4).hex()}{PART}")
+    owned = False
     try:
         for n in range(LIMIT):
             path = os.path.join(folder, name + (f".kept-{n}" if n else ""))
             if not os.path.lexists(path):
-                if not os.path.lexists(part):
+                if not owned:
+                    # An existing part can belong to another writer, even with a random name.
                     _write_new(part, want)
+                    owned = True
                     if want[0] == "file":
                         shutil.copystat(src, part)
                     if not _same(part, want):
                         raise OSError(f"the backup {path} does not read back as it was written")
-                if _name(part, path):
+                result = _name(part, path)
+                if result:
+                    owned = result == "linked"
                     return path
             if _same(path, want):
                 return path
         raise OSError(f"too many backups of {name} in {folder}")
     finally:
-        with contextlib.suppress(OSError):
-            _drop(part)
+        if owned:
+            with contextlib.suppress(OSError):
+                _drop(part)
 
 
 def _name(part, path):
-    """Gives the finished part its name. False when something has that name by now: it is never written over."""
+    """Gives the finished part its name. Only a hard link leaves the temporary name in place."""
     if os.name != "nt":   # (os.rename replaces there without a word, a second name for the same file doesn't)
         try:
             os.link(part, path, follow_symlinks=False)
-            return True
+            return "linked"
         except FileExistsError:
-            return False
+            return None
         except (OSError, NotImplementedError):   # a disk without second names, FAT say: look right before instead
             if os.path.lexists(path):
-                return False
+                return None
     try:
         os.rename(part, path)
     except FileExistsError:
-        return False
-    return True
+        return None
+    return "renamed"
 
 
 def drop_parts(folder, name, older: "float | None" = None):
@@ -155,7 +161,13 @@ def _write_new(path, want):
     if want[0] == "link":
         os.symlink(want[1], path)
         return
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
-        f.write(want[1])
-        f.flush()
-        os.fsync(f.fileno())
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(want[1])
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):
+            _drop(path)
+        raise

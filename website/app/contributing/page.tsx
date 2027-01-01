@@ -70,6 +70,9 @@ export default function Contributing() {
               <li>
                 <b>Make a new one.</b> If you’ve never written code before, <a href="/learn">our course</a> teaches you from scratch, right in your browser.
               </li>
+              <li>
+                <b>Make a theme.</b> Try out your colours in our <a href="/docs-themes">theme guide</a>. You don’t need to write code.
+              </li>
             </ul>
             <p>
               Once your plugin works, open a pull request and we’ll review it with you. You can also show us a plugin that
@@ -77,7 +80,7 @@ export default function Contributing() {
             </p>
             <p className="go">
               <a href={repo + '/discussions/categories/show-and-tell'}>Show your plugin</a>
-              <a href="/developers">Developer guide</a>
+              <a href="/developers">Make a plugin or theme</a>
               <a href="/docs">Plugin reference</a>
             </p>
           </li>

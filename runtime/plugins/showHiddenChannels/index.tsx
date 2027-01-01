@@ -27,10 +27,11 @@
  */
 
 import { sendBotMessage } from "@api/Commands";
+import { onlyChanged } from "@api/Gateway";
 import { definePluginSettings, savedValue } from "@api/Settings";
 import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
-import { requestRedraw } from "@utils/misc";
+import { redrawChannelNames } from "@utils/misc";
 import { closeModal, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SelectedChannelStore, SelectedGuildStore, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
@@ -96,31 +97,59 @@ const BATCH = 50, BATCH_MS = 50;        // CHANNEL_UPDATEs handed to Phoenix per
 const SELECT_WINDOW_MS = 2000;          // a refused message fetch opens the lock screen this soon after a select
 
 const big = (v: any) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
+// Of a permission number, only the two bits that decide here. Discord writes them as text, and in the READY of a big account
+// are 100,000 and more, but few different ones: BigInt is asked once for each.
+const VIEW = Number(VIEW_CHANNEL), ADMIN = Number(ADMINISTRATOR);
+const known = new Map<string, number>();
+function bits(v: any) {
+    let b = known.get(v);
+    if (b === undefined) {
+        b = Number(big(v) & (VIEW_CHANNEL | ADMINISTRATOR));
+        if (known.size >= 5000) known.clear();
+        if (typeof v === "string") known.set(v, b);
+    }
+    return b;
+}
 const now = () => globalThis.__native?.now?.() ?? Date.now();
 const clone = (o: any) => JSON.parse(JSON.stringify(o));
+// The same of a channel, without the way over text for most of it (READY can have thousands).
+function copyChannel(c: any) {
+    const out = { ...c };
+    for (const k in out) {
+        const v = out[k];
+        if (!v || typeof v !== "object") continue;
+        out[k] = k === "permission_overwrites" && Array.isArray(v) ? v.map(o => ({ ...o })) : clone(v);
+    }
+    return out;
+}
 
-// serverPerms: your permissions in the server before a channel's overwrites, worked out for its first
-// channel and kept for the others (each pass makes its own guild object, for one user's roles).
-type Info = { id: string; ownerId?: string; roles: Record<string, any>; serverPerms?: bigint; };
+// serverPerms: your permissions in the server before a channel's overwrites, and yours: your roles, worked out for
+// its first channel and kept for the others (each pass makes its own guild object, for one user's roles).
+type Info = { id: string; ownerId?: string; roles: Record<string, any>; serverPerms?: number; yours?: Set<string>; };
 function serverPerms(guild: Info, myRoles: string[]) {
-    let perms = big(guild.roles[guild.id]?.permissions);
-    for (const r of myRoles) perms |= big(guild.roles[r]?.permissions);
+    let perms = bits(guild.roles[guild.id]?.permissions);
+    for (const r of myRoles) perms |= bits(guild.roles[r]?.permissions);
     return perms;
 }
 
 function canView(channel: any, guild: Info, me: string, myRoles: string[]) {
     if (guild.ownerId === me) return true;
-    let perms = guild.serverPerms ??= serverPerms(guild, myRoles);
-    if (perms & ADMINISTRATOR) return true;
-    const ows: any[] = channel.permission_overwrites ?? [];
-    const everyone = ows.find(o => o.id === guild.id);
-    if (everyone) perms = (perms & ~big(everyone.deny)) | big(everyone.allow);
-    let allow = 0n, deny = 0n;
-    for (const o of ows) if (o.type === 0 && o.id !== guild.id && myRoles.includes(o.id)) { allow |= big(o.allow); deny |= big(o.deny); }
-    perms = (perms & ~deny) | allow;
-    const mine = ows.find(o => o.type === 1 && o.id === me);
-    if (mine) perms = (perms & ~big(mine.deny)) | big(mine.allow);
-    return (perms & VIEW_CHANNEL) !== 0n;
+    const perms = guild.serverPerms ??= serverPerms(guild, myRoles);
+    if (perms & ADMIN) return true;
+    // Yours goes before your roles', those before everyone's (each time the first one for that id), and allowed before denied.
+    const ows: any[] = channel.permission_overwrites ?? [], yours = guild.yours ??= new Set(myRoles);
+    let everyone: any, mine: any, roles = 0, denied = 0;
+    for (let i = 0; i < ows.length; i++) {
+        const o = ows[i], id = o.id;
+        if (id === guild.id) everyone ??= o;
+        else if (o.type === 1) { if (id === me) mine ??= o; }
+        else if (o.type === 0 && yours.has(id)) { roles |= bits(o.allow); denied |= bits(o.deny); }
+    }
+    if (mine) { if (bits(mine.allow) & VIEW) return true; if (bits(mine.deny) & VIEW) return false; }
+    if (roles & VIEW) return true;
+    if (denied & VIEW) return false;
+    if (everyone) { if (bits(everyone.allow) & VIEW) return true; if (bits(everyone.deny) & VIEW) return false; }
+    return (perms & VIEW) !== 0;
 }
 
 function wanted(channel: any, hasUsers: (channelId: string) => boolean) {
@@ -157,7 +186,7 @@ function isHiddenFor(channel: any, guild: any, me: string, myRoles: string[], ha
 
 // Gives `channel` (Discord's data, changed in place) the overwrite and the prefix; keeps the original.
 function addOverwrite(channel: any, guildId: string, me: string) {
-    const original = clone(channel);
+    const original = copyChannel(channel);
     original.guild_id ??= guildId;   // a GUILD_CREATE's channels carry none; a CHANNEL_UPDATE needs it
     original.permission_overwrites ??= [];   // handed back, it must replace the overwrite in Cinder's stores too
     const ows = channel.permission_overwrites ??= [];
@@ -192,17 +221,18 @@ function reveal(channel: any, guild: any, me: string, myRoles: string[], hasUser
 
 function guildInfo(g: any) {
     const list = g.roles ?? g.properties?.roles ?? [];
-    const roles = Array.isArray(list) ? Object.fromEntries(list.map((r: any) => [r.id, r])) : list;
+    let roles = list;
+    if (Array.isArray(list)) { roles = {}; for (const r of list) roles[r.id] = r; }
     return { id: g.id, ownerId: g.owner_id ?? g.properties?.owner_id, roles };
 }
 
 function revealGuild(g: any, me: string, myRoles: string[]) {
-    if (!g?.channels) return false;
+    const at: number[] = [];   // the places in g.channels of those it changed
+    if (!g?.channels) return at;
     const info = guildInfo(g);
     const hasUsers = occupied(() => (g.voice_states ?? []).map((v: any) => v?.channel_id));
-    let any = false;
-    for (const c of g.channels) any = reveal(c, info, me, myRoles, hasUsers) || any;
-    return any;
+    for (let i = 0; i < g.channels.length; i++) if (reveal(g.channels[i], info, me, myRoles, hasUsers)) at.push(i);
+    return at;
 }
 
 const rolesFromStore = (guildId: string, me: string) => GuildMemberStore.getMember(guildId, me)?.roles ?? [];
@@ -251,7 +281,7 @@ function go(b: Batch) {
     }
     // The last one: rows Phoenix built while JS was busy (they got no name from the plugin) are
     // asked again.
-    if (!batches.length) requestRedraw();
+    if (!batches.length) redrawChannelNames();
 }
 
 // Hands the queued ids to Phoenix BATCH per tick, after what is already waiting; right away if
@@ -291,16 +321,21 @@ function openServerFirst(channels: any[]) {
     return first.concat(rest);
 }
 
+// Whether a channel of Cinder's stores has the overwrite: they get what Phoenix gets.
+const revealed = (c: any, me: string) => !!c?.permission_overwrites?.some((o: any) => o.type === 1 && o.id === me && bits(o.allow) & VIEW);
+
 // Every hidden channel Cinder's stores know, revealed (the plugin turned on after login). One pass
 // over the stores' channels, a slice per tick (SCAN_MS or SCAN_MAX channels); a channel is copied
 // only once it is known to be hidden.
 const SCAN_MS = 8, SCAN_MAX = 1500;
 let scan = 0;   // the current pass; a newer one, a reapply or a stop ends the one before
-function revealAll() {
+// again: after a READY. What is known as hidden may have reached Phoenix without the overwrite: that goes once more, as the
+// stores have it now. only: the servers to look at (such a pass doesn't end the one over all of them, and ends with it).
+function revealAll(again = false, only?: string[]) {
     const me = UserStore.getCurrentUser()?.id;
     if (!me || !running) return;
-    const pass = ++scan;
-    const list = openServerFirst(Object.values(ChannelStore.getMutableGuildChannels()) as any[]);
+    const pass = only ? scan : ++scan;
+    const list = openServerFirst(only ? only.flatMap(id => Object.values(ChannelStore.getMutableGuildChannelsForGuild(id))) : Object.values(ChannelStore.getMutableGuildChannels()));
     let i = 0, count = 0;
     const step = () => {
         if (pass !== scan || !running) return;
@@ -309,14 +344,16 @@ function revealAll() {
         for (let n = 0; i < list.length && n < SCAN_MAX && now() - t < SCAN_MS; n++) {
             const ch = list[i++];
             const gid = ch?.guild_id;
-            if (!gid || hidden.has(ch.id) || pending.has(ch.id)) continue;
+            const waits = gid && pending.get(ch.id);
+            if (!gid || waits && (waits.restore || !again) || hidden.has(ch.id) && (!again || revealed(ch, me))) continue;
             let g = guilds.get(gid);
             if (g === undefined) {
                 const rec = GuildStore.getGuild(gid);
                 g = rec ? { info: guildInfo(rec), roles: rolesFromStore(gid, me), hasUsers: storeHasUsers(gid) } : null;
                 guilds.set(gid, g);
             }
-            if (!g || !isHiddenFor(ch, g.info, me, g.roles, g.hasUsers)) continue;
+            if (!g) continue;
+            if (!isHiddenFor(ch, g.info, me, g.roles, g.hasUsers)) { hidden.delete(ch.id); pending.delete(ch.id); continue; }
             const d = rawChannel(ch);
             d.guild_id ??= gid;
             addOverwrite(d, gid, me);
@@ -518,13 +555,22 @@ export function openLockScreen(channelId: string) {
 const channelOf = (path: string) => /\/channels\/(\d+)/.exec(path ?? "")?.[1];
 const inHidden = (path: string) => { const id = channelOf(path); return !!id && hidden.has(id); };
 
-// Guilds that came before READY: unchanged (early), or revealed as the account of the last login
-// (guessed: guild id -> that account's id).
-const early = new Set<string>();
-const guessed = new Map<string, string>();
+// The newest READY changed below. shown: a channel revealed in it, "" when it has none, undefined when the work on it was cut
+// off. ahead: the servers whose channels it leaves out (2.0.101989: the open one, they came before it as INITIAL_GUILD).
+// stored: Cinder's stores have had it.
+let ready: { session?: string; shown?: string; ahead: string[]; stored?: boolean; } = { ahead: [], stored: true };
 
-// The lock screen opens once per selection of a hidden channel.
-let selected = { id: null as string | null, at: 0, opened: false };
+// The lock screen opens once per selection of a hidden channel. Coming back to a server, Discord
+// selects its last channel again: a lock screen already seen there doesn't open once more. Any other
+// channel opened in that server ends that.
+let selected = { id: null as string | null, guild: undefined as string | undefined, at: 0, opened: false };
+const seenIn = new Map<string, string>();   // server id -> its open channel, whose lock screen was shown
+
+function showLockOnce(id: string) {
+    selected.opened = true;
+    if (selected.guild) seenIn.set(selected.guild, id);
+    openLockScreen(id);
+}
 
 export default definePlugin({
     name: "ShowHiddenChannels",
@@ -541,7 +587,9 @@ export default definePlugin({
         const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[savedValue("ShowHiddenChannels", "channelFilter") as string];
         if (old !== undefined) settings.store.channelFilter = old;
         running = true;
-        selected = { id: null, at: 0, opened: false };
+        selected = { id: null, guild: undefined, at: 0, opened: false };
+        seenIn.clear();
+        ready = { ahead: [], stored: true };
         reapplyTimer = revealTimer = undefined;   // their timers went with the last stop
         // Turned on after login: Phoenix already has Discord's data. Hiding them again (a stop just
         // before) must finish first.
@@ -558,43 +606,35 @@ export default definePlugin({
 
     gateway: {
         READY(d: any) {
+            const ahead = new Set<string>((d?.guilds ?? []).filter((g: any) => g?.id && !g.unavailable && !g.channels?.length).map((g: any) => g.id));
+            ready = { session: d?.session_id, ahead: [...ahead] };
             const me = d?.user?.id;
             if (!me) return;
             if (settings.store.lastUser !== me) settings.store.lastUser = me;
-            // A new session: Phoenix gets all channels afresh, but for the guild that came before
-            // READY (whose channels READY leaves out). What was revealed there as the right account
-            // stays; as another account, it is dropped and the guild revealed from the stores.
-            for (const [id, c] of [...hidden]) {
-                const who = guessed.get(c?.guild_id);
-                if (who !== me) hidden.delete(id);
-                if (who && who !== me) early.add(c.guild_id);
-            }
-            guessed.clear();
+            // A new session: Phoenix gets all channels afresh, but for the server that came before READY. What was revealed
+            // there stays, and flux below looks whether Phoenix has it. (Cinder can ask twice for one READY.)
+            for (const [id, c] of [...hidden]) if (!ahead.has(c?.guild_id)) hidden.delete(id);
             pending.clear();
             scan++;
-            let any = false;
+            const places: (string | number)[][] = [];
+            let one = "";
             const perGuild: [number, number][] = [];   // hidden text channels, all hidden
             (d.guilds ?? []).forEach((g: any, i: number) => {
                 const self = (d.merged_members?.[i] ?? []).find((m: any) => (m.user_id ?? m.user?.id) === me);
                 const before = hidden.size;
-                any = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me)) || any;
+                const at = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me));
+                for (const k of at) places.push(["guilds", i, "channels", k]);
+                if (at.length) one = g.channels[at[0]].id;
                 const n = hidden.size - before;
-                const text = (g.channels ?? []).filter((c: any) => c?.type === 0 && hidden.has(c.id)).length;
-                if (n) perGuild.push([text, n]);
+                if (n) perGuild.push([at.filter(k => g.channels[k].type === 0).length, n]);
             });
-            if (any) {
+            if (one) {
                 console.info(`ShowHiddenChannels: ${hidden.size} hidden channel(s) shown`);
                 perGuild.sort((a, b) => b[0] - a[0]);
                 console.info(`ShowHiddenChannels: by server (text/all) ${perGuild.slice(0, 12).map(([t, n]) => `${t}/${n}`).join(", ")}`);
             }
-            // A guild that came before READY (2.0.101989 sends the one being viewed as INITIAL_GUILD
-            // first, and READY without its channels) went to Phoenix as it was: who you are wasn't
-            // known yet. Once Phoenix has READY, its hidden channels are handed over from the stores.
-            if (early.size) {
-                early.clear();
-                setTimeout(() => { if (running) revealAll(); }, BATCH_MS);
-            }
-            return any ? d : undefined;
+            ready.shown = one;
+            return one ? onlyChanged(places) : undefined;
         },
         GUILD_CREATE(d: any) { return this.onGuild(d); },
         INITIAL_GUILD(d: any) { return this.onGuild(d); },
@@ -643,22 +683,19 @@ export default definePlugin({
         // Before READY (2.0.101989's INITIAL_GUILD) who you are isn't known yet. Phoenix keeps what
         // this frame carries, so it is changed now: as the account of the last login, when the
         // guild's members include that account (your own member comes with the guild). Otherwise
-        // it goes on as it came, and is revealed from the stores once READY is through (READY above).
+        // it goes on as it came, and is revealed from the stores once READY is through (flux below).
         const current = UserStore.getCurrentUser()?.id;
         const me = current ?? settings.store.lastUser;
         const self = me ? (d?.members ?? []).find((m: any) => m.user?.id === me) : undefined;
-        if (!current && !self) {
-            if (d?.id) early.add(d.id);
-            return;
-        }
+        if (!current && !self) return;
         // The guild's channels come afresh: what was revealed before is replaced.
         for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
         unqueue((_, p) => p.guild === d.id);
         const before = hidden.size;
-        if (!revealGuild(d, me!, self?.roles ?? rolesFromStore(d.id, me!))) return;
-        if (!current) guessed.set(d.id, me!);
+        const at = revealGuild(d, me!, self?.roles ?? rolesFromStore(d.id, me!));
+        if (!at.length) return;
         console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in a server`);
-        return d;
+        return onlyChanged(at.map(k => ["channels", k]));
     },
 
     onChannel(d: any) {
@@ -685,13 +722,28 @@ export default definePlugin({
     },
 
     flux: {
+        // READY goes to Phoenix as Discord sent it when Cinder ran out of time, when a plugin after this one failed, and when
+        // this one hadn't started yet. Then the hidden channels come from the stores, as when the plugin is turned on.
+        // The same can happen to the server that came before READY, or READY says you are another account than it was changed
+        // for: there the stores are looked at each time.
+        READY({ sessionId }: { sessionId?: string; }) {
+            let only: string[] | undefined;
+            if (sessionId === ready.session) {
+                ready.stored = true;
+                if (ready.shown ? revealed(ChannelStore.getChannel(ready.shown), UserStore.getCurrentUser()?.id) : ready.shown === "") only = ready.ahead;
+            } else if (!ready.stored) return;   // a newer one is on its way
+            if (!only) console.info("ShowHiddenChannels: Discord got its list of channels without the hidden ones, they follow now");
+            if (!only || only.length) setTimeout(() => revealAll(true, only), BATCH_MS);
+        },
         CHANNEL_SELECT({ channelId }: { channelId?: string | null; }) {
             const id = channelId ?? null;
-            if (id !== selected.id) selected = { id, at: now(), opened: false };
-            if (id && hidden.has(id) && !selected.opened) {
-                selected.opened = true;
-                openLockScreen(id);
+            if (id !== selected.id) {
+                const guild = id ? ChannelStore.getChannel(id)?.guild_id : undefined;
+                const seen = !!guild && seenIn.get(guild) === id && guild !== selected.guild;
+                if (guild && !seen) seenIn.delete(guild);
+                selected = { id, guild, at: now(), opened: seen };
             }
+            if (id && hidden.has(id) && !selected.opened) showLockOnce(id);
         },
     },
 
@@ -702,15 +754,14 @@ export default definePlugin({
             if (status !== 403) return;
             const id = /\/channels\/(\d+)\/messages(?:[?/]|$)/.exec(path)?.[1];
             if (!id || id !== selected.id || selected.opened || !hidden.has(id) || now() - selected.at > SELECT_WINDOW_MS) return;
-            selected.opened = true;
-            openLockScreen(id);
+            showLockOnce(id);
         },
     },
 
     contextMenus: {
         "channel-context"(children: any[], { channel }: any) {
             if (!channel?.id || !hidden.has(channel.id)) return;
-            children.push(<Menu.MenuItem id="vc-shc-info" label="Hidden Channel Info" icon="Lock" action={() => openLockScreen(channel.id)} />);
+            children.push(<Menu.MenuItem id="vc-shc-info" label="Hidden Channel Info" icon="Lock" freshNavAction action={() => openLockScreen(channel.id)} />);
         },
     },
 });

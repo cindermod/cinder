@@ -97,7 +97,7 @@ def elf_sections(data, contents):
 
 
 def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, needed=None, stack=6, build=b"one build", debug=False,
-              versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13", exports=("execvp", "posix_spawnp", "sigaction", "signal", "vp_init")):
+              versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13", exports=("_exit", "execvp", "flock", "posix_spawnp", "sigaction", "signal", "vp_init")):
     """An ELF64 that nothing can run, with what the release checks read: runtime/tools/check_linux_abi.py. What the
     template has after ELF_X64 (a build marker) stays at the end. build makes the build id; debug: its debug data inside.
     needed: the libraries it asks for. stack: the flags of its stack (1 = code can run on it)."""

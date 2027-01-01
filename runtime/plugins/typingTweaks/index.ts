@@ -13,9 +13,10 @@
  * Phoenix's "Several people are typing…" becomes Vencord's "A, B, and N others are typing..."
  * (native.cpp swaps the text; on Windows its names take their role colours too). showAvatars puts each typing
  * user's avatar before their name, inside Phoenix's own text (typingDecorate, and the text for more
- * than three people; drawn by Cinder's inline images).
+ * than three people; drawn by Cinder's inline images). A color picked in EditUsers is used as on Vencord.
  */
 
+import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
@@ -55,16 +56,19 @@ function typingColor(name: string, id?: string) {
     name = name.replace(AVATAR_MARKER, "");
     const channel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
     const guildId = channel?.guild_id;
-    if (!channel || !guildId) return undefined;
+    if (!channel) return undefined;
     const colors = new Set(Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
         .filter(userId => id ? userId === id : displayName(userId, guildId) === name)
-        .map(userId => memberColor(userId, guildId)));
+        .map(userId => nameColor(userId, guildId)));
     return colors.size === 1 ? [...colors][0] : undefined;   // two people of one name, two colours: none
 }
 
-function memberColor(userId: string, guildId: string): string | undefined {
-    const member = GuildMemberStore.getMember(guildId, userId);
-    return member?.colorString || member?.colorStrings?.primaryColor || undefined;
+// The color picked for them in EditUsers, else their role's. In a DM there is only the first.
+function nameColor(userId: string, guildId: string | undefined): string | undefined {
+    const member = guildId ? GuildMemberStore.getMember(guildId, userId) : undefined;
+    const roleColor = member?.colorString || member?.colorStrings?.primaryColor || undefined;
+    const edited = isPluginEnabled("EditUsers") ? plugins.EditUsers?.getNameColor?.(userId, !!roleColor) : undefined;
+    return edited ?? roleColor;
 }
 
 // The last texts for several people, and the two people named in each: a name can hold a comma, "and" or
@@ -104,11 +108,20 @@ export default definePlugin({
         const channel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
         if (!channel) return "";
         const me = UserStore.getCurrentUser()?.id;
-        const ids = Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
-            .filter(id => id !== me && !RelationshipStore.isBlockedOrIgnored(id));
-        if (ids.length <= 3) return "";
-        const named = ids.slice(0, 2).map(id => ({ id, name: avatarMark(id, channel.guild_id) + displayName(id, channel.guild_id) }));
-        const text = named.map(n => n.name + ", ").join("") + `and ${ids.length - 2} others are typing...`;
+        // A typing event can precede its user's profile. Only count people we can name,
+        // keeping their original order when more profiles arrive.
+        const named: Named = [];
+        let count = 0;
+        for (const id of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {
+            if (id === me || RelationshipStore.isBlockedOrIgnored(id)) continue;
+            const name = displayName(id, channel.guild_id);
+            if (!name) continue;
+            if (count < 2) named.push({ id, name });
+            count++;
+        }
+        if (count <= 3) return "";
+        for (const n of named) n.name = avatarMark(n.id, channel.guild_id) + n.name;
+        const text = named.map(n => n.name + ", ").join("") + `and ${count - 2} others are typing...`;
         remember(text, channel.guild_id, named);
         return text;
     },
@@ -116,8 +129,9 @@ export default definePlugin({
     // The two names in such a text, in its order, with their role colours.
     typingSeveralNames(text: string) {
         const known = settings.store.showRoleColors && several.get(text);
-        if (!known || !known.guildId) return undefined;
-        return known.named.map(n => ({ name: n.name, color: memberColor(n.id, known.guildId!) }));
+        if (!known) return undefined;
+        const names = known.named.map(n => ({ name: n.name, color: nameColor(n.id, known.guildId) }));
+        return known.guildId || names.some(n => n.color) ? names : undefined;
     },
 
     // A string Phoenix makes while it builds its typing bar: a typing user's name gets their avatar

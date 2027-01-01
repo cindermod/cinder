@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "ui/login_first.h"
+#include "ui/theme_pages.h"
 
 // Themes: colour overrides for Phoenix's theme tokens, loaded from %LOCALAPPDATA%\Cinder\themes.
 // See docs/themes-research.md. Phoenix keeps every colour of a theme in one table of u32 RGBA
@@ -13,16 +15,51 @@ struct ThemeInfo {
     std::string name, author, description;
     bool enabled = false;
     int colours = 0;           // overrides this theme sets
+    int icons = 0;             // pictures in it that can be used (ui/theme_assets.h)
+    bool tray = false;         // one of them is for the tray
+    bool taskbar = false;      // one of them is for the taskbar or its badge
+    bool home = false;         // one of them is for the Home button
+    int sounds = 0;            // sounds in it that can be used
+    bool peek = false;         // it has a character that looks out of a boost message (ui/theme_lottie.h)
+    bool boost_row = false;    // it has an animation for the boost row
+    bool sounds_on = true;     // "Use this theme's sounds" on its card
     std::vector<std::string> notes;   // what could not be used (unknown variables, rules, ...)
+    uint64_t revision = 0;    // shared by a folder load, unchanged when a switch is clicked
 };
+
+inline const ThemeInfo* theme_for_switch(const std::vector<ThemeInfo>& list, uint64_t revision, size_t index) {
+    return revision && index < list.size() && list[index].revision == revision ? &list[index] : nullptr;
+}
 
 // Finds Phoenix's theme functions, reads the token names, loads the theme files and hooks the
 // theme resolver. Call once at startup, before Phoenix builds its first theme.
 bool themes_init(uint8_t* exe_base);
 bool themes_ready();
+// Where the login page's background is from, of the themes that are on. Any thread.
+LoginFrom themes_login_from();
+// The pages' own backgrounds of the themes that are on, for each page the one turned on last. fn is called with them now and after
+// every change, on any thread and with no lock of this file held. One listener.
+void themes_on_pages(void (*fn)(const theme_pages::Pages&));
+// The picture behind a page is there: everything is drawn again. Or why it can't be used (not ""), for the cards of the themes
+// that have it. Any thread.
+void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why, bool still = false);
 // The active theme's colour for a token ("text-muted", ...) as 0xRRGGBBAA, or fallback. UI thread,
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);
+// One of Nitro's colour themes is on: Discord paints its gradient in place of the large backgrounds. UI thread, as above.
+bool themes_under_gradient(void* app);
+// What a token has now in the theme on the screen (0xRRGGBBAA), 0 when that isn't known. UI thread.
+uint32_t themes_on_screen(const char* token);
+// While it lives, Discord draws with `rgba` where it takes the colour `token` from the theme on the screen. UI thread, for the
+// length of one call into Phoenix. One at a time: inside another one it does nothing.
+class ThemesDrawWith {
+public:
+    ThemesDrawWith(const char* token, uint32_t rgba);
+    ~ThemesDrawWith();
+    ThemesDrawWith(const ThemesDrawWith&) = delete;
+private:
+    bool on_ = false;
+};
 
 // The colours of the theme on screen for plugins: `var(--text-muted)` in an element's style, an icon's color.
 // themes_look: UI thread, before a frame or in one. Reads the theme's colours when Discord made a theme or Cinder wrote to
@@ -49,12 +86,19 @@ void themes_first_frame(void* app);
 
 std::vector<ThemeInfo> themes_list();
 void themes_set_enabled(const std::string& file, bool on);
+void themes_set_sounds(const std::string& file, bool on);
 std::wstring themes_dir();
 
+// The pictures and sounds of the themes that are on, for each name the one turned on last. fn is called with them now and after
+// every change, on any thread and with no lock of this file held.
+namespace theme_assets { struct Media; }
+void themes_on_media(void (*fn)(const theme_assets::Media&));
+
 // Plugin colours (ClientTheme): token names and the default colours as JSON {names, dark, light?,
-// current?} ("" before themes are ready; light once Phoenix has made its themes; current is the base
-// last resolved), and a plugin's {token, 0xRRGGBBAA} lists for the dark-family themes and for light
-// (both empty clear it; theme files still win). Returns how many tokens were known, -1 when not ready.
+// darker?, current?} ("" before themes are ready; light and darker once Phoenix has made its themes; current is the base
+// last resolved), and a plugin's {token, 0xRRGGBBAA} lists for the dark-family themes, for light, and for darker if it isn't
+// to have the dark ones (all empty clear it; theme files still win). Returns how many tokens were known, -1 when not ready.
 std::string themes_defaults_json();
 int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::pair<std::string, uint32_t>>& dark,
-                             const std::vector<std::pair<std::string, uint32_t>>& light);
+                             const std::vector<std::pair<std::string, uint32_t>>& light,
+                             const std::vector<std::pair<std::string, uint32_t>>& darker = {});

@@ -9,8 +9,10 @@ export default function GetPicker({ children }: { children: React.ReactNode }) {
     const root = ref.current!;
     const links = Array.from(root.querySelectorAll<HTMLAnchorElement>('.platforms a'));
     const hint = root.querySelector('#get-hint')!;
+    const guide = root.querySelector<HTMLAnchorElement>('[data-install-guide]')!;
     const detected = detectSystem();
     function show(id: string) {
+      guide.hash = id;
       for (const link of links) {
         const current = link.hash === '#get-' + id;
         root.querySelector<HTMLElement>(link.hash)!.hidden = !current;

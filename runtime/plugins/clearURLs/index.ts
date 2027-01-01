@@ -63,20 +63,29 @@ const now = (): number => (globalThis as any).__native.now();
 
 // The rules that can be used. A pattern that is missing or blank would match every link, or every parameter.
 function rulesFrom(data: ClearUrlsData) {
-    const pattern = (v: unknown) => {
+    const pattern = (v: unknown, parameter = false) => {
         if (typeof v !== "string" || !v.trim()) throw new Error("not a pattern");
-        return new RegExp(v, "i");
+        // Only query rules match a whole name. Providers, exceptions and raw rules match parts of a URL.
+        return new RegExp(parameter ? `^(?:${v})$` : v, "i");
     };
     const all = (list: unknown) => {
         if (list != null && !Array.isArray(list)) throw new Error("not a list");
         return (list ?? []) as unknown[];
     };
-    const usable = (list: unknown) => all(list).flatMap(v => { try { return [pattern(v)]; } catch { return []; } });
+    const usable = (list: unknown, parameter = false) => all(list).flatMap(v => {
+        try { return [pattern(v, parameter)]; } catch { return []; }
+    });
     const made: RuleSet[] = [];
     for (const [name, provider] of Object.entries(data?.providers ?? {})) {
         try {
             // Without one of its exceptions a provider would change links that it mustn't.
-            const set = { name, urlPattern: pattern(provider?.urlPattern), exceptions: all(provider.exceptions).map(pattern), rules: usable(provider.rules), rawRules: usable(provider.rawRules) };
+            const set = {
+                name,
+                urlPattern: pattern(provider?.urlPattern),
+                exceptions: all(provider.exceptions).map(v => pattern(v)),
+                rules: usable(provider.rules, true),
+                rawRules: usable(provider.rawRules)
+            };
             if (set.rules.length || set.rawRules.length) made.push(set);
         } catch (e) { logger.warn(`left out the rules for ${name}:`, e); }
     }
@@ -84,13 +93,17 @@ function rulesFrom(data: ClearUrlsData) {
     return made;
 }
 
+const siteOf = (url: URL) => `${url.protocol}//${url.username}:${url.password}@${url.host}`;
+
 const settings = definePluginSettings({
     status: {
         type: OptionType.COMPONENT,
         description: "",
-        component: () => running && !loaded
-            ? Paragraph({ children: "The rules aren't loaded yet, so links are sent unchanged. Cinder keeps trying." })
-            : null,
+        component: () => {
+            if (!running) return Paragraph({ children: "ClearURLs is off. It leaves links unchanged." });
+            if (!loaded) return Paragraph({ children: "The rules aren't loaded yet, so links are sent unchanged. Cinder keeps trying." });
+            return Paragraph({ children: "Rules loaded. ClearURLs checks links when you send or edit a message." });
+        },
     },
 });
 
@@ -104,7 +117,7 @@ export default definePlugin({
           contacts: ["raw.githubusercontent.com"] },
     ],
     security: [
-        { text: "Changes the links you send by rules that it downloads from GitHub." },
+        { text: "Uses downloaded rules to change links in messages you send or edit." },
     ],
     requires: ["message.send"],
 
@@ -181,7 +194,8 @@ export default definePlugin({
         // Cheap way to check if there are any search params
         if (url.searchParams.entries().next().done) return match;
 
-        const before = url.href;
+        const before = url.href, site = siteOf(url);
+        let broken = false;
         // Check rules for each provider that matches
         this.rules.forEach(({ urlPattern, exceptions, rawRules, rules }) => {
             if (!urlPattern.test(url.href) || exceptions?.some(ex => ex.test(url.href))) return;
@@ -205,8 +219,12 @@ export default definePlugin({
             rawRules?.forEach(rawRule => {
                 cleanedUrl = cleanedUrl.replace(rawRule, "");
             });
-            url = new URL(cleanedUrl);
+            const cleaned = URL.canParse(cleanedUrl) ? new URL(cleanedUrl) : null;
+            if (cleaned) url = cleaned; else broken = true;
         });
+
+        // Cinder: a cleaned link goes to the same site, or it stays as it was typed.
+        if (broken || siteOf(url) !== site) return match;
 
         // Nothing to remove: the link stays as it was typed, in whatever form.
         return url.href === before ? match : url.toString();

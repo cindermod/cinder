@@ -119,6 +119,20 @@ def test_the_date_in_the_program(tmp_path):
     assert discord_end.build_time(str(tmp_path / "gone.exe")) == 0
 
 
+def test_cached_start_defers_date_readers():
+    # The test runner already imports these modules. Check the launcher source
+    # instead of relying on the contents of sys.modules at this point.
+    import ast
+
+    for module in (cinder, discord_end):
+        filename = module.__file__
+        assert filename
+        tree = ast.parse(Path(filename).read_text(encoding="utf-8"))
+        imports = {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
+        imports.update(node.module for node in tree.body if isinstance(node, ast.ImportFrom) and node.module is not None)
+        assert not {"calendar", "mmap"} & imports
+
+
 def test_windows_and_linux_read_the_same_date():
     import linux_discord
     assert (discord_end.RELEASE.pattern, discord_end.DEV.pattern) == (linux_discord.RELEASE.pattern, linux_discord.DEV.pattern)
@@ -323,6 +337,7 @@ def test_after_the_end_discords_own_app_is_offered_once(pc):
     pc.round(3600)
     assert cinder.ask_too_old(pc.a, pc.now) and pc.opened == [str(pc.own / "phoenix-2.0.7")] and len(pc.windows) == 1
     assert "doesn't support the new one yet" in pc.windows[0] and "date and time" not in pc.windows[0]
+    assert "discord.com/app" in pc.windows[0]
     pc.now += 60
     assert cinder.without_cinder(pc.a) and len(pc.windows) == 1         # the next start: no question
     pc.now += 2 * 3600
@@ -350,6 +365,49 @@ def test_a_wrong_clock_is_named(pc):
 def told(pc):
     f = pc.home / discord_end.FILE
     return json.loads(f.read_text()) if f.exists() else {}
+
+
+def test_only_a_failed_attempt_is_shown_as_failed(pc):
+    running(pc, OLD)
+
+    def why():
+        status = cinder.tell_end(pc.a, pc.cfg(), lambda n: "")
+        assert status is not None
+        return status["why"]
+
+    assert pc.round(-6 * DAY) is None and not pc.looks
+    assert why() == ""
+    pc.brings = False
+    assert pc.round(-4 * DAY) == "quiet"
+    assert why() == "failed"
+    pc.server = None
+    pc.round(-3 * DAY)
+    assert why() == "offline"
+    pc.server, pc.brings = (2, 0, 9), True
+    assert pc.round(-2 * DAY) == "quiet"
+    running(pc, NEW)
+    assert why() == ""   # before the first check on the new version
+
+
+@pytest.mark.parametrize("rc", [None, 1, cinder.CHECK_STOPPED])
+def test_no_download_failure_for_a_skipped_or_unanswered_check(pc, monkeypatch, rc):
+    running(pc, OLD)
+    monkeypatch.setattr(cinder, "run_check_update", lambda *args, **kw: rc)
+    assert pc.round(-4 * DAY) == "quiet"
+    assert pc.state()["new"] == NEW
+    status = cinder.tell_end(pc.a, pc.cfg(), lambda n: "")
+    assert status is not None
+    assert status["why"] == ""
+
+
+def test_a_different_offer_has_no_failure_yet(pc):
+    running(pc, OLD)
+    pc.brings = False
+    assert pc.round(-9 * DAY, asked=True) == "now"
+    assert cinder.no_newer(pc.state()) == "failed"
+    pc.server = (2, 0, 10)
+    assert pc.round(-7 * DAY) is None
+    assert pc.state()["new"] == NEWER and cinder.no_newer(pc.state()) == ""
 
 
 def test_what_the_page_is_told(pc):

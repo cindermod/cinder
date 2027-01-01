@@ -56,11 +56,11 @@ def chapter(key):
     links = links.replace(f'href="/dev-{key}"', f'aria-current="page" href="/dev-{key}"')
     prev = f'<a href="/dev-{keys[at-1]}">← {LESSONS[keys[at-1]][0]}</a>' if at else ''
     following = (f'<a href="/dev-{keys[at+1]}">{LESSONS[keys[at+1]][0]} →</a>'
-                 if at + 1 < len(keys) else '<a href="/developers">All chapters →</a>')
+                 if at + 1 < len(keys) else '<a href="/developers#chapters">All chapters →</a>')
     return f'''<div class="rail inner course">
-  <aside aria-label="Chapters"><a href="/developers">Developer guide</a>{links}</aside>
+  <aside aria-label="Chapters"><a href="/developers">Developers</a>{links}</aside>
   <article class="developers lesson">
-    <a class="toc-link" href="/developers">← Developer guide</a>
+    <a class="toc-link" href="/developers">← Developers</a>
     <div class="chapter-label">Chapter {at + 1} of {len(keys)} · {level}</div>
     <h1>{title}</h1>
     {body}

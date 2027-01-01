@@ -14,14 +14,37 @@ import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption }
 import { Grid } from "@components/Grid";
 import { sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { hasModalOpen, openModal } from "@utils/modal";
+import { closeModal, hasModalOpen, openModal } from "@utils/modal";
 import { Modal, showToast, Toasts, useRef, UserStore, useState } from "@webpack/common";
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, currentLogin, onLoginLost } from "cinder/stores";
 
 import type { DiscordGif } from ".";
 
 const logger = new Logger("GifProviderSwitcher");
 const RESULTS = 12, COLUMNS = 3;
 const TILE_W = 170, TILE_H = 120;
+
+// Retire both the pending search and the clickable results, even if a
+// second account has already disconnected by the time the reply arrives.
+let session = {};
+const windows = new Set<string>();
+
+export function resultSession() {
+    return session;
+}
+
+export function dismissResults() {
+    session = {};
+    for (const key of [...windows]) closeModal(key);
+    windows.clear();
+}
+
+export function watchLogin() {
+    const lost = onLoginLost(dismissResults);
+    const changed = onAccountsChange(() => { if (!accountCertain()) dismissResults(); });
+    return () => { lost(); changed(); dismissResults(); };
+}
 
 interface Provider {
     search(q: string, limit: number, mediaFormat: string, locale: string): Promise<DiscordGif[]>;
@@ -82,28 +105,40 @@ export const tenorCommand = (source: () => { provider: Provider; name: string; l
         required: true
     }],
     async execute(args: any[], ctx: any) {
+        if (!accountCertain()) return;
+        const login = currentLogin(), opened = session;
         const query = String(findOption(args, "query", "")).trim();
         const { provider, name, locale } = source();
+        const current = () => opened === session && login === currentLogin() && accountCertain() && source().provider === provider;
         let gifs: DiscordGif[];
         try {
             gifs = await provider.search(query, RESULTS, "gif", locale);
         } catch (e) {
+            if (!current()) return;
             logger.warn("the search of a /tenor command failed", e);
             return showToast(`${name} did not answer`, Toasts.Type.FAILURE);
         }
+        if (!current()) return;
         if (!gifs.length) return showToast(`${name} found no GIFs`, Toasts.Type.MESSAGE);
 
+        let closed = false, key: string;
+        const forget = () => { closed = true; windows.delete(key); };
         const pick = async (gif: DiscordGif) => {
+            if (closed || !current()) return true;
             try {
                 await sendMessage(ctx.channel.id, { content: gif.url });
             } catch {
+                if (closed || !current()) return true;
                 showToast("The GIF could not be sent", Toasts.Type.FAILURE);
                 return false;
             }
+            if (closed || !current()) return true;
             provider.registerShare(gif.id, query, locale).catch(() => { });
             return true;
         };
-        const key = openModal(props => <Results {...props} gifs={gifs} query={query} name={name} place={placeOf(ctx.channel)} pick={pick} />);
-        if (!hasModalOpen(key)) showToast("Cinder can't open a window here yet", Toasts.Type.FAILURE);
+        key = openModal(props => current() ? <Results {...props} gifs={gifs} query={query} name={name} place={placeOf(ctx.channel)} pick={pick} /> : null,
+            { onCloseCallback: forget, onDropped: forget });
+        if (hasModalOpen(key)) windows.add(key);
+        else showToast("Cinder can't open a window here yet", Toasts.Type.FAILURE);
     }
 });

@@ -18,13 +18,15 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
     const C = bootCinder(base);
     const listed = C.host.features().flatMap(f => C.host.functions(f));
     // Asked by the runtime itself, in no feature (httpFallback: the desktop core's own, for a call cut off; changesHeld, accountConnected: cinder/accounts.js, no and yes where they are missing;
-    // userPluginCut: only the desktop core has a folder for user plugins; hoverEnd: macOS doesn't have it, and @components/Button
+    // userPluginCut, userPluginFetch, userPluginText, userPluginReview, pluginData: only the desktop core has a folder for user plugins; saveFile: @api/Upload looks whether it is there; utf8Text: TextDecoder decodes by itself without it; hoverEnd: macOS doesn't have it, and @components/Button
     // looks whether it is there, so it must get no stand-in and must not make a feature "no")
-    const own = new Set(["hostInfo", "hoverEnd", "guildOpen", "httpFallback", "httpGuarded", "changesHeld", "accountConnected", "commandNames", "userPluginCut"]);
+    const own = new Set(["hostInfo", "hoverEnd", "utf8Text", "guildOpen", "httpFallback", "httpGuarded", "changesHeld", "accountConnected", "commandNames", "userPluginCut", "userPluginFetch", "userPluginText", "userPluginReview", "pluginData", "saveFile"]);
     const notListed = [...NATIVE_NAMES].filter(n => !listed.includes(n) && !own.has(n));
     // core/js.cpp's updater functions are named cinder_n_*, which the harness's table reader skips.
     check("every core/js.cpp function is in one feature", notListed, []);
     check("no function is in two features", listed.length, new Set(listed).size);
+    check("desktop slash commands describe submission without promising suggestions", C.host.words("commands"),
+        "run plugin slash commands when you submit them");
     const mac = bootCinder(base, { without: ["hoverEnd"] });
     check("a host without hoverEnd still has settings components", mac.host.has("settings.component"), true);
     check("a host without hoverEnd gets no stand-in for it", typeof globalThis.__native.hoverEnd, "undefined");

@@ -31,7 +31,7 @@ def test_default_layout_is_unchanged():
     m, out = _release()
     for f in m["files"]:
         assert os.path.isfile(os.path.join(out, *f["url"].split("/")))
-        if f["role"] != "script":
+        if f["role"] not in ("script", "setup"):
             assert f["url"] == f"0.15.0/{f['name']}"
     assert "notes" not in m and "notes_url" not in m
     # for whom it is: the installer and the updater on Linux take no other
@@ -50,6 +50,18 @@ def test_flat_layout_for_github_release_assets():
     assert len(names) == len(set(n.lower() for n in names))   # one folder of assets, no clashes
     sums = open(os.path.join(out, "SHA256SUMS")).read()
     assert "cinder-windows-x86_64.zip" in sums and "/" not in sums.replace("0.15.0+", "")
+
+
+def test_the_debian_package_is_in_the_manifest():
+    for flat in (False, True):
+        m, out = _release(flat=flat)
+        [deb] = [f for f in m["files"] if f["role"] == "setup"]
+        path = os.path.join(out, "cinder-setup_0.15.0_all.deb")
+        assert deb == {"name": os.path.basename(path), "os": "linux", "arch": "x86_64", "role": "setup", "size": os.path.getsize(path),
+                       "sha256": make_manifest.sha256_file(path), "url": os.path.basename(path)}
+        with open(os.path.join(out, "manifest.txt"), encoding="utf-8") as f:    # what gets signed beside manifest.json
+            assert f"file\tlinux\tx86_64\tsetup\t{deb['name']}\t{deb['size']}\t{deb['sha256']}\t{deb['url']}\n" in f.read()
+        assert "linux-x86_64" not in m["missing"] and "linux-aarch64" in m["missing"]
 
 
 def test_a_discord_known_not_to_work():

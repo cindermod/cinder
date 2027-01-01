@@ -19,7 +19,7 @@ import phxpatch as P  # noqa: E402
 RENDER, ANIM = 0x1000, 0x8000
 
 
-def render(props=b"\x07", sete=True, calls=1, stores=5):
+def render(props=b"\x07", sete=True, calls=1, stores=5, spec="488d5510"):
     """push rbp; mov rdi, rdx; then `calls` times: the spec (`stores` 16-byte stores to
     [rbp + 0x10 + 0x10 * i]; lea rdx, [rbp + 0x10]); call ANIM; mov [rbp+0x40], eax; test eax, eax;
     sete al; and al, [props]; ret. Returns (code, return address of the first call)."""
@@ -28,7 +28,7 @@ def render(props=b"\x07", sete=True, calls=1, stores=5):
     for _ in range(calls):
         for i in range(stores):
             code += bytes.fromhex("0f2945") + bytes([0x10 + 0x10 * i])    # movaps [rbp + 0x10 + 0x10 * i], xmm0
-        code += bytes.fromhex("488d5510")                                  # lea rdx, [rbp + 0x10]
+        code += bytes.fromhex(spec)                                        # lea rdx, [rbp + 0x10]
         at = RENDER + len(code)
         code += b"\xe8" + struct.pack("<i", ANIM - (at + 5))
         first = first or at + 5
@@ -37,9 +37,9 @@ def render(props=b"\x07", sete=True, calls=1, stores=5):
     return bytes(code + b"\xc3"), first
 
 
-def anim(none_at=b"\x18", zero_at=b"\x08", exit_xor=True):
+def anim(none_at=b"\x18", zero_at=b"\x08", exit_xor=True, spec="4889d3"):
     """The driver's start as on every build (rbx = spec), the exit at its end."""
-    head = bytes.fromhex("55" "4889d3" "48894d68")              # push rbp; mov rbx, rdx; mov [rbp+0x68], rcx
+    head = bytes.fromhex("55" + spec + "48894d68")              # push rbp; mov rbx, rdx; mov [rbp+0x68], rcx
     a = bytes.fromhex("448b7b") + none_at + bytes.fromhex(     # mov r15d, [rbx+0x18]
         "4489fa" "81ea00ca9a3b" "b802000000" "0f43c2" "85c0")  # mov edx, r15d; sub edx, 1e9; mov eax, 2; cmovae; test
     b = bytes.fromhex("448b7b") + zero_at + bytes.fromhex(     # mov r15d, [rbx+8]
@@ -91,7 +91,32 @@ def _refused(*a, **kw):
 
 def test_found():
     code, ret = render()
-    assert _find(code) == {"anim": ANIM, "anim_ret": ret}
+    assert _find(code) == {"anim": ANIM, "anim_ret": ret, "spec": "rdx"}
+
+
+IN_R9: tuple[dict, dict] = {"spec": "4c8d4d10"}, {"spec": "4c89cb"}          # lea r9, [rbp + 0x10]; mov rbx, r9
+
+
+def test_the_spec_in_r9():
+    code, ret = render(**IN_R9[0])
+    assert _find(code, anim(**IN_R9[1])) == {"anim": ANIM, "anim_ret": ret, "spec": "r9"}
+    assert "does not keep r9" in (_refused(code) or "")             # the driver has it from rdx
+    assert "does not keep rdx" in (_refused(render()[0], anim(**IN_R9[1])) or "")
+
+
+def test_each_form_has_its_own_name():
+    saved = P._typing_dots
+    try:
+        for spec, other in (("rdx", "r9"), ("r9", "rdx")):
+            P._typing_dots = lambda img: {"anim": ANIM, "anim_ret": 1, "spec": spec}
+            assert P._typing_dots_anim(None, spec) == ANIM
+            try:
+                P._typing_dots_anim(None, other)
+            except P.Absent:
+                continue
+            raise AssertionError(f"{other} was taken for {spec}")
+    finally:
+        P._typing_dots = saved
 
 
 def test_render_refusals():
@@ -125,7 +150,7 @@ def test_real_builds():
         if not os.path.isfile(exe):
             print(f"skip  {build}: no {exe}")
             continue
-        assert P._typing_dots(P.Image(exe)) == {"anim": anim_fn, "anim_ret": ret}, build
+        assert P._typing_dots(P.Image(exe)) == {"anim": anim_fn, "anim_ret": ret, "spec": "rdx"}, build
 
 
 if __name__ == "__main__":

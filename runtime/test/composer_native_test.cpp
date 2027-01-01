@@ -23,9 +23,22 @@ static std::vector<std::string> g_refuse_asked, g_pre_asked, g_ran;   // what ea
 static bool g_refuse = false;
 static int g_pre = 0;
 
+// Phoenix's list of the message's files, and what lets go of it
+struct FileList { uint64_t capacity; void* data; uint64_t size; };
+static int g_client = 0, g_waiting = 0, g_lists = 0, g_drops = 0, g_files = -2;
+static void* __fastcall list_files(FileList* out, void* client, uint64_t channel) {
+    CHECK(client == &g_client && channel == 100000000000000001ull);
+    g_lists++;
+    *out = {(uint64_t)g_waiting, g_waiting ? &g_waiting : nullptr, (uint64_t)g_waiting};
+    return out;
+}
+static void __fastcall drop_files(FileList* list) { CHECK(list->size == (uint64_t)g_waiting); g_drops++; }
+
 void vp_log(const char*, ...) {}
 uint8_t* cinder_exe_base() { return g_submit; }
 uint8_t* cinder_symbol_opt(const char* name) {
+    if (!strcmp(name, "staged_files")) return (uint8_t*)&list_files;
+    if (!strcmp(name, "staged_files_drop")) return (uint8_t*)&drop_files;
     return !strcmp(name, "submit_classify") ? g_submit : !strcmp(name, "autocomplete_enter") ? g_picker : nullptr;
 }
 // As core/js.cpp answers while JavaScript is up, with these commands registered.
@@ -34,7 +47,7 @@ bool cinder_js_too_long_command(const std::string& text) { return enter_names_co
 bool cinder_js_has_command(const std::string& text) { return enter_names_command(kNames, text); }
 int cinder_js_run_command(const std::string& text, uint64_t) { g_ran.push_back(text); return enter_names_command(kNames, text); }
 bool cinder_js_refuse_send(const std::string& text, uint64_t) { g_refuse_asked.push_back(text); return g_refuse; }
-int cinder_js_pre_send(const std::string& text, uint64_t) { g_pre_asked.push_back(text); return g_pre; }
+int cinder_js_pre_send(const std::string& text, uint64_t, int files) { g_pre_asked.push_back(text); g_files = files; return g_pre; }
 void cinder_set_composer_at_enter(bool) {}
 std::string ui_inject_draft() { return {}; }
 bool ui_inject_box_text(const void*, void*, std::string*) { return false; }
@@ -161,6 +174,24 @@ int main() {
     CHECK(out[0] == 4 && g_sends == before_run && g_ran == std::vector<std::string>{"/tenor cat"});
     CHECK(stays("/tenor " + tail) && g_pre_asked.empty());
     g_pre = 0;
+    // The message's files: plugins are told, also about a message of files alone, and the list is let go of each time
+    auto enter = [&](const char* text, int waiting, void* client) {
+        g_waiting = waiting;
+        g_files = -2;
+        g_pre_asked.clear();
+        ((submit_t)g_hooks.at(g_submit))(out, client, 100000000000000001ull, text, strlen(text), 6, 7);
+        return g_files;
+    };
+    CHECK(enter("look", 2, &g_client) == 1);
+    CHECK(enter("look", 0, &g_client) == 0);
+    CHECK(enter("look", 1, nullptr) == -1);
+    CHECK(enter("", 1, &g_client) == 1 && g_pre_asked == std::vector<std::string>{""});
+    CHECK(enter("", 0, &g_client) == -2 && g_pre_asked.empty());   // (nothing to send)
+    g_pre = 1;
+    before_run = g_sends;
+    CHECK(enter("", 1, &g_client) == 1 && out[0] == 3 && g_sends == before_run);   // cancelled: text and files stay
+    g_pre = 0;
+    CHECK(g_lists == 5 && g_drops == g_lists);
     printf("composer_native: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

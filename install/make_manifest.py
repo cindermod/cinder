@@ -12,7 +12,8 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
   OUT/<version>/manifest.json            the same manifest, kept for the page's older versions
   OUT/SHA256SUMS                         sha256 of every file in OUT, for people checking by hand
   OUT/cinder-setup_<version>_all.deb     the no-terminal installer for Debian/Ubuntu (linux-pkg/make_deb.py):
-                                         a "Cinder" menu entry that runs install.sh --window
+                                         a "Cinder" menu entry that runs install.sh --window. It is in the manifest
+                                         (role "setup") for the people who check it: no installer or update reads it
   OUT/<version>/<asset>                  the release's files
 
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
@@ -39,12 +40,12 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
+import argparse, datetime, gzip, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "patcher"))
-from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL, sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
+from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL, app_content_id, sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 from linux import app_modules  # noqa: E402  (what linux.py --install copies)
 sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
@@ -94,6 +95,31 @@ def cinder_version():
     short = subprocess.run([sys.executable, tool], capture_output=True, text=True, check=True).stdout.strip()
     full = subprocess.run([sys.executable, tool, "--full"], capture_output=True, text=True, check=True).stdout.strip()
     return short, full
+
+
+def commit_time():
+    """When this checkout's commit was made, 0 without git. The files of the Linux bundle have this time: the same for
+    everybody who builds the commit, and another one in the next release (an installed libcinder.so is known by its
+    size, time and place: linux.py stamp)."""
+    try:
+        r = subprocess.run(["git", "-C", REPO, "log", "-1", "--format=%ct"], capture_output=True, text=True)
+    except OSError:
+        return 0
+    return int(r.stdout) if r.returncode == 0 and r.stdout.strip() else 0
+
+
+def write_bundle(path, entries, when):
+    """A .tar.gz of entries: (name, mode, bytes or the path of a file). It has nothing of the machine it is made on
+    (user, modes, times), so the same files give the same bytes."""
+    with open(path, "wb") as f, gzip.GzipFile(filename="", fileobj=f, mode="wb", mtime=when) as z, \
+            tarfile.open(fileobj=z, mode="w") as t:
+        for name, mode, data in entries:
+            if isinstance(data, str):
+                with open(data, "rb") as source:
+                    data = source.read()
+            info = tarfile.TarInfo(name)     # (no user: the numbers are 0 and the names empty)
+            info.size, info.mode, info.mtime = len(data), mode, when
+            t.addfile(info, io.BytesIO(data))
 
 
 def classify(name):
@@ -184,6 +210,65 @@ def app_list(names):
     return "".join(n + "\n" for n in sorted(names - {APP_LIST}))
 
 
+def windows_content(path):
+    """Optional fingerprints of the app files, independent of ZIP dates and the build stamp."""
+    if not zipfile.is_zipfile(path):
+        return {}
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        if APP_LIST not in names or "Cinder.exe" not in names or len(set(names)) != len(names):
+            return {}
+        packed = set(names) - {APP_LIST, "VERSION"}
+        if RUNTIME_DLL in packed or archive.getinfo(APP_LIST).file_size > 1 << 20:
+            return {}
+        data = archive.read(APP_LIST)
+        if data != app_list(packed).encode("utf-8"):
+            return {}
+        hashes = {}
+        for name in packed:
+            digest = hashlib.sha256()
+            with archive.open(name) as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    digest.update(chunk)
+            hashes[name] = digest.hexdigest()
+        return {"list_sha256": hashlib.sha256(data).hexdigest(), "content_sha256": app_content_id(hashes)}
+
+
+def linux_content(path):
+    """Fingerprint the regular files copied by linux.copy_app without extracting the archive."""
+    hashes = {}
+    seen = set()
+    modules = []
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            for entry in archive:
+                name = entry.name
+                if not entry.isfile() or name in seen:
+                    return {}
+                seen.add(name)
+                if name in ("VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+                    continue
+                if re.fullmatch(r"patcher/[A-Za-z0-9_]+[.]py", name):
+                    modules.append(name.split("/")[1])
+                elif name not in ("libcinder.so", "cinder-scan"):
+                    return {}
+                stream = archive.extractfile(entry)
+                if stream is None:
+                    return {}
+                digest = hashlib.sha256()
+                with stream:
+                    while chunk := stream.read(1 << 20):
+                        digest.update(chunk)
+                hashes[name] = digest.hexdigest()
+    except (OSError, EOFError, tarfile.TarError):
+        return {}
+    if not {"libcinder.so", "cinder-scan", "patcher/linux.py", "patcher/updater.py", "VERSION"} <= seen:
+        return {}
+    listing = "".join(name + "\n" for name in sorted(modules))
+    hashes["cinder-modules.txt"] = hashlib.sha256(listing.encode("ascii")).hexdigest()
+    return {"content_sha256": app_content_id(hashes)}
+
+
 def collect(dist):
     """This checkout's build outputs, renamed to asset names, into dist. Returns the names written.
     Only what was built is collected; nothing is built here."""
@@ -249,27 +334,14 @@ def collect(dist):
         if source and mapplatforms.built_from(scan) != source:
             raise SystemExit(f"{scan} was built from other source than scanner/ has now: build it again with scanner/build_release.sh")
 
-        def nobodys(ti, mode=None):   # (else the release says which user built it)
-            ti.uid = ti.gid = 0
-            ti.uname = ti.gname = ""
-            ti.mode = mode or ti.mode
-            return ti
-
-        with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
-            t.add(so, "libcinder.so", filter=nobodys)
-            # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
-            # needs it, but a bundle unpacked by hand should run as it is.
-            t.add(scan, "cinder-scan", filter=lambda ti: nobodys(ti, 0o755))
-            # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
-            for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-                t.add(os.path.join(REPO, doc), doc, filter=nobodys)
-            for name, path in linux_patcher().items():
-                t.add(path, name, filter=nobodys)
-            data = (full + "\n").encode()
-            info = tarfile.TarInfo("VERSION")
-            info.size = len(data)
-            info.mode = 0o644
-            t.addfile(info, io.BytesIO(data))
+        # cinder-scan is 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
+        # needs it, but a bundle unpacked by hand should run as it is. Its Capstone (BSD) wants its notice with the
+        # binary; the rest come along.
+        write_bundle(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), [
+            ("libcinder.so", 0o755, library), ("cinder-scan", 0o755, scan),
+            *((doc, 0o644, os.path.join(REPO, doc)) for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md")),
+            *((name, 0o644, path) for name, path in linux_patcher().items()),
+            ("VERSION", 0o644, (full + "\n").encode())], commit_time())
         note("cinder-linux-x86_64.tar.gz")
         shutil.copy2(so + ".debug", os.path.join(dist, DEBUG_FILE))
         note(DEBUG_FILE)
@@ -282,7 +354,7 @@ NOTES_MAX = 4000   # characters: the notice and the Updater page show a short ch
 
 
 def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None, flat=False, notes=None,
-         notes_url=None, older=None):
+         notes_url=None, older=None, urgent=False):
     """Writes the release into out. Returns the manifest dict. flat: every file at the top of out
     (GitHub release assets) instead of under <version>/. older: a copy of the tree that is online now, whose
     versions the page lists."""
@@ -311,11 +383,22 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         shutil.copy2(os.path.join(dist, name), dst)
         files.append({"name": name, "os": os_, "arch": arch, "role": role, "size": os.path.getsize(dst),
                       "sha256": sha256_file(dst), "url": f"{sub}/{name}" if sub else name})
+        if os_ == "windows" and role == "app":
+            files[-1].update(windows_content(dst))
+        elif os_ == "linux" and role == "bundle":
+            files[-1].update(linux_content(dst))
     for name in SCRIPTS:
         dst = os.path.join(out, name)
         write_script(os.path.join(HERE, name), dst)
         files.append({"name": name, "os": "any", "arch": "any", "role": "script", "size": os.path.getsize(dst),
                       "sha256": sha256_file(dst), "url": name})
+    bundles = [f["arch"] for f in files if f["role"] == "bundle"]
+    if bundles:     # one package, at the top of out: its name has the version. It is listed with x86_64 when there is one
+        sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
+        import make_deb
+        deb = make_deb.build(version, out)
+        files.append({"name": os.path.basename(deb), "os": "linux", "arch": max(bundles), "role": "setup", "size": os.path.getsize(deb),
+                      "sha256": sha256_file(deb), "url": os.path.basename(deb)})
     have = {f"{f['os']}-{f['arch']}" for f in files if f["os"] != "any"}
     manifest = {
         "schema": 1,
@@ -332,6 +415,8 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         manifest["min_updater"] = min_updater
     if notes:
         manifest["notes"] = notes
+    if urgent:
+        manifest["urgent"] = True
     if notes_url:
         manifest["notes_url"] = notes_url
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
@@ -339,10 +424,6 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         f.write("\n")
     with open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(manifest_text(manifest))
-    if "linux-x86_64" in have or "linux-aarch64" in have:
-        sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
-        import make_deb
-        make_deb.build(version, out)
     if flat:
         dl_page.write_sums(out)
     else:
@@ -372,7 +453,7 @@ def manifest_text(m):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("--collect", metavar="DIST", help="gather this checkout's build outputs into DIST and stop")
     ap.add_argument("--dist", help="folder with the release's asset files")
     ap.add_argument("--out", help="empty folder to write the release into")
@@ -381,6 +462,7 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", help="oldest installed Cinder that may install this release by itself")
     ap.add_argument("--flat", action="store_true", help="every file at the top of OUT (GitHub release assets)")
+    ap.add_argument("--urgent", action="store_true", help="label this update as urgent without changing update settings")
     ap.add_argument("--notes", metavar="FILE", help="short plain-text changelog (UTF-8) for the update notice")
     ap.add_argument("--notes-url", help="https:// page with the full changelog (the GitHub release)")
     a = ap.parse_args(argv)
@@ -391,7 +473,7 @@ def main(argv=None):
         ap.error("--dist and --out are needed (or --collect DIST)")
     notes = open(a.notes, encoding="utf-8").read() if a.notes else None
     m = make(a.dist, a.out, a.compat, a.version, a.build, min_updater=a.min_updater, flat=a.flat, notes=notes,
-             notes_url=a.notes_url)
+             notes_url=a.notes_url, urgent=a.urgent)
     print(f"Cinder {m['version']}: {len(m['files'])} files in {a.out}")
     for f in m["files"]:
         print(f"  {f['os']}-{f['arch']:<8} {f['role']:<14} {f['name']} ({f['size']} bytes)")

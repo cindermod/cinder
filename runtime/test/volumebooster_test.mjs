@@ -278,6 +278,29 @@ check("once that batch is answered, B's next answer is changed again", answer("P
 ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3))));   // back to this account
 drain();
 
+// The old user is still in UserStore between IDENTIFY and READY. These requests
+// and updates have no account ID. They cannot read or replace either user's data.
+{
+    await flush();
+    const snapshot = stored();
+    getReq(1);
+    C.intercept("send:2", JSON.stringify({ op: 2, d: {} }));
+    check("unconfirmed sign-in leaves an earlier answer alone", answer("GET", 1, u2(200, T3)), u2(200, T3));
+    check("unconfirmed gateway echo is not restored", update(u2(200, T3)), u2(200, T3));
+    update(around());
+    check("the outgoing cap still applies without an account", patch(1, u2(375, T3)), u2(200, T3));
+    getReq(1);
+    await flush();
+    check("full updates and outgoing changes leave saved volumes alone", stored(), snapshot);
+    check("READY with its own account still restores",
+        ready(SELF, around(entry(1, U1, setting(200, T1)), entry(1, U2, setting(200, T3)))),
+        around(entry(1, U1, setting(300, T1)), entry(1, U2, setting(290, T3))));
+    check("unconfirmed requests cannot borrow a later login", [answer("GET", 1, u2(200, T3)), answer("PATCH", 1, u2(200, T3))],
+        [u2(200, T3), u2(200, T3)]);
+    getReq(1);
+    check("a confirmed request restores normally", answer("GET", 1, u2(200, T3)), u2(290, T3));
+}
+
 // A key's earlier entry over 200 and its later one under: the earlier is still
 // capped on the PATCH Phoenix sends (nothing kept); two volume fields in one entry: both capped.
 const earlierOver = b64([...len(16, entry(1, U2, setting(275, T1))), ...len(16, entry(1, U2, setting(150, T2)))]);

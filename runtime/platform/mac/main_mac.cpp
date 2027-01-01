@@ -171,6 +171,7 @@ void cinder_main() {
     vp_log("cinder loaded (macOS): pid=%d", (int)getpid());
     install_hooks();
     debug_mac_start();
+    cinder_user_native_start();   // (nothing is loaded here yet: the page of a plugin with C++ says so)
     cinder_js_start();
 }
 

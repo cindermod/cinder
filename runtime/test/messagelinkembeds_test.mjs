@@ -19,7 +19,7 @@ const C = bootCinder({
         return true;
     },
 });
-const [{ default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines }, { MessageStore }] = await bundle(["plugins/messageLinkEmbeds/index.tsx", "@webpack/common"]);
+const [{ default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines, reactionRows }, { MessageStore }] = await bundle(["plugins/messageLinkEmbeds/index.tsx", "@webpack/common"]);
 const { describe } = await bundle("js/cinder/ui.js");
 C.sync();
 
@@ -31,14 +31,15 @@ const settle = async () => { for (let i = 0; i < 3; i++) await wait(1000); };
 const G = "100000000000000001", GEN = "100000000000000010", SECRET = "100000000000000011", DM = "100000000000000012";
 const ME = "200000000000000001", ALICE = "200000000000000002", BOB = "200000000000000003";
 const P = b => String(b.reduce((a, x) => a | (1n << BigInt(x)), 0n));
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
-    user: { id: ME, username: "me" },
+const ready = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
+    user: { id, username: "me" },
     users: [{ id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" }, { id: BOB, username: "bob" }],
     guilds: [{ id: G, name: "Forge", icon: "gi", owner_id: BOB, roles: [{ id: G, permissions: P([10, 11]) }, { id: "300000000000000001", name: "mods", permissions: "0" }],
         channels: [{ id: GEN, type: 0, name: "general" }, { id: SECRET, type: 0, name: "secret", permission_overwrites: [{ id: G, type: 0, allow: "0", deny: P([10]) }] }] }],
-    merged_members: [[{ user_id: ME, roles: [] }]],
+    merged_members: [[{ user_id: id, roles: [] }]],
     private_channels: [{ id: DM, type: 1, recipient_ids: [ALICE] }],
 } }));
+ready(ME);
 C.setSelected(GEN);
 const msg = (id, channel_id, content, extra = {}) => ({ id, channel_id, guild_id: channel_id === DM ? undefined : G, author: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" },
     content, timestamp: "2026-12-01T10:00:00.000Z", attachments: [], embeds: [], ...extra });
@@ -64,8 +65,19 @@ gw("MESSAGE_CREATE", msg("400000000000000001", GEN, `hello <@${BOB}> in <#${GEN}
 const linking = msg("400000000000000002", GEN, `look ${link(GEN, "400000000000000001")}`, { author: { id: BOB, username: "bob" } });
 let v = view(linking);
 check("in the store: no request", requests, []);
-check("card: where it is", v.text.includes("Server - #general"), true);
-check("card: author and time", [v.text.includes("Alice"), v.text.includes(new Date("2026-12-01T10:00:00.000Z").toLocaleString())], [true, true]);
+check("card: where it is", v.text.includes("Server - Forge › #general"), true);
+check("card: author and time", [v.text.includes("Alice"), v.text.some(t => /^12\/1\/26, \d+:[03]0 [AP]M$/.test(t))], [true, true]);
+const styleOf = (el, words) => {
+    if (el == null || typeof el !== "object") return undefined;
+    if (Array.isArray(el)) { for (const e of el) { const st = styleOf(e, words); if (st) return st; } return undefined; }
+    if (typeof el.type === "function") return styleOf(el.type(el.props ?? {}), words);
+    return [el.props?.children].flat().join("") === words ? el.props.style : styleOf(el.props?.children, words);
+};
+gw("GUILD_ROLE_CREATE", { guild_id: G, role: { id: "300000000000000002", name: "red", position: 2, color: 0xff0000, permissions: "0" } });
+gw("GUILD_MEMBER_UPDATE", { guild_id: G, user: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" }, nick: "Al", roles: ["300000000000000002"] });
+const named = Plugin.renderMessageAccessory({ message: linking });
+check("card: the nickname in the role's colour", [view(linking).text.includes("Al"), styleOf(named, "Al")?.color], [true, "#ff0000"]);
+gw("GUILD_MEMBER_UPDATE", { guild_id: G, user: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" }, nick: null, roles: [] });
 check("card: text with mentions, channel, emoji and role by name", v.text.includes("hello @bob in #general :blob: @mods"), true);
 check("card: server icon and author avatar", v.img, ["https://cdn.discordapp.com/icons/100000000000000001/gi.png?size=32", "https://cdn.discordapp.com/avatars/200000000000000002/a1.png?size=32"]);
 
@@ -87,6 +99,63 @@ const fitted = (() => { const el = Plugin.renderMessageAccessory({ message: fetc
 check("fitted size", fitted, [400, 200]);
 check("the file that isn't an image: a line with its name", v?.text.some(t => t.includes("notes.txt")), true);
 check("file line with its size", fileLines({ attachments: [{ filename: "a.zip", size: 1536, content_type: "application/zip" }, { filename: "b.png", content_type: "image/png" }] }), ["\u{1F4CE} a.zip (1.5 KB)"]);
+
+// What has no text, image or file of its own still says what it is.
+{
+    let n = 0;
+    const words = extra => {
+        const id = `42000000000000${String(1000 + n++)}`, from = `43000000000000${String(1000 + n)}`;
+        gw("MESSAGE_CREATE", msg(id, GEN, extra.content ?? "", extra));
+        const v = view(msg(from, GEN, link(GEN, id)));
+        return { all: v.text.join("|"), img: v.img.slice(2) };
+    };
+    const bot = words({ embeds: [{ type: "rich", title: "Build 12", description: "All green", fields: [{ name: "Time", value: "3 min" }], image: { url: "https://x.test/b.png", width: 10, height: 10 } }] });
+    check("a bot's embed: its title, text, fields and image", [["Build 12", "All green", "Time: 3 min"].map(t => bot.all.includes(t)), bot.img], [[true, true, true], ["https://x.test/b.png"]]);
+    const fwd = words({ message_snapshots: [{ message: { content: "passed on", attachments: [{ filename: "a.txt", content_type: "text/plain" }], embeds: [] } }] });
+    check("a forwarded message: its text and files", ["Forwarded", "passed on", "a.txt"].map(t => fwd.all.includes(t)), [true, true, true]);
+    check("a sticker: its name", words({ sticker_items: [{ id: "1", name: "Wave", format_type: 1 }] }).all.includes("Sticker: Wave"), true);
+    check("a poll: its question", words({ poll: { question: { text: "Tea?" } } }).all.includes("Tea?"), true);
+    check("a Tenor GIF: its picture", words({ content: "x", embeds: [{ type: "gifv", url: "https://tenor.com/view/x", thumbnail: { url: "https://x.test/t.png", width: 9, height: 9 } }] }).img, ["https://x.test/t.png"]);
+    const secret = words({ content: "||https://x.test/plot||", embeds: [{ type: "article", url: "https://x.test/plot", title: "He did it", thumbnail: { url: "https://x.test/p.png" } }] });
+    check("the preview of a hidden link stays hidden", [secret.all.includes("He did it"), secret.img], [false, []]);
+    const masked = words({ embeds: [{
+        type: "rich", title: "title ||answer||", description: "x".repeat(480) + " ||ending" + "y".repeat(100) + "|| ok",
+        fields: [{ name: "Time", value: "3 min" }],
+    }] });
+    check("cover titles in the rich card", [masked.all.includes("title [spoiler]"), masked.all.includes("answer")], [true, false]);
+    check("cover before cutting the embed", [masked.all.includes("ending"), masked.all.includes("[spoiler] ok")], [false, true]);
+    const label = "w".repeat(498);
+    const wide = words({ embeds: [{ type: "rich", description: label + "👍🏽!" }] });
+    check("embed preview keeps skin tone with emoji", wide.all.includes(label + "…"), true);
+    const hidden = words({ embeds: [{
+        type: "rich", author: { name: "author ||ending||" },
+        fields: [{ name: "||name||", value: "visible ||value||" }],
+    }] });
+    check("field and author spoilers", ["ending", "name", "value", "visible"].map(name => hidden.all.includes(name)), [false, false, false, true]);
+    const pic = words({ content: "||a `||` https://EXAMPLE.com/a.png||", embeds: [
+        { type: "rich", title: "Page", image: { url: "https://example.com/a.png", width: 10, height: 10 } }
+    ] });
+    check("a covered rich picture is not loaded", pic.img, []);
+    const story = words({ content: "||a `||` https://EXAMPLE.com/plot||", embeds: [
+        { type: "article", url: "https://example.com/plot", title: "ending", thumbnail: { url: "https://example.com/a.png" } }
+    ] });
+    check("cover the whole card of a hidden URL", [story.all.includes("ending"), story.img], [false, []]);
+    check("only buttons: not an empty card", words({ components: [{ type: 1, components: [] }] }).all.includes("Open the message"), true);
+}
+
+// The reactions are a row at the end of the card: Discord's emoji as a picture, the others as text, each with its number.
+{
+    const words = reactions => {
+        messageCache.set(`${GEN}:400000000000000077`, msg("400000000000000077", GEN, "liked", { reactions }));
+        const el = view(msg("400000000000000078", GEN, link(GEN, "400000000000000077")));
+        return [el.text.slice(el.text.indexOf("liked") + 1), el.img.filter(u => u.includes("/emojis/"))];
+    };
+    check("reactions: emoji and numbers", words([{ emoji: { id: null, name: "❤️" }, count: 2, me: false }, { emoji: { id: "123456", name: "blob" }, count: 1, me: true }]),
+        [["❤️", "2", "1"], ["https://cdn.discordapp.com/emojis/123456.webp?size=32"]]);
+    const twenty = Array.from({ length: 20 }, (_, i) => ({ emoji: { id: null, name: "❤️" }, count: i < 10 ? 1 : 1000 }));
+    check("many reactions: in rows that fit into the card", reactionRows({ reactions: twenty }).map(r => r.length), [8, 6, 5, 1]);
+    check("no reactions: no row", [words(undefined), words([]), words([{ emoji: { id: null, name: "❤️" }, count: 0 }])], [[[], []], [[], []], [[], []]]);
+}
 
 // Vencord's automod embeds setting, and what makes "prefer" fall back to the rich card.
 const pic = { attachments: [{ content_type: "image/png" }], embeds: [] };
@@ -303,6 +372,32 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     await reply();
     check("off and on before the answer: it is shown", draw(), 2);
 
+    hold = false;
+    for (let i = 0; i < 50 && answers.length; i++) await reply();
+    await fresh();
+    hold = true;
+    view(links[48]); await wait(0);
+    ready(BOB);
+    C.setSelected(GEN);
+    view(links[48]);
+    await reply();
+    check("same link for the next account: discard the old answer", messageCache.size, 0);
+    await wait(1499);
+    check("the old pause still counts", asked().length, 1);
+    await wait(1);
+    check("the new account asks once for itself", asked().length, 2);
+    await reply();
+    check("the new answer is displayed", view(links[48])?.text.includes("linked"), true);
+    const previousSchedule = C.uiSchedule;
+    let urgent = false;
+    C.uiSchedule = soon => { urgent ||= !!soon; };
+    C.http("req:POST /auth/logout", "/auth/logout", 0, "");
+    C.uiSchedule = previousSchedule;
+    check("logout hides a visible preview immediately", [urgent, view(links[48]), messageCache.size], [true, null, 0]);
+    ready(ME);
+    C.setSelected(GEN);
+    check("a changed login clears the cache before rendering", [view(links[48]), messageCache.size], [null, 0]);
+
     // ---- what changed between wanting and asking, and between asking and the answer ----
     const again = async () => { hold = false; while (answers.length) await reply(); await fresh(); hold = true; };
     let [a, b, c] = links;
@@ -452,11 +547,51 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     const el = Plugin.renderMessageAccessory({ message: msg("400000000000000911", GEN, link(GEN, "410000000000000011")) });
     check("a click", click(el), true);
     check("shows that one and leaves the other covered", [pics(shows("11")).map(u => u.split("/").pop()), cover(shows("11"))], [["open.png", "flag.png"], 1]);
+    gw("MESSAGE_CREATE", msg("410000000000000014", GEN, "", { attachments: [png("flag", { flags: 8 })] }));
+    check("same URL on another message stays covered", [pics(shows("14")), cover(shows("14"))], [[], 1]);
     const embed = url => ({ type: "image", url, thumbnail: { url, width: 100, height: 100 } });
     gw("MESSAGE_CREATE", msg("410000000000000012", GEN, "look ||https://example.com/a.png|| and https://example.com/b.png", { embeds: [embed("https://example.com/a.png"), embed("https://example.com/b.png")] }));
     check("a picture from a link in hidden text is covered, the other link's is not", [pics(shows("12")), cover(shows("12"))], [["https://example.com/b.png"], 1]);
     stored.set("MessageLinkEmbeds.automodEmbeds", JSON.stringify("always"));
     gw("MESSAGE_CREATE", msg("410000000000000013", GEN, "", { attachments: [png("small", { flags: 8 })] }));
     check("the small preview covers it too", [pics(shows("13")), cover(shows("13"))], [[], 1]);
+    ready(BOB);
+    C.setSelected(GEN);
+    gw("MESSAGE_CREATE", msg("410000000000000011", GEN, "", { attachments: [png("flag", { flags: 8 })] }));
+    click(el);
+    check("a revealed spoiler and an old click both stay with the previous login", [pics(shows("11")), cover(shows("11"))], [[], 1]);
+}
+
+{
+    ready(ME);
+    C.setSelected(GEN);
+    Plugin.settings.store.automodEmbeds = "never";
+    requests.length = 0;
+    const target = "490000000000000001";
+    const url = link(GEN, target);
+    const source = msg("490000000000000002", GEN, url);
+    gw("MESSAGE_CREATE", msg(target, GEN, "visible target"));
+    gw("MESSAGE_CREATE", source);
+    check("ordinary source", view(source)?.text.includes("visible target"), true);
+    gw("MESSAGE_UPDATE", { id: source.id, channel_id: GEN, content: "||" + url + "||" });
+    check("a link hidden by a later edit", view(source), null);
+    check("no automatic card in a spoiler", view(msg("490000000000000003", GEN, "ok ||a `||` \n " + url + "||")), null);
+    check("a second visible link can still show the card",
+        view(msg("490000000000000004", GEN, "||" + url + "|| " + url))?.text.includes("visible target"), true);
+    const missing = link(GEN, "490000000000000005");
+    view(msg("490000000000000006", GEN, "||" + missing + "||"));
+    await settle();
+    check("no lookup for hidden links", requests, []);
+    const pic = "https://example.com/a.png";
+    const make = (id, content = "") => {
+        gw("MESSAGE_CREATE", msg(id, GEN, content, { embeds: [{ type: "image", url: pic, image: { url: pic, width: 40, height: 20 } }] }));
+        return view(msg("490000000000000007", GEN, link(GEN, id)));
+    };
+    check("a covered URL past literal bars", make("490000000000000008", "||a `||` " + pic + "||").img.includes(pic), false);
+    check("same URL after normalizing the host", make("490000000000000009", "||https://EXAMPLE.com/a.png||").img.includes(pic), false);
+    check("literal bars in code are not spoilers", make("490000000000000010", "`||" + pic + "||`").img.includes(pic), true);
+    check("marked file names stay hidden", fileLines({ attachments: [
+        { filename: "SPOILER_plot.txt" }, { filename: "outcome.txt", flags: 8 }, { filename: "ordinary.txt" }
+    ] }), ["📎 spoiler attachment", "📎 spoiler attachment", "📎 ordinary.txt"]);
 }
 done();

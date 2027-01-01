@@ -7,10 +7,27 @@
 // plugin keeps running as that plugin: its timers are the plugin's and are cleared when it stops. A
 // native await does not call .then, so its continuation would be no plugin's. Cinder's own js/
 // modules are embedded as they are, stay external to plugin bundles and keep native async.
-import { readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
+import { literalPluginName } from "./check-plugin/diagnostics.mjs";
 
 export const supported = { "async-await": false, "async-generator": false, "for-await": false };
+
+function entryOptions(entry) {
+    const helper = entry && ["tsx", "ts", "jsx", "js"].find(e => existsSync(join(dirname(entry), `native.${e}`)));
+    if (!helper) return { entryPoints: [entry] };
+    const name = literalPluginName(readFileSync(entry, "utf8"), extname(entry).slice(1));
+    const file = JSON.stringify("./" + basename(entry));
+    // Static imports run before the body of this wrapper. Let esbuild bundle
+    // the local entry as a synchronous callback so helpers are ready first.
+    const load = name
+        ? `__cinder.ourNative(${JSON.stringify(name)}, native, () => { const m = require(${file}); return m.default ?? m; });`
+        : `import plugin from ${file}; __cinder.ourNative(plugin.name, native);`;
+    return {
+        stdin: { resolveDir: dirname(entry), contents: `import * as native from "./native.${helper}"; ${load}` },
+        alias: { electron: "cinder/electron" },
+    };
+}
 
 // root: runtime/; entry: the plugin's index file; outfile: where its bundle goes.
 export function pluginBuildOptions(root, entry, outfile) {
@@ -22,7 +39,7 @@ export function pluginBuildOptions(root, entry, outfile) {
     for (const e of readdirSync(join(root, "js"))) if (e.startsWith("@")) external.push(e.replace(/\.js$/, ""), `${e.replace(/\.js$/, "")}/*`);
     return {
         absWorkingDir: root,   // the path comments in the bundle are relative to runtime/, from any folder
-        entryPoints: [entry],
+        ...entryOptions(entry),
         outfile,
         bundle: true,
         format: "esm",

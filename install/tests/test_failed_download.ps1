@@ -89,6 +89,15 @@ try { Clear-OldDownloads } finally { $open.Dispose() }
 Check 'old downloads go, the rest stays' (@(foreach ($d in $old, $new, $other) { @([IO.Directory]::GetFiles($d)).Count }) -join ' ') '1 3 3'
 Check 'behind a junction all stays'      (@([IO.Directory]::GetFiles($far)).Count) '3'
 Check 'one in use keeps no other'        (@([IO.Directory]::GetFiles($used) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ' ') 'install.log phoenix.distro'
+# Stop in the middle of a download, then retry immediately. The file stays
+# while the other installer holds the marker, even when the file is old.
+$marker = Join-Path $new 'phoenix-download.lock'
+$live = [IO.File]::Open($marker, 'CreateNew', 'Write', 'None')
+[IO.File]::SetLastWriteTimeUtc((Join-Path $new 'phoenix.tar'), [DateTime]::UtcNow.AddHours(-4))
+try { Clear-OldDownloads } finally { $live.Dispose() }
+Check 'another installer is busy' (@([IO.Directory]::GetFiles($new)).Count) '4'
+Clear-OldDownloads
+Check 'immediate retry after a cut' (@([IO.Directory]::GetFiles($new) | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object) -join ' ') 'install.log phoenix-download.lock'
 [IO.Directory]::Delete($link)   # (only the junction)
 foreach ($d in $used, $old, $new, $other, $far, $dir) { foreach ($f in [IO.Directory]::GetFiles($d)) { [IO.File]::Delete($f) }; [IO.Directory]::Delete($d) }
 exit $script:Fails

@@ -28,12 +28,11 @@ The applier holds update.lock while it swaps app\\ and patches; update.json "app
 what it was doing, so a round after a crash can finish the rollback (handoff_rollback). Between the
 swap's two renames there is no app\\ and nothing that could look: way_back() covers that moment.
 """
-import base64, contextlib, hashlib, json, os, re, shutil, stat, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+import base64, contextlib, hashlib, json, os, re, shutil, stat, sys, tempfile, time, urllib.parse, uuid
 
 if not getattr(sys, "frozen", False):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
 import buildinfo  # noqa: E402
-import net  # noqa: E402  (every https request)
 from buildinfo import discord_in as _discord_in, is_link as _is_link  # noqa: E402
 
 SCHEMA = 1
@@ -310,17 +309,21 @@ def local_ok():
 
 # ---------------------------------------------------------------- fetching (https only)
 
-class _HttpsOnly(net.HttpsOnly):
-    """Keeps the chain of redirects (chain[0] is the URL asked for)."""
+def _HttpsOnly(url):
+    """Load the network stack only for an update. A normal launch needs just the local state."""
+    import net
 
-    def __init__(self, url):
-        super().__init__()
-        self.chain = [url]
+    class Redirects(net.HttpsOnly):
+        def __init__(self, address):
+            super().__init__()
+            self.chain = [address]
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        self.chain.append(newurl)
-        return new
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
+            self.chain.append(newurl)
+            return new
+
+    return Redirects(url)
 
 
 def named_url(chain):
@@ -338,6 +341,8 @@ def open_url(url, timeout=60):
     """A readable response for an https:// URL (redirects only to https), or a local file when
     CINDER_ALLOW_LOCAL=1 (testing). Returns (stream, the URL that names the file (named_url) or path)."""
     if url.lower().startswith("https://"):
+        import net
+        import urllib.request
         handler = _HttpsOnly(url)
         opener = net.build_opener(handler)
         r = opener.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=timeout)
@@ -900,6 +905,55 @@ def _ready_to_install(paths, st, version, current, discord_build):
 
 # ---------------------------------------------------------------- check and stage
 
+def _matching_launcher(paths, files):
+    """Return file hashes only for the exact signed launcher, libraries, file list and script."""
+    try:
+        app = files["app"]
+        if not app.get("content_sha256") or not app.get("list_sha256") or not _directory(paths.app):
+            return None
+        if _digest(paths.script) != files["script"]["sha256"]:
+            return None
+        listing = os.path.join(paths.app, APP_LIST)
+        if _directory(listing):
+            return None
+        with open(listing, "rb") as f:
+            data = f.read((1 << 20) + 1)
+        if len(data) > 1 << 20 or hashlib.sha256(data).hexdigest() != app["list_sha256"]:
+            return None
+        hashes = {}
+        seen = set()
+        for name in data.decode("utf-8").splitlines():
+            if name.casefold() in seen or name.casefold() in (APP_LIST, "version", "version.txt"):
+                return None
+            seen.add(name.casefold())
+            if name == buildinfo.RUNTIME_DLL:
+                continue
+            if not PLAIN_PATH.fullmatch(name) or name.casefold() == buildinfo.RUNTIME_DLL:
+                return None
+            folder = paths.app
+            parts = name.split("/")
+            for part in parts[:-1]:
+                folder = os.path.join(folder, part)
+                if not _directory(folder):
+                    return None
+            hashes[name] = _digest(os.path.join(folder, parts[-1]))
+        if "Cinder.exe" not in hashes or buildinfo.RUNTIME_DLL not in seen or buildinfo.app_content_id(hashes) != app["content_sha256"]:
+            return None
+        return {**hashes, APP_LIST: app["list_sha256"]}
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def installed_matches(paths, manifest):
+    """Skip an offer only when the runtime also matches. Older manifests follow the regular path."""
+    try:
+        files = assets(manifest, paths.os_arch)
+        return (_matching_launcher(paths, files) is not None
+                and _digest(os.path.join(paths.app, buildinfo.RUNTIME_DLL)) == files["runtime"]["sha256"])
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     """Read the manifest and update the state. Returns (state, manifest or None, files base)."""
     st = load_state(paths)
@@ -920,6 +974,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     try:
         m, fbase = read_manifest(base, opener)
     except Exception as e:   # network, TLS, JSON: try again at the next interval
+        import net
         # A release already downloaded stays ready to install.
         st.update(state="staged" if resume and _verified_stage(paths, st, discord_build) else "failed",
                   error=f"Cinder could not check for updates.\n{net.why(e)}")
@@ -927,7 +982,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         _warn("update check: %s: %s", type(e).__name__, e)
         return st, None, None
     latest = m["version"]
-    st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"),
+    st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"), urgent=m.get("urgent") is True,
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
     have = parse_version(cur)
@@ -937,6 +992,10 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st["state"] = "idle"
     elif given_up(st, latest, discord_build):
         st.update(state="idle", error=f"Cinder {latest} did not work with Discord {discord_build or ''}. Cinder rolled back to the previous version and will wait for an update to either app.")
+    # No install or repair is needed when every payload already matches.
+    # A changed release still has to pass all compatibility checks below.
+    elif installed_matches(paths, m):
+        st["state"] = "idle"
     elif paths.arm and not is_for_arm(m):
         st.update(state="available", error=f"Cinder {latest} does not support Windows on ARM yet.")
     elif not supports(m, discord_build, paths.os_arch) and not runs_from_map(paths, m, discord_build):
@@ -1093,18 +1152,13 @@ def stage(paths, m, fbase, opener=open_url):
         raise ValueError("the build does not match the release version")
     files = assets(m, paths.os_arch)
     with new_stage(paths, version, receipt=True) as dest:
-        _stage_windows(m, files, fbase, opener, dest, paths.os_arch)
+        _stage_windows(m, files, fbase, opener, dest, paths)
     _log("Cinder %s is staged in %s", version, paths.stage(version))
     return version
 
 
-def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
-    version = m["version"]
-    dl = os.path.join(dest, "files")
-    for role in ("app", "runtime", "script"):
-        f = files[role]
-        download(join(fbase, f["url"]), os.path.join(dl, f["name"]), f["size"], f["sha256"], opener)
-    app = os.path.join(dest, "app")
+def _unpack_launcher(files, dl, app):
+    import zipfile
     with zipfile.ZipFile(os.path.join(dl, files["app"]["name"])) as z:
         for n in z.namelist():
             p = os.path.normpath(os.path.join(app, n))
@@ -1115,10 +1169,50 @@ def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
     shutil.rmtree(os.path.join(dl, "app"), ignore_errors=True)
     if not os.path.isfile(os.path.join(app, "Cinder.exe")):
         raise ValueError(f"{files['app']['name']} has no Cinder.exe")
+
+
+def _stage_windows(m, files, fbase, opener, dest, paths):
+    version = m["version"]
+    os_arch = paths.os_arch
+    dl = os.path.join(dest, "files")
+    app = os.path.join(dest, "app")
+    script = os.path.join(dest, "install.ps1")
+    build = m.get("build") or version
+    reuse = _matching_launcher(paths, files)
+    for role in (("runtime",) if reuse else ("app", "runtime", "script")):
+        f = files[role]
+        download(join(fbase, f["url"]), os.path.join(dl, f["name"]), f["size"], f["sha256"], opener)
+
+    if reuse:
+        # Only the signed list, never a directory copy. Leave the live installation alone.
+        for name in reuse:
+            source = os.path.join(paths.app, *name.split("/"))
+            target = os.path.join(app, *name.split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if _directory(source):
+                raise ValueError("the installed files changed during the update")
+            _copy_file(source, target)
+        shutil.copyfile(paths.script, script, follow_symlinks=False)
+        with open(os.path.join(app, "VERSION"), "xb") as f:
+            f.write((build + "\n").encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+    else:
+        _unpack_launcher(files, dl, app)
+        shutil.copyfile(os.path.join(dl, files["script"]["name"]), script)
     shutil.copyfile(os.path.join(dl, files["runtime"]["name"]), os.path.join(app, buildinfo.RUNTIME_DLL))
     with open(os.path.join(app, "version.txt"), "w", encoding="utf-8") as f:
-        f.write(m.get("build") or version)
-    shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
+        f.write(build)
+    payload = _payload(app, script)
+    if reuse:
+        # Recheck the staged bytes, including files that could have changed during the download.
+        expected = {"app/" + name: digest for name, digest in reuse.items()}
+        expected["install.ps1"] = files["script"]["sha256"]
+        expected["app/" + buildinfo.RUNTIME_DLL] = files["runtime"]["sha256"]
+        expected["app/VERSION"] = hashlib.sha256((build + "\n").encode("utf-8")).hexdigest()
+        expected["app/version.txt"] = hashlib.sha256(build.encode("utf-8")).hexdigest()
+        if payload != expected:
+            raise ValueError("the installed files changed during the update")
     d = (m.get("discord") or {}).get("-".join(os_arch)) or {}
     d = {**d, "builds": good_builds(d), "bad": bad_builds(d)}
     write_json(os.path.join(dest, "staged.json"), {"trust": RELEASE_KEY, "version": version, "build": m.get("build") or version,
@@ -1126,12 +1220,12 @@ def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
                                                     "staged": now_iso(), "discord_builds": sorted(d.get("builds") or {}),
                                                     "discord_bad": d["bad"],
                                                     "unlisted": d.get("unlisted"),
-                                                    "payload": _payload(app, os.path.join(dest, "install.ps1"))})
+                                                    "payload": payload})
 
 
 # ---------------------------------------------------------------- processes (Windows)
 
-def process_paths():
+def process_paths(*, strict=False):
     """{pid: full image path} of the processes this user can see (ctypes, no psutil)."""
     import ctypes
     from ctypes import wintypes
@@ -1139,7 +1233,11 @@ def process_paths():
     arr = (wintypes.DWORD * 4096)()
     needed = wintypes.DWORD()
     if not psapi.EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(needed)):
+        if strict:
+            raise ctypes.WinError()
         return {}
+    if strict and needed.value >= ctypes.sizeof(arr):
+        raise OSError("process list may be incomplete")
     out = {}
     for pid in arr[:needed.value // ctypes.sizeof(wintypes.DWORD)]:
         h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
@@ -1215,6 +1313,45 @@ def _discord_among(paths, used):
 
 
 # ---------------------------------------------------------------- the watcher's round
+
+_last_wait = None
+
+
+def _wait_reason(version, reason):
+    """Report a change once per watcher. Never include full process paths in the log."""
+    global _last_wait
+    key = (version, reason) if reason else None
+    if key and key != _last_wait:
+        _log("Cinder %s waits: %s", version, reason)
+    _last_wait = key
+
+
+def _local_time(seconds):
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(seconds)))
+    except (OSError, OverflowError, TypeError, ValueError):
+        return "unknown"
+
+
+def _blocked(paths, st, version, now, procs, my_pid, clicks):
+    if held_off(st, version, now) and not st.get("restart"):
+        _wait_reason(version, "next try at " + _local_time(st["retry_after"]))
+        return True
+    ignore = {my_pid, *clicks()}
+    seen = process_paths() if procs is None else procs
+    used = set(busy(paths, seen, ignore=ignore))
+    if not used:
+        _wait_reason(version, None)
+        return False
+    programs = []
+    for pid, path in seen.items():
+        if pid not in ignore and path in used:
+            born = process_born(pid)
+            since = _local_time(born / 10000000 - 11644473600) if born else "unknown"
+            programs.append(f"{os.path.basename(path)} (pid {pid}, started {since})")
+    _wait_reason(version, ", ".join(sorted(programs)))
+    return True
+
 
 def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, procs=None, now=None,
          handoff_wait=10, ask=None, runs=None, clicks=lambda: ()):
@@ -1352,6 +1489,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         try:
             stage(paths, m, fbase, opener)
         except Exception as e:
+            import net
             st = load_state(paths)
             st.update(state="failed", error=f"download failed: {net.why(e)}")
             save_state(paths, st)
@@ -1361,10 +1499,8 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     version = st.get("latest")
     if st.get("state") != "staged" or not version or not want:
         return None
-    if held_off(st, version, now) and not st.get("restart"):
-        return None   # a transient failure: try again later (or now, when the user asks to restart)
-    if busy(paths, procs, ignore={my_pid, *clicks()}):
-        return None   # Discord with Cinder is open: it goes in once it closes
+    if _blocked(paths, st, version, now, procs, my_pid, clicks):
+        return None
     st["mode"] = mode   # (the one from the last check can be another: the applier goes by this)
     if not _ready_to_install(paths, st, version, installed_build(paths), discord_build):
         return None

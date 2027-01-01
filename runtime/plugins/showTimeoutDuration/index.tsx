@@ -27,11 +27,11 @@ const enum DisplayStyle {
 
 const settings = definePluginSettings({
     displayStyle: {
-        description: "How to display the timeout duration",
+        description: "Wording in the message menu when you open it",
         type: OptionType.SELECT,
         options: [
-            { label: "In the Tooltip", value: DisplayStyle.Tooltip },
-            { label: "Next to the timeout icon", value: DisplayStyle.Inline, default: true },
+            { label: "Include the username", value: DisplayStyle.Tooltip },
+            { label: "Duration only", value: DisplayStyle.Inline, default: true },
         ],
     }
 });
@@ -61,7 +61,7 @@ function renderTimeout(message: any, inline: boolean) {
 
 export default definePlugin({
     name: "ShowTimeoutDuration",
-    description: "Shows how much longer a user's timeout will last, either in the timeout icon tooltip or next to it",
+    description: "Open a message menu to see the time left on the author's timeout.",
     tags: ["Servers", "Utility"],
     authors: [Devs.Ven, Devs.Sqaaakoi],
     privacy: [],

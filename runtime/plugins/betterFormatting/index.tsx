@@ -18,13 +18,16 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
 import { copyWithToast } from "@utils/clipboard";
 import definePlugin, { OptionType } from "@utils/types";
+import { graphemes, splitMessageTokens } from "cinder/graphemes";
+import { hostWorks } from "cinder/host";
+import { currentLogin, accountCertain } from "cinder/stores";
 import { ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore } from "@webpack/common";
 
 const FORMATS = [
     ["superscript", "Superscript", "^^", true],
     ["smallcaps", "Smallcaps", "%%", true],
-    ["fullwidth", "Full Width", "##", true],
-    ["upsidedown", "Upsidedown", "&&", true],
+    ["fullwidth", "Fullwidth", "##", true],
+    ["upsidedown", "Upside Down", "&&", true],
     ["varied", "Varied Caps", "==", true],
     ["leet", "Leet (1337)", "++", false],
     ["thicc", "Extra Thicc", "$$", false],
@@ -35,8 +38,8 @@ const FORMATS = [
 
 const options: Record<string, any> = {};
 for (const [id, name, wrapper, on] of FORMATS) {
-    options[id + "Format"] = { type: OptionType.BOOLEAN, description: `Active: ${name}`, default: on };
-    options[id + "Wrapper"] = { type: OptionType.STRING, description: `Wrapper: ${name}`, default: wrapper };
+    options[id + "Format"] = { type: OptionType.BOOLEAN, description: `Use the format ${name}`, default: on };
+    options[id + "Wrapper"] = { type: OptionType.STRING, description: `What to put around text for ${name}`, default: wrapper };
 }
 options.fullWidthMap = {
     type: OptionType.SELECT, description: "Fullwidth style",
@@ -63,6 +66,9 @@ const escape = (s: string) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
 
 function doFormat(s: Record<string, any>, text: string, wrapper: string, offset: number): string {
     if (!wrapper || text.substring(offset, offset + wrapper.length) !== wrapper) return text;
+    // A disabled style can still have the same wrapper as an active one.
+    const active = FORMATS.find(([id]) => s[id + "Format"] && s[id + "Wrapper"] === wrapper)?.[0];
+    if (!active) return text;
     let returnText = text;
     const len = text.length;
     const begin = text.indexOf(wrapper, offset);
@@ -71,6 +77,7 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
     if (end !== -1) end += wrapper.length - 1;
     if (s.chainFormats) {
         for (const w of wrapperIds) {
+            if (!s[w.replace("Wrapper", "Format")]) continue;
             const newText = doFormat(s, returnText, s[w], begin + wrapper.length);
             if (returnText !== newText) {
                 returnText = newText;
@@ -80,49 +87,84 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
     }
     returnText = returnText.replace(new RegExp(`([^]{${begin}})${escape(wrapper)}([^]*)${escape(wrapper)}([^]{${len - end - 1}})`), (_match, before, middle, after) => {
         let letterNum = 0;
-        middle = middle.replace(/./g, (letter: string) => {
+        const convert = (letter: string) => {
             const index = replaceList.indexOf(letter);
             letterNum += 1;
-            if (wrapper === s.fullwidthWrapper) {
+            if (active === "fullwidth") {
                 if (s.fullWidthMap) return index !== -1 ? fullwidthList[index] : letter;
                 return index !== -1 ? letterNum === middle.length ? letter.toUpperCase() : letter.toUpperCase() + " " : letter;
-            } else if (wrapper === s.superscriptWrapper) {
+            } else if (active === "superscript") {
                 return index !== -1 ? superscriptList[index] : letter;
-            } else if (wrapper === s.smallcapsWrapper) {
+            } else if (active === "smallcaps") {
                 return index !== -1 ? smallCapsList[index] : letter;
-            } else if (wrapper === s.upsidedownWrapper) {
+            } else if (active === "upsidedown") {
                 return index !== -1 ? upsideDownList[index] : letter;
-            } else if (wrapper === s.leetWrapper) {
+            } else if (active === "leet") {
                 return index !== -1 ? leetList[index] : letter;
-            } else if (wrapper === s.thiccWrapper) {
+            } else if (active === "thicc") {
                 return index !== -1 ? thiccList[index] : letter;
-            } else if (wrapper === s.variedWrapper) {
+            } else if (active === "varied") {
                 const compare = s.startCaps ? 1 : 0;
                 if (letter.toLowerCase() === letter.toUpperCase()) letterNum = letterNum - 1;
                 return index !== -1 ? letterNum % 2 === compare ? letter.toUpperCase() : letter.toLowerCase() : letter;
-            } else if (wrapper === s.firstcapsWrapper) {
+            } else if (active === "firstcaps") {
                 if (letterNum === 1 || middle[letterNum - 2] === " ") return letter.toUpperCase();
-            } else if (wrapper === s.uppercaseWrapper) {
+            } else if (active === "uppercase") {
                 return letter.toUpperCase();
-            } else if (wrapper === s.lowercaseWrapper) {
+            } else if (active === "lowercase") {
                 return letter.toLowerCase();
             }
             return letter;
-        });
-        if (wrapper === s.upsidedownWrapper && s.reorderUpsidedown) return before + middle.split("").reverse().join("") + after;
-        return before + middle + after;
+        };
+        if (active === "upsidedown") {
+            const parts = graphemes(middle).map(convert);
+            if (s.reorderUpsidedown) parts.reverse();
+            return before + parts.join("") + after;
+        }
+        return before + middle.replace(/./g, convert) + after;
     });
     return returnText;
 }
 
 export function format(text: string, s: Record<string, any> = settings.store): string {
+    const wraps = activeFormats(s).map(f => f.wrapper);
+    if (!wraps.some(w => text.includes(w))) return text;
+    const parts = splitMessageTokens(text);
+    if (parts.length === 1) return formatPlain(text, s);
+
+    // A wrapper can span several links or mentions. Give each a single
+    // character so reversing moves it as a unit and a wrapper inside it
+    // can't end the outer format. Never borrow a character the user typed.
+    const used = new Set(text + wraps.join(""));
+    const tokens = new Map<string, string>();
+    let code = 0xe000, masked = parts[0];
+    for (let i = 1; i < parts.length; i += 2) {
+        while (code <= 0xf8ff && used.has(String.fromCharCode(code))) code++;
+        if (code > 0xf8ff) return text;
+        const key = String.fromCharCode(code++);
+        let token = parts[i], end = "";
+        // A bare URL runs to the next space, including any closing wrapper.
+        if (/^https?:\/\//i.test(token)) {
+            const close = wraps.find(w => token.endsWith(w) && masked.includes(w));
+            if (close) {
+                token = token.slice(0, -close.length);
+                end = close;
+            }
+        }
+        tokens.set(key, token);
+        masked += key + end + parts[i + 1];
+    }
+    return formatPlain(masked, s).replace(/[\ue000-\uf8ff]/g, c => tokens.get(c) ?? c);
+}
+
+function formatPlain(text: string, s: Record<string, any>): string {
     for (let i = 0; i < text.length; i++) {
         if (text[i] === "`") {
             const next = text.indexOf("`", i + 1);
             if (next !== -1) i = next;
         } else if (text[i] === "@") {
-            const match = /@.*#[0-9]*/.exec(text.substring(i));
-            if (match && match.index === 0) i += match[0].length - 1;
+            const match = /^@[^@#\n]{2,32}#\d{4}(?!\d)/.exec(text.substring(i));   // a name with its number: @name#1234
+            if (match) i += match[0].length - 1;
         } else {
             for (const w of wrapperIds) {
                 if (!s[w.replace("Wrapper", "Format")]) continue;
@@ -151,24 +193,31 @@ export function toggleWrap(text: string, wrapper: string): string {
 export const activeFormats = (s: Record<string, any> = settings.store) =>
     FORMATS.filter(([id]) => s[id + "Format"] && s[id + "Wrapper"]).map(([id, name]) => ({ id, name, wrapper: String(s[id + "Wrapper"]) }));
 
+const copyToPaste = (text: string) => copyWithToast(text, "Copied to clipboard (paste it into the message box)");
+
 // Writes the wrapped message into the box; where this build can't write it, copies it instead.
 export function applyFormat(wrapper: string, channelId = SelectedChannelStore.getShownChannelIds()[0]) {
+    if (!accountCertain() || !channelId || channelId !== SelectedChannelStore.getShownChannelIds()[0]) return;
     const draft = DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "";
     const next = toggleWrap(draft, wrapper);
     if (next === draft) return;
-    if ((globalThis as any).__native.replaceDraftText?.(draft, next)) return;
-    copyWithToast(next, "Copied to clipboard (paste it into the message box)");
+    const result = (globalThis as any).__native.replaceDraftText?.(draft, next, channelId);
+    if (result === null || result) return; // a stale destination must not copy the draft
+    copyToPaste(next);
 }
 
 export function FormatMenu() {
-    const channelId = SelectedChannelStore.getShownChannelIds()[0];
-    const empty = !(DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "").trim();
+    const channelId = SelectedChannelStore.getShownChannelIds()[0], login = currentLogin();
+    // Where the message box can't be read (Linux for now), a format is copied to paste there.
+    const box = hostWorks("composer.text");
+    const empty = box && !(DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "").trim();
+    const apply = (wrapper: string) => box ? applyFormat(wrapper, channelId) : copyToPaste(wrapper + "text" + wrapper);
     const formats = activeFormats();
     return (
         <Menu.Menu navId="vc-better-formatting" onClose={() => { }}>
             {formats.length === 0 ? <Menu.MenuItem id="vc-bf-none" label="No formats are active" disabled action={() => { }} /> : null}
             {formats.map(f => (
-                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} action={() => applyFormat(f.wrapper, channelId)} />
+                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} freshNavAction action={() => { if (login === currentLogin()) apply(f.wrapper); }} />
             ))}
         </Menu.Menu>
     );
@@ -181,7 +230,8 @@ const FormatIcon = ({ height = 20, width = 20 }: { height?: number; width?: numb
 );
 
 const FormatButton: ChatBarButtonFactory = ({ isMainChat }) => {
-    if (!isMainChat) return null;
+    // The menu is all it has: where Cinder can't open one, there is no button.
+    if (!isMainChat || !hostWorks("menu.element")) return null;
     return (
         <ChatBarButton tooltip="Format message" onClick={(e: any) => ContextMenuApi.openContextMenu(e, () => <FormatMenu />)}>
             <FormatIcon />

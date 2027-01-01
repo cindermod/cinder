@@ -21,14 +21,15 @@
  *
  * The same colour for each user as there, given to the name above a message through Cinder's
  * userColor hook (kind "author", ui/message_header.cpp, Windows only for now). Cinder makes it
- * lighter or darker where it could not be read on the chat's background. Not done yet: the member
- * list, and names with a gradient, which keep it.
+ * lighter or darker where it could not be read on the chat's background. The member list's names get it
+ * through kind "memberList" (ui/member_row.cpp, Windows only). Names with a gradient keep it.
  */
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore } from "@webpack/common";
+import { hostPlatform } from "cinder/host";
 
 import { hash as h64 } from "./xxhash64";
 
@@ -62,10 +63,12 @@ const settings = definePluginSettings({
     },
     memberListColors: {
         description: "Replace role colors in the member list",
-        unavailable: "Not on Cinder yet: names in the member list keep Discord's color.",
-        restartNeeded: true,
+        get unavailable() {
+            return hostPlatform() === "windows" ? undefined : "Only on Windows for now: here names in the member list keep Discord's color.";
+        },
         type: OptionType.BOOLEAN,
-        default: true
+        default: true,
+        onChange: redraw
     },
     applyColorOnlyToUsersWithoutColor: {
         description: "Apply colors only to users who don't have a predefined color",
@@ -106,19 +109,23 @@ function hex(hue: number, s: number, l: number) {
 
 export default definePlugin({
     name: "IrcColors",
-    description: "Makes username colors in chat unique, like in IRC clients. On Cinder: the name above a message, on Windows with Discord 2.0.101989 or 2.0.102170.",
+    description: "Makes username colors in chat unique, like in IRC clients. On Cinder: the name above a message and in the member list, on Windows with Discord 2.0.101989 or 2.0.102170.",
     tags: ["Appearance", "Customisation"],
     authors: [Devs.Grzesiek11, Devs.jamesbt365],
     privacy: [],
     security: [],
     requires: ["message.authorColor"],
+    uses: ["color.memberRow"],
     settings,
 
     start: redraw,
     stop: redraw,
 
+    // Nothing else painted is asked about.
+    roleHeaderNames: () => [],
+
     userColor(kind: string, { channelId, userId, colored }: { channelId?: string; userId?: string; colored?: boolean; }) {
-        if (kind !== "author" || !userId) return;
+        if (kind !== "author" && !(kind === "memberList" && settings.store.memberListColors) || !userId) return;
         const { lightness, saturation, seed, applyColorOnlyInDms, applyColorOnlyToUsersWithoutColor } = settings.store;
         if (applyColorOnlyInDms && !isDm(channelId)) return;
         if (applyColorOnlyToUsersWithoutColor && colored) return;

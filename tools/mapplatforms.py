@@ -474,7 +474,8 @@ class Linux(Platform):
         """The binary's symbols and fields into work/<phoenix-build>/ (build.json with no edits and
         vp-symbols.json; the binary isn't copied, so its patched hash stays its stock one). A
         required symbol not found, or a field finder that failed, fails the scan as a required
-        symbol does on Windows; an optional symbol not found goes to the map's "missing"."""
+        symbol does on Windows; an optional symbol not found goes to the map's "missing", and a field Cinder
+        can do without (cinder_symbols.LINUX_EXTRA_FIELDS) to its "not_in_this_build"."""
         import patchmap
         import cinder_symbols
         name = os.path.basename(os.path.normpath(stock))
@@ -497,7 +498,9 @@ class Linux(Platform):
                 continue
             e = why.get(n, "not in this Discord build")
             (warnings if n in optional else hard).append({"patch": f"symbol:{n}", "error": e})
-        hard += [{"patch": n, "error": e} for n, e in errors if n not in names]   # "fields"
+        extras = {n: e for n, e in errors if n in cinder_symbols.LINUX_EXTRA_FIELDS and n not in fields}
+        warnings += [{"patch": f"field:{n}", "error": e} for n, e in extras.items()]
+        hard += [{"patch": n, "error": e} for n, e in errors if n not in names and n not in extras]   # "fields"
         folder = os.path.join(work, name)
         os.makedirs(folder, exist_ok=True)
         info = {"version": name, "status": "failed" if hard else "ok", "scanner": f"cinder-scan sha256:{patchmap.sha256_file(helper)}",

@@ -106,7 +106,7 @@ Translate.contextMenus.message(noCopy, { message: { id: "54", channel_id: "1", c
 check("menu: nothing added without a Copy Text group", noCopy[0].props.children.length, 1);
 // What the native side gets: the item and the stock item it goes after (core/context_menu.cpp keeps it there).
 const native = JSON.parse(C.messageMenu("Translate", JSON.stringify({ id: "55", channel_id: "1", content: "bonjour", embeds: [] })));
-check("native menu: Translate goes after copy-text", native.add.map(it => [it.id, it.after]), [["vc-trans", "copy-text"]]);
+check("native menu: Translate goes after copy-text", native.add.map(it => [it.label, it.after]), [["Translate", "copy-text"]]);
 
 reset(); answers.push(google("fr", "hello"));
 await c[0].props.children[1].props.action();
@@ -114,6 +114,30 @@ const shown = () => JSON.stringify(Translate.renderMessageAccessory({ message: {
 check("clicking Translate: the translation is shown under the message", shown().includes("hello") && shown().includes("French"), true);
 check("menu: still Translate while it is shown (no Hide item)", c[0].props.children[1].props.label, "Translate");
 check("forwarded-message previews get no translation", Translate.renderMessageAccessory({ message: { id: "50" }, isMessageSnapshot: true }), null);
+
+// Translate from the message menu. Hide before asking any provider, even on fallback.
+const byClick = m => open({ id: "77", ...m })[0].props.children[1].props.action();
+for (const [label, source, expected] of [
+    ["mixed", { content: "bon ||a\nb|| jour" }, "bon [spoiler] jour"],
+    ["forward", { message_snapshots: [{ message: { content: "mot ||cache||" } }] }, "mot [spoiler]"],
+    ["AutoMod", { embeds: [{ type: "auto_moderation_message", rawDescription: "un ||deux||" }] }, "un [spoiler]"],
+    ["only spoilers", { content: " ||mot||\n||autre|| " }, " ||mot||\n||autre|| "],
+    ["literal code", { content: "`||mot||` ||un `||` deux||" }, "`||mot||` [spoiler]"],
+]) {
+    reset(); answers.push(google("fr", "ok"));
+    await byClick(source);
+    check("Translate click: " + label, requests.map(r => r.url), [googleUrl("auto", "en", expected)]);
+}
+s.service = "deepl"; s.deeplApiKey = "k:fx";
+reset(); answers.push({ status: 456, text: "" }, google("fr", "ok"));
+await byClick({ content: "ici ||un||" });
+check("DeepL and fallback mask the same words", [JSON.parse(requests[0].body).text, requests[1].url],
+    [["ici [spoiler]"], googleUrl("auto", "en", "ici [spoiler]")]);
+s.service = "kagi";
+reset(); answers.push({ status: 200, json: { translation: "ok" } });
+await byClick({ content: "ici ||deux||" });
+check("Kagi gets the visible words", JSON.parse(requests[0].body).text, "ici [spoiler]");
+s.service = "google";
 
 // ---- Auto Translate ---------------------------------------------------------------------------
 s.sentInput = "auto"; s.sentOutput = "fr";
@@ -127,5 +151,71 @@ s.autoTranslate = true;
 reset(); answers.push(google("en", "bonjour"));
 await Translate.onBeforeMessageSend("1", msg);
 check("Auto Translate: sent translated, with the sent languages", [msg.content, requests[0].url], ["bonjour", googleUrl("auto", "fr", "hello")]);
+const warning = "Auto Translate changed the spoiler markers. Keeping the original message.";
+for (const [label, draft, reply] of [
+    ["lost both markers", "the ||answer||", "la reponse"],
+    ["lost one bar", "the ||answer||", "la ||reponse|"],
+    ["separated bars", "the ||answer||", "la | |reponse| |"],
+    ["one of two lost", "||one|| and ||two||", "||un|| et deux"],
+    ["moved into code", "||one||", "`||un||`"],
+    ["unexpected spoiler", "one", "||un||"],
+]) {
+    const outgoing = { content: draft };
+    reset(); answers.push(google("en", reply));
+    const failed = await run(Translate.onBeforeMessageSend("1", outgoing));
+    check("Auto Translate: " + label, [outgoing.content, failed, toasts, requests.map(r => r.url)],
+        [draft, { threw: warning }, [[warning, 2]], [googleUrl("auto", "fr", draft)]]);
+}
+const order = { content: "||one|| and ||two||" };
+reset(); answers.push(google("en", "||deux|| et ||un||"));
+await Translate.onBeforeMessageSend("1", order);
+check("Auto Translate accepts reordered closed spoilers", [order.content, toasts], ["||deux|| et ||un||", []]);
+
+// ---- translations that no longer fit
+const text = (id, content) => ({ id, channel_id: "1", content });
+const drawn = m => { const a = Translate.renderMessageAccessory({ message: m }); const out = a && typeof a.type === "function" ? a.type(a.props) : a; return out ? JSON.stringify(out) : ""; };
+const item = m => { const kids = [{ type: "MenuItem", props: { id: "copy-text" } }]; Translate.contextMenus.message(kids, { message: m }); return kids[1].props; };
+const out = [];
+const direct = globalThis.fetch;
+globalThis.fetch = () => new Promise(done => out.push(t => done({ ok: true, status: 200, json: async () => ({ sourceLanguage: "fr", translation: t }) })));
+const m = text("60", "un");
+let clicked = item(m).action();
+out.shift()("one"); await clicked;
+check("a translation is shown", drawn(m).includes("one"), true);
+check("after an edit it isn't", drawn(text("60", "deux")), "");
+
+// A missing content field is not an edit to an empty caption.
+const caption = { ...text("61", "un"), attachments: [{ id: "123", filename: "image.png" }] };
+C.storeFeed("MESSAGE_CREATE", caption);
+clicked = item(caption).action();
+out.shift()("one"); await clicked;
+C.storeFeed("MESSAGE_UPDATE", { id: "61", channel_id: "1", pinned: true });
+check("an update without the caption keeps its translation", drawn(caption).includes("one"), true);
+C.storeFeed("MESSAGE_UPDATE", text("61", ""));
+check("deleting the caption hides its translation even on the old row", drawn(caption), "");
+check("an ID-only row can't bring the old translation back", drawn({ id: "61" }), "");
+
+C.storeFeed("MESSAGE_UPDATE", text("61", "deux"));
+clicked = item(caption).action();
+C.storeFeed("MESSAGE_UPDATE", text("61", ""));
+out.shift()("two"); await clicked;
+check("a reply after the caption was deleted is dropped", drawn({ id: "61" }), "");
+
+const forward = { ...text("62", ""), message_snapshots: [{ message: { content: "trois" } }] };
+clicked = item(forward).action();
+out.shift()("three"); await clicked;
+check("a forwarded message with an empty caption still has text", drawn(forward).includes("three"), true);
+check("a row that only has an id still shows a valid translation", drawn({ id: "62" }).includes("three"), true);
+check("the row itself can report the empty edit", drawn(text("62", "")), "");
+
+const first = item(m).action(), second = item(m).action();
+out[1]("newer"); await second;
+out[0]("older"); await first; out.length = 0;
+check("two at once, answered the other way round: the later click's", [drawn(m).includes("newer"), drawn(m).includes("older")], [true, false]);
+clicked = item(m).action();
+Translate.stop();
+out.shift()("late"); await clicked;
+check("answered after the plugin was turned off: not shown", drawn(m), "");
+globalThis.fetch = direct;
 
 done();

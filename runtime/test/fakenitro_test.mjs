@@ -136,6 +136,13 @@ const party = cdn("104", "&animated=true&name=party");
 check("a fake animated emoji (webp, animated=true) shows as the emoji, its embed hidden",
     receive({ content: party, embeds: [{ type: "image", url: party }] }), { content: "<a:party:104>", sticker_items: [], embeds: 0, attachments: 0 });
 check("hyperlinked", receive({ content: `[party](${party})` }).content, "<a:party:104>");
+check("a sticker linked with brackets in the text", receive({ content: "[a [new] one](https://media.discordapp.net/stickers/888.png?name=Hi)" }).sticker_items.length, 1);
+{   // Long messages that are almost links: as fast as any other.
+    const long = ["[".repeat(660) + "x" + "](http://x".repeat(330), "](http://x".repeat(400), "[a](http://x".repeat(330), "[".repeat(4000), "[a]".repeat(1300), "<http://x".repeat(440), "[" + "[a]".repeat(1300) + "http://x.y/"];
+    const embeds = [{ type: "image", url: cdn("104") }], t = performance.now();
+    for (const content of long) for (const text of [content, `see ${content}`]) receive({ content: text, embeds: structuredClone(embeds) });
+    check("messages that are almost links take no time", performance.now() - t < 400, true);
+}
 check("a .gif link is animated", receive({ content: "https://cdn.discordapp.com/emojis/555.gif?size=48&name=blob" }).content, "<a:blob:555>");
 check("the name from your servers comes first", receive({ content: "https://cdn.discordapp.com/emojis/103.webp?name=other" }).content, "<:dog:103>");
 check("no name: FakeNitroEmoji", receive({ content: "https://cdn.discordapp.com/emojis/555.png" }).content, "<:FakeNitroEmoji:555>");
@@ -145,6 +152,8 @@ check("two links: left alone", receive({ content: `${party} ${party}` }).content
 set("transformCompoundSentence", true);
 check("transformCompoundSentence: each link, line breaks kept",
     receive({ content: `hi\n${party}  [x](${party})`, embeds: [{ type: "image", url: party }] }), { content: "hi\n<a:party:104>  <a:party:104>", sticker_items: [], embeds: 0, attachments: 0 });
+check("hyperlinked, with brackets in the text", [receive({ content: `hi [[party]](${party}) [x](${party})` }).content, receive({ content: `[[two] [words]](${party})` }).content, receive({ content: `[a [party](${party})` }).content],
+    ["hi <a:party:104> <a:party:104>", "<a:party:104>", "[a <a:party:104>"]);
 set("transformCompoundSentence", false);
 const sticker = "https://media.discordapp.net/stickers/202.png?size=160&name=dog%27s+day%21+%28ok%29&lossless=true";
 check("a fake sticker link shows as the sticker",

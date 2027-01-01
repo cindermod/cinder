@@ -457,6 +457,14 @@
       "rva": 266250182,
       "head": "415653504989f64889fb488b3569c0b6"
     },
+    "menu_emoji_open": {
+      "rva": 284454752,
+      "head": "554157415641554154534881ec480e00"
+    },
+    "menu_emoji_click": {
+      "rva": 284574776,
+      "head": "415741564154534881ecd80000004889"
+    },
     "toast_show": {
       "rva": 334898426,
       "head": "415741564154534881ec9800000089cb"
@@ -532,6 +540,134 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "deep_link_open": {
+      "rva": 299821214,
+      "head": "415741564154534883ec784889d34989"
+    },
+    "gateway_ws_next": {
+      "rva": 403353168,
+      "head": "554157415641554154534881eca80000"
+    },
+    "context_menu_open": {
+      "rva": 267185693,
+      "head": "4883ec484c8d442408f3410f1100f341"
+    },
+    "settings_body": {
+      "rva": 185573962,
+      "head": "554157415641554154534881ecc80300"
+    },
+    "settings_body_background": {
+      "rva": 185911733,
+      "head": "534883ec204889fb48897c2408488d7c"
+    },
+    "chat_column": {
+      "rva": 299174953,
+      "head": "554157415641554154534881ec580600"
+    },
+    "chat_column_background": {
+      "rva": 360252576,
+      "head": "55534881ec9800000089d54889fb488d"
+    },
+    "friends_page": {
+      "rva": 215055845,
+      "head": "554157415641554154534881ecf80800"
+    },
+    "asset_embedded_get": {
+      "rva": 404577350,
+      "head": "554157415641554154534881ece80000"
+    },
+    "paint_quad": {
+      "rva": 376267472,
+      "head": "554157415641554154534881ecd80200"
+    },
+    "voice_sound_play": {
+      "rva": 323653824,
+      "head": "554157415641554154534883ec68f30f"
+    },
+    "voice_sound_loop": {
+      "rva": 323646108,
+      "head": "4157415641554154534881ec80000000"
+    },
+    "boost_peek_lottie": {
+      "rva": 314604261,
+      "head": "4156534883ec48f30f114424044989f6"
+    },
+    "boost_row_lottie": {
+      "rva": 286140492,
+      "head": "534883ec50f30f1144240c4889fb0f10"
+    },
+    "tray_icon_load": {
+      "rva": 323533023,
+      "head": "554157415641554154534881ec480100"
+    },
+    "tile_paint": {
+      "rva": 359535392,
+      "head": "554157415641554154534881ecc80500"
+    },
+    "app_access_answer": {
+      "rva": 382147754,
+      "head": "0f94c04883c408c35541574156415541"
+    },
+    "msg_text_build": {
+      "rva": 287401667,
+      "head": "554157415641554154534881ec380100"
+    },
+    "ui_node_new_node": {
+      "rva": 269555776,
+      "head": "ff25aac9440b415741564154534883ec"
+    },
+    "ui_node_add_cached": {
+      "rva": 334207895,
+      "head": "4156534881ec980100004989fe48897c"
+    },
+    "ui_node_keyed_element": {
+      "rva": 290770121,
+      "head": "4157415641554154534881ec60010000"
+    },
+    "spoiler_is_open": {
+      "rva": 334216082,
+      "head": "48837f18000f84a60000004156535048"
+    },
+    "pending_friends_row": {
+      "rva": 434998624,
+      "head": "534881ec800000004889fb4889e74889"
+    },
+    "pending_home_total": {
+      "rva": 436578528,
+      "head": "4156534881ec880000004889fb488d7c"
+    },
+    "message_requests_count": {
+      "rva": 435209568,
+      "head": "554157415641554154534881ece80000"
+    },
+    "message_requests_badge_ret": {
+      "rva": 199635851,
+      "head": "4889442450488dbc2470020000e856eb"
+    },
+    "forum_default_layout": {
+      "rva": 437226496,
+      "head": "4156534883ec184889fb488974240848"
+    },
+    "forum_default_sort": {
+      "rva": 437230928,
+      "head": "534883ec104889fb48897424084881c7"
+    },
+    "voice_call_idle_check": {
+      "rva": 395994455,
+      "head": "4883f8010f85fe0400004989d6488d15"
+    },
+    "ringtone_secret_roll": {
+      "rva": 323652016,
+      "head": "734c48b900000000010000004821c848"
+    },
+    "sound_play": {
+      "rva": 323648001,
+      "head": "5541574156534881eca80000004889d3"
+    },
+    "sound_send": {
+      "rva": 323651069,
+      "head": "41574156534883ec704889fbff15b964"
     }
   },
   "fields": {
@@ -578,6 +714,7 @@
     "window_modifiers": 17384,
     "tokio_context": -5200,
     "rest_opts_size": 696,
+    "render_image_shift": 8,
     "a11y_label": 232,
     "a11y_role": 1265,
     "a11y_node_role": 124,
@@ -585,6 +722,10 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "ws_message_tag": 27,
+    "voice_sound_bytes": 1,
+    "window_view_stack": 11832,
+    "content_props_message_id": 504
   }
 }

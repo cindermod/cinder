@@ -9,9 +9,8 @@
  * "Translate" in the message menu shows the translation under the message (Vencord's
  * TranslationAccessory, drawn in Phoenix's message row), with Dismiss to hide it.
  * The chat bar button opens Vencord's Translate modal (the four languages and Auto Translate); a
- * right-click toggles Auto Translate, and the first time it is turned on Vencord's notice explains
- * it. Not on Cinder: Shift+click (Phoenix does not pass modifier keys to plugin elements) and the
- * "Auto Translate Enabled" tooltip.
+ * Shift-click (not on macOS) or a right-click toggles Auto Translate, and the first time it is turned
+ * on Vencord's notice explains it.
  */
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
@@ -24,7 +23,9 @@ import { Divider } from "@components/Divider";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
-import { Button, Menu, MessageStore, Modal, openModal, SearchableSelect, showToast, useMemo } from "@webpack/common";
+import { TooltipContainer } from "@components/TooltipContainer";
+import { Button, Menu, MessageStore, Modal, openModal, SearchableSelect, showToast, useEffect, useMemo, useState } from "@webpack/common";
+import { hideSpoilers } from "cinder/markdown";
 
 import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages, KagiLanguages } from "./languages";
 
@@ -76,8 +77,13 @@ const settings = definePluginSettings({
     },
     autoTranslate: {
         type: OptionType.BOOLEAN,
-        description: "Automatically translate your messages before sending. You can also Shift+click or right-click the translate button to toggle this",
+        description: "Automatically translate your messages before sending. Shift-click or right-click the Translate button to turn this on or off.",
         default: false,
+    },
+    showAutoTranslateTooltip: {
+        type: OptionType.BOOLEAN,
+        description: "Show a tooltip on the chat bar button when a message is translated automatically",
+        default: true,
     },
     manageTranslateSettings: {
         type: OptionType.COMPONENT,
@@ -209,11 +215,24 @@ async function kagiTranslate(text: string, sourceLang: string, targetLang: strin
     return { sourceLanguage: isText(data.detected_language?.label) ? data.detected_language.label : "?", text: data.translation };
 }
 
+function spoilerCount(text: string) {
+    let count = 0;
+    hideSpoilers(text, () => { count++; return ""; });
+    return count;
+}
+
 export async function translate(kind: "received" | "sent", text: string): Promise<TranslationValue> {
     const s = settings.store;
     const service = s.service === "google" ? googleTranslate : s.service === "kagi" ? kagiTranslate : deeplTranslate;
     try {
-        return await service(text, s[`${kind}Input`], s[`${kind}Output`]);
+        // A Translate click on just a spoiler asks for that text. Otherwise keep hidden
+        // words out of the request. The original still identifies the message after an edit.
+        if (kind === "received" && text.includes("||") && hideSpoilers(text, "").trim())
+            text = hideSpoilers(text, "[spoiler]");
+        const result = await service(text, s[`${kind}Input`], s[`${kind}Output`]);
+        if (kind === "sent" && spoilerCount(text) !== spoilerCount(result.text))
+            throw "Auto Translate changed the spoiler markers. Keeping the original message.";
+        return result;
     } catch (e) {
         const userMessage = typeof e === "string"
             ? e
@@ -313,8 +332,18 @@ function AutoTranslateConfirmModal(props: any) {
     );
 }
 
-const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
+// Vencord's "Auto Translate Enabled" above the button, for two seconds after a message was translated.
+// Cinder: a thread beside its channel has a button of its own, so each says which chat it is in.
+const tooltips = new Map<(show: boolean) => void, string>();
+let tooltipTimeout: ReturnType<typeof setTimeout> | undefined;
+
+const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat, channel }) => {
     const { autoTranslate } = settings.use(["autoTranslate"]);
+    const [shouldShowTranslateEnabledTooltip, setter] = useState(false);
+    useEffect(() => {
+        tooltips.set(setter, channel?.id);
+        return () => { tooltips.delete(setter); };
+    }, [channel?.id]);
     if (!isMainChat) return null;
     const toggle = () => {
         const newState = !autoTranslate;
@@ -322,23 +351,48 @@ const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
         if (newState && !settings.store.dismissedAutoTranslateAlert)
             openModal(props => <AutoTranslateConfirmModal {...props} />);
     };
-    return (
-        <ChatBarButton tooltip="Open Translate Modal" onClick={openTranslateModal} onContextMenu={toggle} buttonProps={{ "aria-haspopup": "dialog" }}>
+    const button = (
+        <ChatBarButton tooltip="Open Translate Modal" onClick={e => e.shiftKey ? toggle() : openTranslateModal()} onContextMenu={toggle} buttonProps={{ "aria-haspopup": "dialog" }}>
             {/* Vencord colours the icon green while Auto Translate is on */}
             <TranslateIcon color={autoTranslate ? "var(--status-positive, #23a55a)" : "var(--interactive-normal, #b5bac1)"} />
         </ChatBarButton>
     );
+    if (shouldShowTranslateEnabledTooltip && settings.store.showAutoTranslateTooltip)
+        return <TooltipContainer text="Auto Translate Enabled" forceOpen>{button}</TooltipContainer>;
+    return button;
 };
 
-// message id -> its translation, while shown (Vencord's TranslationAccessory state)
-const shown = new Map<string, TranslationValue>();
+// message id -> its translation, while shown (Vencord's TranslationAccessory state), and the text it is of: once the
+// message is edited it is not shown any more.
+const shown = new Map<string, TranslationValue & { of: string; }>();
+// message id -> the newest Translate click that waits for its answer. An older one, one from before Dismiss and one from
+// before the plugin was turned off show nothing any more.
+const waiting = new Map<string, object>();
 
-function showTranslation(id: string, t: TranslationValue) {
-    shown.set(id, t);
-    UiUpdate();
+function contentNow(message: any): string | undefined {
+    const current = MessageStore.getRawMessage(message.channel_id, message.id) ?? message;
+    // An ID-only row can't tell us whether the caption changed. An explicit empty string can.
+    return getMessageContent(current) || (current.content === undefined ? undefined : "");
+}
+
+async function translateMessage(message: any, content: string) {
+    const { id } = message;
+    const click = {};
+    waiting.set(id, click);
+    try {
+        const translation = await translate("received", content);
+        if (waiting.get(id) !== click) return;
+        const current = contentNow(message);
+        if (current !== undefined && current !== content) return;
+        shown.set(id, { ...translation, of: content });
+        UiUpdate();
+    } finally {
+        if (waiting.get(id) === click) waiting.delete(id);
+    }
 }
 
 function hideTranslation(id: string) {
+    waiting.delete(id);
     shown.delete(id);
     UiUpdate();
 }
@@ -348,6 +402,11 @@ const UiUpdate = () => (globalThis as any).__cinder.uiSchedule?.();
 function TranslationAccessory({ message }: { message: any; }) {
     const translation = shown.get(message.id);
     if (!translation) return null;
+    const content = contentNow(message);
+    if (content !== undefined && content !== translation.of) {
+        shown.delete(message.id);
+        return null;
+    }
     return (
         <div style={{ display: "flex", flexDirection: "column", color: "var(--text-muted)" }}>
             <span>{translation.text}</span>
@@ -376,17 +435,23 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             if (!message?.id) return;
-            const content = getMessageContent(MessageStore.getRawMessage(message.channel_id, message.id) ?? message);
+            const content = contentNow(message);
             if (!content) return;
             const group = findGroupChildrenByChildId("copy-text", children);
             if (!group) return;
             group.splice(group.findIndex((c: any) => c?.props?.id === "copy-text") + 1, 0, (
                 <Menu.MenuItem id="vc-trans" label="Translate" icon="Language"
-                    action={async () => {
-                        const trans = await translate("received", content);
-                        showTranslation(message.id, trans);
-                    }} />
+                    freshMessageAction
+                    action={() => translateMessage(message, content)} />
             ));
+        },
+    },
+
+    messagePopoverButton: {
+        icon: TranslateIcon,
+        render(message) {
+            const content = contentNow(message);
+            return content ? { label: "Translate", icon: TranslateIcon, onClick: () => translateMessage(message, content) } : null;
         },
     },
 
@@ -403,13 +468,18 @@ export default definePlugin({
     // Not async: a promise only when there is something to translate, so a message waits for
     // Translate only with Auto Translate on (where the host can't wait, a promise makes the send an
     // answer that comes later).
-    onBeforeMessageSend(_, message) {
+    onBeforeMessageSend(channelId, message) {
         if (!settings.store.autoTranslate) return;
         if (!message.content) return;
+        for (const [show, id] of tooltips) if (id === channelId) show(true);
+        clearTimeout(tooltipTimeout);
+        tooltipTimeout = setTimeout(() => tooltips.forEach((_, show) => show(false)), 2000);
         return translate("sent", message.content).then(trans => { message.content = trans.text; });
     },
 
     stop() {
+        clearTimeout(tooltipTimeout);
+        waiting.clear();
         shown.clear();
     },
 });

@@ -93,4 +93,11 @@ Plugin.settings.store.spotify = true;
 
 check("resolveRedirect: a non-short link is returned as it is", await resolveRedirect("https://example.com/x"), "https://example.com/x");
 
+// ---- Apple Music: the link's country and song
+const apple = url => Plugin.onOpenLink(url);
+check("a song in an album, UK", apple("https://music.apple.com/gb/album/name/123?i=456"), "itunes://music.apple.com/gb/album/name/123?i=456");
+check("with other parameters and a fragment", apple("https://music.apple.com/se/album/name/123?l=en&i=456&ls#x"), "itunes://music.apple.com/se/album/name/123?i=456");
+check("an album", apple("https://music.apple.com/us/album/name/123?l=en"), "itunes://music.apple.com/us/album/name/123");
+check("no country in the link", apple("https://geo.music.apple.com/album/123?i=456"), "itunes://music.apple.com/us/album/123?i=456");
+
 done();

@@ -122,7 +122,7 @@ export default function Home() {
               also learn it step by step in our <a href="/learn">interactive course</a>.
             </p>
             <a className="big-button" href="/developers">
-              Start with the guide
+              Make a plugin or theme
             </a>
           </div>
           <pre tabIndex={0} aria-label="The code of a small plugin">

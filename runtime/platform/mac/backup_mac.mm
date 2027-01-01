@@ -3,6 +3,7 @@
 // the main queue after the click has been handled (as plat::pick_file does).
 #include "platform/mac/native_page_mac.h"
 #include "core/import_vencord.h"
+#include "core/picked_file.h"
 #include "core/platform.h"
 #include "core/settings.h"
 #include "core/json_get.h"
@@ -35,7 +36,7 @@ void write_export(const std::string& file) {
         : "Could not export settings. Check settings.json and choose a separate, writable file.");
 }
 
-// A Cinder backup replaces settings. Of a Vencord backup the page shows what it would change first
+// Of a backup, Cinder's or Vencord's, the page shows what it would change first
 // (js/cinder/vencordImport.js).
 void read_import(const std::string& text, bool ok) {
     nlohmann::json d = json_file(text);
@@ -45,11 +46,9 @@ void read_import(const std::string& text, bool ok) {
         set_status("That file is not a settings backup.");
     } else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1) {
         set_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
-    } else if (d.contains("cinder")) {
-        set_status(cinder_settings_import(d) ? "Settings imported."
-            : "Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
     } else {
-        set_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
+        set_status(cinder_js_preview_vencord(text, false, "", d.contains("cinder") ? kBackupFileMax : kVencordFileMax)
+            ? "" : "Could not show what the file would change: Cinder's plugins are off. Nothing was changed.");
     }
 }
 }  // namespace
@@ -60,7 +59,7 @@ void mac_open_dir(int which) {
     if (which == 1) dir /= "userplugins";
     std::error_code ec;
     fs::create_directories(dir, ec);
-    if (which == 1 && cinder_dev_mode()) cinder_dev_files(false);
+    if (which == 1) cinder_watch_user_plugins();
     std::string p = dir.string();
     dispatch_async(dispatch_get_main_queue(), ^{
         NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:p.c_str()] isDirectory:YES];

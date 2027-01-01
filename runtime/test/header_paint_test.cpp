@@ -79,7 +79,7 @@ struct Text {
     }
     bool green() const { float h; memcpy(&h, run + kRunColor, 4); return h > 0.33f && h < 0.34f; }
 };
-static const std::string kCount = " \xE2\x80\x94 3", kBareCount = "\xE2\x80\x94 3";
+static const std::string kCount = " \xE2\x80\x94 3", kBareCount = "\xE2\x80\x94 3", kHardCount = "\xC2\xA0\xE2\x80\x94 3";   // (U+00A0 before the dash)
 
 // A text of the user interface (TextLayout) at a place.
 static bool ui(const std::string& t, const Hsl& c, float x, float y, bool placed = true) {
@@ -132,7 +132,35 @@ static void reset() {
     g_themes_told = 0;
 }
 
+// CharacterCounter's number (core/counter_color.h): the colour it is painted in, -1 for the one it was laid out with.
+static int32_t counter(const std::string& t, bool in_message = false) {
+    Text p(t, kHeader);
+    if (in_message) on_text_paint_inner(1, (uintptr_t)(p.state + 0x38), 0);
+    else p.state[0x7c] = 1, on_text_paint_inner(0, (uintptr_t)p.state, 0);
+    for (int32_t rgb : {counter_color::kYellow, counter_color::kOrange, counter_color::kRed, counter_color::kPlain}) {
+        float want[3], got[3];
+        rgb_to_hsl(rgb, &want[0], &want[1], &want[2]);
+        memcpy(got, p.run + kRunColor, sizeof got);
+        if (!memcmp(want, got, sizeof got)) return rgb;
+    }
+    return -1;
+}
+
 int main() {
+    using namespace counter_color;
+    show(2000, 4000, true);
+    check(counter("2000/4000") == kYellow && counter("2001/4000") == -1, "the counter's number has its colour, another one hasn't");
+    check(counter("2000/4000", true) == -1, "nor has a message that reads the same");
+    show(3000, 4000, true);
+    check(counter("3000/4000") == kOrange, "orange from 75 percent");
+    show(4100, 4000, true);
+    check(counter("4100/4000") == kRed, "red past the limit");
+    show(4100, 4000, false);
+    check(counter("4100/4000") == kPlain, "one colour when the effects are off");
+    show(1, 4000, true);
+    check(counter("1/4000") == -1, "a theme that isn't known yet leaves Phoenix's colour");
+    hide();
+    check(counter("1/4000") == -1 && counter("4100/4000") == -1, "nothing once the counter is gone");
     // Messages teach nothing.
     reset();
     check(!message("Admins", kChat), "a message with a role's name keeps its colour");
@@ -171,6 +199,16 @@ int main() {
     check(!ui("Admins", kViolet, 900, 140), "a name at no known place");
     check(g_themes_told == 0, "the theme isn't searched for any of these");
 
+    // Phoenix 2.0.102204 has a space that doesn't break before the dash. In a tinted theme only the pair tells the colour.
+    for (bool linux : {false, true}) {
+        reset();
+        header_color::forget_columns();
+        auto paint = [&](const std::string& t, float x) { return linux ? line(t, kViolet, x, 100) : ui(t, kViolet, x, 100); };
+        paint("Admins", 900);
+        paint(kHardCount, 948);
+        check(paint("Admins", 900), linux ? "a header whose count begins with U+00A0, on Linux" : "a header whose count begins with U+00A0");
+    }
+
     // A header does, in every kind of colour.
     const Hsl colors[] = {kHeader, kViolet, kChat};
     for (const Hsl& c : colors) {
@@ -196,6 +234,32 @@ int main() {
         header(other);
         check(header(other), "after a change of theme too");
         check(!message("Admins", kChat) && !message("Admins", c), "and messages stay as they are, also in the old colour");
+    }
+
+    // Vencord colours the whole header, so the number of members has the role's colour too.
+    for (const Hsl& c : colors) {
+        reset();
+        header(c);
+        check(ui("Admins", c, 900, 100) && ui(kCount, c, 948, 100), "a coloured header's count is coloured");
+        check(!ui(kCount, c, 948, 100), "a count alone is not");
+        ui("Admins", c, 900, 100);
+        check(!ui(kCount, c, 948, 140), "nor one in another row");
+        ui("Admins", c, 900, 100);
+        ui("in between", c, 920, 100);
+        check(!ui(kCount, c, 948, 100), "nor one after another text");
+        ui("Friends", c, 900, 100);
+        check(!ui(kCount, c, 948, 100), "nor that of a group without a colour");
+        ui("Admins", c, 900, 100);
+        check(!message(kBareCount, c), "nor a message");
+        // The colour stays in a text that is laid out once: both are painted again as they are now.
+        const Hsl green = {{1 / 3.0f, 1, 0.5f, 1}};
+        g_themes_told = 0;
+        ui("Admins", green, 900, 100);
+        ui(kCount, green, 948, 100);
+        check(!header_color::known(green.c) && g_themes_told == 0, "the role's colour is not learned as the headers'");
+        ui("Admins", green, 900, 100);
+        check(ui(kCount, c, 948, 100), "a new count next to a name coloured before gets its colour");
+        check(header(c), "and the headers go on");
     }
 
     // Linux: a line of a message can have any colour, and only its place tells it from a header.

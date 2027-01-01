@@ -20,16 +20,14 @@ export const BadgePosition = { START: 0, END: 1 };
 export const BadgeRarity = { COMMON: 1, RARE: 2, EPIC: 3, MYTHIC: 5 };
 
 const C = globalThis.__cinder;
-const Badges = new Set();
+const Badges = new Map();   // badge -> { owner for callbacks, source for removal }
 let unhooks = null;   // the http interceptors' removers while any badge is added
-const badgeOwners = new WeakMap();   // badge -> the owner it was added under: shouldShow/getBadges run under it
 // The interceptors are this API's, no plugin's (even when the first badge comes from one's start()).
 for (const fn of [injectBadges, injectDirectory, stripDirectoryIds]) C.unowned(fn);
 const warned = new Set();
 
 export function addProfileBadge(badge) {
-    Badges.add(badge);
-    if (badge && typeof badge === "object" && !badgeOwners.has(badge)) badgeOwners.set(badge, C.currentOwner());
+    if (!Badges.has(badge)) Badges.set(badge, { owner: C.currentOwner(), source: C.registrationSource() });
     if (!unhooks) {
         unhooks = [
             addHttpInterceptor("response", "GET /users/:id/profile", injectBadges),
@@ -52,11 +50,14 @@ export function removeProfileBadge(badge) {
     return removed;
 }
 
+C.removed.add(name => {
+    for (const [badge, entry] of Badges) if (C.registeredBy(entry.source, name)) removeProfileBadge(badge);
+});
+
 export function _getBadges(args) {
     const badges = [];
-    for (const badge of Badges) {
+    for (const [badge, { owner: o }] of Badges) {
         try {
-            const o = badgeOwners.get(badge) ?? null;
             if (badge.shouldShow && !C.runAs(o, badge.shouldShow, badge, args)) continue;
             // Children of getBadges go where their parent says (Vencord does the same).
             const b = badge.getBadges

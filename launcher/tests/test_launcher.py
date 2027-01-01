@@ -669,6 +669,33 @@ def test_links_of_other_starts_wait_for_a_discord_that_is_open(tmp_path):
     assert sent == [(exe, x) for x in links] and "links" not in e.state_now()    # each once
 
 
+def test_a_second_start_checks_again_after_waiting_for_discord(tmp_path):
+    """The first launch can fail or switch copies before the next click gets open.lock."""
+    e = Env(tmp_path)
+    for now in (None, e.stock, e.cinder):
+        for args in ([], ["discord://-/channels/1/2"]):
+            write(e.state, "{}")
+            a, sent = e.args(), []
+            a.discord_args = args
+            seen = [e.stock]
+
+            @contextlib.contextmanager
+            def opening():
+                seen.append(now)
+                yield True
+
+            with mock.patch.object(cinder, "STATE_PATH", e.state), \
+                    mock.patch.object(cinder, "being_opened", return_value=False), \
+                    mock.patch.object(cinder, "load_config", return_value={}), \
+                    mock.patch.object(cinder, "pick_build", return_value=None), \
+                    mock.patch.object(cinder, "opening", opening), \
+                    mock.patch.object(cinder, "discord_exe", lambda a: seen.pop(0)), \
+                    mock.patch.object(cinder, "start_detached", lambda exe, args=(): sent.append((exe, list(args)))):
+                assert not cinder.wait_for_turn(a, lambda: False)
+            assert not seen and sent == ([(now, args)] if now else [])
+            assert [x for _, x in e.state_now().get("links", [])] == ([args] if args and not now else [])
+
+
 def test_a_link_for_a_discord_that_crashed_meanwhile_is_kept(tmp_path):
     """send_links waits for a Discord that was only just opened. Gone by then: no second one, and the link stays."""
     e = Env(tmp_path)
@@ -771,6 +798,7 @@ def test_failed_build_after_yes_starts_stock_without_asking_again(tmp_path):
     assert e.started == [stock] * 3 and len(e.patcher_calls) == 1
     # the question once, then one short note that Discord started without Cinder (once a session)
     assert len(e.boxes) == 2 and "without Cinder" in e.boxes[1] and "try again" in e.boxes[1]
+    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
 
 
 def test_build_only_failure_is_remembered_for_the_next_start(tmp_path):
@@ -843,6 +871,7 @@ def test_no_to_the_previous_build_is_discord_without_cinder_and_cancel_is_nothin
     e.run()
     assert e.started == [e.stock] * 2 and "used before" in e.boxes[1]
     assert len(e.boxes) == 3 and "started without Cinder" in e.boxes[2]    # not asked again, a note once
+    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
 
 
 def test_a_failure_without_a_record_offers_the_previous_build_each_time(tmp_path):
@@ -1003,7 +1032,7 @@ def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
     stock = os.path.join(e.src_dir, "Discord.exe")
     for _ in range(2):
         e.run()
-        e.confirm(0xC0000409)
+        e.confirm([0xC0000409, None, 0xC0000409])    # (the first one of each is only opened again; None: open after SETTLE_SECS)
     assert len(e.boxes) == 1 and "closed 2 times" in e.boxes[0]
     assert e.started[-1] == stock                                 # started right away
     assert e.state_now().get("stock_started")
@@ -1011,8 +1040,88 @@ def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
     e.run()
     assert e.started[-1] == stock and e.last.started is None      # no question again
     assert len(e.boxes) == 2 and "without Cinder" in e.boxes[1]   # a note, once this session
+    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
     e.run("--retry")
     assert e.started[-1] == os.path.join(e.build, "Discord.exe") and e.state_now()["crashes"] == {}
+
+
+def _counts(e):
+    return [c["count"] for c in e.state_now()["crashes"].values()]
+
+
+def test_discord_that_closes_right_after_its_start_is_opened_once_more(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    exe = os.path.join(e.build, "Discord.exe")
+    e.run()
+    with mock.patch.object(cinder.log, "warning") as said:
+        assert e.confirm([0xC0000409, None]) is None
+    assert e.started == [exe] * 2 and e.boxes == [] and _counts(e) == []
+    assert any("once more" in str(c) for c in said.call_args_list)
+    e.run()
+    assert e.confirm([-1073740791, None, 0xC0000409, None]) == 0xC0000409     # the second time counts, and nothing opens it then
+    assert e.started == [exe] * 4 and e.boxes == [] and _counts(e) == [1]
+
+
+def test_opening_it_once_more_leaves_the_count_as_it_is(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.confirm(0xC0000005)
+    e.run()
+    e.confirm([0xC0000409, None, 0xC000013A])      # opened again, and that one was ended from outside
+    assert _counts(e) == [1] and e.boxes == []
+
+
+def test_only_that_way_of_closing_opens_discord_again(tmp_path):
+    for i, (rc, late, counts) in enumerate(((0xC0000005, 0, [1]), (101, 0, [1]), (0xC0000409, 20, [1]),
+                                            (0, 0, []), (1, 0, []), (0xFFFFFFFF, 0, []))):      # (0: closed by the user)
+        os.mkdir(tmp_path / str(i))
+        e = Env(tmp_path / str(i))
+        _built(e)
+        e.run()
+        e.last.began -= late
+        assert e.confirm([rc, None]) == rc
+        assert len(e.started) == 1 and _counts(e) == counts, rc
+
+
+def test_no_second_discord_while_another_of_the_same_build_is_open(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    with mock.patch.object(cinder, "discord_procs", lambda a: {7: os.path.join(e.build, "Discord.exe")}), \
+            mock.patch.object(cinder, "GONE_SECS", 0.3):
+        e.confirm([0xC0000409, None])
+    assert len(e.started) == 1 and _counts(e) == [1]
+
+
+def test_the_discord_that_closed_may_be_listed_for_a_moment(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    exe, looks = os.path.join(e.build, "Discord.exe"), []
+
+    def listed(a):
+        looks.append(1)
+        return {7: exe} if len(looks) < 3 else {}
+    with mock.patch.object(cinder, "discord_procs", listed):
+        assert e.confirm([0xC0000409, None]) is None
+    assert e.started == [exe] * 2 and _counts(e) == [] and len(looks) >= 3
+
+
+def test_the_discord_opened_once_more_gets_the_link(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.last.discord_args, seen = ["discord://-/channels/1/2"], []
+    real = cinder._open_discord
+
+    def opening(a, exe, *more):
+        seen.append((a.link_sent, list(a.discord_args), exe))
+        return real(a, exe, *more)
+    with mock.patch.object(cinder, "_open_discord", opening):
+        e.confirm([0xC0000409, None])
+    assert seen == [(False, ["discord://-/channels/1/2"], os.path.join(e.build, "Discord.exe"))]
 
 
 def test_crash_fallback_no_tries_cinder_again(tmp_path):
@@ -1026,6 +1135,18 @@ def test_crash_fallback_no_tries_cinder_again(tmp_path):
     cinder_exe = os.path.join(e.build, "Discord.exe")
     assert e.started == [cinder_exe] * 3 and len(e.boxes) == 1
     assert e.state_now()["crashes"] == {}
+
+
+def test_only_clearing_an_existing_crash_count_writes_the_state(tmp_path):
+    path = str(tmp_path / "launcher-state.json")
+    with mock.patch.object(cinder, "STATE_PATH", path), mock.patch.object(cinder, "save_state", wraps=cinder.save_state) as save:
+        assert not cinder.clear_crash_count("current")
+        save.assert_not_called()
+        write(path, json.dumps({"crashes": {"other": {"count": 2}, "current": {"count": 1}}}))
+        assert cinder.clear_crash_count("current")
+        assert cinder.load_state()["crashes"] == {"other": {"count": 2}}
+        assert not cinder.clear_crash_count("current")
+        save.assert_called_once()
 
 
 def test_a_good_start_clears_the_crash_count(tmp_path):
@@ -1274,6 +1395,7 @@ def test_launch_offers_stock_when_lock_is_unwritable_with_or_without_logging(tmp
             assert os.path.join(cinder.CINDER_HOME, "launcher.lock") in e.boxes[0]
             assert "read only" in e.boxes[0] and "settings and plugins" in e.boxes[0]
             assert "open Cinder again" in e.boxes[0] and "without Cinder this time?" in e.boxes[0]
+            assert "discord.com/app" in e.boxes[0]
 
 
 def test_a_storage_failure_opens_no_second_discord(tmp_path):
@@ -1432,7 +1554,7 @@ def test_no_to_an_old_crash_question_leaves_the_other_launchers_marker(tmp_path)
     e = Env(tmp_path)
     _built(e)
     e.run()
-    e.confirm(0xC0000409)
+    e.confirm(0xC0000005)
     with mock.patch.object(cinder, "STATE_PATH", e.state):     # crashed twice, and that start ended before it asked
         cinder.update_state(lambda st: [c.__setitem__("count", 2) for c in st["crashes"].values()])
     n, running, marker = len(e.started), {}, {"at": "x", "pid": 4711}
@@ -1995,6 +2117,7 @@ def test_paused_build_starts_stock_without_patching(tmp_path):
     e.configure(paused="2.0.7")
     assert e.run() == 0
     assert e.patcher_calls == [] and e.started == [os.path.join(e.src_dir, "Discord.exe")]
+    assert len(e.boxes) == 1 and "discord.com/app" in e.boxes[0]
 
 
 def test_pause_for_another_build_does_not_apply(tmp_path):
@@ -2123,6 +2246,7 @@ def test_a_discord_that_turns_out_bad_is_paused(tmp_path):
                 t.join(5)
     assert read() == {"check_update": script, "allowed": {}, "paused": "2.0.7"}
     assert len(said) == 1 and "2.0.7 does not work with Cinder yet" in said[0]
+    assert "discord.com/app" in said[0]
 
 
 def test_the_list_is_read_every_few_hours(tmp_path):
@@ -2146,6 +2270,7 @@ def test_opening_discord_before_the_check(tmp_path):
     e = Env(tmp_path)
     e.configure(check_update=script)
     assert e.run() == 0 and e.patcher_calls == [] and e.started == stock(e) and "has not checked yet" in e.boxes[0]
+    assert "discord.com/app" in e.boxes[0]
     assert e.run("--build-only") == 0 and e.patcher_calls == [] and len(e.started) == 1
     checks = []
     for watcher, args, count in ((True, (), 0), (False, ("--stock",), 0), (False, ("--build-only",), 0), (False, (), 1)):
@@ -2738,7 +2863,7 @@ def _decoder(tmp_path, programs, then, extra_path=""):
         (folder / name).write_text(text)
     source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
     parts = [re.search(rf"^function {n}\b.*?^\}}\n", source, re.S | re.M)[0]
-             for n in ("Brotli-Decoder", "Find-Decoder", "Pwsh-Starts", "Expand-Brotli", "Wait-Process-Ticking")]
+             for n in ("Brotli-Decoder", "Find-Decoder", "Pwsh-Starts", "Invoke-Decoder", "Expand-Brotli", "Wait-Process-Ticking")]
     script = tmp_path / "decoder.ps1"
     script.write_text("Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'\n$script:Decoder = $null; $DryRun = $false\nfunction Log($t) { [Console]::Out.WriteLine(\"log: $t\") }\nfunction Tick($t) { }\n"
                       "function Human($n) { \"$n\" }\n" + "".join(parts) + then, encoding="utf-8-sig")
@@ -2798,11 +2923,39 @@ def test_the_installer_unpacks_although_pwsh_does_not_start(tmp_path):
     raw = os.urandom(100000) + b"files/Discord.exe" * 5000
     packed = sp.run([node, "-e", "process.stdout.write(require('zlib').brotliCompressSync(require('fs').readFileSync(0)))"],
                     input=raw, capture_output=True, check=True, timeout=120).stdout
-    (tmp_path / "p.distro").write_bytes(packed)
+    (tmp_path / "input file.distro").write_bytes(packed)
+    late = ("$wait = ${function:Wait-Process-Ticking}\n"
+            "function Wait-Process-Ticking { Start-Sleep -Milliseconds 500; & $wait @args }\n")
     out, log = _decoder(tmp_path, {"pwsh.exe": "not a program"},
-                        f"Expand-Brotli '{tmp_path / 'p.distro'}' '{tmp_path / 'p.tar'}'\n", os.path.dirname(node))
-    assert (tmp_path / "p.tar").read_bytes() == raw and len(log) == 2, (out, log)
+                        late + f"Expand-Brotli '{tmp_path / 'input file.distro'}' '{tmp_path / 'output file.tar'}'\n", os.path.dirname(node))
+    assert (tmp_path / "output file.tar").read_bytes() == raw and len(log) == 2, (out, log)
     assert "does not start" in log[0] and "with pwsh" not in log[1], log
+
+
+def test_pwsh_unpacks_paths_with_spaces_and_apostrophes(tmp_path):
+    import shutil
+    _windows_only()
+    pwsh, brotli = shutil.which("pwsh"), _brotli()
+    if not pwsh or brotli is None:
+        raise unittest.SkipTest("needs pwsh and the brotli module")
+    source, target = tmp_path / "today's input.distro", tmp_path / "today's output.tar"
+    raw = b"round trip" * 100
+    source.write_bytes(brotli.compress(raw, quality=1))
+    first, last = (str(p).replace("'", "''") for p in (source, target))
+    out, log = _decoder(tmp_path, {}, f"Expand-Brotli '{first}' '{last}'\n", os.path.dirname(pwsh))
+    assert target.read_bytes() == raw and log == [f"unpack {source} with pwsh"], (out, log)
+
+
+def test_an_external_decoder_keeps_a_quick_failure_code(tmp_path):
+    _windows_only()
+    script = r"""
+$wait = ${function:Wait-Process-Ticking}
+function Wait-Process-Ticking { Start-Sleep -Milliseconds 500; & $wait @args }
+try { Invoke-Decoder "$env:SystemRoot\System32\cmd.exe" @('/d', '/c', 'exit', '23') 'unpacking (test)' '' }
+catch { $_.Exception.Message }
+"""
+    out, log = _decoder(tmp_path, {}, script)
+    assert out == ["unpacking (test) failed (exit 23)"] and not log, (out, log)
 
 
 def log_cases():
@@ -3204,7 +3357,7 @@ def test_the_installers_never_write_through_a_link(tmp_path):
         (root / "said.txt").write_text("a line from /home/SECRET/x\n")  # private-check: ok, made up
         if shell == run_sh:
             source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
-            part = source[source.index("clean_log() {"):source.index("say() { printf")]
+            part = source[source.index("clean_log() {"):source.index("say() { printf")] + source[source.index("folded() {"):source.index("# asked ")]
             script = part + 'log=said.txt action=install\nfor state_dir in "$PWD/a/Cinder" "$PWD/b/Cinder" "$PWD/b/Cinder"; do keep_run_log 0; done\n' \
                 'mkdir dry; ln said.txt dry/log; dry_run=1 CINDER_TEST_LOG="$PWD/dry/log"; keep_run_log 0; CINDER_TEST_LOG="$PWD/dry/new"; keep_run_log 0\n'
             (root / "run.sh").write_bytes(script.encode())
@@ -3254,7 +3407,7 @@ def test_the_installers_know_their_own_logs(tmp_path):
         (tmp_path / "said.txt").write_text("a line\n")
         if shell == sh:
             source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
-            (tmp_path / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] + "for f in " + " ".join(names) +
+            (tmp_path / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] + source[source.index("folded() {"):source.index("# asked ")] + "for f in " + " ".join(names) +
                 f'; do log_start "$f"; done\necho NOW\nlog=said.txt action=install state_dir="$PWD/home{ran}/Cinder"; keep_run_log 0\n').encode())
             r = sp.run([shell, "run.sh"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True, text=True)
         else:
@@ -3301,6 +3454,41 @@ def test_the_installers_clean_their_logs_the_same_way(tmp_path):
         ran += 1
     if not ran:
         raise unittest.SkipTest("neither sh nor PowerShell")
+
+
+def test_the_own_home_folder_is_never_in_a_log(tmp_path, monkeypatch):
+    """Whatever its name is: with a space, somewhere else, or with characters that sed and re give a meaning."""
+    if not sys.platform.startswith("linux"):
+        raise unittest.SkipTest("Linux only")
+    import re
+    import subprocess as sp   # the real one
+    source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+    (tmp_path / "clean.sh").write_text(re.search(r"^clean_log\(\) \{\n.*?^\}\n", source, re.S | re.M)[0] + "HOME=$1\nclean_log\n")
+    env = dict(os.environ)
+    link, real = tmp_path / "link me", tmp_path / "far away" / "some one"
+    real.mkdir(parents=True)
+    link.symlink_to(real)
+    homes = {"/home/some one": "/home/~", "/home/one": "/home/~", "/var/home/some one": "/var/home/~", "/srv/people/some one": "~", "/root": "~",  # private-check: ok, made up
+             "/home/some one/": "/home/~", "/srv/s\u00f6me \u00f6ne": "~",  # private-check: ok, made up
+             r"/srv/a!b&c [x] (y)+*?.^${1,2}|\z\1": "~", "/home/a!&\\1 b]": "/home/~", str(link): "~"}  # private-check: ok, made up
+    for home, short in homes.items():
+        monkeypatch.setenv("HOME", home)
+        at = home.rstrip("/")
+        lines = {f"saved {at}/.local/share/cinder/install.log": f"saved {short}/.local/share/cinder/install.log",
+                 f'open("{at}"): no such folder': f'open("{short}"): no such folder', f"in {at}": f"in {short}",
+                 f"PATH={at}/bin:{at}/b:/usr/bin": f"PATH={short}/bin:{short}/b:/usr/bin", f"{at}{at}/x": f"{short}{short}/x",
+                 f"file://{at}/x": "file://", "nothing of it": "nothing of it"}
+        if home == str(link):
+            lines[f"in {real}/x"] = "in ~/x"
+        assert [buildinfo.clean_log(line) for line in lines] == list(lines.values()), home
+        ran = sp.run(["sh", str(tmp_path / "clean.sh"), home], env=env, input="".join(line + "\n" for line in lines).encode(), capture_output=True)
+        assert ran.stdout.decode().splitlines() == list(lines.values()) and not ran.stderr, (home, ran.stderr)
+    for home, line in (("/root", "/rootfs/x"), ("/", "/usr/bin/x"), ("", "/usr/bin/x"), ("some", "some thing"), ("/a\nb", "/a and b")):
+        monkeypatch.setenv("HOME", home)
+        ran = sp.run(["sh", str(tmp_path / "clean.sh"), home], env=env, input=line.encode() + b"\n", capture_output=True)
+        assert buildinfo.clean_log(line) == line == ran.stdout.decode().rstrip("\n") and not ran.stderr, (home, ran)
+    monkeypatch.delenv("HOME")
+    assert buildinfo.clean_log("/usr/bin/x") == "/usr/bin/x"
 
 
 # ---------------------------------------------------------------- PTB and canary

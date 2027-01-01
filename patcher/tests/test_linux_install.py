@@ -6,7 +6,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_in
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, json, os, re, shutil, signal, subprocess, sys, tempfile, types, unittest
+import contextlib, io, json, os, re, shutil, signal, subprocess, sys, tempfile, types, unittest, unittest.mock
 from typing import Any
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -258,6 +258,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
         for n in ("apt-get", "curl"):       # no package manager runs, and nothing is asked of the network
             write(os.path.join(tools, n), "#!/bin/sh\nexit 7\n", 0o755)
         write(os.path.join(release, "manifest.txt"), "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\nsystem\tlinux\n" + "".join(
+            f"file\tlinux\t{a}\tbundle\tcinder.tar.gz\t5\t{'0' * 64}\tcinder.tar.gz\n"     # (the plan names its size)
             f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nphoenix\tlinux-{a}\t2.0.1\t5\t{'0' * 64}\t"
             f"https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.1/full.distro\t1\n" for a in ("x86_64", "aarch64")))
         env = {"HOME": h.home, "PATH": tools, "CINDER_ALLOW_LOCAL": "1", "CINDER_BASE_URL": release, "TMPDIR": h.home}
@@ -310,7 +311,7 @@ def test_packages_install_without_hidden_questions():
         write(os.path.join(tools, "sudo"), '#!/bin/sh\n[ "$1" = sh ] && exec "$@"\n', 0o755)
         write(os.path.join(tools, "apt-get"), f'#!/bin/sh\necho "$DEBIAN_FRONTEND $*" >>"{h.home}/ran"\nexit 1\n', 0o755)
         script = write(os.path.join(h.home, "run.sh"), functions + f"""
-yes=1 verbose= dry_run= gui= win= os=linux state_dir='{h.root}' work='{h.home}' log='{h.home}/install.log'
+yes=1 verbose= dry_run= gui= win= os=linux pf_first='Why they come first.' state_dir='{h.root}' work='{h.home}' log='{h.home}/install.log'
 ui_setup
 pf_missing() {{ miss=' python3'; }}
 linux_preflight
@@ -333,6 +334,7 @@ linux_preflight
         said = said.decode()
         with open(os.path.join(h.home, "ran"), encoding="utf-8") as f:
             assert f.read().splitlines() == ["noninteractive install -y python3", "noninteractive update"], said
+        assert "    sudo apt-get install -y python3" in said and "  Why they come first." in said, said
         assert "could not install: python3. Try: sudo apt install python3" in said and f"{h.home}/install.log" not in said, said
 
 
@@ -1636,15 +1638,29 @@ def test_update_starts_only_cinders_install_sh():
 
 
 def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
-    with temp_home() as h:
-        px = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
-        write(os.path.join(px, ".cinder-phoenix"), "2.0.1\nstable\n")
-        write(os.path.join(h.root, "install.conf"), f"version=0.9.0\nphoenix_owned={px}\n")
-        linux.save_conf(h.root, json.loads(record(h.root, source="/src/cinder")))
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            assert run_main("--uninstall") == 0
-        assert px in err.getvalue() and os.path.isdir(px)
+    """And install.sh, which can remove it, still knows of it (an install that stopped halfway has no install.sh of its own either)."""
+    for how in ("--uninstall", "--purge"):
+        with temp_home() as h:
+            px = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
+            write(os.path.join(px, ".cinder-phoenix"), "2.0.1\nstable\n")
+            write(os.path.join(h.root, "install.conf"), f"version=0.9.0\nphoenix_owned={px}\n")
+            linux.save_conf(h.root, json.loads(record(h.root, source="/src/cinder")))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                assert run_main(how) == 0
+            said = err.getvalue()
+            assert px in said and os.path.isdir(px) and linux.installer_uninstall(h.root) in said, said
+            assert "Discord itself was never modified" in said and "Phoenix" not in said, said
+            assert sorted(os.listdir(h.root)) == [linux.MARKER, "install.conf"], os.listdir(h.root)
+            with open(os.path.join(h.root, "install.conf"), encoding="utf-8") as f:
+                assert f.read() == f"phoenix_owned={px}\n"      # (no version: nothing takes it for an installed Cinder)
+
+
+def test_the_command_that_removes_the_rest():
+    with temp_home():
+        usual = linux.installer_uninstall(linux.default_data_dir())
+        assert usual.endswith("/install.sh | sh -s -- --uninstall") and "CINDER_DATA_DIR" not in usual
+        assert linux.installer_uninstall("/srv/my data").endswith("/install.sh | CINDER_DATA_DIR='/srv/my data' sh -s -- --uninstall")
 
 
 def refused(f, *a):
@@ -1903,7 +1919,7 @@ want() { sed -n "/^$1() {/,/^}/p" "$SCRIPT"; }
 for f in brotli_venv remove_brotli_venv brotli_python; do eval "$(want $f)"; done
 py_has_brotli() { return 1; }
 phoenix_home() { printf '%s' "$APPS/cinder-phoenix"; }
-python3() { [ "$STOP" = venv ] && return 1; mkdir -p "$3/bin" && printf '#!/bin/sh\\n[ "$STOP" != pip ]\\n' >"$3/bin/python" && chmod +x "$3/bin/python"; }
+python3() { [ "$STOP" = venv ] && return 1; mkdir -p "$4/bin" && printf '#!/bin/sh\\n[ "$STOP" != pip ]\\n' >"$4/bin/python" && chmod +x "$4/bin/python"; }
 dry_run= state_dir=$APPS/data
 remove_brotli_venv; ls -A "$APPS" >"$work/before"
 py=$(brotli_python) && [ -x "$py" ] && echo made
@@ -1933,6 +1949,58 @@ def test_the_installer_removes_only_the_brotli_folder_it_made():
             assert made.startswith(".cinder-brotli.") and made not in seen, (stop, made)
             seen.add(made)
             assert all(os.path.isfile(k) for k in kept), (stop, kept)
+
+
+PLANTED = """
+want() { sed -n "/^$1() {/,/^}/p" "$SCRIPT"; }
+for f in py_has_brotli json_last_phoenix pf_missing full_disk; do eval "$(want $f)"; done
+eval "$(sed -n "/^PY_UNBROTLI='/,/'$/p" "$SCRIPT")"
+need() { command -v "$1" >/dev/null; }; needs_brotli_venv() { true; }; room() { echo 9999; }; tilde() { echo "$1"; }
+os=linux dry_run= state_dir=$PWD work=$PWD log=$PWD/log
+py_has_brotli; json_last_phoenix; pf_missing; full_disk 1; python3 -c "$PY_UNBROTLI" </dev/null
+python3 -I -m venv --without-pip "$PWD/made"
+"""
+
+
+def test_no_python_module_comes_from_the_folder_it_is_started_in():
+    """Somebody else's json.py in /tmp or in Downloads must not run when Cinder is installed from there."""
+    if not sys.platform.startswith("linux"):
+        return
+    import linux_discord
+    install = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    with temp_home() as h:
+        here, ran = os.path.join(h.home, "Downloads"), os.path.join(h.home, "ran")
+        for name in ("argparse", "brotli", "ensurepip", "json", "locale", "pip", "ssl", "venv"):
+            write(os.path.join(here, name + ".py"), f"open({ran!r}, 'a').write({name!r} + ' ')\n")
+        write(os.path.join(here, "linux.json"), '{"phoenix": "/a\\\\b"}\n')
+        write(os.path.join(here, "log"), "one\ntwo\n")
+        subprocess.run([sys.executable, "-c", "import json"], cwd=here, capture_output=True, timeout=30)
+        assert os.path.isfile(ran)           # (a plain -c does take it)
+        os.remove(ran)
+        subprocess.run(["sh", "-c", PLANTED], cwd=here, capture_output=True, timeout=60, env=dict(os.environ, SCRIPT=install))
+        assert not os.path.exists(ran), open(ran).read()
+        was, quiet = os.getcwd(), linux_discord._quiet
+        os.chdir(here)
+        try:
+            linux.linux_start.lasting_python()
+            linux_discord._quiet = lambda cmd, timeout=None: quiet(cmd, timeout) if "pip" not in cmd else 1
+            with unittest.mock.patch.object(shutil, "which", lambda name: None), contextlib.suppress(OSError):
+                subprocess.run(linux_discord.decoder(os.path.join(h.home, "Discord")), stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        finally:
+            os.chdir(was)
+            linux_discord._quiet = quiet
+        assert not os.path.exists(ran), open(ran).read()
+
+
+def test_every_python_call_leaves_out_the_current_folder():
+    """python3 -c and -m look there first: each has -I, or takes the folder out itself (brotli's, for pip's --user modules)."""
+    repo = os.path.dirname(PATCHER)
+    for name in ("install-linux.sh", "install/install.sh", "patcher/linux_discord.py", "patcher/linux_start.py"):
+        with open(os.path.join(repo, name), encoding="utf-8") as f:
+            for line in f:
+                if line.lstrip().startswith(("#", '"""')) or "sys.path[:] =" in line or "IMPORT_BROTLI" in line or "PY_UNBROTLI" in line:
+                    continue
+                assert not re.search(r"""(python3|_py"|executable,|SYSTEM_PYTHON,|\[py,) "?-[cm]\b""", line), (name, line)
 
 
 def test_purge_does_not_delete_through_a_link():

@@ -16,6 +16,7 @@
 import * as DataStore from "@api/DataStore";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import { accountCertain, currentLogin, loadingReady } from "cinder/stores";
 import { ChannelStore, NavigationRouter, SelectedChannelStore, SelectedGuildStore } from "@webpack/common";
 
 export interface LogoutEvent {
@@ -35,9 +36,10 @@ interface PreviousChannel {
 }
 
 const KEY = "KeepCurrentChannel_previousData";
+let run = 0;
 let didStart = false;
 let isSwitchingAccount = false;
-let waiting = false;   // a saved channel to open once it is known
+let waiting = false;   // the saved channel has not been checked against this login yet
 let previousCache: PreviousChannel | undefined;
 
 // Only a channel is saved: Cinder starts plugins before it knows which channel is open.
@@ -52,6 +54,21 @@ function restore({ channelId, guildId }: PreviousChannel) {
     if (SelectedChannelStore.getChannelId() === channelId) return;   // already open
     const guild = ChannelStore.getChannel(channelId)?.guild_id ?? guildId;
     NavigationRouter.transitionToGuild(guild || "@me", channelId);
+}
+
+// Enabling the plugin on an open connection need not cause another READY. During
+// a login the old account's channels can still be present, and even a confirmed
+// login may have more channels to come. A resumed connection has no READY at all.
+function finishStartup() {
+    if (!didStart || (!waiting && !isSwitchingAccount) || !currentLogin() || loadingReady()) return;
+    waiting = isSwitchingAccount = false;
+    // During an overlap, skip this restore instead of navigating after the user has moved on.
+    if (!accountCertain()) return;
+    if (previousCache?.channelId) restore(previousCache);
+    else save({
+        guildId: SelectedGuildStore.getGuildId() ?? null,
+        channelId: SelectedChannelStore.getChannelId() ?? null
+    });
 }
 
 export default definePlugin({
@@ -69,20 +86,11 @@ export default definePlugin({
             ({ isSwitchingAccount } = e);
         },
 
-        CONNECTION_OPEN() {
-            if (waiting) {
-                waiting = false;
-                if (previousCache) restore(previousCache);
-            }
-            if (!isSwitchingAccount) return;
-            isSwitchingAccount = false;
-
-            if (previousCache)
-                restore(previousCache);
-        },
+        CONNECTION_OPEN: finishStartup,
+        RESUMED: finishStartup,
 
         async CHANNEL_SELECT({ guildId, channelId }: ChannelSelectEvent) {
-            if (isSwitchingAccount || !didStart || waiting) return;
+            if (isSwitchingAccount || !didStart || waiting || !accountCertain()) return;
 
             save({
                 guildId,
@@ -92,24 +100,17 @@ export default definePlugin({
     },
 
     async start() {
-        previousCache = await DataStore.get<PreviousChannel>(KEY);
-        if (!previousCache?.channelId) {
-            // Nothing saved (or an empty save from before): keep the open channel, if one is.
-            save({
-                guildId: SelectedGuildStore.getGuildId() ?? null,
-                channelId: SelectedChannelStore.getChannelId() ?? null
-            });
-        } else if (previousCache.channelId && ChannelStore.hasChannel(previousCache.channelId)) {
-            restore(previousCache);
-        } else if (previousCache.channelId) {
-            waiting = true;
-        }
-
-        didStart = true;
+        const here = ++run;
+        const saved = await DataStore.get<PreviousChannel>(KEY);
+        if (here !== run) return;
+        previousCache = saved;
+        didStart = waiting = true;
+        finishStartup();
     },
 
     stop() {
-        didStart = false;
-        waiting = false;
+        run++;
+        didStart = waiting = isSwitchingAccount = false;
+        previousCache = undefined;
     }
 });

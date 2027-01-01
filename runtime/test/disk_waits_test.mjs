@@ -16,13 +16,15 @@ for (const f of files) {
 check("only these write a file themselves", found, {
     "core/file_writer.cpp": 1,       // on its own thread
     "core/health.cpp": 1,            // on its own thread
-    "core/js.cpp": 3,                // the copy before an import and the files for plugin authors, on a thread, and the answer about a new user plugin: it has to be on the disk before the plugin starts
+    "core/js.cpp": 4,                // the copy before an import, the files for plugin authors and a file of a plugin's own, on a thread, and the answer about a new user plugin: it has to be on the disk before the plugin starts
+    "core/native_plugins.cpp": 1,    // state.json, after a click on Build or on a thread: the yes has to be on the disk before anything is built
     "core/settings.cpp": 2,          // on its writer thread, and Export Settings on the thread of the file dialog
     "core/updater_native.cpp": 2,    // after a click in Updates: the launcher (Windows) or linux.py reads both at once
 });
 const themes = source("ui/themes.cpp"), page = source("ui/native_page.cpp");
 const body = (s, start) => { const at = s.indexOf(start); return at < 0 ? "" : s.slice(at, s.indexOf("\n}\n", at)); };
-ok("turning a theme on or off doesn't read the folder again", /\bchoose\(\);/.test(body(themes, "void themes_set_enabled(")) && !/load_all|read_files/.test(body(themes, "void themes_set_enabled(")));
+ok("turning a theme on or off doesn't read the folder again", /\bchoose\(\);/.test(body(themes, "void set_in_list(")) && !/load_all|read_files/.test(body(themes, "void set_in_list(")) &&
+    /void themes_set_enabled\([^\n]*\) \{ set_in_list\([^\n]*\); \}/.test(themes) && /void themes_set_sounds\([^\n]*\) \{ set_in_list\([^\n]*\); \}/.test(themes));
 ok("Reload Themes reads it on a thread", /start_thread\([^]*load_all\(\)/.test(body(themes, "void themes_reload()")));
 ok("the log viewer reads the log on a thread", /start_thread\([^]*logv_load\(\)/.test(body(page, "void logv_load_soon()")) && [...page.matchAll(/\blogv_load\(\);/g)].length === 1);
 // Whoever ends Discord from here writes what still waits: the settings, the plugins' data and the log's last lines.

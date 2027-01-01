@@ -39,6 +39,7 @@ const KEYWORD_ENTRIES_KEY = "KeywordNotify_keywordEntries";
 // What the settings show and what is saved, and what messages are checked against: the same, but for the
 // second after a key was typed.
 let entries: KeywordEntry[] = [], active = entries;
+let revision = 0;
 export const getEntries = () => entries;
 
 // The patterns, compiled once: every message asks for them. null: not a valid one.
@@ -65,6 +66,7 @@ export function applyEntries() {
 }
 
 export function saveEntries(next: KeywordEntry[], typed = false) {
+    revision++;
     entries = next;
     if (typed) {
         clearTimeout(typing);
@@ -75,9 +77,20 @@ export function saveEntries(next: KeywordEntry[], typed = false) {
 
 // For the plugin's start and for its settings, which also open while it is off.
 export async function loadEntries() {
-    const saved = await DataStore.get(KEYWORD_ENTRIES_KEY);
-    entries = Array.isArray(saved) ? saved.map(e => ({ ...newEntry(), ...e })) : [];
-    applyEntries();
+    const before = revision;
+    let saved: KeywordEntry[] | undefined;
+    try { saved = await DataStore.get(KEYWORD_ENTRIES_KEY); }
+    catch { return before !== revision; }
+    // A settings change made during the read already has the newer list and its own typing timer.
+    if (before !== revision) return true;
+    if (saved !== undefined && !Array.isArray(saved)) return false;
+    const next = (saved ?? []).map(e => ({ ...newEntry(), ...e }));
+    // A second load on enable must leave the open editor's row identities intact.
+    if (JSON.stringify(next) !== JSON.stringify(entries)) {
+        entries = next;
+        applyEntries();
+    }
+    return true;
 }
 
 export const newEntry = (): KeywordEntry => ({

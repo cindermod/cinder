@@ -24,6 +24,7 @@
  * doesn't go through Enter go out without a question.
  */
 
+import { onlyChanged } from "@api/Gateway";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { closeModal, hasModalOpen } from "@utils/modal";
@@ -100,8 +101,9 @@ const settings = definePluginSettings({
 const fakeNitroEmojiRegex = /\/emojis\/(\d+?)\.(png|webp|gif)/;
 const fakeNitroStickerRegex = /\/stickers\/(\d+?)\./;
 const fakeNitroGifStickerRegex = /\/attachments\/\d+?\/\d+?\/(\d+?)\.gif/;
-const hyperLinkRegex = /\[.+?\]\((https?:\/\/.+?)\)/;
-const hyperLinkOnlyRegex = new RegExp(`^${hyperLinkRegex.source}$`);
+// Cinder: each looks at a text once, from its first [ to the end. The text of a link can have [ and ] in it.
+const hyperLinkRegex = /^[^[\n]*\[.+?\]\((https?:\/\/[^\s[\])]+)\)/;
+const hyperLinkOnlyRegex = /^\[.+?\]\((https?:\/\/[^\s[\])]+)\)$/;
 
 type Sticker = { id: string; name: string; format_type: number; guild_id?: string; available?: boolean; };
 
@@ -322,8 +324,8 @@ function shouldIgnoreEmbed(embed: any, content: string) {
 }
 
 // Discord's markdown as far as this goes: the message's top-level parts, links ([text](url), <url>,
-// bare urls) and the text between them.
-const LINK = /\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\)|<(https?:\/\/[^\s>]+)>|(https?:\/\/[^\s<]+[^<.,:;"')\]\s])/g;
+// bare urls) and the text between them. The text of a link can have [...] in it once, as in Discord.
+const LINK = /\[(?:[^[\]\n]|\[[^[\]\n]*\])+\]\((https?:\/\/[^\s[\])]+)\)|<(https?:\/\/[^\s<>]+)>|(https?:\/\/[^\s<]+[^<.,:;"')\]\s])/g;
 function parseParts(content: string) {
     const parts: { raw: string; target?: string; }[] = [];
     let last = 0;
@@ -393,7 +395,7 @@ export default definePlugin({
     security: [
         { text: "Works around Nitro limits, which is against Discord's rules." },
     ],
-    description: "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
+    description: "Change how custom emoji and sticker links appear. This plugin does not grant a subscription or guarantee stream quality.",
     tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,
 
@@ -409,8 +411,9 @@ export default definePlugin({
     gateway: {
         READY(d: any) {
             realPremiumType = d?.user?.premium_type ?? 0;
-            if (d?.user && realPremiumType !== 2) d.user.premium_type = 2;
-            return d;
+            if (!d?.user || realPremiumType === 2) return;
+            d.user.premium_type = 2;
+            return onlyChanged([["user"]]);
         },
         USER_UPDATE(d: any) {
             if (d?.id !== undefined && d.premium_type !== undefined) {

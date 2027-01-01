@@ -106,6 +106,30 @@ int wmain() {
     check("no Phoenix", S.phoenix, L"");
     pc("2.0.9", nullptr, nullptr);
     check("Discord's own", S.phoenix, L"2.0.9 (installed by Discord)");
+    check("Discord's own is used: no older copy to tell about", S.newer + state_note(), L"");
+    const std::string copy = "{\"source\": " + quoted(own) + "}";
+    pc("2.0.10", "2.0.9", &copy);
+    check("Discord's own is newer than Cinder's copy", S.phoenix + L" | " + S.newer, L"2.0.9 (Cinder's own copy) | 2.0.10");
+    check("and both versions are named", state_note(), L"Discord has a newer version, 2.0.10. Cinder keeps using its own copy, 2.0.9. ");
+    pc("2.0.9", "2.0.10", &copy);
+    check("Cinder's copy is the newer one", S.newer, L"");
+    pc("2.0.9", nullptr, nullptr);
+    put(L"Cinder\\app\\Cinder.exe");
+    put(L"Cinder\\app\\version.txt", "1.2.0");
+    refresh();
+    const std::wstring ready = cinder_row();
+    check("Cinder is ready: it can be started", state_note() + (enabled(kLaunch) ? L"on" : L"off"), L"on");
+    put(L"Cinder\\launcher.json", "{\"paused\": \"2.0.8\"}");
+    refresh();
+    check("paused for another Discord: that counts for nothing now", state_note(), L"");
+    put(L"Cinder\\launcher.json", "{\"paused\": \"2.0.9\"}");
+    refresh();
+    check("paused for this one: it says so", state_note(), L"Cinder is paused for Discord 2.0.9, so Discord opens without it until an update supports that version. ");
+    put(L"Cinder\\app\\install-unfinished");
+    refresh();
+    check("setup isn't finished: nothing to start", enabled(kLaunch) ? L"on" : L"off", L"off");
+    check("and it says so", cinder_row() + L" | " + state_note(), ready + L" (setup isn't finished) | Setup isn't finished. Select Repair / Update to finish it. ");
+    pc("2.0.9", nullptr, nullptr);
     remember_phoenix();
     check("the launcher's default is not written down", config(), L"");
 
@@ -548,9 +572,11 @@ int wmain() {
             SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_READONLY);
         }
         auto locked = [](const std::wstring& l) { return std::wstring(GetFileAttributesW(l.c_str()) & FILE_ATTRIBUTE_READONLY ? L"read-only" : L"writable"); };
+        check("owned icons", std::to_wstring(own_icon(menu) + own_icon(desk)), L"2");
         check("both open Cinder", std::to_wstring(taken_shortcuts().size()), L"2");
         std::wstring left = give_back();
         check("read-only icons open Discord again", std::to_wstring(taken_shortcuts().size()) + L" open Cinder, " + locked(menu) + L", " + locked(desk) + left, L"0 open Cinder, writable, writable");
+        check("a shortcut to another app is never ours", std::to_wstring(own_icon(menu) + own_icon(desk, true)), L"0");
         // and with Discord gone they go: they would open nothing
         pc(nullptr, nullptr, nullptr);
         for (const std::wstring& l : {menu, desk}) {
@@ -586,6 +612,15 @@ int wmain() {
                   json[1] ? L"0 open Cinder, both there, Other.exe" : L"2 open Cinder, both there, , said so");
         }
         for (const std::wstring& l : {menu, desk}) { SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(l.c_str()); }
+        // A 1.0.1 uninstall script would remove an unrelated Start Menu icon by name.
+        const std::wstring other_icon = start_menu_lnk();
+        make_shortcut(other_icon, discord_own().target, discord_own().dir, L"Other");
+        put(L"Cinder\\install.ps1", "# .cinder-keep");
+        bool readable = false, checks_icons = false;
+        const bool knows_keep = script_keeps(cinder_home() + L"\\install.ps1", &readable, &checks_icons);
+        check("old script cannot remove an unrelated icon", knows_keep && readable ? unsafe_old_icon(checks_icons) : L"not read", other_icon);
+        check("the newer script checks its own icons", unsafe_old_icon(true), L"");
+        check("the fallback names the installed executable", std::to_wstring(menu_conflict().find(app_dir() + L"\\Cinder.exe") != std::wstring::npos), L"1");
         if (SUCCEEDED(com)) CoUninitialize();
     }
 

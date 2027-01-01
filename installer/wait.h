@@ -23,6 +23,20 @@ enum class Now {
     kNot,          // it ended with something else. Only then can anything have failed.
 };
 
+// Said while Cinder looks through a Discord that no patch map fits. The same words are in install.ps1 ($ScanNote).
+constexpr wchar_t kScanNote[] =
+    L"Cinder doesn't know this Discord version yet, so it has to look through it first. That takes a few minutes and needs a few GB of free memory.";
+
+// detail: the start of progress-detail.txt (patcher/progress_text.py ScanReport). Its first record is "scan", with a 0 at the end when
+// Cinder really looks, and a 1 when it takes what it found before. With a patch map there is none.
+inline bool scans(const std::string& detail) {
+    if (detail.compare(0, 5, "scan\t") != 0) return false;
+    size_t end = detail.find('\n');
+    if (end == std::string::npos) return false;   // (still being written)
+    if (detail[end - 1] == '\r') end--;
+    return detail.compare(end - 2, 2, "\t0") == 0;
+}
+
 class Wait {
     unsigned long long last_, all_ = 0, silent_ = 0;
     std::string news_;
@@ -41,12 +55,13 @@ public:
     }
 
     // step: the launcher's own words for what it does (empty: none yet)
-    std::wstring says(const std::wstring& step, int percent) const {
+    std::wstring says(const std::wstring& step, int percent, bool scan = false) const {
         std::wstring s = L"Setting up Cinder for Discord";
         if (all_ < kSlow) s += L" (about 2 minutes)";
         else if (silent_ < kSlow) s += L". This PC takes longer than most, but nothing is stuck";
         else s += L". This step takes long on this PC";
-        return step.empty() ? s + L"..." : s + L". " + step + L" (" + std::to_wstring(percent) + L"%)";
+        s = step.empty() ? s + L"..." : s + L". " + step + L" (" + std::to_wstring(percent) + L"%)";
+        return scan ? s + L"\n" + kScanNote : s;
     }
 };
 

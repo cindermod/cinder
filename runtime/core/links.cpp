@@ -1,6 +1,6 @@
 // Links Phoenix opens (ShellExecuteW / ShellExecuteExW with an http(s) URL) go past the JS
 // plugins first: plugin `onOpenLink(url)` can return another URL to open instead (OpenInApp),
-// or false to not open it at all (NoF1).
+// or false to cancel it.
 #include "core/platform.h"
 #include <windows.h>
 #include <shellapi.h>

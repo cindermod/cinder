@@ -7,7 +7,7 @@
 // launch). The link is borrowed: Phoenix copies what it keeps. It runs on the UI thread between
 // frames, like modal open and close (modal_run_ui). core/js.cpp checks and builds the link; this
 // only hands it over. False when the symbol or the UI hand-off is missing: the caller then gives the
-// link to the OS, which reaches the running Phoenix through its launcher.
+// link to the OS (Linux: to Cinder's launcher, platform/linux/open.cpp), which reaches the running Phoenix.
 #include <cstddef>
 #include <cstdint>
 #include <functional>

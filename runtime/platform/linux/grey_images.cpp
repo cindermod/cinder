@@ -21,10 +21,12 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/inline_icons.h"
 #include "core/log.h"
 #include "core/seh.h"
 #include "core/symbols.h"
 #include "ui/grey_rules.h"
+#include "ui/theme_pages.h"
 
 namespace {
 
@@ -89,7 +91,9 @@ bool wants_grey(const GreyRect& r, float radius) {
 
 void* image_hook(void* window, const float* bounds, const float* image, const float* radii, void* arc, size_t frame,
                  uint8_t grey) {
-    if (g_row && !grey && image && radii && wants_grey({image[0], image[1], image[2], image[3]}, radii[0])) {
+    // Those of plugins' elements are not among the attachments that `removed` counts through.
+    const bool counts = g_row && !(g_row->which == GreyImages::removed && inline_image_painting());
+    if (counts && !grey && image && radii && wants_grey({image[0], image[1], image[2], image[3]}, radii[0])) {
         grey = 1;
         static bool logged = false;
         if (!logged) { logged = true; vp_log("grey images: first one drawn (%.0fx%.0f)", image[2], image[3]); }
@@ -127,8 +131,11 @@ bool grey_images_install() {
     g_div_paint = (ElementPaint)cinder_symbol_opt("div_element_paint");
     if (!g_div_paint) { vp_log("grey images: off, div_element_paint not found on this build"); return false; }
     uint8_t* p = cinder_symbol_opt("paint_image");
-    MH_STATUS st = p ? MH_CreateHook(p, (void*)&image_hook, (void**)&g_image_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (st == MH_OK) st = MH_EnableHook(p);
+    MH_STATUS st = p ? MH_OK : MH_ERROR_FUNCTION_NOT_FOUND;
+    if (p && !theme_pages::also_at_paint_image((void*)&image_hook, (void**)&g_image_orig)) {
+        st = MH_CreateHook(p, (void*)&image_hook, (void**)&g_image_orig);
+        if (st == MH_OK) st = MH_EnableHook(p);
+    }
     if (st != MH_OK) vp_log("grey images: paint_image: %s", MH_StatusToString(st));
     g_ready = st == MH_OK;
     vp_log("grey images: %s", g_ready ? "on" : "off");

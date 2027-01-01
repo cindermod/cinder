@@ -14,7 +14,7 @@ out=$dir/test
 # Only the platform's file functions are used: the rest of the platform file (clipboard, spawn, ...)
 # is dropped by the linker, with what it calls.
 . test/sanitize.inc
-${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -pthread $SAN_FLAGS -ffunction-sections -Wl,--gc-sections \
+${CXX:-c++} -DCINDER_SETTINGS_TEST -std=c++20 -O1 -g -Wall -Wextra -pthread $SAN_FLAGS -ffunction-sections -Wl,--gc-sections \
     -I. -Ithird_party/json -Iplatform/linux/include \
     test/settings_test.cpp core/settings.cpp platform/linux/platform_linux.cpp -o "$out"
 for mode in snapshot broken notice restored; do

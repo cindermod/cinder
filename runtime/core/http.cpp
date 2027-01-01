@@ -24,6 +24,8 @@
 #include <vector>
 #include "core/guarded.h"
 #include "core/js.h"
+#include "core/http_guard.h"
+#include "core/http_refuse.h"
 #include "core/http_url.h"
 #include "core/platform.h"
 #include "core/request_opts.h"
@@ -51,6 +53,7 @@ using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 Poll g_poll = nullptr;
 Drop g_drop = nullptr;
 Encode g_encode = nullptr;
+bool g_can_fail = false;   // encode_body()'s error is where core/http_refuse.h says
 uint32_t g_state_off = 0;   // generator state byte of the request future (0 = not yet polled)
 
 // `path` is Phoenix's path; `url` adds its query (?k=v&...) for the plugins (see read_query).
@@ -60,7 +63,7 @@ uint32_t g_state_off = 0;   // generator state byte of the request future (0 = n
 // response is cut back to that many items here, whatever the JS response handlers did in time:
 // its first items, or with limit_tail (the request had `after`) its last, the ones next to the
 // message it's after (Discord's pages are newest first; core/json_head.h).
-struct Req { std::string method, path, url, route, asked; bool blocked = false, limit_tail = false; long limit_from = 0; };
+struct Req { std::string method, path, url, route, asked; bool blocked = false, limit_tail = false; long limit_from = 0; std::string request_id; };
 std::mutex g_mu;
 std::unordered_map<uint8_t*, Req> g_reqs;   // future -> request, from its first poll until it ends
 thread_local const Req* t_cur = nullptr;     // the request whose poll is running on this thread
@@ -156,7 +159,7 @@ bool read_req(const uint8_t* self, Req* r) {
 // {cap, ptr, len} of 0x30-byte pairs of Strings {cap, ptr, len} in the route's RequestOpts, at +0xd0:
 // the routes' query helper allocates both Strings and pushes the pair onto that Vec (disassembled on
 // 2.0.101321, 2.0.101652 and 2.0.101989; RequestOpts is 0x2a0 bytes on the first two, 0x2b8 on
-// 101989, the query at +0xd0 on all three). The unstarted future holds only a pointer to the
+// 101989, the query at +0xd0 on all three and in every layout of core/request_opts.h). The unstarted future holds only a pointer to the
 // RequestOpts (rest_request's 6th argument, at +0x30): everything past +0x40 in it is still
 // uninitialised before the first poll, so the query is read through that pointer. Where it is comes
 // from rest_request on Windows (http_install) and from cinder-scan on Linux, which inlines
@@ -367,6 +370,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
         Req r;
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
+            r.request_id = cinder_http_request_id(r.route);
             // A request that a protecting plugin guards, while the plugins still start: it waits for
             // them (at most kRestHoldMs), and is blocked if they still haven't started by then.
             // Only this Phoenix worker waits, holding no lock of Cinder's (core/rest_hold.h).
@@ -425,7 +429,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             int status = *(uint16_t*)((uint8_t*)out + 0x60);
             std::string text;
             if (copy_bytes(body, &text)) {
-                std::string res = js ? cinder_js_http(key, req->url, status, text, req->asked) : std::string();
+                std::string res = js ? cinder_js_http(key, req->url, status, text, req->asked, req->request_id) : std::string();
                 // A raised limit: Phoenix gets no more than it asked for, even when the handlers
                 // timed out or their plugin stopped (the first items: the page it asked for).
                 std::string cut;
@@ -470,20 +474,30 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     }
     if (!js && !message) return r;
     if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
-        if (js) cinder_js_http(key, req->url, 0, std::string());
+        if (js) cinder_js_http(key, req->url, 0, std::string(), {}, req->request_id);
         return r;
     }
     uint64_t* body = (uint64_t*)(out + 2);
     std::string text;
     if (!copy_bytes(body, &text)) return r;
-    std::string res = js ? cinder_js_http(key, req->url, 0, text) : std::string();
+    std::string res = js ? cinder_js_http(key, req->url, 0, text, {}, req->request_id) : std::string();
+    // Refused: no request at all, where encode_body() can be made to fail. Else "{}" goes, which Discord turns down.
+    if (res == "{}" && g_can_fail && http_guard_user_sent(key)) {
+        if (BytesDrop drop = bytes_drop(body)) {
+            drop((void*)body[3], (const uint8_t*)body[1], (size_t)body[2]);
+            http_refuse::make_error(out);
+            static std::atomic<int> refused{0};
+            if (refused++ < 5) vp_log("http: %s refused, no request was made", cinder_log_route(req->route).c_str());
+            return r;
+        }
+    }
     // Last word: no history text Cinder wrote into a message may reach Discord (logger.cpp).
     if (message) {
         std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);
         if (!clean.empty()) res = std::move(clean);
     }
     // (not replaced: the request goes as Phoenix built it. Rare (set_bytes logs why); an error in
-    // the log, never silent. Failing the request instead needs the layout of encode's error.)
+    // the log, never silent.)
     if (!res.empty() && !set_bytes(body, res)) {
         static std::atomic<int> failed{0};
         if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", cinder_log_route(req->route).c_str());
@@ -545,7 +559,7 @@ void http_install() {
     // cinder-scan gives rest_opts_size only when an unstarted future holds its path and &RequestOpts
     // where read_req and linux_rest::new_request have them.
     int64_t opts_size = cinder_field("rest_opts_size", 0);   // unsized: no query, no rewrites
-    if (g_state_off && (opts_size == 0x2a0 || opts_size == 0x2b8)) g_opts_off = linux_rest::kFutureOpts;
+    if (g_state_off && request_opts::known(opts_size)) g_opts_off = linux_rest::kFutureOpts;
     g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc");
     g_url_rewrites = g_opts_off && g_rust_alloc;
     vp_log("http: request options at future+%#zx (%#llx bytes), URL rewrites %s", g_opts_off,
@@ -593,6 +607,13 @@ void http_install() {
     }
 #ifdef __linux__
     vp_log("http: a changed body is %s", owned_body::learn(g_static_vtable) ? "freed when Discord is done with it" : "never freed (the static Bytes' code is new)");
+#endif
+#ifndef __linux__
+    // (read before the hook below changes its first bytes)
+    if (const uint8_t* encode = cinder_symbol("rest_encode_body")) {
+        g_can_fail = http_refuse::has_text_error(encode, http_refuse::kCodeSize);
+        vp_log("http: a refused message %s", g_can_fail ? "makes no request" : "goes out as an empty one (encode's error is new)");
+    }
 #endif
     cinder_hook("rest_future_poll", (void*)&hook_poll, (void**)&g_poll);
     cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop);

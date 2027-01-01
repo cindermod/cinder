@@ -7,7 +7,8 @@
 #include <string>
 
 // kind: "hook", "symbol", "field", "offsets", "file" (one of Cinder's that couldn't be written) or "startup" (READY, INITIAL_GUILD and the plugins' start: those it
-// went on without; IDENTIFY: whether it went by the plugins). ok=false entries say why in `why`.
+// went on without; IDENTIFY: whether it went by the plugins) or "access" (Linux: Discord's "No Access" page; nothing when the user
+// chose to leave it). ok=false entries say why in `why`.
 void cinder_health(const char* kind, const char* name, bool ok, const std::string& why = std::string());
 // The bundled plugins that lack something on this Discord, once the hooks are in: [{"name", "on" (the user has it
 // switched on), "off" (it can do nothing, and why) or "lacks" (what of it doesn't work)}]. Not the user's own plugins.

@@ -94,6 +94,8 @@ def test_image(tmp_path, reloc):
     p = tmp_path / "libapp.so"
     p.write_bytes(make_lib(reloc))
     img = E.ElfArm64Image(str(p))
+    assert not img.text.flags.writeable
+    assert img.text.tobytes() == img.data[img.text_off:img.text_off + img.text.nbytes]
     assert img.func_of(0x1004) == (0x1000, 0x1010) and img.func_of(0x1018) == (0x1010, 0x1020)
     (hello,) = img.strings("hello")
     assert hello == 0x2010 and img.refs(hello) == [0x1000]

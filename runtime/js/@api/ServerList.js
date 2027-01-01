@@ -12,16 +12,29 @@ import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
 export const ServerListRenderPosition = { Above: 0, In: 1 };
 const SLOT = ["serverlist-above", "serverlist-in"];
 
-const wrappers = new Map();   // renderFunction -> slot renderer
+const C = globalThis.__cinder;
+// A shared callback can appear in both positions and belong to more than
+// one plugin. The UI owns each wrapper, even during a file-level load.
+const wrappers = new Set();
 export function addServerListElement(position, renderFunction) {
-    const w = () => typeof renderFunction === "function" ? renderFunction({}) : renderFunction;
-    wrappers.set(renderFunction, w);
-    addSlotRenderer(SLOT[position] ?? SLOT[0], w);
+    const slot = SLOT[position] ?? SLOT[0], source = C.registrationSource();
+    for (const e of wrappers) {
+        if (e.slot === slot && e.render === renderFunction && e.source === source) return;
+    }
+    const draw = () => typeof renderFunction === "function" ? renderFunction({}) : renderFunction;
+    wrappers.add({ slot, render: renderFunction, source, draw });
+    addSlotRenderer(slot, draw);
 }
 export function removeServerListElement(position, renderFunction) {
-    const w = wrappers.get(renderFunction);
-    if (!w) return;
-    wrappers.delete(renderFunction);
-    removeSlotRenderer(SLOT[position] ?? SLOT[0], w);
+    const slot = SLOT[position] ?? SLOT[0], source = C.registrationSource();
+    for (const e of wrappers) {
+        if (e.slot !== slot || e.render !== renderFunction || !C.registeredBy(e.source, source)) continue;
+        wrappers.delete(e);
+        removeSlotRenderer(slot, e.draw);
+    }
 }
+// cinder/ui removes the renderers. Release the matching references here.
+C.removed.add(name => {
+    for (const e of wrappers) if (C.registeredBy(e.source, name)) wrappers.delete(e);
+});
 export const renderAll = position => [];

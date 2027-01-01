@@ -2,6 +2,7 @@
 stops before anything is changed. Runs the script's own functions in a made-up home. Discord is a small program made here, and
 the release, the scan and the download are stand-ins.  python3 -m pytest install/tests/test_open_discord.py
 """
+import json
 import os
 import shutil
 import subprocess
@@ -13,10 +14,11 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_found_discord import INSTALL, record, running, sh  # noqa: E402
 
+PATCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "patcher")
 pytestmark = pytest.mark.skipif(sys.platform != "linux" or not shutil.which("cc"), reason="needs Linux and cc")
 STOP = "Discord is open. Quit Discord completely (also in the tray), then run this again. Nothing was changed."
 ASKS = "Discord is open. Close it, and open it again when this is done? If you are in a call, it ends. [y/N]"
-CLOSE, FORCE, OURS, UNUSED = "Discord is open. Close it", "End it by force?", "was installed by Cinder", "no longer uses it"
+CLOSE, FORCE, OURS, UNUSED = "Discord is open. Close it", "End it by force?", "Cinder downloaded Discord's new app (", "no longer uses it"
 
 # Its main program saves at a SIGTERM and ends. The helper program it starts ends with it, and writes down when it was told to.
 PROGRAM = r"""
@@ -139,7 +141,7 @@ def test_a_yes_closes_it_and_opens_it_again(h):
     assert h.new() and "Discord opens again now, with Cinder." in said and "as always" not in said, said
     h.wait("opened")
     assert (h.home / "opened").read_text() == "cinder\n"
-    assert list(h.own.parent.iterdir()) == [h.own]
+    assert sorted(d.name for d in h.own.parent.iterdir()) == [".cinder-phoenix.cinder-old", "cinder-phoenix"]     # (until the new one has run)
 
 
 def test_a_no_changes_nothing(h):
@@ -222,7 +224,7 @@ def test_in_a_window(h, answer):
     tools = h.home / "tools"
     tools.mkdir()
     (tools / "zenity").write_text('#!/bin/sh\nprintf "%s\\n" "$@" >>"$HOME/zenity"\nexit ' + str(int(answer != "yes")) + "\n")
-    (tools / "notify-send").write_text('#!/bin/sh\necho "$4" >>"$HOME/note"\n')
+    (tools / "notify-send").write_text('#!/bin/sh\necho "$6" >>"$HOME/note"\n')
     for f in tools.iterdir():
         f.chmod(0o755)
     p = h.open()
@@ -292,6 +294,7 @@ def test_an_uninstall_and_discord_is_opened_again(h):
 def test_another_program_beside_discord(h):
     """--phoenix can name a program that lies among others. Those are no Discord, and nobody closes them."""
     shutil.rmtree(h.data)
+    shutil.rmtree(h.own)
     tools = h.home / "tools"
     tools.mkdir()
     for name in ("discord-phoenix", "other"):
@@ -369,14 +372,123 @@ def test_the_old_app_stays_while_the_new_one_is_tried(h):
     assert not stays(trial, "prev_owned=\nphoenix_leftovers")
 
 
-def test_a_newer_one_by_hand_takes_the_place_of_both(h):
-    """The installer replaces an app that is still tried: nothing of the two older ones stays."""
+# (0: the whole run, which has a session of its own)
+CUT = "cut=0\nmv() { case $2 in */opt/cinder-phoenix | *.cinder-old | *.cinder-failed) cut=$((cut + 1)); [ $cut != %d ] || kill -9 0 ;; esac; command mv \"$@\"; }\n"
+GO_ON = "phoenix_leftovers\n" + NEWER + "do_install"
+
+
+def one_aside(h, version="2.0.99", state="trial", **more):
+    """The Discord that is in was tried since, and the one before it lies aside."""
     old = h.own.parent / ".cinder-phoenix.cinder-old"
     h.copy(old)
-    (old / ".cinder-phoenix").write_text("2.0.99\npinned\n")
-    (h.data / "discord.json").write_text('{"state": "trial", "trial": {"version": "2.0.100", "from": "2.0.99"}}')
-    code, said = h.run("phoenix_leftovers\n" + NEWER + "do_install", yes="1")
+    (old / ".cinder-phoenix").write_text(f"{version}\npinned\n")
+    (h.data / "discord.json").write_text(json.dumps({"state": state, "trial": {"version": "2.0.100", "from": version, "crashes": 0}, **more}))
+
+
+def apps(h):
+    """{name of the folder: version} of what lies there."""
+    return {d.name: (d / ".cinder-phoenix").read_text().split("\n")[0] for d in h.own.parent.iterdir() if (d / ".cinder-phoenix").exists()}
+
+
+def state(h):
+    return json.loads((h.data / "discord.json").read_text())
+
+
+def discord(h, call):
+    """What the launcher script asks of the Cinder in this repository."""
+    code = "import sys, linux, linux_discord as d\nd.tell = lambda *a: None\nsys.exit(" + call + ")"
+    r = subprocess.run([sys.executable, "-c", code, str(h.data)], cwd=PATCHER, env={"HOME": str(h.home), "PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"},
+                       capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    return r.returncode, r.stderr
+
+
+START, AGAIN = "d.start(sys.argv[1], linux)", 6
+CRASH, RAN = "linux.exited(sys.argv[1], 'key', 139, 2)", "linux.exited(sys.argv[1], 'key', 0, 100)"
+
+
+def test_the_one_before_stays_until_the_new_one_has_run(h):
+    """The state says what patcher/linux_discord.py start() needs to have the new one on trial."""
+    (h.own / "notes").write_text("mine")
+    code, said = h.run(GO_ON, yes="1")
+    assert code == 0 and h.new() and apps(h) == {"cinder-phoenix": "2.0.200", ".cinder-phoenix.cinder-old": "2.0.100"}, said
+    assert state(h)["state"] == "swapping" and state(h)["ready"] == {"version": "2.0.200", "from": "2.0.100", "end": 0, "old_end": 0}, state(h)
+    assert discord(h, START)[0] == AGAIN and state(h)["state"] == "trial" and state(h)["trial"]["version"] == "2.0.200"
+    assert discord(h, CRASH)[0] == 0 and h.new()
+    code, said = discord(h, CRASH)
+    assert code == AGAIN and apps(h) == {"cinder-phoenix": "2.0.100"} and "2.0.200" in state(h)["refused"], said
+    assert (h.own / "notes").read_text() == "mine"
+
+
+def test_the_one_before_goes_once_the_new_one_has_run(h):
+    assert h.run(GO_ON, yes="1")[0] == 0 and discord(h, START)[0] == AGAIN
+    code, said = discord(h, RAN)
     assert code == 0 and h.new() and list(h.own.parent.iterdir()) == [h.own], said
+
+
+def test_the_one_that_worked_stays_and_not_the_one_that_is_tried(h):
+    one_aside(h)
+    code, said = h.run(GO_ON, yes="1")
+    assert code == 0 and h.new() and apps(h) == {"cinder-phoenix": "2.0.200", ".cinder-phoenix.cinder-old": "2.0.99"}, said
+    assert state(h)["ready"]["from"] == "2.0.99" and len(list(h.own.parent.iterdir())) == 2, said
+
+
+@pytest.mark.parametrize("n", [0, 1, 2])
+def test_the_one_that_worked_is_put_in_again(h, n):
+    """By hand, because of the one that is tried: also cut short, the copy that worked is not lost to a new one of the same build."""
+    one_aside(h)
+    code, said = h.run("choose_phoenix() { want_phoenix=1 pick_version=2.0.99 pick_size=5; }\n" + CUT % n + GO_ON, yes="1")
+    assert apps(h)[".cinder-phoenix.cinder-old"] == "2.0.99" and (code == 0) == h.new() == (n == 0), (apps(h), said)
+    discord(h, START)
+    assert apps(h)["cinder-phoenix"] == ("2.0.100" if n == 1 else "2.0.99") and state(h)["state"] == "trial" and h.exe.exists(), state(h)
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_the_next_start_after_an_install_that_was_ended(h, n):
+    h.run(CUT % n + GO_ON, yes="1")
+    code, said = discord(h, START)
+    assert code == 0 and apps(h)["cinder-phoenix"] == "2.0.100" and state(h)["state"] == "" and "ready" not in state(h), said
+
+
+def test_two_installs_without_a_start_between_them(h):
+    """Should the second be cut short, the next start still has the first one's Discord to try."""
+    assert h.run(GO_ON, yes="1")[0] == 0
+    code, said = h.run("choose_phoenix() { want_phoenix=1 pick_version=2.0.201 pick_size=5; }\n" + CUT % 1 + GO_ON, yes="1")
+    assert code != 0 and apps(h)["cinder-phoenix"] == "2.0.200" and apps(h)[".cinder-phoenix.cinder-old"] == "2.0.100", (apps(h), said)
+    assert state(h)["ready"]["version"] == "2.0.201" and state(h)["trial"]["version"] == "2.0.200" and state(h)["trial"]["from"] == "2.0.100"
+
+
+def test_one_that_does_not_work_is_no_way_back(h):
+    """It crashes itself, it has ended, or a part of it is gone: nothing of it stays."""
+    (h.data / "discord.json").write_text('{"state": "", "crashed": "2.0.100"}')
+    code, said = h.run(GO_ON, yes="1")
+    assert code == 0 and list(h.own.parent.iterdir()) == [h.own] and state(h)["state"] == "", said
+    shutil.rmtree(h.own / "new", ignore_errors=True)
+    code, said = h.run("discord_end() { case $1 in *cinder-new*) return 1 ;; esac; echo 1700000000; }\nrenews() { return 0; }\n"
+                       "choose_phoenix() { want_phoenix=1 pick_version=2.0.201 pick_size=5; }\n" + GO_ON, yes="1")
+    assert code == 0 and apps(h) == {"cinder-phoenix": "2.0.201"} and state(h)["state"] == "", said
+
+
+def test_a_part_of_the_one_before_is_no_way_back(h):
+    one_aside(h)
+    (h.own.parent / ".cinder-phoenix.cinder-old" / "bin" / "discord-phoenix").unlink()
+    code, said = h.run(GO_ON, yes="1")
+    assert code == 0 and apps(h) == {"cinder-phoenix": "2.0.200", ".cinder-phoenix.cinder-old": "2.0.100"}, said
+
+
+@pytest.mark.parametrize("tried", [False, True])
+def test_an_install_that_is_ended_between_its_renames(h, tried):
+    """The next run and the next start of Discord find the one that worked, and what they need to know."""
+    works = "2.0.100"
+    if tried:
+        one_aside(h)
+        works = "2.0.99"
+    for n in (1, 2, 3):
+        code, said = h.run(CUT % n + GO_ON, yes="1")
+        assert works in apps(h).values(), (n, apps(h), said)
+        if n == 2:
+            assert code != 0 and not h.own.exists() and state(h)["state"] == "swapping", (apps(h), said)
+        code, said = h.run("phoenix_leftovers")
+        assert code == 0 and h.exe.exists() and works in apps(h).values() and ".cinder-phoenix.cinder-new" not in apps(h), (n, apps(h), said)
 
 
 def test_a_dry_run_only_says_it(h):

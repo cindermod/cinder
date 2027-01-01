@@ -213,7 +213,7 @@ void install_pages() {
         vp_log("settings entry: body hook failed, Cinder pages stay empty");
         return;
     }
-    native_page_set_themes_inline(true);   // two pages: the themes go at the end of the Cinder page
+    native_page_set_themes_inline(true);   // two pages: Themes is a tab on the Cinder page
     vp_log("settings entry: Cinder pages from Phoenix's widgets (page byte +%#llx)", (unsigned long long)g_page_off);
 }
 

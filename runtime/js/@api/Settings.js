@@ -22,7 +22,11 @@ export const Settings = {
                 const raw = N.settingGet(plugin, key);
                 return raw === undefined ? undefined : C.readSetting(plugin, key, JSON.parse(raw));
             },
-            set: (_, key, value) => N.settingSet(plugin, key, JSON.stringify(value ?? null)),
+            set(_, key, value) {
+                const ok = N.settingSet(plugin, key, JSON.stringify(value ?? null));
+                if (ok && key !== "enabled") C.redrawPluginRows(plugin);
+                return ok;
+            },
         }),
     }),
 };
@@ -51,7 +55,7 @@ Object.defineProperty(Settings, "uiElements", {
     get() {
         let saved = {};
         try { saved = JSON.parse(N.settingGet("Cinder", "uiElements") ?? "{}") ?? {}; } catch { }
-        return { chatBarButtons: {}, messagePopoverButtons: {}, ...saved };
+        return { chatBarButtons: {}, messagePopoverButtons: {}, headerBarButtons: {}, ...saved };
     },
 });
 export function setUiElement(kind, id, enabled) {
@@ -87,6 +91,10 @@ export function migratePluginSettings(name, ...oldNames) {
 // Vencord: migratePluginSetting(pluginName, oldSetting, newSetting). For a renamed setting: when
 // the plugin has a value under the old key and none under the new one, move it over.
 export function migratePluginSetting(pluginName, oldSetting, newSetting) {
+    // An import can arrive later, even when there was nothing to move at startup.
+    const all = C.renamedPluginSettings ??= new Map();
+    if (!all.has(pluginName)) all.set(pluginName, new Map());
+    all.get(pluginName).set(oldSetting, newSetting);
     const old = N.settingGet(pluginName, oldSetting);
     if (old === undefined || N.settingGet(pluginName, newSetting) !== undefined) return;
     N.settingSet(pluginName, newSetting, old);

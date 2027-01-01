@@ -2,6 +2,7 @@
 // unchanged into a userplugins folder. There it has to define the same as the one the build made: the same description
 // (__cinder.describe()), and the same fields, commands, menus and settings. In Cinder's real JS engine, with its limits.
 // Build and run: test\translate_test.cmd (after build.cmd), test/translate_test.sh (after build.sh). It opens nothing.
+#include "core/plugin_sources.h"
 #include "core/translate.h"
 #include "core/user_modules.h"
 #include "core/user_plugins.h"
@@ -63,6 +64,7 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
         std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
         if (p.rfind("user:", 0) == 0) {
             p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
+            if (p.empty()) { JS_ThrowReferenceError(ctx, "%s", userplugins::left_out(n).c_str()); return nullptr; }
             const std::string f = userplugins::resolve(p, [](const std::string& x) { return user_files.count(x) > 0; });
             out = modules.name(f.empty() ? p : f);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
@@ -103,11 +105,10 @@ struct Engine {
         check("the boot modules run", module("js/boot.js", "import 'cinder/collate'; import 'cinder/url'; import 'cinder/stores'; import 'cinder/ui'; import '@api/MessageEvents'; import '@api/MessageAccessories'; import '@api/ChatButtons';").empty());
         // What a plugin gave definePlugin, as text. Functions only as "fn": the build turns async ones into others.
         eval(R"JS((() => {
-            const seen = globalThis.__shapes = {}, define = __cinder.definePlugin;
             const shape = (v, d) => typeof v === "function" ? "fn" : typeof v === "bigint" ? v + "n" : v === null || typeof v !== "object" ? String(v) + ":" + typeof v :
                 d > 6 ? "..." : v instanceof RegExp ? String(v) : Array.isArray(v) ? "[" + v.map(x => shape(x, d + 1)).join() + "]" :
                 v instanceof Map || v instanceof Set ? v.constructor.name + v.size : "{" + Object.keys(v).sort().map(k => { try { return k + "=" + shape(v[k], d + 1); } catch (e) { return k + "!" + e.name; } }).join() + "}";
-            globalThis.__shape = p => { seen[p.name] = shape(p, 0); };
+            globalThis.__shape = p => shape(p, 0);
         })();)JS");
     }
     ~Engine() {}   // (never freed: qjs_smoke.cpp says why)
@@ -148,12 +149,20 @@ int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
 
+    // The timer only covers files sent to the translator. Plain JS runs unchanged.
+    auto source_lines = [](const std::string& text) -> size_t {
+        return std::count(text.begin(), text.end(), '\n') + (!text.empty() && text.back() != '\n');
+    };
+    check("also count a last line without a newline", source_lines("") == 0 && source_lines("one\n") == 1 && source_lines("one\ntwo") == 2);
+
     // ---- one file
+    double first_ms = 0;
     {
         translate::Translator t(script, start_thread);
         auto t0 = Clock::now();
         translate::Result r = t.file("const a: number = 1;\ninterface X {\n  y: string\n}\nexport default <div a={a as any}>{...[1]}</div>;\n", "/u/a.tsx");
-        printf("the first file, engine included: %.0f ms\n", ms(t0));
+        first_ms = ms(t0);
+        printf("the first file, engine included: %.0f ms\n", first_ms);
         check("types go, JSX becomes __cinder.h", r.ok && r.code.find("number") == std::string::npos && r.code.find("__cinder.h('div'") != std::string::npos, r.error + r.code);
         check("every line stays where it was", std::count(r.code.begin(), r.code.end(), '\n') == 5 && r.code.rfind("\nexport default") == r.code.find("export default") - 1, r.code);
         r = t.file("const f = <T>(x: T) => x;\nconst n = <number>f(1);\nexport default n;", "/u/a.ts");
@@ -201,22 +210,31 @@ int main(int argc, char** argv) {
     double spent = 0;
     size_t lines = 0;
     int files = 0, same = 0;
-    for (Engine* e : {&built, &user}) e->eval("__cinder.beginUser()");
+    // definePlugin stages the new definitions. Only endUser puts them in plugins.
+    // Finish each entry separately, as the real loader does, before comparing it.
+    auto finish = [](Engine& e) {
+        return e.eval(R"JS((() => {
+            const page = JSON.parse(__cinder.endUser());
+            const added = __cinder.plugins.slice(__n);
+            if (!added.length || page.length !== added.length || added.some((p, i) => page[i].name !== p.name))
+                throw Error("missing definition or description");
+            if (added.some((p, i) => page[i].description !== String(p.description ?? "")))
+                throw Error("unreadable plugin description");
+            return JSON.stringify(added.map((p, i) => [p.name, __shape(p), page[i]]))
+                .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "uuid");
+        })())JS");
+    };
     for (const std::string& entry : modules.plugins()) {
         const std::string key = entry.substr(dir.size() + 1), name = key.substr(0, key.find('/'));
         std::string src;
         if (!read_file(root + "out/gen/plugins/" + name + "/index.js", src)) { check(name + ": the build made it", false); continue; }
-        auto before = [](Engine& e) { return e.eval("globalThis.__n = __cinder.plugins.length"); };
-        auto shapes = [](Engine& e) { return e.eval("__cinder.plugins.slice(__n).forEach(__shape); JSON.stringify(__cinder.plugins.slice(__n).map(p => [p.name, __shapes[p.name]])).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'uuid')"); };
-        before(built); before(user);
-        std::string err = built.module("plugins/" + name + "/index.js", src);
-        check(name + ": the built one loads", err.empty(), err);
         const userplugins::Plugin p = userplugins::collect(dir, key, read);
         bool ok = !p.hash.empty();
+        check(name + ": the copy was collected", ok);
         for (const auto& [path, text] : p.files) {
-            files++;
-            lines += std::count(text.begin(), text.end(), '\n');
             if (translate::ending(path).empty()) { user_files[path] = text; continue; }
+            files++;
+            lines += source_lines(text);
             const auto t0 = Clock::now();
             translate::Result r = t.file(text, path);
             spent += ms(t0);
@@ -225,15 +243,58 @@ int main(int argc, char** argv) {
             user_files[path] = r.code;
         }
         if (!ok) continue;
-        err = user.module(modules.name(entry), user_files[entry]);
-        check(name + ": the copy loads", err.empty(), modules.readable(err));
-        if (!err.empty()) continue;
-        const std::string a = shapes(built), b = shapes(user);
+        for (Engine* e : {&built, &user})
+            e->eval("globalThis.__n = __cinder.plugins.length; __cinder.beginUser()");
+        const std::string err = built.module("plugins/" + name + "/index.js", src);
+        const std::string other = user.module(modules.name(entry), user_files[entry]);
+        check(name + ": the built one loads", err.empty(), err);
+        check(name + ": the copy loads", other.empty(), modules.readable(other));
+        if (!err.empty() || !other.empty()) {
+            for (Engine* e : {&built, &user}) e->eval("__cinder.endUser('')");
+            continue;
+        }
+        const std::string a = finish(built), b = finish(user);
+        const bool valid = a.starts_with("[[") && b.starts_with("[[");
         size_t at = 0;
         while (at < a.size() && at < b.size() && a[at] == b[at]) at++;
         at = at > 60 ? at - 60 : 0;
-        check(name + ": the copy defines the same", a == b, "built " + a.substr(at, 200) + "\n     copy  " + b.substr(at, 200));
-        same += a == b;
+        check(name + ": the copy defines the same", valid && a == b, "built " + a.substr(at, 200) + "\n     copy  " + b.substr(at, 200));
+        same += valid && a == b;
+    }
+    {
+        // The same files as the build packed them (tools/embed_js.py). A folder with only one of them gets the others from there:
+        // the same files as the copy above, which defines the same.
+        userplugins::PluginSources sources(cinder_js_files);
+        check("the sources of every plugin are there", sources.size() == names.size(), std::to_string(sources.size()));
+        size_t parts = 0;
+        for (const std::string& name : names) {
+            const userplugins::Ours* ours = sources.in(name);
+            check(name + ": its source is there", ours && ours->folder == name);
+            if (!ours) continue;
+            bool same_files = true;
+            std::string plugin;
+            for (const auto& [file, text] : ours->files) {
+                std::string disk;
+                same_files = same_files && read(dir + "/" + name + "/" + file, disk) && userplugins::same_text(disk, text);
+                if (file.rfind("index.", 0) == 0) for (const auto& w : userplugins::written_plugins(text)) plugin = w.name;
+            }
+            check(name + ": ... the same as in plugins/", same_files);
+            check(name + ": ... under the plugin's name", ours->name == plugin && sources.named(plugin) == ours, ours->name + " and " + plugin);
+            const auto entry = std::find_if(entries.begin(), entries.end(), [&](const std::string& e) { return e.rfind(dir + "/" + name + "/", 0) == 0; });
+            const std::string key = entry->substr(dir.size() + 1), index = key.substr(name.size() + 1);
+            const userplugins::Plugin whole = userplugins::collect(dir, key, read);
+            for (const auto& [path, text] : whole.files) {
+                const std::string file = userplugins::path_in(whole, path);
+                const auto only = [&, one = path](const std::string& p, std::string& out) { return p == one && read(p, out); };
+                const userplugins::Plugin part = userplugins::collect(dir, key, only, ours, file != index);
+                bool all_there = part.files.size() == whole.files.size() && part.filled.size() + 1 == part.files.size() && !part.filled.count(file) && part.native == whole.native;
+                for (const auto& [p, t] : whole.files) all_there = all_there && part.files.count(p) && userplugins::same_text(part.files.at(p), t);
+                check(name + ": only " + file + " in the folder, and the rest is Cinder's", all_there);
+                parts++;
+            }
+        }
+        check("no such plugin", !sources.in("nobody") && !sources.named("Nobody") && sources.in("MESSAGELOGGER") == sources.named("MessageLogger"));
+        printf("single files: %zu\n", parts);
     }
     {
         // ... and without that file
@@ -243,14 +304,11 @@ int main(int argc, char** argv) {
         const std::string err = e.module(modules.name(petpet), user_files[petpet]);
         check("a library that isn't there: its name, and where it belongs", err.find("the library \"gifenc\"") != std::string::npos && err.find("into the plugin's folder as gifenc.js") != std::string::npos, err);
     }
-    const char* described = "JSON.stringify(JSON.parse(__cinder.endUser()).map(p => [p.name, p])).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'uuid')";   // (a new id is made each time)
-    nlohmann::json a = nlohmann::json::parse(built.eval(described), nullptr, false), b = nlohmann::json::parse(user.eval(described), nullptr, false);
-    check("both can be described", a.is_array() && b.is_array() && a.size() > 100);
-    std::map<std::string, nlohmann::json> theirs;
-    if (b.is_array()) for (const auto& p : b) theirs[p[0]] = p[1];
-    if (a.is_array()) for (const auto& p : a) if (theirs.count(p[0])) check(p[0].get<std::string>() + ": the same on the Plugins page", theirs[p[0]] == p[1], theirs[p[0]].dump() + "\n  " + p[1].dump());
-    printf("%zu plugins, %d define the same; %d files, %zu lines, translated in %.0f ms (%.1f ms per 1,000 lines)\n", names.size(), same, files, lines, spent, lines ? spent * 1000 / lines : 0);
-    printf("%d/%d passed\n", all - bad, all);
+    check("compared every plugin", size_t(same) == names.size());
+    check("measured the translator", files > 0 && lines > 0);
+    // The runner shows only the final line on success.
+    printf("%d/%d passed, %d/%zu plugins match, %d files, %zu lines, %.1f ms/1k lines, first file %.0f ms\n",
+           all - bad, all, same, names.size(), files, lines, lines ? spent * 1000 / lines : 0, first_ms);
     fflush(stdout);
     std::_Exit(bad ? 1 : 0);
 }

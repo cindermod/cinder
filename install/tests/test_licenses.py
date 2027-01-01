@@ -54,11 +54,12 @@ def test_a_package_without_a_license_stops_the_build(out):
 
 
 def test_the_lists_name_what_the_builds_freeze():
-    """Every package of the build's requirements, but Pillow: it only draws the icon."""
+    """Every package of the build's requirements, but Pillow: it only draws the icon. What PyInstaller needs itself isn't frozen."""
     names = set()
     for path in ("patcher/requirements-scan.txt", "installer/requirements-build.txt"):
         with open(os.path.join(REPO, path), encoding="utf-8") as f:
-            names |= {m.group(0).lower() for m in (re.match(r"[A-Za-z0-9_.]+", line) for line in f) if m}
+            frozen = f.read().split("# What PyInstaller needs itself")[0]
+        names |= {name.lower() for name in re.findall(r"^[A-Za-z0-9_.]+", frozen, re.M)}
     assert set(licenses.PACKAGES["win32"]) == names - {"pillow"}
     with open(os.path.join(REPO, "installer", "mac", "build.sh"), encoding="utf-8") as f:
         mac = re.search(r'-c "import ([^"]+)"', f.read()).group(1)

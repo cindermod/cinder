@@ -64,6 +64,7 @@ def test_what_a_start_leads_to():
     assert linux_crash.CRASH_LIMIT == 2
     for kind, before, plugins_off, trial, want in (
             # ended from outside: says nothing, whatever was before
+            ("handed", 1, False, False, (keep, 1)), ("handed", 2, True, True, (keep, 2)),
             ("killed", 0, False, False, (keep, 0)), ("killed", 1, False, True, (keep, 1)), ("killed", 2, True, False, (keep, 2)),
             # it lasted, or ended by itself
             ("good", 0, False, False, (fine, 0)), ("good", 1, False, True, (fine, 0)), ("exit", 1, False, False, (fine, 0)),
@@ -90,14 +91,14 @@ def test_two_crashes_turn_plugins_off_and_a_third_turns_cinder_off():
         assert linux.exited(h.root, KEY, 134, 5, tell, safe=True) == linux.EXIT_STOCK
         key, why = linux.read_stock(h.root)
         assert key == KEY and "closed 3 times right after starting with Cinder, also with plugins off" in why, why
-        assert len(calls) == 2 and f"To try now: right-click its icon in the app menu, or run {linux.cinder_command()} --retry" in calls[1][1], calls
+        assert len(calls) == 2 and f"To try now: run {linux.cinder_command()} --retry (or right-click its icon" in calls[1][1], calls
         # the launcher says it once: told is fresh, so its next start does not notify again
         assert os.path.isfile(os.path.join(h.root, "runtime", "told"))
 
 
 def test_a_full_disk_still_gets_the_start_that_follows_a_crash():
     """What is counted can't be written: the start after this one is the right one all the same."""
-    def full(*_):
+    def full(*_, **__):
         raise OSError(28, "No space left on device")
     with temp_root() as h:
         calls, tell = told()
@@ -112,7 +113,7 @@ def test_a_full_disk_still_gets_the_start_that_follows_a_crash():
 
 
 def test_a_first_crash_that_can_not_be_noted_counts_as_the_last_one():
-    def full(*_):
+    def full(*_, **__):
         raise OSError(28, "No space left on device")
     with temp_root() as h, mock.patch.object(linux, "save_state", full), mock.patch.object(linux, "write_stock", full):
         calls, tell = told()
@@ -121,7 +122,7 @@ def test_a_first_crash_that_can_not_be_noted_counts_as_the_last_one():
 
 
 def test_a_start_that_lasts_or_ends_plainly_clears_the_count():
-    for rc, secs in ((139, linux.CRASH_SECS), (0, 2), (1, 2), (3, 40), (143, linux.CRASH_SECS + 5)):
+    for rc, secs in ((139, linux.CRASH_SECS), (0, 4), (1, 2), (3, 40), (143, linux.CRASH_SECS + 5)):
         with temp_root() as h:
             linux.exited(h.root, KEY, 139, 1, told()[1])
             assert linux.exited(h.root, KEY, rc, secs, told()[1]) == 0
@@ -136,6 +137,65 @@ def test_a_kill_from_outside_leaves_the_count():
             assert linux.exited(h.root, KEY, rc, 4, tell) == 0
         assert state(h.root)["crashes"][KEY]["count"] == 1 and not calls
         assert linux.exited(h.root, KEY, 139, 1, tell) == linux.EXIT_SAFE   # still in a row
+
+
+def test_a_second_click_does_not_end_a_row_of_crashes():
+    """The second Discord hands over to the first one and ends well. Then the first one crashes, as before."""
+    with temp_root() as h:
+        said = []
+        for rc, secs, safe in ((139, 8, False), (0, 1, False), (139, 8, False), (0, 1, False), (139, 8, True)):
+            said.append(linux.exited(h.root, KEY, rc, secs, told()[1], safe=safe))
+        assert said == [0, 0, linux.EXIT_SAFE, 0, linux.EXIT_STOCK], said
+    import linux_update
+    with temp_root() as h, mock.patch.object(linux_update, "take_back", lambda *a, **k: "1.0.0+abc"):
+        on_trial(h.root)
+        assert [linux.exited(h.root, KEY, rc, 2, told()[1]) for rc in (139, 0, 139)] == [0, 0, linux.EXIT_RELAUNCH]
+
+
+@contextlib.contextmanager
+def open_discord(h, lock="app.lock", ours=True):
+    """A stand-in Discord that is open and holds this file. Not ours: another one than Cinder's install has."""
+    exe = os.path.join(h.home, "discord" if ours else "discord-ptb")
+    if not os.path.exists(exe):
+        shutil.copy2(os.path.realpath("/bin/sh"), exe)
+    linux.save_conf(h.root, {"phoenix": os.path.join(h.home, "discord")})
+    with open(os.path.join(h.home, lock), "w") as f, subprocess.Popen([exe, "-c", "read line"], stdin=subprocess.PIPE, stdout=f) as p:
+        try:
+            yield p
+        finally:
+            p.kill()
+
+
+@unittest.skipUnless(sys.platform == "linux", "it looks in /proc")
+def test_a_slow_second_start_is_told_from_a_quick_quit():
+    def after(h, secs):
+        linux.save_state(h.root, {"crashes": {KEY: {"count": 1}}})
+        assert linux.exited(h.root, KEY, 0, secs, told()[1]) == 0
+        return bool(state(h.root))
+    with temp_root() as h:
+        with open_discord(h):
+            time.sleep(2.5)   # it has been open for a moment
+            assert after(h, 3)           # began after it: handed over
+            assert not after(h, 30)      # began before it, as at a restart with Ctrl+R: that one ended by itself
+        assert not after(h, 3)           # none is open: closed by the user
+        with open_discord(h, lock="another"):   # a helper program of Discord's that is still there
+            time.sleep(2.5)
+            assert not after(h, 3)
+        with open_discord(h, ours=False):   # Discord PTB, or a Discord without Cinder from somewhere else
+            time.sleep(2.5)
+            assert not after(h, 3)
+
+
+@unittest.skipUnless(sys.platform == "linux", "it looks in /proc")
+def test_a_slow_second_start_changes_nothing_with_plugins_off_or_on_trial():
+    with temp_root() as h, open_discord(h):
+        time.sleep(2.5)
+        for safe, count in ((False, 1), (True, 2)):
+            on_trial(h.root)
+            linux.save_state(h.root, {**state(h.root), "crashes": {KEY: {"count": count}}})
+            before = state(h.root)
+            assert linux.exited(h.root, KEY, 0, 3, told()[1], safe=safe) == 0
+            assert state(h.root) == before, (safe, state(h.root))
 
 
 def test_after_a_start_with_plugins_off_one_crash_is_enough():
@@ -173,6 +233,24 @@ def test_a_new_release_is_on_trial_until_a_start_has_lasted():
         assert state(h.root)["trial"] == TRIAL
 
 
+def test_the_first_crash_after_an_update_is_said_once():
+    with temp_root() as h:
+        calls, tell = told()
+        on_trial(h.root)
+        for rc in (0, 128 + 15, 128 + 9, 1):                                 # closed by the user, or from outside
+            assert linux.exited(h.root, KEY, rc, 2, tell) == 0 and not calls, rc
+        assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 1, calls
+        assert calls[0][0] == "Discord closed right after Cinder's update" and "Open Discord again" in calls[0][1]
+        linux.exited(h.root, KEY, 0, 20, tell)                                # closed, and one more that is the first of a row
+        assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 1
+        on_trial(h.root)                                                      # the next update
+        assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 2
+        # not for a patch map on trial, another Discord or a start without an update before it
+        for trial in ({"trial": {"key": KEY, "map": "ab" * 32, "since": 1}}, {"trial": {**TRIAL, "key": "another"}}, {}):
+            linux.save_state(h.root, trial)
+            assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 2, trial
+
+
 def test_a_release_that_cannot_be_taken_back_goes_on_with_plugins_off():
     import linux_update
     with temp_root() as h:
@@ -182,7 +260,7 @@ def test_a_release_that_cannot_be_taken_back_goes_on_with_plugins_off():
             on_trial(h.root)
             assert linux.exited(h.root, KEY, 139, 1, told()[1]) == 0 and not asked
             assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_SAFE
-            assert asked == [(TRIAL, "Discord closed 2 times right after starting with it")]
+            assert asked == [({**TRIAL, "told": True}, "Discord closed 2 times right after starting with it")]
             assert linux.exited(h.root, KEY, 139, 1, told()[1], safe=True) == linux.EXIT_STOCK and len(asked) == 2
             def fails(*a, **k):
                 raise PermissionError("app.prev")
@@ -405,7 +483,9 @@ def test_launcher_text():
                      "grep -q '\"trial\"' \"$data/launcher-state.json\" 2>/dev/null || rm -f \"$data/launcher-state.json\" ;;"), retry
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
     # A signal goes on to Discord from the first moment, and the helper in the background ends with it.
-    assert text.index("pid=$!") < text.index("trap 'kill -s TERM $pid") < text.index("look=$!") < text.index("kill $look")
+    start = text[text.index('   "$bin" "$@" &\npid=$!'):]
+    assert start.splitlines()[2] == "pass_signals" and start.index("look=$!") < start.index("wait_for_discord") < start.index("kill $look")
+    assert "trap 'kill -s TERM $pid 2>/dev/null' INT" in text[text.index("pass_signals() {"):].split("\n}")[0]
     # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
     exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
     assert [line.strip() for line in exited[1:3]] == ["told=$?", 'say "$said"']
@@ -440,8 +520,9 @@ if [ -n "${LD_PRELOAD:-}" ]; then
    grep -q abort "$CINDER_DATA_DIR/runtime/libcinder.so" && kill -s ABRT $$   # a release whose library aborts
    case "$(cat "$T/mode" 2>/dev/null)" in
       segv) kill -s SEGV $$ ;;
-      plugin) [ -n "${CINDER_SAFE_MODE:-}" ] || kill -s SEGV $$ ;;   # a plugin that crashes on start
-      exit3) exit 3 ;;
+      plugin) [ -n "${CINDER_SAFE_MODE:-}" ] || kill -s SEGV $$; sleep 3 ;;   # a plugin that crashes on start
+      used) sleep 3 ;;   # closed a moment later. One that ends at once has only handed over its link.
+      exit3 | stays) exit 3 ;;
       sleep) exec sleep 30 ;;   # (one process, as Discord is for the launcher: a signal ends all of it)
       quits) exec "$PY" -c '
 import os, signal, time
@@ -459,6 +540,7 @@ said.write("up\\n")
 time.sleep(30)' ;;
    esac
 fi
+case "$(cat "$T/mode" 2>/dev/null)" in never) kill -s SEGV $$ ;; stays) exec sleep 3 ;; esac   # whatever is loaded
 exit 0
 """
 
@@ -477,6 +559,8 @@ def shell_home(t):
     with open(runtime, "wb") as f:
         f.write(b"\x7fELF")
     shutil.copy2(runtime, os.path.join(root, "runtime", "libcinder.so"))
+    with open(os.path.join(root, "runtime", "vp-symbols.json"), "w") as f:
+        f.write("{}")
     with open(os.path.join(root, "runtime", "stamp"), "w") as f:
         f.write(linux.stamp(phoenix, runtime))
     conf = {"launcher": os.path.join(t, "cinder"), "python": sys.executable, "cli": os.path.join(PATCHER, "linux.py"),
@@ -563,8 +647,9 @@ def test_shell_a_plugin_that_crashes_on_start_leads_to_a_start_with_plugins_off(
         # still on: one crash, and plugins are off again
         rc, runs = start(s, "plugin")
         assert rc == 0 and len(runs) == 2 and " safe=" not in runs[0] and runs[1].endswith("safe=crashed"), runs
-        # turned off meanwhile: an ordinary start
-        rc, runs = start(s, "ok")
+        # turned off meanwhile: an ordinary start, after one that only hands over to the open Discord
+        assert start(s, "ok")[0] == 0 and state(s.root)["crashes"][s.key]["count"] == 1
+        rc, runs = start(s, "used")
         assert rc == 0 and len(runs) == 1 and " safe=" not in runs[0] and state(s.root) is None, runs
 
 
@@ -652,6 +737,48 @@ def test_shell_stock_leaves_the_way_back_to_the_launchers_own():
             time.sleep(0.05)   # (it still tidies up, in the folder that is deleted next)
 
 
+def test_shell_a_discord_that_does_not_open_without_cinder_either():
+    """discord.json says that this Discord closes right after its start: "started without Cinder" only comes once it runs."""
+    with tempfile.TemporaryDirectory() as t, mock.patch.object(linux, "OPENS_SECS", 1):
+        s = shell_home(t)
+        os.mkdir(os.path.join(t, "bin"))
+        cli, calls, said = (os.path.join(t, n) for n in ("cli.py", "calls", "said"))
+        with open(cli, "w") as f:
+            f.write(f'import sys\nopen({calls!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")\nsys.exit({linux.EXIT_LOOK} if "--exited-without" in sys.argv else 0)\n')
+        with open(os.path.join(t, "bin", "notify-send"), "w") as f:
+            f.write(f"#!/bin/sh\necho \"$5\" >>'{said}'\n")
+        os.chmod(os.path.join(t, "bin", "notify-send"), 0o755)
+        s.env["PATH"] = f"{t}/bin:{s.env['PATH']}"
+        linux.write_launcher({"launcher": s.launcher, "python": sys.executable, "cli": cli, "phoenix": os.path.join(t, "discord"),
+                              "runtime": os.path.join(t, "libcinder.so"), "desktop_id": "none"}, s.root)
+        linux.write_stock(s.root, s.key, "Discord closed 3 times right after starting with Cinder", said=False)
+
+        def lines(path, wanted=None, secs=20.0):
+            found, end = [], time.time() + secs
+            while time.time() < end:
+                found = open(path).read().splitlines() if os.path.exists(path) else []
+                if wanted in found:
+                    break
+                time.sleep(0.05)
+            return found
+
+        def broken(yes):
+            with open(os.path.join(s.root, "discord.json"), "w") as f:
+                f.write('{"crashed": "2.0.200", "state": "trial"}' if yes else "{}")
+        broken(True)
+        for link in ("discord://a", "discord://b"):                 # each click: a look for another one begins at once
+            assert start(s, "never", link) == (128 + signal.SIGSEGV, [f"ran preload=none args={link}"])
+            assert [c for c in lines(calls, "--update-check") if c in ("--exited-without 139", "--update-check")] == ["--exited-without 139", "--update-check"]
+            os.remove(calls)
+        assert not os.path.exists(said)                             # (linux.py says that none opens)
+        for _ in range(2):                                          # it does open without Cinder: said, but not each time
+            assert start(s, "stays") == (0, ["ran preload=none args="]) and lines(said, "Discord started without Cinder") == ["Discord started without Cinder"]
+        assert "--exited-without" not in "".join(lines(calls, secs=0.2))
+        os.remove(os.path.join(s.root, "runtime", "told"))
+        broken(False)                                               # any other Discord: at once, and this script is out of the way
+        assert start(s, "never")[0] == -signal.SIGSEGV and len(lines(said, secs=0.2)) == 2
+
+
 def test_shell_stock_with_a_damaged_cinder():
     with tempfile.TemporaryDirectory() as t:
         s = shell_home(t)
@@ -678,7 +805,7 @@ def test_shell_stock_with_a_damaged_cinder():
 
 def test_shell_a_start_that_lasts_clears_the_count_while_discord_runs():
     with tempfile.TemporaryDirectory() as t:
-        secs, linux.CRASH_SECS = linux.CRASH_SECS, 1
+        secs, linux.CRASH_SECS = linux.CRASH_SECS, linux.linux_start.HANDED_SECS
         try:
             s = shell_home(t)
         finally:
@@ -703,6 +830,8 @@ with open(os.path.join(os.environ["T"], "calls"), "a") as f:
 if sys.argv[1] == "--scan-only":
     so = os.path.join(app, "libcinder.so")
     shutil.copy2(so, os.path.join(root, "runtime", "libcinder.so"))
+    with open(os.path.join(root, "runtime", "vp-symbols.json"), "w") as f:
+        f.write("{{}}")
     with open(os.path.join(root, "runtime", "stamp"), "w") as f:
         f.write(linux.stamp(os.path.join(os.environ["T"], "discord"), so))
     sys.exit(0)
@@ -727,7 +856,7 @@ def release_home(t, lib="abort"):
     linux.write_launcher(conf, s.root)
     for name, text in (("install.sh", "exit 0\n"), ("install.conf", "version=1.1.0+def\ndiscord_build=2.0.5\n"),
                        ("launcher.json", '{"updates": "off"}'), ("update.json", '{"schema": 1, "state": "idle", "latest": "1.1.0", "current": "1.1.0+def"}'),
-                       ("runtime/libcinder.so", lib)):
+                       ("runtime/libcinder.so", lib), ("runtime/vp-symbols.json", "{}")):
         with open(os.path.join(s.root, name), "w") as f:
             f.write(text)
     s.key = linux.stamp(conf["phoenix"], conf["runtime"])
@@ -835,6 +964,57 @@ def test_shell_a_logout_tells_discord_once():
                     time.sleep(0.1)
                 p.wait(timeout=20)
             assert open(signals).read().split() == ["up", *want, "saved"] and p.returncode == 0, (everybody, sent, open(signals).read())
+
+
+ROUNDS = """
+note() { echo /dev/null; }
+say() { :; }
+check_due() { false; }
+stand_in() { n=$((round %% 50 * 20)); while [ $n -gt 0 ]; do n=$((n - 1)); done; }   # a Discord that ends at once, or a little later
+bin=stand_in data=$T lib='' pre='' safe='' round=0
+while [ $round -lt 400 ]; do
+%s
+   round=$((round + 1))
+done
+echo "all $round"
+"""
+
+
+def test_shell_a_discord_that_ends_at_once_leaves_nothing_behind():
+    """The part of the launcher from Discord's start to its end, many times, in each sh it can run in. The helper in the background is
+    told to end while it still starts, and has to end with its sleep of half an hour."""
+    if sys.platform != "linux" or not shutil.which("sh"):
+        raise unittest.SkipTest("the shell launcher runs on Linux")
+    left = {}
+    for name in filter(shutil.which, ("sh", "dash", "bash", "busybox")):
+        with tempfile.TemporaryDirectory() as t:
+            text = open(shell_home(t).launcher).read()
+            part = text[text.rindex("t0=$(date +%s)"):text.index("# linux.py counts it")]
+            helpers = "".join(name + text.split(name, 1)[1].split("\n}", 1)[0] + "\n}\n" for name in ("pass_signals() {", "wait_for_discord() {"))
+            assert "kill $look" in part
+            with open(os.path.join(t, "rounds"), "w") as f:
+                f.write(helpers + ROUNDS % part)
+            # (Started as sh, which is what bash and busybox go by. And in a group of its own.)
+            p = subprocess.Popen(["sh", f.name], executable=shutil.which(name), env={"T": t, "HOME": t, "PATH": "/usr/bin:/bin"}, text=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+            try:
+                assert p.communicate(timeout=60)[0] == "all 400\n", name
+                deadline = time.time() + 10
+                while (rest := in_group(p.pid)) and time.time() < deadline:
+                    time.sleep(0.05)
+                if rest:
+                    left[name] = len(rest), sorted(set(rest))
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(p.pid, signal.SIGKILL)
+    assert not left, left
+
+
+def in_group(pgid):
+    """What still runs in this process group."""
+    out = subprocess.run(["ps", "-eo", "pgid=,stat=,args="], capture_output=True, text=True).stdout
+    rows = [line.split(None, 2) for line in out.splitlines()]
+    return [row[2] for row in rows if row[0] == str(pgid) and not row[1].startswith("Z")]
 
 
 def test_shell_a_stock_marker_for_another_stamp_is_ignored():

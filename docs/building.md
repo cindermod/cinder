@@ -170,8 +170,9 @@ line in the sources; a new text in one has to go on the list there.
 
 Ids, what follows the site in an address, and the user's name in a path are taken out of each line as it is written, so a line
 can have an id. Four places do that the same way: `runtime/core/log_clean.h`, `patcher/buildinfo.py` (`clean_log`, for the
-launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. A change
-goes into all four, and the number in the first line of a log goes up with it (`Cinder's log (2).`).
+launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. On
+Linux the first three also take out the user's own home folder as it is, because its name can have a space in it. A change goes into
+all four, and the number in the first line of a log goes up with it (`Cinder's log (3).`): the logs from before are started again.
 
 Logging never waits for the disk: `vp_log` puts the line in memory, and one thread writes it, usually at once
 (`runtime/core/log_queue.h`). If the disk is stuck, the oldest waiting lines go and the log says how many are missing. Code that
@@ -223,8 +224,9 @@ Some images are the distribution's `latest`, which changes: the log names the di
 is red without a change in Cinder, compare them first.
 
 `linux_start_test.sh [LIBRARY]` starts the finished `libcinder.so` as the launcher does, in a small program in Phoenix's
-place: once without a symbol map, twice with every plugin on and one of the user's own, once with broken settings, and it looks
-at how far the log gets. The program has none of Phoenix's functions, so the hooks, pages and themes only show there that they
+place: once without a symbol map, twice with every plugin on and one of the user's own, once with broken settings, and three
+times while another program has Cinder's lock (the last Discord still ends, it doesn't end, or it is a second one with its own
+folder). It looks at how far the log gets. The program has none of Phoenix's functions, so the hooks, pages and themes only show there that they
 stay off. Whether they work, only Discord shows. The data folders have a space and letters such as "ö" and "日" in their path, and
 one more has a name that isn't UTF-8: there Discord has to start without Cinder.
 
@@ -254,13 +256,17 @@ The patcher tests that can check a real Discord build look for it in `_ref/` or 
 `PHX_EXE_<build>` says, never at the installed one.
 
 GitHub runs them (`.github/workflows/`). Its logs and files are public, so a test must not print anything private:
-- **checks**, on every pull request to main or develop and every push to them: type checks and linters (`tools/lint.py`, only new findings count),
-  commit titles, the tests that the changed files can affect, on Linux and Windows x64, and the dry runs of the install scripts
-  (`install.ps1` with PowerShell 7 and with Windows' own). When only the description of a pull request changed, nothing is tested
-  again: that run waits for the full run on the same commit and gives its answer (`tools/checks_answer.py`). If the full run failed and
-  passes when it is run again, run that one again too.
-  `python tools/checks.py pick --base
-  origin/main` shows which ones and why; `run` instead of `pick` runs those that your computer can run.
+- **checks** runs for pull requests and pushes to main and develop. The first job compares the commits, checks GitHub YAML
+  and, on a pull request, checks the title, commit messages and private details. It starts only the jobs the change needs.
+  GitHub templates need no Cinder tests. The website has its own tests, examples and export check.
+  Its theme examples also go through Cinder's theme reader. Changes to shared inputs such as the plugin catalogue test both.
+  The plan includes type checks and linters, runtime builds and installer dry runs when needed. The last job checks that
+  every planned job passed and that only the others were skipped. A change to the checks themselves runs the full set.
+  When only the description of a pull request changes, the last job waits for the full run on the same commit and gives
+  its answer (`tools/checks_answer.py`). If the full run fails and then passes on a rerun, rerun the description
+  check too.
+  Run `python tools/checks.py plan --base origin/develop` to see the jobs, or use `--files website/build.py` to try a path.
+  Replace `plan` with `pick` for the tests and the reasons, or `run` to run those that your computer can run.
 - **nightly**: every test that a GitHub runner can run, on Windows x64 and ARM64, Linux and a Mac, and the C++ tests with the
   sanitizers. The tests of `cinder-scan` run on Linux and Windows x64, because Linux maps can be made on both. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also
   builds Linux's release files with the scripts of a release, because their compiler (g++ 11) is older than the one of the other
@@ -295,6 +301,6 @@ One list per role, read by every place that installs or checks them:
 
 | File | For | Read by |
 |---|---|---|
-| `patcher/requirements-scan.txt` | https on Windows and Mac (`net.py`: truststore) and the Python scanner (`phxpatch.py`: the Windows and macOS scans, and the reference `scanner/tests` compares the Rust Linux scanner with) | `installer/requirements-build.txt`, `patcher/requirements-test.txt` (Linux installs need none of it: their scanner is `cinder-scan`) |
+| `patcher/requirements-scan.txt` | https on Windows and Mac (`net.py`: truststore) and the Python scanner (`phxpatch.py`: the Windows and macOS scans, and the reference `scanner/tests` compares the Rust Linux scanner with) | `patcher/requirements-test.txt`; `installer/requirements-build.txt` has to name the same packages (Linux installs need none of it: their scanner is `cinder-scan`) |
 | `patcher/requirements-test.txt` | the Python tests and installer dry runs | GitHub's checks (`pip install -r`) |
-| `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in) | `installer/build.py`, which checks it before building |
+| `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in), each with its exact version and hashes | `installer/build.py`, which checks it before building |

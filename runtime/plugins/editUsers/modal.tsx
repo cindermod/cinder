@@ -4,16 +4,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Vencord's window, without its tabs: only the name and the pronouns can be changed here.
+// Vencord's window, without its tabs: only the name, its colour and the pronouns can be changed here. Its colour is typed, as
+// Phoenix has no colour picker for plugins.
 
+import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
+import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
+import { Paragraph } from "@components/Paragraph";
+import { hostPlatform } from "cinder/host";
 import { requestRedraw } from "@utils/misc";
 import { Modal, openModal, TextInput, useState } from "@webpack/common";
 
-import { emptyOverride, getUserOverride, hasFlag, OverrideFlags, saveUserOverride, UserOverride } from "./data";
+import { emptyOverride, getUserOverride, hasFlag, OverrideFlags, parseColor, saveUserOverride, UserOverride } from "./data";
 
 function EditModal({ user, modalProps }: { user: any; modalProps: any; }) {
     const [override, setOverride] = useState<UserOverride>(() => ({ ...emptyOverride, ...getUserOverride(user.id) }));
@@ -28,8 +33,11 @@ function EditModal({ user, modalProps }: { user: any; modalProps: any; }) {
         }));
     }
 
+    const color = parseColor(override.usernameColor), wrongColor = !!override.usernameColor.trim() && !color;
+
     function save() {
-        saveUserOverride(user.id, { ...override, username: override.username.trim(), pronouns: override.pronouns.trim() });
+        if (wrongColor) return;
+        saveUserOverride(user.id, { ...override, username: override.username.trim(), usernameColor: color ?? "", pronouns: override.pronouns.trim() });
         requestRedraw();
         modalProps.onClose();
     }
@@ -60,6 +68,29 @@ function EditModal({ user, modalProps }: { user: any; modalProps: any; }) {
                         onChange={(value: string) => setField("username", value)}
                     />
                 </div>
+                {hostPlatform() === "windows" && <>
+                    <div style={{ display: "flex", flexDirection: "column" }}>
+                        <Heading className={Margins.bottom8}>Username Color</Heading>
+                        <Flex gap="8px" alignItems="center">
+                            {color && <div style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 4, background: `#${color}` }} />}
+                            <TextInput
+                                placeholder="Default, or a color like #FF8800"
+                                value={override.usernameColor}
+                                onChange={(value: string) => setField("usernameColor", value)}
+                            />
+                            <Button variant="secondary" disabled={!override.usernameColor} onClick={() => setField("usernameColor", "")}>Reset Color</Button>
+                        </Flex>
+                        {wrongColor && <Paragraph style={{ color: "var(--text-feedback-critical, #f23f43)" }}>This isn't a color. Write it like #FF8800.</Paragraph>}
+                    </div>
+                    <FormSwitch
+                        title="Override server role colors"
+                        description="Use the custom username color even when the user has a colored role."
+                        disabled={!color}
+                        value={hasFlag(override.flags, OverrideFlags.OverrideRoleColor)}
+                        onChange={(value: boolean) => toggleFlag(OverrideFlags.OverrideRoleColor, value)}
+                        hideBorder
+                    />
+                </>}
                 <FormSwitch
                     title="Hide server nicknames"
                     value={hasFlag(override.flags, OverrideFlags.DisableNicks)}

@@ -12,16 +12,16 @@
       "name": "search_docs",
       "title": "Search the docs",
       "short": "searches all of Cinder's docs for your words.",
-      "description": "Searches Cinder's docs and returns the best matches, each with the page and section names to use in read_doc. Search for a few words, not a whole sentence.",
+      "description": "Searches Cinder's docs and returns the best matches, each with the page and section names to use in read_doc. Search for a few words, not a whole sentence. The changelog and the plans for the next version are included.",
       "input": { "query": { "description": "One to eight words, for example: message menu item", "required": true } }
     },
     {
       "name": "read_doc",
       "title": "Read a doc",
       "short": "returns a page of the docs, or one section of it.",
-      "description": "Returns a page of Cinder's docs as Markdown. For a long page you get the beginning and a list of its sections, so you can ask for one of them. For an unknown name you get a list of all pages.",
+      "description": "Returns a page of Cinder's docs as Markdown. For a long page you get the beginning and a list of its sections, so you can ask for one of them. For an unknown name you get a list of all pages. The page \"changelog\" has what is new in each version and what is planned.",
       "input": {
-        "name": { "description": "The name of the page, for example: docs-fields, writing-plugins or themes", "required": true },
+        "name": { "description": "The name of the page, for example: docs-fields, writing-plugins, themes or changelog", "required": true },
         "section": { "description": "The title of one section of that page", "required": false }
       }
     },

@@ -40,6 +40,11 @@ const made = (more = {}) =>
     release: { released: true, version: '1.0.0', systems: ['windows'] },
     agents: '# Cinder for AI agents\n\nRead this.\n\n## Out of scope\n\nTokens.\n',
     guides: ['docs/colours.md', 'docs/long.md', 'docs/plugin-status.md'],
+    changelog: {
+      planned: { version: '1.0.2', items: [[{ kind: 'bold', text: 'A campfire', to: '' }, { kind: 'text', text: ' on the page.', to: '' }]] },
+      released: [{ version: '1.0.0', date: '2026-01-02', day: '2 January 2026', parts: [
+        { title: 'New', texts: [], items: [[{ kind: 'text', text: 'The first one, ', to: '' }, { kind: 'link', text: 'install it', to: '/install' }]] }] }],
+    },
     ...more,
   });
 const data = made();
@@ -65,8 +70,8 @@ test('the page as Markdown', () => {
 });
 
 test('the data has the pages, and nothing it shouldn’t', () => {
-  assert.deepEqual(data.docs.map(({ name }) => name), ['docs', 'docs-data', 'dev-events', 'agents', 'colours', 'long']);
-  assert.match(data.docs[4].text, new RegExp(`\\(${RAW}docs/install.md#start\\) and \\[here\\]\\(${RAW}docs/colours.md#two\\)`));
+  assert.deepEqual(data.docs.map(({ name }) => name), ['docs', 'docs-data', 'dev-events', 'agents', 'changelog', 'colours', 'long']);
+  assert.match(data.docs[5].text, new RegExp(`\\(${RAW}docs/install.md#start\\) and \\[here\\]\\(${RAW}docs/colours.md#two\\)`));
   assert.equal(data.plugins[1].source, 'https://github.com/cindermod/cinder/tree/v1.0.0/runtime/plugins/readAloud');
   assert.doesNotMatch(JSON.stringify(data), /"a1"|"b2"|Chapters/);
   assert.match(full(data), /^# All of Cinder's docs in one file[^]*From https:\/\/cinder\.inimi\.dev\/docs-data\n\n# Events/);
@@ -139,6 +144,23 @@ test('get_api, list_plugins and get_plugin', () => {
   assert.match(able.get_plugin({ name: 'Wave' }, open), /Privacy: the plugin declares nothing/);
   assert.match(able.get_plugin({ name: 'customcss' }, open), /doesn't have CustomCss\. Phoenix has no CSS/);
   assert.throws(() => able.get_plugin({ name: 'Wav' }, open), /Did you mean Wave\?/);
+});
+
+test('the changelog has every version, and the plans of the moment', () => {
+  const read = (planned, able_ = able) => able_.read_doc({ name: 'changelog' }, planned === undefined ? open : { ...open, planned });
+  assert.match(read(), /^From https:\/\/cinder\.inimi\.dev\/changelog\n\n# Cinder changelog\n\n## Planned for Cinder 1\.0\.2\n\nThis isn’t out yet\. These are plans: they can change[^]*- \*\*A campfire\*\* on the page\.\n\n## Cinder 1\.0\.0\n\n2 January 2026\n\n### New\n\n- The first one, \[install it\]\(https:\/\/cinder\.inimi\.dev\/install\)$/);
+  const own = { version: '1.1.0', items: ['**Zebras** everywhere'] };
+  assert.match(read(own), /Planned for Cinder 1\.1\.0[^]*- \*\*Zebras\*\* everywhere/);
+  assert.doesNotMatch(read(own), /campfire/);
+  for (const none of [null, { ...own, version: '1.0.0' }]) assert.doesNotMatch(read(none), /Planned|Zebras|campfire/);
+  assert.match(able.search_docs({ query: 'zebras planned' }, { ...open, planned: own }), /name "changelog", section "Planned for Cinder 1\.1\.0"/);
+  assert.throws(() => able.search_docs({ query: 'campfire' }, { ...open, planned: null }), /Nothing matches/);
+  assert.match(able.read_doc({ name: 'changelog', section: 'Planned for Cinder 1.0.2' }, open), /campfire/);
+  // Data from before the changelog, and a file that everybody can read.
+  const older = answers({ ...data, planned: undefined, docs: data.docs.filter(({ name }) => name !== 'changelog') });
+  assert.throws(() => read(undefined, older), /no page with this name/);
+  assert.doesNotMatch(full(data), /campfire/);
+  assert.match(full(data), /What is planned next is on https:\/\/cinder\.inimi\.dev\/changelog/);
 });
 
 test('what the owner hides isn’t here, and their own words are', () => {
@@ -335,8 +357,20 @@ test('new data and the owner’s settings', async (t) => {
   const none = [];
   const settings = siteFrom(site.address().port, (text) => none.push(text));
   await settings.look();
-  const good = { pages: new Set(['docs']), plugins: new Set(['Wave']), notes: { ReadAloud: 'Mine' } };
+  const good = { pages: new Set(['docs']), plugins: new Set(['Wave']), notes: { ReadAloud: 'Mine' }, planned: undefined };
   assert.deepEqual(settings.site(), good);
+  const points = [{ start: 'A', text: 'b' }, { start: 'C', text: ', d' }];
+  for (const [planned, expected] of [
+    [{ show: 'own', version: '1.0.2', points }, { version: '1.0.2', items: ['**A** b', '**C**, d'] }],
+    [{ show: 'none', version: '', points: [] }, null],
+    ...[{ show: 'built' }, { show: 'own', version: 'x', points }, { show: 'own', version: '1.0.2', points: [5] }, 'own'].map((one) => [one, undefined]),
+  ]) {
+    answer = [200, { settings: { hiddenPages: [], planned } }];
+    await settings.look();
+    assert.deepEqual(settings.site().planned, expected, JSON.stringify(planned));
+  }
+  answer = [200, { settings: { hiddenPages: ['docs', 5], hiddenPlugins: ['Wave'], pluginNotes: { ReadAloud: 'Mine', Other: 7 } } }];
+  await settings.look();
   for (answer of [[500, ''], [303, ''], [200, '{'], [200, { settings: 5 }], [200, 'x'.repeat(1100000)]]) {
     await settings.look();
     assert.deepEqual(settings.site(), good); // the last good answer stays

@@ -284,6 +284,7 @@ def test_the_server_lists_items(monkeypatch, found, pending, args, fine):
     monkeypatch.setattr(P, "_string_funcs", lambda img, text: set(found[text]))
     monkeypatch.setattr(P, "_crate_location_funcs", lambda img, crate, path: set(found.get(path, pending)))
     monkeypatch.setattr(P, "_stack_args", lambda img, f: args)
+    monkeypatch.setattr(P, "_reads_rail_item", lambda img, f: False)   # (test_ui_sites.py has the form with one of them)
     if fine:
         assert P.sym_ui_site_rail_item(None) == 1
     else:
@@ -329,7 +330,7 @@ def test_the_rows_message_id():
 
 def test_the_character_counters_rest():
     import fields
-    lea, add = fields.ALT_WINDOWS["char_counter_remaining"]
+    lea, add, _ = fields.ALT_WINDOWS["char_counter_remaining"]
     # canary 2.0.102220: the same reads after an add instead of a lea
     assert add == lea | {"pattern": ["add r, i"] + lea["pattern"][1:]}
 

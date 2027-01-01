@@ -130,8 +130,13 @@ def catalog():
         if row:
             name, mark, description, note = row
         elif folder.name == 'updater':
-            name, mark = 'Updater', '➖'
-            description, note = 'Shows the installed version and changelog.', 'No progress entry yet.'
+            # Updater is a settings page upstream. Its status lives outside the plugin table.
+            page = next((r for r in table('Updates and versions') if r[0] == 'Updater page'), None)
+            if not page:
+                raise ValueError('No progress entry for the Updater page')
+            _, mark, note = page
+            name = 'Updater'
+            description = 'See the installed version and changelog, check for updates and restart to install a ready update.'
         else:
             raise ValueError(f'No progress entry for {folder.name}')
         win, mac, linux = ratings(mark, note)

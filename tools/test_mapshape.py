@@ -68,6 +68,18 @@ def test_good_maps_of_each_system():
     assert why(m) is None
 
 
+def test_a_linux_map_without_pictures_can_be_signed():
+    reason = s.map_notes.EXTRAS["render_image_shift"]
+    def without(system=LINUX, **over):
+        m = a_map(system)
+        m["fields"] = {k: v for k, v in m["fields"].items() if k != "render_image_shift"}
+        return {**m, "not_in_this_build": {"render_image_shift": reason}, **over}
+    assert why(without()) is None
+    assert "isn't what this Cinder does" in refusal(without(not_in_this_build={"render_image_shift": "other words"}))
+    assert "doesn't know" in refusal(without(WIN)) and "doesn't know" in refusal(without(not_in_this_build={"rail_list": reason}))
+    assert "somewhere else, too" in refusal({**without(), "fields": {"render_image_shift": 8}})
+
+
 def refusal(m):
     return why(m) or ""
 

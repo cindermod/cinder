@@ -61,7 +61,8 @@ def test_both_uninstallers_remove_the_same():
     import linux
     if hasattr(linux, "DATA_NAMES"):   # the runtime's own files have the same names everywhere
         names = [*linux.OURS_FILES, *linux.DATA_NAMES, *linux.DATA_FOLDERS]
-        assert [n for n in DATA if not any(fnmatch.fnmatchcase(example(n), p) for p in names)] == []
+        # Only the Windows writer uses a GUID. Linux uses mkstemp next to the named file.
+        assert [n for n in DATA if not any(fnmatch.fnmatchcase(example(n), p) for p in names)] == [".cinder-save-<guid>.tmp"]
 
 
 def test_the_script_leaves_app_before_it_deletes():
@@ -121,7 +122,7 @@ def body(text, start):
 
 
 def test_the_name_of_a_file_never_deletes_a_folder():
-    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
+    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "plugin-data", "userplugins-removed")
     assert all(n in DATA for n in folders)
     assert "$CinderDataFolders = " + ", ".join(f"'{n}'" for n in folders) in PS and "$e.PSIsContainer -ne ($e.Name -in $CinderDataFolders)" in PS
     assert "kDataFolders[] = {" + ", ".join(f'L"{n}"' for n in folders) + "};" in CPP
@@ -148,7 +149,7 @@ def test_a_link_is_removed_and_never_followed():
     one = one[:one.index("\n}\n")]
     assert "FILE_FLAG_OPEN_REPARSE_POINT" in one and 'final_path(h) == in.real + L"\\\\" + e.name' in one and "if (!same) halt(path);" in one
     # what isn't in Cinder's folder, or is a file that the program itself just made or is about to write (write_file)
-    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desktop_lnk().c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str(", "tmp.c_str(", "copy.c_str(", "path.c_str(", "news"}
+    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desk.c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str(", "tmp.c_str(", "copy.c_str(", "path.c_str(", "news"}
     assert re.findall(r'DeleteFileW\(\(cinder_home\(\) \+ L"([^"]+)', CPP) == [r"\\progress.txt", r"\\progress-detail.txt"]
     ps = PS[PS.index("function Do-Uninstall {"):PS.index("# ===================================================================== Discord update check")]
     assert [x for x in re.findall(r"Remove-Item [^;}]+-Recurse", ps) if "$script:UninstallKey" not in x] == []
@@ -410,7 +411,14 @@ def test_only_cinders_names_go_in_its_own_folders():
 def test_a_sign_in_entry_goes_only_when_it_is_cinders():
     """Any program can have an entry with that name: all four places compare what it starts."""
     assert CPP.count("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, ") == CPP.count("has_sign_in_entry() ? RegDeleteKeyValueW(") + CPP.count("if (has_sign_in_entry()) RegDeleteKeyValueW(") == 2
-    assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS) == ["Get-RegValue $script:RunKey $script:LnkName"] * 2   # (Get-SignInEntry itself, and whether the name is free)
+    assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS) == (
+        ["Get-RegValue $script:RunKey $script:LnkName", "Get-RegValue $script:RunKey 'Discord'",
+         "Get-RegValue $script:RunKey $script:LnkName"] + ["Get-RegValue $script:RunKey 'Discord'"] * 2
+    )
+    startup = PS[PS.index("function Set-DiscordStartup"):PS.index("function Set-EntryPoints")]
+    assert "Remove-ItemProperty" not in startup and "New-Item" not in startup
+    assert "if ((Get-RegValue $script:RunKey 'Discord') -ceq $now)" in startup
+    assert "(Discord-StartupCommand $next) -ine $now" in startup
     assert PS.count("if ($null -ne (Get-SignInEntry)) { Act") == 2 and "run = (Get-SignInEntry);" in PS
 
 
@@ -455,9 +463,10 @@ def test_a_test_that_copies_functions_of_the_script_notices_a_missing_one():
     took = {}
     for f in [*(ROOT / "install/tests").glob("*.ps1"), *(ROOT / f"launcher/tests/test_uninstall_{n}.py" for n in ("app", "matching"))]:
         text = f.read_text(encoding="utf-8-sig")
-        if re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
+        # The scan report tests copy their own pure helpers from check_defender.ps1, and one test those of run_windows.ps1.
+        if f.name != "test_run_windows.ps1" and "install.ps1" in text.lower() and re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
             took[f.name] = text
-    assert len(took) == 14
+    assert len(took) == 17 and "test_discord_startup.ps1" in took
     for name, text in took.items():
         at = text.find("copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))")
         assert 0 < at < text.index("FunctionDefinitionAst]"), name
@@ -525,7 +534,8 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
     names |= set(re.findall(r'join\((?:CINDER_HOME|paths\.home|os\.path\.dirname\(STATE_PATH\)), "([^"]+)"\)', src))
     names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.new-2", "app.setup", "app.failed", "update.json.ab_d3fgh.tmp",
               "launcher-state.ab_d3fgh.tmp", "install.ps1.ab_d3fgh.tmp", "progress.txt.tmp",
-              example("update-request.json.<seconds>.<guid>.taking")}
+              example("update-request.json.<seconds>.<guid>.taking"),
+              example("update-request.json.<seconds>.<guid>.taking.<mkstemp>.tmp")}
     assert len(names) > 20
     assert [n for n in sorted(names) if not gone(n)] == ["launcher.log", "phoenix"]   # kept without "purge"; phoenix is Discord's copy
 
@@ -580,19 +590,39 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     dev = ROOT / "runtime/core/dev_files.h"
     assert 'dir = cinder / "plugin-types"' in sources[dev] and 'plugins = cinder / "userplugins"' in sources[dev]
     assert gone("plugin-types", purge=True)
-    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'plugin_folders(plugins)) ok = put(p / "tsconfig.json"',
+    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'ok = put(p / "tsconfig.json"',
                    'plugins / name / "index.tsx"', 'plugins / name / "tsconfig.json"'):
         assert deeper in sources[dev], deeper
         sources[dev] = sources[dev].replace(deeper, "")
+    for deeper in ('folder / ".vscode"', 'folder / "compile_flags.txt"', 'code / "c_cpp_properties.json"'):
+        assert deeper in sources[dev], deeper
+        sources[dev] = sources[dev].replace(deeper, "")
+    # Everything of user plugins with C++ is in a folder of its own.
+    own = ROOT / "runtime/core/native_plugins.cpp"
+    assert 'plugins.parent_path() / "plugin-builds"' in sources[own] and gone("plugin-builds", purge=True)
+    sources[own] = sources[own].replace('g_state->dir() / "running.json"', "")
+    del sources[ROOT / "runtime/core/user_native.cpp"]
     src = "".join(sources.values())
     runtime = set(re.findall(r'[\w)] / L?"([\w-]+\.[\w.-]+)"', src))
     puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))
     assert runtime >= puts | {"settings.json", "core.lock", "msglog.jsonl"} and puts >= {"discord-request.json", "update-request.json", "datastore.json", "health.json"}
-    assert 'path.wstring() + L".tmp"' in (ROOT / "runtime/core/platform_win.cpp").read_text(encoding="utf-8")
-    not_written = {"linux.json", "install.sh", "blocked.json"}   # Linux's, and one that is only read
+    writer = sources[ROOT / "runtime/core/platform_win.cpp"]
+    assert 'name = L".cinder-save-"' in writer and 'name + L".tmp"' in writer and "CoCreateGuid(&id)" in writer
+    pending = example(".cinder-save-<guid>.tmp")
+    assert gone(pending, purge=True) and not gone(pending)
+    for other in (pending + ".mine", pending.replace("0123", "abc"), pending.replace("0123", "ABCD"), "notes.tmp"):
+        assert not gone(other, purge=True)
+    # Visual Studio owns the version file beside vcvars64.bat. We read it only to locate cl.exe.
+    version_file = "Microsoft.VCToolsVersion.default.txt"
+    assert 'const auto build = tool.parent_path();' in sources[dev]
+    assert f'const auto file = build / "{version_file}";' in sources[dev] and 'std::ifstream(file) >> version' in sources[dev]
+    assert src.count(f'"{version_file}"') == 1 and not gone(version_file, purge=True)
+    not_written = {"linux.json", "install.sh", "blocked.json", version_file}
     assert not_written <= runtime - puts
-    names |= runtime - not_written | {n + ".tmp" for n in puts}
-    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix"]   # files of the user's, and Discord's copy
+    names |= runtime - not_written | {n + ".tmp" for n in puts}   # keep covering older versions
+    # The updater also reads the original shortcut backups. Leave any that could not be restored.
+    assert "takeover" in named - written and not gone("takeover")
+    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix", "takeover"]
 
 
 def test_what_cinder_says_about_the_end_of_a_discord_goes_with_and_without_the_data():
@@ -631,6 +661,14 @@ def test_the_answers_about_user_plugins_go_with_the_data():
     for n in ("user-plugins.json", "user-plugins.json.tmp", "user-plugins-running.json"):
         assert gone(n, purge=True) and not gone(n), n
     assert [n for n in ("user-plugins.json.bak", "user-plugins", "my user-plugins.json") if gone(n, purge=True)] == []
+
+
+def test_only_the_temporary_name_of_an_interrupted_request_matches():
+    name = example("update-request.json.<seconds>.<guid>.taking.<mkstemp>.tmp")
+    assert gone(name)
+    for other in (name + ".bak", name.replace("ab_d3fgh", "ab_d3fg"), name.replace("ab_d3fgh", "notes"),
+                  name.replace("1700000000", "123"), name.replace("01234567", "not-a-guid")):
+        assert not gone(other, purge=True)
 
 
 def test_what_belongs_to_the_user_is_never_matched():
@@ -674,7 +712,7 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
 def test_the_window_asks_what_opens_cinder():
     """Two real radio buttons, for stable only, and install.ps1 makes the shortcuts. Screen readers and tests find them by these."""
     assert "constexpr int kChoiceId[2] = {201, 202};" in CPP and "AUTORADIOBUTTON" in CPP
-    assert 'L"Replace (suggested): Your usual Discord icon opens Discord with Cinder."' in CPP
+    assert 'L"Replace (suggested): Use Cinder for standard Discord shortcuts and Windows startup if enabled."' in CPP
     assert 'L"Alongside: Cinder gets its own icon, and Discord\'s shortcuts stay as they are."' in CPP
     script = body(CPP, "Icons set_icons(const Choice& c, bool saved) {")
     for option in re.findall(r"-(\w+)", " ".join(re.findall(r'L"([^"]*)"', script))):

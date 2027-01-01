@@ -368,6 +368,9 @@ void voice_row_pre(uint64_t* r, uint64_t*) {
 }
 }  // namespace
 
+// core/js.cpp: another server is open. Here JS is asked about every header itself, so there is no list to read again.
+void role_colors_guild_open() {}
+
 extern "C" void cinder_leaf_c(void* out, void* in, void** env) {
     cinder_call_sret2(cinder_leaf_orig, out, (uint64_t)in, (uint64_t)env);
     if (!t_user || !t_guild || !out || !env || !g_text_color) return;

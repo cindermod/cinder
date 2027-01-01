@@ -62,7 +62,7 @@ What [definePluginSettings](/docs-settings#api-settings-definepluginsettings) gi
 
 A shorter way to write settings, using the same object without `definePluginSettings` around it. Vencord's older plugins use it. Use `settings` in a new plugin.
 
-### `version` {since: 1.0.2}
+### `version` {since: 1.1.0}
 
 Your plugin's version, such as `"1.2.0"`. It decides whether a user plugin takes the place of a built-in one with [the same name](/docs-files#replace-a-built-in-plugin).
 
@@ -132,7 +132,7 @@ flux: {
 
 ### `gateway`
 
-Runs before Discord handles an event, with the data as Discord's server sent it. Return a changed object to change it, `null` to drop the event, or nothing to leave it alone. Keep it fast, because Discord waits.
+Runs before Discord handles an event, with the data as Discord's server sent it. Return a changed object to change it, `null` to drop the event, or nothing to leave it alone. Keep it fast, because Discord waits: a handler that takes too long is stopped, and its change is lost.
 
 ```ts
 gateway: {
@@ -260,6 +260,14 @@ The IDs of the menu items you remove, for example `["edit", "reply"]`. That way,
 ### `chatBarButton`
 
 A button next to the message box. It has an `icon` and a `render` function. See [@api/ChatButtons](/docs-interface#api-chatbuttons).
+
+### `headerBarButton` {on: Windows only}
+
+A button at the top of a channel, to the left of Discord's own. It has an `icon`, a `render` function and a `priority`. See [@api/HeaderBar](/docs-interface#api-headerbar).
+
+### `messagePopoverButton` {on: Windows only}
+
+A button in the bar over a message under the mouse. It has an `icon` and a `render` function. See [@api/MessagePopover](/docs-interface#api-messagepopover).
 
 ### `renderMemberListDecorator(props)`
 

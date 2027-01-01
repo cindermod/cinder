@@ -24,7 +24,7 @@ if [ "$1" = "$PATCHER/buildinfo.py" ]; then exec "$PYTHON" "$@"; fi
 [ "$1" = "$PATCHER/linux.py" ] && [ "$2" = --scan-only ] || exit 0
 echo scan >>"$T/log"
 [ "$(cat "$T/result")" = ok ] || exit 1
-: >"$T/data/runtime/libcinder.so"
+: >"$T/data/runtime/libcinder.so"; echo "{}" >"$T/data/runtime/vp-symbols.json"
 printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/phoenix/discord")" "$(stat -Lc '%s %Y %i' "$T/libcinder.so")" >"$T/data/runtime/stamp"
 """
 DISCORD = """#!/bin/sh
@@ -46,7 +46,7 @@ while [ $# -gt 1 ]; do case $1 in -o | -O) out=$2 ;; esac; shift; done
 
 
 class World:
-    def __init__(self, tmp):
+    def __init__(self, tmp, secs=SECS):
         self.tmp = tmp
         data = os.path.join(tmp, "home/.local/share/cinder")      # where the installer looks
         for d in ("bin", os.path.join(data, "runtime"), "phoenix", "tmp"):
@@ -55,14 +55,14 @@ class World:
         os.symlink(data, os.path.join(tmp, "data"))
         for name, text in {"phoenix/discord": DISCORD, "python": SCAN, "libcinder.so": "", "result": "ok",
                            "phoenix/discord-packaging.json": "{}", "bin/curl": NET, "bin/wget": NET,
-                           "bin/notify-send": '#!/bin/sh\necho "notify $4" >>"$T/log"\n'}.items():
+                           "bin/notify-send": '#!/bin/sh\necho "notify $6" >>"$T/log"\n'}.items():
             self.write(name, text)
         with open(os.path.join(os.path.dirname(PATCHER), "install", "install.sh"), encoding="utf-8") as f:
             sh = f.read()
         assert "\nCHECK_NET_SECS=10 " in sh
         pinned = sign_release.pin_in(sh, "release_key")
         sh = sh[:pinned.start(1)] + KEY + sh[pinned.end(1):]
-        self.write("data/install.sh", sh.replace("\nCHECK_NET_SECS=10 ", f"\nCHECK_NET_SECS={SECS} "))
+        self.write("data/install.sh", sh.replace("\nCHECK_NET_SECS=10 ", f"\nCHECK_NET_SECS={secs} "))
         self.write("data/install.conf", f"version=1.0.0\nphoenix={self.path('phoenix')}\ndiscord_build=2.0.0\n")
         self.launcher = linux.write_launcher({"python": self.path("python"), "cli": os.path.join(PATCHER, "linux.py"), "phoenix": self.path("phoenix/discord"),
                                               "runtime": self.path("libcinder.so"), "launcher": self.path("home/cinder")}, data)
@@ -122,11 +122,11 @@ class World:
 
 
 @contextlib.contextmanager
-def world():
+def world(secs=SECS):
     if not sys.platform.startswith("linux"):
         raise unittest.SkipTest("Linux: the shell launcher")
     with tempfile.TemporaryDirectory(prefix="cinder-check-") as t:
-        yield World(t)
+        yield World(t, secs)
         # The launcher starts Discord while the check it gave up on is still ending: it must not write in a folder being deleted.
         end = time.monotonic() + 10
         while t in subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout:
@@ -200,8 +200,10 @@ def test_a_saved_pause_still_counts():
 
 
 def test_an_answer_clears_the_note_and_discords_own_list_has_the_same_deadline():
+    limit = 2 * SECS     # the first answer takes 2.5 s, and a busy machine needs time of its own before Discord is asked
+
     def start():
-        with world() as w:
+        with world(limit) as w:
             w.write("manifest", MANIFEST)
             w.write("manifest.sig", sign_release.signature(SEED, MANIFEST.encode(), b"cinder-release-text").decode())
             # the installer's own Phoenix: Discord is asked for a newer build, and doesn't answer
@@ -213,11 +215,11 @@ def test_an_answer_clears_the_note_and_discords_own_list_has_the_same_deadline()
             w.net('case $url in *.sig) cat "$T/manifest.sig" ;; *) sleep 2.5; cat "$T/manifest" ;; esac', STALL)
             secs = w.start()
             assert "discord.com" in w.read("net") and not w.note
-            assert secs >= SECS - 1
+            assert secs >= limit - 1
             assert "Discord 2.0.1 is supported by Cinder 1.0.0" in w.read("data/launcher.log")
             assert w.log()[1:] == ["scan", f"discord cinder {LINK}"] and w.log()[0].startswith("notify Getting")
             return secs
-    in_time(SECS + 2, start)     # one deadline for both, not one each
+    in_time(limit + 2, start)     # one deadline for both, not one each
 
 
 def test_a_check_by_hand_has_no_deadline():

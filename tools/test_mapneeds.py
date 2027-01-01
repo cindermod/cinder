@@ -21,9 +21,9 @@ SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
-                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp"),
+                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp", "ui/theme_pages.cpp", "ui/theme_home.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
-                       "platform/linux/ui_task.cpp"),
+                       "ui/rail_heights.cpp", "platform/linux/ui_task.cpp", "ui/theme_pages.cpp", "ui/theme_home.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -101,14 +101,17 @@ def runtime_asks(platform):
     out = set()
     for f in SOURCES[platform]:
         with open(os.path.join(RUNTIME, f), encoding="utf-8") as src:
-            out |= asked(src.read(), platform, f)
-    # The files with the gateway have much more: only what puts events into it, and vpcore.cpp's table of paint hooks.
-    if platform != "linux":
-        with open(os.path.join(RUNTIME, "core/vpcore.cpp" if platform == "win" else MAC + "gateway_mac.cpp"), encoding="utf-8") as src:
             text = src.read()
-        out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
-        if platform == "win":
-            out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
+        out |= asked(text, platform, f)
+        if '#include "core/menu_layout.h"' in text:             # its functions get the names' reader as an argument
+            with open(os.path.join(RUNTIME, "core/menu_layout.h"), encoding="utf-8") as src:
+                out |= {"#" + n for n in re.findall(r'"(menu_[a-z0-9_]+)"', for_platform(src.read(), platform))}
+    # The files with the gateway have much more: only what puts events into it, and vpcore.cpp's table of paint hooks.
+    with open(os.path.join(RUNTIME, MAC + "gateway_mac.cpp" if platform == "osx" else "core/vpcore.cpp"), encoding="utf-8") as src:
+        text = src.read()
+    out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
+    if platform == "win":
+        out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
     return out
 
 
@@ -196,7 +199,9 @@ def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000
          "signature": None}
     for needs in mn.NEEDS[system].values():
         for need in needs.split():
-            for n in [x for x in need.replace("?", "+").split("|") if x not in mn.SINCE_SYMBOL.get(system, {})][-1].split("+"):
+            if need.partition("?")[0] in mn.SINCE_SYMBOL.get(system, {}):
+                continue        # only for maps that have it
+            for n in [x for x in need.replace("?", "+").split("|") if not set(x.split("+")) & set(mn.SINCE_SYMBOL.get(system, {}))][-1].split("+"):
                 if n not in without:
                     m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = \
                         SIZES.get(n[1:], 8) if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
@@ -227,6 +232,8 @@ def test_each_feature_is_missed(system, allow):
     assert mn.missing(a_map(system)) == {} and mn.why_not(a_map(system)) is None
     for feature, needs in mn.NEEDS[system].items():
         for need in needs.split():
+            if need.partition("?")[0] in mn.SINCE_SYMBOL.get(system, {}):
+                continue
             gone = mn.missing(a_map(system, without=names(need.rpartition("?")[2])))
             assert feature in gone and gone[feature].loses == mn.LOSES[feature] and gone[feature].reason is None, need
 
@@ -261,7 +268,7 @@ def test_a_linux_build_without_the_switchs_row(allow):
 
 
 def test_the_values_of_a_request(allow):
-    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
+    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
         m = a_map(system)
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size
@@ -273,7 +280,7 @@ def test_the_values_of_a_request(allow):
     assert set(mn.missing(m)) == {"requests"} and "doesn't take 0x2e0" in mn.why_not(m)
     with open(os.path.join(RUNTIME, "core", "request_opts.h"), encoding="utf-8") as f:
         known = [int(x, 16) for x in re.findall(r"^constexpr size_t k\w+ = (0x\w+);", f.read(), re.M)]
-    assert mn.TAKES["win", "x64"]["rest_opts_size"] == tuple(known), "the runtime knows other sizes now"
+    assert mn.TAKES["win", "x64"]["rest_opts_size"] == mn.TAKES["linux", "x64"]["rest_opts_size"] == tuple(known), "the runtime knows other sizes now"
 
 
 def test_a_new_value_needs_the_cinder_that_knows_it(allow, monkeypatch):
@@ -336,6 +343,77 @@ def test_each_new_value_is_one_the_runtime_takes():
     for system, symbols in mn.SINCE_SYMBOL.items():
         asks = names(" ".join(mn.NEEDS[system].values()))
         assert all(n in asks and (since is None or mn._version(since)) for n, since in symbols.items())
+
+
+def test_staff_pages_with_views_of_their_own_need_a_newer_cinder(allow, monkeypatch):
+    new = "settings_page_has_view"
+    m = a_map(channel="canary")
+    m["symbols"][new], m["cinder_min"] = {"rva": "0x1000", "head": "00" * 16}, "9999.0.0"
+    assert mn.missing(m) == {}
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: None})
+    assert mn.missing(m)["settings"].names == [f"{new} (no released Cinder takes it yet)"]
+    monkeypatch.undo()
+    allow({})
+    m["cinder_min"] = "1.1.0"
+    assert set(mn.missing(m)) == {"settings"}
+
+
+def test_a_message_menu_that_hands_over_its_context_needs_a_newer_cinder(allow, monkeypatch):
+    old, new = "message_menu_collect", "message_menu_collect_direct"
+    m = a_map(channel="canary")
+    m["symbols"][new], m["cinder_min"] = m["symbols"].pop(old), "9999.0.0"
+    m["fields"].update({f"menu_item_{part}": 0x100 for part in ("label", "id", "icon", "disabled")})
+    assert set(mn.missing(m)) == {"menu"}                       # it doesn't say where an item's red is
+    m["fields"]["menu_item_danger"] = 0x100
+    assert mn.missing(m) == {}
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: None})
+    assert mn.missing(m)["menu"].names == [f"{new} (no released Cinder takes it yet)"]
+    monkeypatch.undo()
+    allow({})
+    m["cinder_min"] = "1.1.0"
+    assert set(mn.missing(m)) == {"menu"}
+
+
+def test_what_the_first_linux_release_may_not_know(allow, monkeypatch):
+    # since 2.0.102221, 2.0.102305 and 2.0.102220
+    linux = ("linux", "x64")
+    menu, rail = "message_menu_collect_direct", "rail_render_direct"
+    m = a_map(linux, channel="canary")
+    m["cinder_min"] = "9999.0.0"
+    assert mn.missing(m) == {}
+    m["symbols"][menu] = m["symbols"].pop("message_menu_collect")
+    assert set(mn.missing(m)) == {"menu"}                       # it doesn't say where an item's parts are
+    m["fields"].update({f"menu_item_{part}": 0x100 for part in ("label", "id", "icon", "disabled", "danger")})
+    m["symbols"][rail], m["fields"]["rest_opts_size"] = m["symbols"][menu], 0x2e0
+    monkeypatch.setitem(mn.SINCE_SYMBOL, linux, {menu: None, rail: None})
+    monkeypatch.setitem(mn.SINCE, linux, {("rest_opts_size", 0x2e0): None})
+    gone = mn.missing(m)
+    assert set(gone) == {"menu", "modals", "requests"}
+    assert gone["menu"].names == [f"{menu} (no released Cinder takes it yet)"] and gone["modals"].names == [f"{rail} (no released Cinder takes it yet)"]
+    assert gone["requests"].names == ["rest_opts_size (a field: no released Cinder takes 0x2e0 yet)"]
+    monkeypatch.undo()
+    allow({})
+    assert mn.SINCE_SYMBOL[linux] == {menu: "1.2.0", rail: "1.2.0"} and mn.SINCE[linux] == {("rest_opts_size", 0x2e0): "1.2.0"}
+    assert mn.missing(m) == {}
+    m["cinder_min"] = "1.1.0"
+    assert set(mn.missing(m)) == {"menu", "modals", "requests"}
+
+
+def test_a_linux_map_without_the_settings_views(allow):
+    # 2.0.102347 was scanned without them, and Cinder would have had no place in Discord's settings
+    allow({})
+    m = a_map(("linux", "x64"), channel="canary")
+    m["cinder_min"] = "9999.0.0"
+    view, switch = "settings_page_has_view", "ui_child_switch"
+    head = m["symbols"]["modal_open"]
+    m["symbols"].pop(view, None)
+    m["symbols"].pop(switch, None)
+    m["symbols"]["ui_switch_row"] = head
+    assert mn.missing(m) == {}                                  # 2.0.102204 draws these pages another way
+    m["symbols"][switch] = m["symbols"].pop("ui_switch_row")
+    assert mn.missing(m)["settings"].names == [view]
+    m["symbols"][view] = head
+    assert mn.missing(m) == {}
 
 
 def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
@@ -629,6 +707,22 @@ def test_startcheck_names_what_the_newer_menus_lack(piece, said, feature):
     assert startcheck.check(a_log("win", {piece}), "win")[feature][0] == "no word"
 
 
+@pytest.mark.parametrize("platform", ("win", "linux"))
+@pytest.mark.parametrize("said", (
+    "inline icons: paint_image not found or not usable on this build, images are left blank",
+    "inline icons: RenderImage's layout is unknown on this build, images are left blank"))
+def test_startcheck_names_missing_pictures(platform, said):
+    piece = "inline icons: paint_image found"
+    found = startcheck.check(a_log(platform, {piece}, (said,)), platform) or {}
+    assert found.pop("pictures") == ("off", said) and {state for state, _ in found.values()} == {"ready"}
+    assert (startcheck.check(a_log(platform, {piece}), platform) or {})["pictures"][0] == "no word"
+
+
+def test_startcheck_pictures_need_the_line_hook_on_linux():
+    said = "inline icons: images are left blank"          # after "paint_image found": the hook of lines didn't go in
+    assert (startcheck.check(a_log("linux", more=(said,)), "linux") or {})["pictures"] == ("off", said)
+
+
 def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
     new = a_log("win")
     old = "\n".join(x for x in new.splitlines() if "start: Cinder" not in x) + "\n"
@@ -720,7 +814,8 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"gateway", "wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        only_here = {"win": {"hooks", "plugincode", "gateway", "emojimenu", "voicerows", "pictures"}, "linux": {"gateway", "wake", "parts", "pictures"}}
+        assert set(features) == listed | only_here.get(platform, set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

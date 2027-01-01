@@ -11,15 +11,20 @@
  * string, number, built_in, macro, comment, diff additions). Vencord replaces Discord's code block
  * with Shiki's; here the tokens stay Phoenix's and get the chosen VS Code theme's colours: the theme
  * JSON is fetched from the same URLs Vencord uses, its TextMate scopes are resolved to those classes,
- * and native.cpp recolours the text runs at paint time. The block's background is the theme's
- * (editor.background at bgOpacity, as Vencord's), through Phoenix's background-code theme token, so
- * light themes work too; that token is inline code's background as well, which Vencord leaves alone.
+ * and Phoenix's text-code-* theme tokens get the colours, whatever theme Discord has (Nitro's tint
+ * them). Where those tokens are missing, native.cpp recolours the text runs at paint time; it knows
+ * them by their colours in the plain dark theme only. The block's background is the theme's
+ * (editor.background at bgOpacity, as Vencord's), through the background-code token, so light themes
+ * work too. Inline code and code in the message box have the same tokens, which Vencord leaves alone.
  * Language icons (useDevIcon) are not ported.
  */
 
 import { definePluginSettings, migratePluginSetting } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { React } from "@webpack/common";
+
+import { Look, Preview } from "./preview";
 
 const Native = VencordNative.pluginHelpers.ShikiCodeblocks as {
     setPalette(colors: (string | null)[] | null): boolean;
@@ -127,7 +132,7 @@ const settings = definePluginSettings({
     },
     tryDiscordHighlighter: {
         type: OptionType.SELECT,
-        description: "Use the more lightweight default Discord highlighter and theme. On Cinder the tokens are always Discord's; \"Always\" also keeps Discord's colours",
+        description: "Use the more lightweight default Discord highlighter and theme. On Cinder the tokens are always Discord's; \"Always\" also keeps Discord's colors",
         options: [
             { label: "Never", value: HighlighterSetting.Never },
             { label: "Prefer Shiki instead of Discord's highlighter", value: HighlighterSetting.Secondary, default: true },
@@ -152,6 +157,16 @@ const settings = definePluginSettings({
         default: 100,
         stickToMarkers: false,
     },
+    preview: {
+        type: OptionType.COMPONENT,
+        component: () => React.createElement(Preview, {
+            // Follow the slider while the active theme is ready. A failed choice keeps the painted example.
+            look: choice?.ready ? { ...choice.ready, background: withOpacity(choice.ready.background, settings.store.bgOpacity as number) } : look,
+            notice: choice?.failed ? "The theme could not be loaded. Showing the previous theme." : choice && !choice.ready ? "Loading the theme..." : undefined,
+            instead: !running ? "Turn the plugin on to see a preview of the theme."
+                : settings.store.tryDiscordHighlighter === HighlighterSetting.Always ? "Code keeps Discord's colors." : choice?.failed ? "The theme could not be loaded." : "Loading the theme...",
+        }),
+    },
 });
 
 interface ThemeRule { scope?: string | string[]; settings?: { foreground?: string; }; }
@@ -169,6 +184,33 @@ const CLASS_SCOPES: string[][] = [
     ["comment"],                                                            // comment
     ["markup.inserted", "string"],                                          // diff additions
 ];
+
+// Phoenix's theme tokens for code, text-code-<name>, and the scopes asked for each, as above. What a theme has no rule for
+// is the editor's foreground, as in Shiki.
+const TOKEN_SCOPES: Record<string, string[]> = {
+    addition: CLASS_SCOPES[8],
+    attribute: ["entity.other.attribute-name", "variable"],
+    builtin: CLASS_SCOPES[5],
+    bullet: ["punctuation.definition.list.begin.markdown", "keyword"],
+    comment: CLASS_SCOPES[7],
+    decorator: ["meta.decorator", "entity.name.function.decorator", "entity.name.function"],
+    deletion: ["markup.deleted"],
+    error: ["invalid.illegal", "invalid"],
+    escape: ["constant.character.escape", "constant.character", "string"],
+    keyword: CLASS_SCOPES[1],
+    link: ["markup.underline.link", "string.other.link", "string"],
+    namespace: ["entity.name.namespace", "entity.name.type"],
+    number: CLASS_SCOPES[4],
+    operator: ["keyword.operator"],
+    property: ["variable.other.property", "support.type.property-name", "variable"],
+    regexp: ["string.regexp", "string"],
+    section: ["markup.heading", "entity.name.section"],
+    string: CLASS_SCOPES[3],
+    tag: ["entity.name.tag"],
+    title: CLASS_SCOPES[2],
+    type: ["entity.name.type", "support.type", "support.class"],
+    variable: ["variable.other.readwrite", "variable"],
+};
 
 // The theme's colour for a scope: the rule with the longest selector that is the scope or one of
 // its parents (descendant selectors like "source.js string" are skipped).
@@ -191,10 +233,33 @@ function scopeColor(theme: ShikiTheme, scopes: string[]) {
     return null;
 }
 
-function palette(theme: ShikiTheme) {
-    const fg = theme.colors?.["editor.foreground"] ?? theme.colors?.foreground ?? theme.fg
+function foreground(theme: ShikiTheme) {
+    return theme.colors?.["editor.foreground"] ?? theme.colors?.foreground ?? theme.fg
         ?? (theme.tokenColors ?? theme.settings ?? []).find(r => !r.scope && r.settings?.foreground)?.settings?.foreground ?? null;
-    return CLASS_SCOPES.map((scopes, i) => i === 0 ? fg : scopeColor(theme, scopes));
+}
+
+function palette(theme: ShikiTheme) {
+    return CLASS_SCOPES.map((scopes, i) => i === 0 ? foreground(theme) : scopeColor(theme, scopes));
+}
+
+// "#rgb", "#rrggbb" and both with an alpha as 0xRRGGBBAA; null for anything else.
+function rgbaOf(value: unknown) {
+    const m = typeof value === "string" ? /^#?([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(value.trim()) : null;
+    if (!m) return null;
+    const h = m[1].length < 6 ? [...m[1]].map(c => c + c).join("") : m[1];
+    return parseInt(h.length === 6 ? h + "ff" : h, 16);
+}
+
+// The theme's colours for Phoenix's tokens.
+export function tokenColours(theme: ShikiTheme) {
+    const fg = rgbaOf(foreground(theme));
+    const colours: Record<string, number> = {};
+    if (fg !== null) colours["text-code"] = fg;
+    for (const [name, scopes] of Object.entries(TOKEN_SCOPES)) {
+        const colour = rgbaOf(scopeColor(theme, scopes)) ?? fg;
+        if (colour !== null) colours["text-code-" + name] = colour;
+    }
+    return colours;
 }
 
 // VS Code themes are often JSON with comments and trailing commas (Material Candy is).
@@ -215,54 +280,116 @@ export function background(theme: ShikiTheme, bgOpacity: number) {
     let h = m[1];
     if (h.length === 3 || h.length === 4) h = [...h].map(c => c + c).join("");
     if (h.length !== 6 && h.length !== 8) return null;
-    const a = h.length === 8 ? parseInt(h.slice(6), 16) : 255;
-    const alpha = Math.round(a * Math.max(0, Math.min(100, bgOpacity ?? 100)) / 100);
-    return ((parseInt(h.slice(0, 6), 16) << 8 | alpha) >>> 0);
+    return withOpacity(parseInt(h.length === 6 ? h + "ff" : h, 16), bgOpacity);
 }
 
-// Phoenix's code block background (background-code) in every theme; null puts Phoenix's back.
-// False while Cinder's themes aren't ready (tried again on the next tick).
-function setBackground(rgba: number | null) {
-    const colours = rgba == null ? {} : { "background-code": rgba };
-    const n = N.themePluginColors?.("ShikiCodeblocks", JSON.stringify(rgba == null ? {} : { dark: colours, light: colours }));
-    return n !== undefined && n >= 0;
+function withOpacity(rgba: number | null, opacity: number) {
+    if (rgba === null) return null;
+    const alpha = Math.round((rgba & 255) * Math.max(0, Math.min(100, opacity ?? 100)) / 100);
+    return ((rgba & 0xffffff00) | alpha) >>> 0;
 }
 
-const themeCache = new Map<string, ShikiTheme>();
-let applied = "", bgApplied = "", timer: ReturnType<typeof setInterval> | undefined;
+// The look's colours in every theme of Discord's; null puts Phoenix's back. False while Cinder's themes aren't ready (tried
+// again on the next tick); the runs are recoloured until then, and for good where Phoenix has no tokens for code.
+let recoloured: Look["colors"] | null = null;   // what native.cpp was given
+function setColours(ready: Look | null, bg: number | null) {
+    const back: Record<string, number> = bg === null ? {} : { "background-code": bg };
+    const colours = { ...back, ...ready?.tokens };
+    const n = N.themePluginColors?.("ShikiCodeblocks", JSON.stringify(Object.keys(colours).length ? { dark: colours, light: colours } : {})) ?? -1;
+    const byToken = n > 2 * Object.keys(back).length;   // more than the background, in both themes
+    const recolour = byToken ? null : ready?.colors ?? null;
+    if (recolour !== recoloured) Native.setPalette(recolour);
+    recoloured = recolour;
+    return n >= 0;
+}
+
+// Keep only the colors that Phoenix can use, never a partial download or an error response.
+function readLook(text: string): Look {
+    const theme = parseTheme(text);
+    const colors = palette(theme).map(value => {
+        if (typeof value !== "string") return null;
+        const match = /^#?([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(value.trim());
+        return match ? "#" + match[1] : null;
+    });
+    const bg = background(theme, 100);
+    if (bg === null && !colors.some(Boolean)) throw new Error("No usable theme colors");
+    return { colors, background: bg, tokens: tokenColours(theme) };
+}
+
+const themeCache = new Map<string, Look>();
+const retryAfter = new Map<string, number>();
+interface Choice { url: string; ready?: Look; failed?: boolean; }
+let choice: Choice | undefined;
+let look: Look | null = null, running = false;
+let applied: Look | null | undefined;   // what Phoenix was given; undefined: not yet
+let timer: ReturnType<typeof setInterval> | undefined;
+
+function selectedUrl() {
+    const { theme, customTheme, tryDiscordHighlighter } = settings.store;
+    return tryDiscordHighlighter === HighlighterSetting.Always ? null : (customTheme || theme || themes.DarkPlus) as string;
+}
+
+function paint(next: Look | null) {
+    if (applied !== undefined && next?.colors === applied?.colors && next?.background === applied?.background) return;
+    // Not ready: the next tick tries again.
+    applied = setColours(next, next?.background ?? null) ? next : undefined;
+}
+
+function show(ready: Look) {
+    const bg = withOpacity(ready.background, settings.store.bgOpacity as number);
+    if (look?.colors !== ready.colors || look?.background !== bg) look = { ...ready, background: bg };
+    paint(look);
+}
 
 async function apply() {
-    const { theme, customTheme, tryDiscordHighlighter, bgOpacity } = settings.store;
-    const url = (customTheme || theme || themes.DarkPlus) as string;
-    const key = `${url}|${tryDiscordHighlighter}`;
-    const bgKey = `${key}|${bgOpacity}`;
-    if (key === applied) {
-        // Only the opacity changed, or the background still waits for Cinder's themes.
-        const t = themeCache.get(url);
-        if (bgKey !== bgApplied && t && tryDiscordHighlighter !== HighlighterSetting.Always && setBackground(background(t, bgOpacity))) bgApplied = bgKey;
+    if (!running) return;
+    const url = selectedUrl();
+    if (url === null) {
+        choice = undefined;
+        look = null;
+        paint(null);
         return;
     }
-    applied = key;
-    bgApplied = "";
-    if (tryDiscordHighlighter === HighlighterSetting.Always) { Native.setPalette(null); setBackground(null); bgApplied = bgKey; return; }
+    const now = N.now();
+    if (choice?.url === url) {
+        if (choice.ready) return show(choice.ready);
+        if (!choice.failed || now < (retryAfter.get(url) ?? 0)) return;
+    }
+
+    // An older request for the same URL can still finish after a switch or restart.
+    const request: Choice = { url };
+    choice = request;
+    for (const [link, until] of retryAfter) if (now >= until) retryAfter.delete(link);
+    if (retryAfter.has(url)) { request.failed = true; return; }
+    const current = () => {
+        if (choice !== request) return false;
+        if (selectedUrl() === url) return true;
+        choice = undefined;   // settings changed before the next tick
+        return false;
+    };
     try {
-        let t = themeCache.get(url);
-        if (!t) {
-            t = parseTheme(await (await fetch(url)).text());
-            themeCache.set(url, t);
+        let ready = themeCache.get(url);
+        if (!ready) {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`Theme request failed (HTTP ${response.status})`);
+            const text = await response.text();
+            if (!current()) return;
+            ready = readLook(text);
+            themeCache.set(url, ready);
         }
-        if (applied !== key) return;   // the settings changed while it loaded
-        Native.setPalette(palette(t));
-        if (setBackground(background(t, settings.store.bgOpacity))) bgApplied = `${key}|${settings.store.bgOpacity}`;
+        request.ready = ready;
+        show(ready);
     } catch (e) {
+        if (!current()) return;
         console.error("ShikiCodeblocks: could not load the theme", e);
-        setTimeout(() => { if (applied === key) applied = ""; }, 60_000);   // try again in a minute
+        request.failed = true;
+        retryAfter.set(url, N.now() + 60_000);
     }
 }
 
 export default definePlugin({
     name: "ShikiCodeblocks",
-    description: "Brings vscode-style codeblocks into Discord, powered by Shiki",
+    description: "Apply VS Code theme colours to Discord's built-in code highlighting.",
     tags: ["Appearance", "Chat", "Customisation"],
     authors: [Devs.Vap],
     privacy: [
@@ -273,15 +400,17 @@ export default definePlugin({
     settings,
 
     start() {
-        applied = "";
+        running = true;
         apply();
         // Settings change on Cinder's settings page as well as through settings.store.
         timer = setInterval(apply, 1000);
     },
     stop() {
         clearInterval(timer);
-        applied = bgApplied = "";
-        Native.setPalette(null);
-        setBackground(null);
+        choice = undefined;
+        applied = undefined;
+        look = null;
+        running = false;
+        setColours(null, null);
     },
 });

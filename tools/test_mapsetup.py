@@ -1,4 +1,5 @@
 """tools/mapsetup.py and allmaps' scans side by side, on made-up machines. python -m pytest tools/test_mapsetup.py"""
+import concurrent.futures
 import json
 import os
 import re
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -195,6 +197,27 @@ def test_scans_side_by_side(tmp_path, monkeypatch):
     assert most[0] == 1 and len(order) == 9 and order[0].startswith("ptb-win")      # what has no map goes first
 
 
+def test_jobs_finished_before_the_first_wait_are_returned_once_in_input_order(machine, monkeypatch):
+    """The first future finishes before the callback is attached. The two others finish in reverse order."""
+    todo = [dict(WIN, name=str(i)) for i in range(3)]
+
+    class Last(concurrent.futures.Future):
+        def add_done_callback(self, fn):
+            super().add_done_callback(fn)
+            self.set_result("last")
+            jobs[1].set_result("middle")
+
+    jobs = [concurrent.futures.Future(), concurrent.futures.Future(), Last()]
+    jobs[0].set_result("first")
+    pool = MagicMock()
+    pool.__enter__.return_value.submit.side_effect = jobs
+    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", lambda n: pool)
+    monkeypatch.setattr(ms, "needs", lambda t, state: 1)
+    args = am.parser().parse_args(["run", "--jobs", "1"])
+    results = am._side_by_side(todo, None, None, args, {}, None, None, lambda text: None)
+    assert list(results) == list(zip(todo, ["first", "middle", "last"]))
+
+
 def test_nothing_begins_after_an_early_end(monkeypatch):
     """One result is used, then the caller stops, as after an error or Ctrl+C."""
     for jobs, free in ((1, 90000), (5, 5000)):                                     # the others wait for a place, or for memory
@@ -240,7 +263,8 @@ def test_no_scan_begins_when_the_end_comes_during_the_step_before(tmp_path, monk
             waits()
         return os.path.join(folder, "x")
 
-    def unpack(t, root, run, download, unpacked):
+    def unpack(t, root, run, download, unpacked, samples):
+        assert samples == {}
         download(t["feed"], run)
         unpacks.append(t["channel"])
         if step == "unpack" and t["channel"] == "ptb":
@@ -261,15 +285,18 @@ def test_no_scan_begins_when_the_end_comes_during_the_step_before(tmp_path, monk
 
 
 CTRL_C = """
-import json, os, signal, sys, threading, time
+import faulthandler, json, os, signal, sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import allmaps as am, hostinfo
+faulthandler.dump_traceback_later(30)
 def ctrl_c(after):
     threading.Timer(after, signal.raise_signal, [signal.SIGINT]).start()
 begun, start = [], time.monotonic()
 if sys.argv[2] == "scans":
     hostinfo.memory = lambda: (16000, 90000)
     def step(name, seconds, answer):
+        if name == "download" and not begun:
+            ctrl_c(0.5)
         begun.append(name)
         time.sleep(seconds)
         return answer
@@ -282,7 +309,6 @@ if sys.argv[2] == "scans":
     todo = [{"platform": "win", "arch": "x64", "channel": c, "build": "2.0.9", "why": ""} for c in ("stable", "ptb")]
     args = am.parser().parse_args(["run", "--jobs", "1"])
     results = am._side_by_side(todo, None, None, args, {}, lambda *a: step("download", 2, "x"), lambda *a: step("scan", 1, (0, 5)), lambda text: None)
-    ctrl_c(0.5)
     try:
         for _ in results:
             pass
@@ -297,6 +323,7 @@ else:
             begun.append("not noticed")
         except KeyboardInterrupt:
             pass
+faulthandler.cancel_dump_traceback_later()
 print(json.dumps([begun, time.monotonic() - start]))
 """
 
@@ -305,10 +332,14 @@ print(json.dumps([begun, time.monotonic() - start]))
 def test_ctrl_c_is_noticed_while_something_runs(what):
     """In a process of its own, so that the signal is a real one. On Windows a wait without a time limit sees it
     only at its end: the unpack and the scan had begun by then."""
-    r = subprocess.run([sys.executable, "-c", CTRL_C, os.path.dirname(os.path.abspath(__file__)), what], capture_output=True, text=True, timeout=60)
+    try:
+        r = subprocess.run([sys.executable, "-c", CTRL_C, os.path.dirname(os.path.abspath(__file__)), what], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired as e:
+        trace = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else e.stderr or ""
+        pytest.fail(f"{what} did not stop after Ctrl+C. Worker stacks at 30 seconds:\n{trace}")
     assert r.returncode == 0, r.stderr
     begun, seconds = json.loads(r.stdout.splitlines()[-1])
-    assert begun == (["download"] if what == "scans" else []) and seconds < 12
+    assert begun == (["download"] if what == "scans" else []) and seconds < 12, r.stderr
 
 
 def test_the_doctor_says_when_cinder_scan_is_from_other_source(machine):

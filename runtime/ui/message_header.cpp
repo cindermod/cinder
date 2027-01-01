@@ -31,6 +31,7 @@
 #include "ui/name_contrast.h"
 #include "ui/native_page.h"
 #include "ui/themes.h"
+#include "ui/tooltip.h"
 
 #include "core/log.h"
 #include "core/hook_batch.h"
@@ -39,6 +40,9 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // c
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp
 bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb);   // core/js.cpp
 void* modal_app();   // ui/modal.cpp
+#ifdef _WIN32
+bool modal_refresh_views();
+#endif
 
 namespace {
 
@@ -53,32 +57,51 @@ using u64 = uint64_t;
 #define PASS20 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20
 using body_t = u64(__fastcall*)(ARGS20);
 body_t g_orig = nullptr;
+#define ARGS21 ARGS20, u64 a21
+#define PASS21 PASS20, a21
+using body_21_t = u64(__fastcall*)(ARGS21);
+body_21_t g_orig_21 = nullptr;
 using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 std::atomic<bool> g_failed{false};
 
-struct Entry { std::string text; ULONGLONG at = 0; uint32_t gen = 0; };
+struct Entry { std::string text; ULONGLONG at = 0; uint32_t gen = 0; bool hover = false; };
 std::mutex g_mu;
 std::unordered_map<uint64_t, Entry> g_cache;
 
 std::string decoration_for(uint64_t id) {
     ULONGLONG now = GetTickCount64();
+    const bool hover = tooltip_hover_ready();
     {
         std::lock_guard<std::mutex> lk(g_mu);
         auto it = g_cache.find(id);
-        if (it != g_cache.end() && now - it->second.at < kTtlMs && it->second.gen == cinder_deco_gen()) return it->second.text;
+        if (it != g_cache.end() && it->second.hover == hover && now - it->second.at < kTtlMs &&
+            it->second.gen == cinder_deco_gen()) return it->second.text;
     }
     std::string text;
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_message_decoration(id, text);
-    std::lock_guard<std::mutex> lk(g_mu);
     if (text == "\x01") return std::string();   // author not known yet: ask again next time
     if (!asked) {
-        auto it = g_cache.find(id);
-        return it != g_cache.end() ? it->second.text : std::string();
+        // A busy renderer may keep an expired answer only for the same plugin state.
+        // On a change or an initial miss, share one retry across all visible rows.
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            auto it = g_cache.find(id);
+            if (it != g_cache.end() && it->second.gen == gen && it->second.hover == hover)
+                return it->second.text;
+            static uint32_t retry_gen = 0;
+            static bool retry_hover = false;
+            if (retry_gen == gen && retry_hover == hover) return {};
+            retry_gen = gen;
+            retry_hover = hover;
+        }
+        native_page_request_redraw();
+        return {};
     }
+    std::lock_guard<std::mutex> lk(g_mu);
     if (g_cache.size() >= kMaxCache) g_cache.clear();
-    g_cache[id] = {text, now, gen};
+    g_cache[id] = {text, now, gen, hover};
     return text;
 }
 
@@ -101,8 +124,8 @@ bool read_rstring(u64 p, RString* s, char* text /*257*/) {
 std::atomic<int> g_clock{0};   // Phoenix's clock in message headers: 0 not seen yet, 12 or 24
 
 // Plugins' tooltips (Vencord's Tooltip around a decoration) go under the full date in the time's
-// own tooltip, argument 17: a SmolStr (24 bytes, first byte 0..23 inline length with the bytes at
-// +1, 24 a static str and 25 an Arc<str>, each {ptr, len} at +8) that the builder takes over
+// own tooltip, argument 17 (18 in header_time_build_21): a SmolStr (24 bytes, first byte 0..23
+// inline length with the bytes at +1, 24 a static str and 25 an Arc<str>, each {ptr, len} at +8) that the builder takes over
 // ("Tuesday, December 15, 2026 9:56 AM", an Arc<str>, on 2.0.101652 and 2.0.101321 alike). It is
 // replaced by one made with Phoenix's SmolStr::new and the old one is released. It is only touched
 // when it reads as the full date of the visible time (both hold its "h:mm"), so a builder whose
@@ -150,7 +173,7 @@ bool add_tooltip(u64 time_arg, u64 tip_arg, const std::string& tips) {
     bool ok = read_smol(tip_arg, &tip, &tag);
     if (!ok || clock.empty() || tip.find(clock) == std::string::npos) {
         g_tip_failed = true;
-        vp_log("header: the time's tooltip is not where it was (argument 17, first byte %u, read %d), plugin tooltips in "
+        vp_log("header: the time's tooltip is not where it was (first byte %u, read %d), plugin tooltips in "
                "message headers off", (unsigned)tag, (int)ok);
         return false;
     }
@@ -167,40 +190,50 @@ bool add_tooltip(u64 time_arg, u64 tip_arg, const std::string& tips) {
     return true;
 }
 
-u64 __fastcall time_hook(ARGS20) {
-    if (g_failed || !a1 || a10 < 0x10000) return g_orig(PASS20);
+// Adds the plugins' text for the message to its time, and their tooltips to the date.
+void decorate(u64 id, u64 time_arg, u64 tip_arg) {
+    if (g_failed || !id || time_arg < 0x10000) return;
     if (!g_clock.load(std::memory_order_relaxed)) {
         RString t;
         char text[257];
-        if (read_rstring(a10, &t, text)) {   // "2:41 PM" has letters, "14:41" none
+        if (read_rstring(time_arg, &t, text)) {   // "2:41 PM" has letters, "14:41" none
             bool letters = false;
             for (u64 i = 0; i < t.len; i++) letters |= (text[i] | 0x20) >= 'a' && (text[i] | 0x20) <= 'z';
             g_clock = letters ? 12 : 24;
         }
     }
-    std::string extra = decoration_for(a1);
-    if (extra.empty()) return g_orig(PASS20);
+    std::string extra = decoration_for(id);
+    if (extra.empty()) return;
     std::string tips;
     if (size_t sep = extra.find('\x1e'); sep != std::string::npos) { tips = extra.substr(sep + 1); extra.resize(sep); }
-    if (!tips.empty()) add_tooltip(a10, a17, tips);
-    if (extra.empty()) return g_orig(PASS20);
+    if (!tips.empty()) add_tooltip(time_arg, tip_arg, tips);
+    if (extra.empty()) return;
     RString old;
     char time[257];
-    if (!read_rstring(a10, &old, time)) {
+    if (!read_rstring(time_arg, &old, time)) {
         g_failed = true;
         vp_log("header: unexpected time text layout, message decorations off");
-        return g_orig(PASS20);
+        return;
     }
     std::string full = std::string(time, old.len) + "  \xc2\xb7  " + extra;   // U+00B7 middle dot
     char* buf = (char*)native_alloc(1, full.size());
-    if (!buf) return g_orig(PASS20);
+    if (!buf) return;
     memcpy(buf, full.data(), full.size());
     RString ours{full.size(), buf, full.size()};
-    memcpy((void*)a10, &ours, sizeof ours);
+    memcpy((void*)time_arg, &ours, sizeof ours);
     if (old.cap) g_dealloc(old.ptr, old.cap, 1);
     static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 5) vp_log("header: message %llu: %zu bytes added to the time", (unsigned long long)a1, full.size() - (size_t)old.len);
+    if (logged.fetch_add(1) < 5) vp_log("header: message %llu: %zu bytes added to the time", (unsigned long long)id, full.size() - (size_t)old.len);
+}
+
+u64 __fastcall time_hook(ARGS20) {
+    decorate(a1, a10, a17);
     return g_orig(PASS20);
+}
+// Canary 2.0.102307 (header_time_build_21): one more argument before the date and one at the end.
+u64 __fastcall time_hook_21(ARGS21) {
+    decorate(a1, a10, a18);
+    return g_orig_21(PASS21);
 }
 
 // ---- author name -------------------------------------------------------------------------------
@@ -286,6 +319,30 @@ std::atomic<bool> g_color_failed{false};
 struct ColorEntry { int32_t rgb = -1; ULONGLONG at = 0; uint32_t gen = 0; };
 std::unordered_map<std::string, ColorEntry> g_colors;   // "id:colored:name" -> answer (under g_mu)
 
+// JS was busy when a name asked for a colour it has no current one for: drawn again soon, or it would keep the old one
+// until something else draws the chat. All names share the tries, which an answer gives back; those of one moment are one.
+struct ColorRetry {
+    static constexpr int kTries = 5;
+    static constexpr ULONGLONG kMomentMs = 100;
+    bool missed(ULONGLONG now) {
+        if (!tries || now - last >= kMomentMs) {
+            if (tries >= kTries) return false;
+            tries++;
+            last = now;
+        }
+        return true;
+    }
+    int tries = 0;
+    ULONGLONG last = 0;
+} g_color_retry;   // (under g_mu)
+
+void draw_names_again() {
+#ifdef _WIN32
+    if (modal_refresh_views()) return;   // (at most every half second, however many ask)
+#endif
+    native_page_request_redraw();
+}
+
 int32_t author_color_for(u64 id, const std::string& name, bool colored) {
     std::string key = std::to_string(id) + (colored ? ":1:" : ":0:") + name;
     ULONGLONG now = GetTickCount64();
@@ -297,12 +354,18 @@ int32_t author_color_for(u64 id, const std::string& name, bool colored) {
     int32_t rgb = -1;
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_author_color(id, name, colored, &rgb);
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (rgb == -2) return -1;   // author not known yet: ask again next time
+    std::unique_lock<std::mutex> lk(g_mu);
     if (!asked) {
         auto it = g_colors.find(key);
-        return it != g_colors.end() ? it->second.rgb : -1;
+        const int32_t last = it != g_colors.end() ? it->second.rgb : -1;
+        const bool current = it != g_colors.end() && it->second.gen == gen;   // only old: good enough until the next frame
+        const bool again = !current && g_color_retry.missed(now);
+        lk.unlock();
+        if (again) draw_names_again();
+        return last;
     }
+    g_color_retry.tries = 0;
+    if (rgb == -2) return -1;   // author not known yet: ask again next time
     if (g_colors.size() >= kMaxCache) g_colors.clear();
     g_colors[key] = {rgb, now, gen};
     return rgb;
@@ -386,7 +449,7 @@ bool message_author_name_install() {
     if (!exe || !g_dealloc) return false;
     uint8_t* target = cinder_symbol_opt("header_author_name");
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
-    g_color_on = cinder_build_compared();   // where argument 4 was compared
+    g_color_on = cinder_name_color_compared();   // where argument 4 was compared
     if (g_color_on && !reads_name_color(target)) {   // looked at before the hook changes its first bytes
         g_color_on = false;
         vp_log("header: the author name producer reads its colour in another way, plugin author colours off");
@@ -400,11 +463,12 @@ bool message_author_name_install() {
 bool message_header_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
-    uint8_t* target = cinder_symbol_opt("header_time_build");
+    uint8_t* newer = cinder_symbol_opt("header_time_build_21");
+    uint8_t* target = newer ? newer : cinder_symbol_opt("header_time_build");
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     if (!g_dealloc) { vp_log("header: rust_dealloc not found, message decorations off"); return false; }
     if (!target) { vp_log("header: time body not found on this build, message decorations off"); return false; }
-    MH_STATUS st = MH_CreateHook(target, (void*)&time_hook, (void**)&g_orig);
+    MH_STATUS st = newer ? MH_CreateHook(target, (void*)&time_hook_21, (void**)&g_orig_21) : MH_CreateHook(target, (void*)&time_hook, (void**)&g_orig);
     if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("header: time builder hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     message_author_name_install();

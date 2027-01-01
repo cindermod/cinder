@@ -1,7 +1,7 @@
 // The small part of Markdown that the pages of /docs and docs/writing-plugins.md use, as HTML.
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const TOKEN = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\b(?:import|from|const|export|default|if|return|function|let|async|await|static|using|auto|true|false|for|of|void|new|class)\b/g;
-const PLAIN = new Set(['', 'text', 'sh', 'json']);
+const PLAIN = new Set(['', 'text', 'sh', 'json', 'css']);
 
 export const slug = (text) => text.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 

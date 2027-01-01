@@ -27,6 +27,8 @@ export interface SendMessageOptions {
     stickerIds?: string[];
     location?: string;
     flags?: number;
+    /** Request identifier reused on retries. Not available at Enter. */
+    readonly nonce?: string | number;
     [name: string]: any;
 }
 /** Where the message is sent from. */

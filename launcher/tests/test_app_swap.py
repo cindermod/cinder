@@ -14,9 +14,10 @@ RUN = r"""
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
 . (Join-Path (Split-Path $env:T_SCRIPT) 'tests\copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
+$all = @{}; foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { if (-not $all[$f.Name]) { $all[$f.Name] = $f } }
 foreach ($n in 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'App-Leftovers', 'Join-Halves', 'Only-In', 'Lock-Held', 'Put-App',
         'Is-Unfinished', 'Restore-OldApp', 'Swap-OldApp') {
-    . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text))
+    . ([scriptblock]::Create($all[$n].Extent.Text))
 }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Log([string]$Text) { "log: $Text" | Out-Host }
@@ -236,8 +237,8 @@ def test_what_is_not_two_halves_stays(run, tmp_path, what):
 
 PHOENIX = r"""
 function Expand-Brotli { }; function Remove-OldBuilds { }; function App-Exe { 'Discord.exe' }; function Discord-Runs { $false }
-function Start-Process { }; function Get-Place { New-Object IO.MemoryStream }
-function Wait-Process-Ticking { [IO.File]::WriteAllText("$env:T_TOP\work\phoenix-unpacked\Discord.exe", 'new') }
+function Get-Place { New-Object IO.MemoryStream }
+function Invoke-Decoder { [IO.File]::WriteAllText("$env:T_TOP\work\phoenix-unpacked\Discord.exe", 'new') }
 $DryRun = $false; $script:Work = "$env:T_TOP\work"; $script:OwnDir = "$env:T_TOP\Discord"; $script:PickPhx = @{ Version = '2.0.9'; Channel = 'stable' }
 . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Install-Phoenix' }, $true).Extent.Text))
 function Remove-Whole([string]$Path) { if (Is-There $Path) { [IO.Directory]::Move($Path, "$env:T_TOP\gone") } }
@@ -251,6 +252,23 @@ def test_a_first_download_that_was_cut_off_is_no_reason_to_stop(run, tmp_path):
     said = run(PHOENIX + "Install-Phoenix x")
     assert "done" in said, said
     assert tree(tmp_path / "Discord") == {".cinder-phoenix": "2.0.9\nstable\n", "install-state/phoenix.toml": 'next = "2.0.9"\n', "phoenix-2.0.9/Discord.exe": "new"}
+
+
+def test_a_package_that_is_unpacked_at_once_is_no_failure(run, tmp_path):
+    """Windows PowerShell finds no exit code when tar has ended before it gets hold of it."""
+    import tarfile
+    put(tmp_path / "files", "Discord.exe")
+    (tmp_path / "work").mkdir()
+    with tarfile.open(tmp_path / "work" / "phoenix.tar", "w") as t:
+        t.add(tmp_path / "files", "files")
+    late = r"""
+function Tick { }
+foreach ($n in 'Invoke-Decoder', 'Wait-Process-Ticking') { . ([scriptblock]::Create($all[$n].Extent.Text)) }
+$wait = ${function:Wait-Process-Ticking}
+function Wait-Process-Ticking { [Threading.Thread]::Sleep(500); & $wait @args }
+"""
+    said = run(PHOENIX + late + "Install-Phoenix x")
+    assert "done" in said and tree(tmp_path / "Discord")["phoenix-2.0.9/Discord.exe"] == "files: Discord.exe", said
 
 
 def test_a_folder_with_other_files_gets_no_download(run, tmp_path):

@@ -13,7 +13,7 @@
 
 import { Logger } from "@utils/Logger";
 import { RestAPI } from "@webpack/common";
-import { accountCertain, accountGeneration } from "cinder/stores";
+import { accountCertain, accountGeneration, currentLogin } from "cinder/stores";
 
 import { settings } from ".";
 
@@ -65,6 +65,7 @@ class CinderSpotifyStore {
     private timer: any = null;
     private ticker: any = null;
     private retryAt = 0;
+    private run = 0;
     private gen = accountGeneration();   // the account all of this is about
 
     addChangeListener(fn: () => void) { listeners.add(fn); }
@@ -99,8 +100,10 @@ class CinderSpotifyStore {
     // last change), so dragging sends one volume request, not one per step.
     private volumeTimer: any = null;
     setVolumeSoon(percent: number) {
+        if (!this.timer || !accountCertain()) return;
         clearTimeout(this.volumeTimer);
-        this.volumeTimer = setTimeout(() => this.setVolume(percent), 300);
+        const same = this.sameAccount();
+        this.volumeTimer = setTimeout(() => { if (same()) this.setVolume(percent); }, 300);
     }
 
     setVolume(percent: number) {
@@ -113,8 +116,10 @@ class CinderSpotifyStore {
     }
 
     setPlaying(playing: boolean) {
+        if (!this.timer || !accountCertain()) return Promise.resolve(null);
+        const at = this.position;   // with the time played since the last poll
         this.isPlaying = playing;   // shown at once; the next poll corrects it
-        this.position = this.mPosition;
+        this.position = at;
         this.emitChange();
         return this._req("put", playing ? "/play" : "/pause");
     }
@@ -130,8 +135,8 @@ class CinderSpotifyStore {
     }
 
     seek(ms: number) {
-        if (this.isSettingPosition) return Promise.resolve();
-        const same = this.sameAccount();
+        if (!this.timer || !accountCertain() || this.isSettingPosition) return Promise.resolve();
+        const same = this.sameRun();
         this.isSettingPosition = true;
         this.position = ms;
         this.emitChange();
@@ -151,6 +156,9 @@ class CinderSpotifyStore {
     }
 
     stop() {
+        this.run++;
+        this.polling = this.isSettingPosition = false;
+        clearTimeout(this.volumeTimer);
         clearInterval(this.timer);
         clearInterval(this.ticker);
         this.timer = null;
@@ -161,10 +169,18 @@ class CinderSpotifyStore {
         this.emitChange();
     }
 
-    // Whether the account is still the one it was when this was called.
+    // Stop retires pending work even if the same account starts the player again.
+    private sameRun() {
+        const gen = this.gen, run = this.run;
+        return () => gen === accountGeneration() && run === this.run;
+    }
+
+    // A login can become uncertain before the account generation changes.
+    // Ignore its results, but still let the owning run release its busy flags.
     private sameAccount() {
-        const gen = this.gen;
-        return () => gen === accountGeneration();
+        if (!this.timer || !accountCertain()) return () => false;
+        const same = this.sameRun(), login = currentLogin();
+        return () => !!this.timer && same() && login === currentLogin() && accountCertain();
     }
 
     // If another account logged in since the last look: forgets the old one's Spotify, true.
@@ -187,20 +203,19 @@ class CinderSpotifyStore {
     }
 
     private async getToken(force = false) {
+        // This check also applies to a cached connection during sign-in.
+        if (!accountCertain()) return null;
         if (this.token && !force) return this.token;
         if (Date.now() < this.retryAt) return null;
         const same = this.sameAccount();
-        // While an account signs in, two are connected or one has just left, Phoenix may ask as the other
-        // one: that would be the other one's Spotify. The next poll tries again.
-        if (!accountCertain()) return null;
         try {
             const { body: connections } = await RestAPI.get({ url: "/users/@me/connections" });
-            if (!same() || !accountCertain()) return null;
+            if (!same()) return null;
             const spotify = (connections ?? []).find((c: any) => c.type === "spotify" && !c.revoked);
             if (!spotify) { this.retryAt = Date.now() + NO_CONNECTION_RETRY_MS; return null; }
             this.accountId = spotify.id;
             const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${spotify.id}/access-token` });
-            if (!same() || !accountCertain()) return null;
+            if (!same()) return null;
             this.token = body?.access_token ?? null;
         } catch (e) {
             if (!same()) return null;
@@ -233,10 +248,10 @@ class CinderSpotifyStore {
     // soon: right after a command (or start), not held back while idle.
     async poll(soon = false) {
         this.startOver();
-        if (!this.timer || this.polling || Date.now() < this.pausedUntil) return;   // stopped, or waiting
+        if (!this.timer || this.polling || !accountCertain() || Date.now() < this.pausedUntil) return;   // stopped, or waiting
         if (!soon && Date.now() < this.idleUntil) return;
         this.polling = true;
-        const commands = this.commands, same = this.sameAccount();
+        const commands = this.commands, same = this.sameAccount(), ownsPoll = this.sameRun();
         // An answer that comes after stop(), after a change made meanwhile or for another account is
         // dropped: it would bring the player back, undo what was just shown or show the wrong one.
         const stale = () => !this.timer || commands !== this.commands || !same();
@@ -285,13 +300,14 @@ class CinderSpotifyStore {
         } catch (e) {
             if (same()) logger.error("Player state failed", e);
         } finally {
-            if (same()) this.polling = false;   // else a poll for the new account may be on its way
+            if (ownsPoll()) this.polling = false;
         }
     }
 
     _req(method: "post" | "get" | "put", route: string, query: Record<string, any> = {}) {
         // Pressed on the old account's player: not for the new one's.
         if (this.startOver()) { this.poll(true); return Promise.resolve(null); }
+        if (!this.timer || !accountCertain()) return Promise.resolve(null);
         const same = this.sameAccount();
         this.commands++;
         this.commandAt = Date.now();
@@ -300,7 +316,7 @@ class CinderSpotifyStore {
         const qs = Object.entries(query).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&");
         return this.spotify(method, API_BASE + route + (qs ? "?" + qs : "")).then(res => {
             if (!same()) return null;
-            setTimeout(() => this.poll(true), 400);
+            setTimeout(() => { if (same()) this.poll(true); }, 400);
             if (res && !res.ok && res.status !== 202) throw new Error(`Spotify ${route}: ${res.status}`);
             return res;
         });

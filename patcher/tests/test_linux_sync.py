@@ -104,13 +104,16 @@ def test_update_now_never_reports_cached_idle_as_a_fresh_check():
     assert w.asked and h.state()["state"] == "staged"
 
 
-def test_off_mode_does_not_claim_a_successful_check():
-    h, w = Home("off"), Web()
+def test_off_mode_never_reports_cached_idle_as_a_fresh_check():
+    h = Home("off")
+
+    def no_network(*a, **kw):
+        raise OSError("no network")
     U.save_state(h.paths, {"state": "idle", "current": OLD})
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        result = LU.want(h.root, h.lx(), opener=w.open)
-    assert not w.asked and "up to date" not in out.getvalue() and result != 0
+        result = LU.want(h.root, h.lx(), opener=no_network)
+    assert "no network" in out.getvalue() and "up to date" not in out.getvalue() and result != 0
 
 
 def test_installer_success_with_another_build_rolls_back():

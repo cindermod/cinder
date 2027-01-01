@@ -11,8 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_not_found, check_release,
-                          check_systems, is_docs_link, DISCORD)
+from check_export import (PreviewCheck, check_download, check_ids, check_menu, check_names, check_not_found,
+                          check_places, check_release, check_systems, is_docs_link, DISCORD)
 
 
 class SiteTests(unittest.TestCase):
@@ -22,6 +22,17 @@ class SiteTests(unittest.TestCase):
         page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
         with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
             page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
+    def test_the_download_has_its_checksum(self):
+        plan = {'released': True, 'systems': ['windows'], 'version': '1.2.3', 'installer': 'https://example.org/setup.exe',
+                'installerSha256': 'ab' * 32, 'github': 'https://example.org/releases'}
+        parts = ['<a href="https://example.org/setup.exe">Download</a>', f'<code>{"ab" * 32}</code>',
+                 '<a href="https://example.org/releases/tag/v1.2.3">GitHub</a>']
+        check_download('install.html', ''.join(parts), plan)
+        for part in parts:
+            with self.assertRaisesRegex(ValueError, 'the download has no'):
+                check_download('install.html', ''.join(parts).replace(part, f'<script>{part}</script>'), plan)
+        check_download('install.html', '', plan | {'released': False})
 
     def test_nothing_offered_before_the_release(self):
         plan = {'released': False, 'systems': ['windows'], 'installer': 'https://example.org/setup.exe',
@@ -33,20 +44,21 @@ class SiteTests(unittest.TestCase):
                 check_release('install.html', early, plan)
         plan['released'] = True
         command = '<code>irm https://example.org/i.ps1 | iex</code>'
-        check_release('index.html', command, plan)
-        check_release('install.html', both, plan)
-        with self.assertRaisesRegex(ValueError, 'offers'):   # the .exe alone isn't enough for most people
-            check_release('index.html', both, plan)
+        for page in ('index.html', 'install.html'):
+            check_release(page, both, plan)
+            for one in (command, '<a href="https://example.org/setup.exe">x</a>'):   # the .exe alone isn't enough for most people
+                with self.assertRaisesRegex(ValueError, 'offers'):
+                    check_release(page, one, plan)
         check_release('guide.html', '<p>Steps</p>', plan)
         with self.assertRaisesRegex(ValueError, 'after the release'):
             check_release('guide.html', '<p>It’s currently in testing.</p>', plan)
         with self.assertRaisesRegex(ValueError, 'offers'):
             check_release('install.html', '<p>Steps</p>', plan)
-        for wrong in ('<p>Coming soon</p>', command + plan['shell']):
+        for wrong in ('<p>Coming soon</p>', both + plan['shell']):
             with self.assertRaisesRegex(ValueError, 'offers'):
                 check_release('index.html', wrong, plan)
         plan['systems'].append('linux')
-        check_release('index.html', command + plan['shell'], plan)
+        check_release('index.html', both + plan['shell'], plan)
 
     def test_no_steps_for_a_system_that_is_not_out(self):
         plan = {'released': True, 'systems': ['windows']}
@@ -102,6 +114,25 @@ class SiteTests(unittest.TestCase):
         address = re.findall(r'^CINDER_DEFAULT_BASE=(.+)$', script, re.M)[0]
         self.assertEqual(release['shell'], f'curl -fsSL {address}/install.sh | sh')
         self.assertIn(f"'{address}/' + deb", page)
+
+    def test_places_for_nginx(self):
+        def place(name, query=''):
+            return (f'<!--# block name="{name}" -->x<!--# endblock -->'
+                    f'<!--# include virtual="/page/{name}{query}" stub="{name}" -->')
+        both = place('settings') + place('announcement')
+        pin = place('pin', '?release=1.0.0')
+        check_places('index.html', both + '<p>' + pin)
+        plans = place('planned', '?release=1.0.0')
+        check_places('changelog.html', both + plans)
+        check_places('install.html', both)
+        check_places('admin.html', '<!-- a comment -->')
+        check_places('index.txt', '')
+        for page, text in (('index.html', both), ('changelog.html', both), ('index.html', both + plans), ('index.html', both + pin + pin), ('install.html', ''),
+                           ('install.html', both + '<!--# echo var="uri" -->'), ('admin.html', both), ('index.txt', pin),
+                           ('install.html', both.replace('/page/settings', '/api/admin')),
+                           ('index.html', both + pin.replace('1.0.0', '$arg_x'))):
+            with self.assertRaisesRegex(ValueError, 'places', msg=text):
+                check_places(page, text)
 
     def test_docs_belong_to_developers(self):
         def html(current='', menu='', more='', footer='<a href="/docs">Docs</a>'):
@@ -220,6 +251,28 @@ class SiteTests(unittest.TestCase):
         self.assertTrue(all(credited.values()))
         self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
+
+    def test_updater_page_in_catalog(self):
+        def updater():
+            return next(row for row in build.catalog() if row[0] == 'Updater')
+
+        _, mark, note = next(row for row in build.table('Updates and versions') if row[0] == 'Updater page')
+        windows, mac, _ = build.ratings(mark, note)
+        linux = build.linux_plugins()['updater'] or windows
+        self.assertEqual(updater()[2], (windows, mac, linux))
+
+        table = build.table
+
+        def changed(title):
+            if title == 'Updates and versions':
+                return [['Updater page', '✅', 'Available.']]
+            return table(title)
+
+        with mock.patch.object(build, 'table', side_effect=changed):
+            self.assertEqual(updater()[2], ('Ported', 'Unconfirmed', build.linux_plugins()['updater'] or 'Ported'))
+        with mock.patch.object(build, 'PROGRESS', build.PROGRESS.replace('| Updater page |', '| Other page |')):
+            with self.assertRaisesRegex(ValueError, 'Updater page'):
+                updater()
 
     def test_linux_ratings(self):
         # Every plugin is in one of the lists. One that lacks nothing on Linux is rated as on Windows.

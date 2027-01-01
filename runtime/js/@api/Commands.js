@@ -22,7 +22,8 @@
 export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
-import { addUpload, ChannelStore, DraftType, GuildStore, UploadAttachmentStore, UploadManager } from "cinder/stores";
+import { onAccountsChange, tellRefused } from "cinder/accounts";
+import { accountCertain, addUpload, ChannelStore, currentLogin, DraftType, GuildStore, UploadAttachmentStore, UploadManager } from "cinder/stores";
 import { contentTypeOf, openFile } from "@api/Upload";
 import { sendMessage } from "@utils/discord";
 
@@ -54,6 +55,7 @@ export function registerCommand(command, plugin) {
     tellNames();
 }
 
+C.removed?.add(name => { for (const [id, c] of [...commands]) if (c.plugin === name || c.owner === name || C.isOf(c.command.execute, name)) unregisterCommand(id); });
 export function unregisterCommand(name) {
     const had = commands.delete(name);
     if (had) tellNames();
@@ -82,22 +84,36 @@ export function findOption(args, name, fallbackValue) {
 
 // "name:value" tokens (value may be quoted) -> { name: rawValue }.
 const TOKEN = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
-function tokenize(rest) {
-    const out = {};
+function tokenize(rest, opts) {
+    const raw = Object.create(null);
+    const flag = opts.find(o => o.type === ApplicationCommandOptionType.BOOLEAN);
+    // A missing switch can toggle SilentTyping or make a tag public. Reject bad input
+    // instead of treating a misspelled, empty or repeated option as the default.
+    const usage = flag && `Check the options. Use ${flag.name}:true or ${flag.name}:false`;
     const re = new RegExp(TOKEN);
     let m;
-    while ((m = re.exec(rest))) out[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3];
-    return out;
+    while ((m = re.exec(rest))) {
+        if (flag && (m[1] in raw || !opts.some(o => o.name === m[1]))) throw usage;
+        raw[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3];
+    }
+    // An attachment can also be requested as a bare "image" or "image:".
+    const words = new Set(rest.replace(new RegExp(TOKEN), " ").split(/\s+/).filter(Boolean));
+    if (flag) for (const word of words) {
+        if (!opts.some(o => o.type === ApplicationCommandOptionType.ATTACHMENT && (word === o.name || word === o.name + ":")))
+            throw usage;
+    }
+    return { raw, words };
 }
-// The words outside "name:value" tokens ("image" and "image:" for an ATTACHMENT option).
-const bareWords = rest => new Set(rest.replace(new RegExp(TOKEN), " ").split(/\s+/).filter(Boolean));
 
 function convert(opt, raw) {
     const T = ApplicationCommandOptionType;
     switch (opt.type) {
         case T.INTEGER: { const n = parseInt(raw, 10); if (Number.isNaN(n)) throw `${opt.name} must be a whole number`; return n; }
         case T.NUMBER: { const n = Number(raw); if (Number.isNaN(n)) throw `${opt.name} must be a number`; return n; }
-        case T.BOOLEAN: return /^(true|yes|1|on)$/i.test(raw);
+        case T.BOOLEAN:
+            if (/^(true|yes|1|on)$/i.test(raw)) return true;
+            if (/^(false|no|0|off)$/i.test(raw)) return false;
+            throw `${opt.name} must be true or false`;
         case T.USER: case T.CHANNEL: case T.ROLE: case T.MENTIONABLE: {
             const id = /(\d{15,22})/.exec(raw)?.[1];
             if (!id) throw `${opt.name} must be a mention or an id`;
@@ -125,8 +141,7 @@ export function parseArgs(cmd, rest) {
         if (!text && opts[0].required) throw `${opts[0].name} is required`;
         return text ? [{ name: opts[0].name, type: T.STRING, value: text, focused: undefined }] : [];
     }
-    const raw = tokenize(rest);
-    const words = bareWords(rest);
+    const { raw, words } = tokenize(rest, opts);
     const args = [];
     for (const opt of opts) {
         // Named, it is asked for when the command runs (askForFiles): its value is set then.
@@ -170,29 +185,34 @@ function findCommand(text) {
 C.hasCommand = text => !!findCommand(text);
 
 // The ATTACHMENT options in `args` (subcommands' too): each asks for its file with the Open dialog,
-// one after the other, and keeps it in UploadAttachmentStore for execute(); value = the file's name.
-// What it adds goes in `added` ([name, upload]). False when a dialog was cancelled: the command is
+// one after the other, and stages it for execute(); value = the file's name.
+// What it stages goes in `added` ([name, upload]). False when a dialog was cancelled: the command is
 // then cancelled (Discord can't send a command with an empty attachment option).
 const MAX_FILE = 25 * 1024 * 1024;
 let uploadSeq = 0;
+// A second connection can come and go while a picker is open, even if
+// the original login is still present when the file arrives.
+let connection = {};
+onAccountsChange(() => { if (!accountCertain()) connection = {}; });
+// A plugin can read the shared upload store after awaiting its own work.
+// Clearing that store on switch is not enough if a new login refills it
+// before the old reader returns. Track the active readers, never their files.
+let readers = 0, readerLogin, readerConnection;
 const hasFiles = args => args.some(a => a.type === ApplicationCommandOptionType.ATTACHMENT || hasFiles(a.options ?? []));
-async function askForFiles(args, defs, command, channelId, added) {
+async function askForFiles(args, defs, command, added, current) {
     const T = ApplicationCommandOptionType;
     for (const arg of args) {
         const def = defs?.find(o => o.name === arg.name);
         if (arg.type === T.SUB_COMMAND || arg.type === T.SUB_COMMAND_GROUP) {
-            if (!await askForFiles(arg.options ?? [], def?.options, command, channelId, added)) return false;
+            if (!await askForFiles(arg.options ?? [], def?.options, command, added, current)) return false;
             continue;
         }
         if (arg.type !== T.ATTACHMENT) continue;
+        if (!current()) return false;
         const picked = await openFile({ title: `/${command.name} ${arg.name}${def?.description ? `: ${def.description}` : ""}` });
-        if (!picked) return false;
+        if (!picked || !current()) return false;
         const size = picked.data?.byteLength ?? 0;
         if (size > MAX_FILE) throw `${picked.name} is ${(size / 1024 / 1024).toFixed(1)} MB: a file for a command can be at most 25 MB.`;
-        // Another run of a command in this channel still has its file under this name: overwriting
-        // it would hand that run this file.
-        if (UploadAttachmentStore.getUpload(channelId, arg.name, DraftType.SlashCommand))
-            throw `Another command in this channel is still using its ${arg.name} file. Try again when it is done.`;
         const mimeType = contentTypeOf(picked.name);
         const file = new File([picked.data], picked.name, { type: mimeType });
         const upload = {
@@ -200,7 +220,6 @@ async function askForFiles(args, defs, command, channelId, added) {
             isImage: mimeType.startsWith("image/"), isVideo: mimeType.startsWith("video/"),
             item: { file, platform: 1 },
         };
-        addUpload(channelId, arg.name, DraftType.SlashCommand, upload);
         added.push([arg.name, upload]);
         arg.value = picked.name;
     }
@@ -212,10 +231,19 @@ C.runCommand = (text, channelId) => {
     if (!found) return false;
     const [entry, rest] = found;
     const { command } = entry;
+    // A recognized slash command must never fall through as ordinary chat.
+    if (!accountCertain()) {
+        tellRefused(entry.owner, "Wait until one account is signed in, then try the command again.");
+        return true;
+    }
+    const login = currentLogin(), started = connection;
+    const current = () => login === currentLogin() && started === connection && accountCertain() &&
+        commands.get(command.name) === entry;
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
-    const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
+    const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null, isCurrent: current };
     C.runAs(entry.owner, () => Promise.resolve().then(async () => {
+        if (!current()) return;
         const args = parseArgs(command, rest);
         // ATTACHMENT options: their files first. This module's own awaits run unowned, so execute()
         // is chained with .then (callbacks run under the owner they were added under).
@@ -223,18 +251,43 @@ C.runCommand = (text, channelId) => {
         // plugin may have been turned off while a dialog was open). Only the files this run added
         // are removed afterwards: another run in the channel may still be using its own.
         const added = [];
-        const r = await (hasFiles(args)
-            ? askForFiles(args, command.options, command, channelId, added)
-                .then(ok => ok && commands.get(command.name) === entry ? command.execute(args, ctx) : undefined)
+        let reading = false;
+        const busy = () => readers && (readerLogin !== login || readerConnection !== started);
+        // An omitted optional file can still be read by execute().
+        const acceptsFiles = hasFiles(command.options ?? []);
+        if (acceptsFiles && busy()) {
+            tellRefused(entry.owner, "Wait for the previous file command to finish, then try again.");
+            return;
+        }
+        const r = await (acceptsFiles
+            ? askForFiles(args, command.options, command, added, current)
+                .then(ok => {
+                    // Hold files locally until every picker has returned. An
+                    // overlapping run can still own an option in this channel.
+                    if (!ok || !current() || busy()) return;
+                    readerLogin = login;
+                    readerConnection = started;
+                    readers++;
+                    reading = true;
+                    for (const [name, upload] of added) {
+                        if (!current()) return;
+                        if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand))
+                            throw `Another command in this channel is still using its ${name} file. Try again when it is done.`;
+                        addUpload(channelId, name, DraftType.SlashCommand, upload);
+                    }
+                    if (current()) return command.execute(args, ctx);
+                })
                 .finally(() => {
+                    if (reading && --readers === 0) readerLogin = readerConnection = undefined;
                     for (const [name, upload] of added)
                         if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand) === upload) UploadManager.remove(channelId, name, DraftType.SlashCommand);
                 })
             : command.execute(args, ctx));
         // As Discord does: only text commands (/shrug style) send what they return.
-        if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content)
+        if (current() && command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content)
             await sendMessage(channelId, { content: r.content });
     }).catch(err => {
+        if (!current()) return;
         const msg = `An Error occurred while executing command "${command.name}"`;
         const reason = err instanceof Error ? err.stack || err.message : String(err);
         console.error(msg, err);

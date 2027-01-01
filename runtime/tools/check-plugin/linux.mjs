@@ -34,14 +34,18 @@ export const FEATURE_SYMBOLS = {
     "composer.stickerToDraft": ["composer_sticker_draft"],
     "composer.text": ["ui_site_chatbar_gift", "rich_text_set_text", "entity_read_rich_text"],
     "slot.chatbar": ["ui_site_chatbar_gift"],   // (its hook starts each pass over the buttons, ui/ui_inject.cpp)
+    "slot.channelToolbar": ["ui_site_channel_toolbar"],
     "slot.serverList": ["ui_site_rail_item"],
+    "slot.memberList": ["member_list_child_call"],
     "slot.account": ["user_panels_child_call"],   // (ui_site_account_panel: older builds of Windows and macOS)
     "message.click": ["click_row_render", "chat_pane_type_id"],
     "slot.message": ["click_row_render", "chat_pane_type_id"],
+    "slot.messagePopover": ["hover_bar_quick"],
     "channel.click": ["channel_list_click"],
     "text.messageHeader": ["header_time_build"],
     "text.authorName": ["header_author_name"],
     "message.authorColor": ["header_author_name"],
+    "color.memberRow": ["member_row_b"],
     "text.replyName": ["reply_quote"],
     "text.memberRow": ["member_row_a"],
     "text.dmRow": ["dm_row_render"],
@@ -52,12 +56,12 @@ export const FEATURE_SYMBOLS = {
     "spoilers.reveal": ["spoiler_is_open"],
     "loading.quotes": ["loading_tip_text"],
     "assets": ["asset_embedded_get"],
+    "image.paint": ["paint_image", "paint_line"],
 };
 // Features that a function of the Linux code answers, whatever the patcher finds: [the file, the function].
 export const LINUX_ANSWERS = {
     "keys": ["platform/linux/os.cpp", "cinder_keys_on"],
     "links.hook": ["platform/linux/os.cpp", "cinder_link_hook_on"],
-    "image.paint": ["core/inline_icons.cpp", "inline_pictures_on"],
 };
 
 // name -> the platforms whose patcher finds it, as patcher/cinder_symbols.py declares them.

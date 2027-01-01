@@ -11,7 +11,8 @@ const patches = [], logs = [];
 let signedIn = "1", restAs = null;   // whose requests go out: the account signed in, or (between two) another
 let hold = null, broken = false;   // hold(url): requests whose answer waits for letGo(); broken: no network
 const held = [];
-let enabled = true, remote = null;   // remote: the status GET settings-proto/1 answers with (null: none)
+let enabled = true, remote = null;   // remote: the status GET settings-proto/1 answers with (undefined: no settings at all)
+let whole = null;   // ... or all of the settings (base64)
 let accounts = 1, gone = null, bar = true;   // connected accounts, one that isn't any more, and whether there is a notice bar
 const notices = [], toasts = [];
 const C = bootCinder({
@@ -21,18 +22,18 @@ const C = bootCinder({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
         patches.push(`${method} ${url} ${body}`);
-        const res = method === "GET" && url === "/users/@me" ? { id: restAs ?? signedIn } : method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: remote === null ? undefined : proto(remote) } : {};
+        const res = method === "GET" && url === "/users/@me" ? { id: restAs ?? signedIn } : method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: whole ?? (remote === undefined ? undefined : proto(remote ?? "online")) } : {};
         if (method !== "GET" && accounts > 1) { setImmediate(() => globalThis.__cinderRestDone(id, "0", "", "not sure yet which account this is")); return true; }
         const answer = () => globalThis.__cinderRestDone(id, broken ? "0" : "200", broken ? "" : JSON.stringify(res), broken ? "no network" : "");
         if (hold?.(url)) held.push(answer); else setImmediate(answer);
         return true;
     },
 }, { allowErrors: /Failed to ask Discord before a status change/ });   // (the test without a network)
-const { default: Plugin, statusOf, encodeStatus } = await bundle("plugins/autoDndWhilePlaying/index.ts");
+const { default: Plugin, statusOf, timesOf, withStatus } = await bundle("plugins/autoDndWhilePlaying/index.tsx");
 C.sync();
 
 const b64 = bytes => Buffer.from(bytes).toString("base64");
-const proto = status => encodeStatus(status);
+const proto = status => withStatus("", status);
 const GAME = { type: 0, name: "osu!", application_id: "367827983903490050" };
 const CUSTOM = { type: 4, name: "Custom Status", state: "hi" };
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
@@ -47,16 +48,19 @@ const after = async ms => {
     patches.length = 0;
     now += ms; C.tick(); await flush(); await flush();
     // (Cinder's own stores GET settings-proto/2 now and then: not the plugin's.)
-    return patches.filter(p => p.startsWith("PATCH ") || p.startsWith("GET /users/@me/settings-proto/1")).map(p => p.startsWith("GET ") ? "GET" : p).map(p => { const m = /^PATCH \/users\/@me\/settings-proto\/1 (.*)$/.exec(p); return m ? statusOf(JSON.parse(m[1]).settings) : p; });
+    // Nor is the read right before each change listed: it belongs to the change.
+    const list = patches.filter(p => p.startsWith("PATCH ") || p.startsWith("GET /users/@me/settings-proto/1"));
+    return list.filter((p, i) => !(p.startsWith("GET ") && list[i + 1]?.startsWith("PATCH "))).map(p => p.startsWith("GET ") ? "GET" : p).map(p => { const m = /^PATCH \/users\/@me\/settings-proto\/1 (.*)$/.exec(p); return m ? statusOf(JSON.parse(m[1]).settings) : p; });
 };
+const patched = list => list.filter(x => x !== "GET");
 const setting = (status, partial = false) => C.flux("USER_SETTINGS_PROTO_UPDATE", JSON.stringify({ op: 0, t: "USER_SETTINGS_PROTO_UPDATE",
     d: { settings: { type: 1, proto: status === null ? "" : proto(status) }, partial } }));
 
 // The proto: PreloadedUserSettings.status (11) > status (1, a StringValue) > value (1).
-check("encode dnd: 5a 07 0a 05 0a 03 'dnd'", encodeStatus("dnd"), b64([0x5a, 7, 0x0a, 5, 0x0a, 3, 0x64, 0x6e, 0x64]));
-check("encode online", encodeStatus("online"), b64([0x5a, 10, 0x0a, 8, 0x0a, 6, ...Buffer.from("online")]));
+check("encode dnd: 5a 07 0a 05 0a 03 'dnd'", proto("dnd"), b64([0x5a, 7, 0x0a, 5, 0x0a, 3, 0x64, 0x6e, 0x64]));
+check("encode online", proto("online"), b64([0x5a, 10, 0x0a, 8, 0x0a, 6, ...Buffer.from("online")]));
 check("read it back, and among other settings (a varint, another message, a fixed64 before it)",
-    [statusOf(encodeStatus("idle")), statusOf(b64([0x08, 0x96, 0x01, 0x12, 2, 0x0a, 0, 0x19, 1, 2, 3, 4, 5, 6, 7, 8, ...Buffer.from(encodeStatus("invisible"), "base64")]))], ["idle", "invisible"]);
+    [statusOf(proto("idle")), statusOf(b64([0x08, 0x96, 0x01, 0x12, 2, 0x0a, 0, 0x19, 1, 2, 3, 4, 5, 6, 7, 8, ...Buffer.from(proto("invisible"), "base64")]))], ["idle", "invisible"]);
 check("read: no status in it, or not a proto", [statusOf(b64([0x12, 2, 0x0a, 0])), statusOf("!!"), statusOf(b64([0x5a, 9]))], [undefined, undefined, undefined]);
 
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, user_settings_proto: proto("online"), guilds: [] } }));
@@ -126,7 +130,7 @@ await presence("dnd", []);
 check("and idle put back after, with no second fetch", await after(3000), ["idle"]);
 
 restart();
-remote = null;
+remote = undefined;
 await presence("online", [GAME]);
 check("settings-proto/1 without a status in it: nothing set, logged", [await after(3000), logs.some(l => l.includes("status setting still not known"))], [["GET"], true]);
 remote = "online";
@@ -227,7 +231,7 @@ check("... its status is put back after READY", await after(3000), ["online"]);
 
 check("the game ends as account 1 signs out", [await playingAs("1"), await presence("dnd", [])], [["dnd"], "same"]);
 restAs = "2";
-check("requests go out as account 2 already, before its sign-in is seen: nothing is written", await after(3000), []);
+check("requests go out as account 2 already, before its sign-in is seen: nothing is written", patched(await after(3000)), []);
 restAs = null; ready("2", "invisible");
 check("... nor later", await after(3000), []);
 
@@ -239,7 +243,6 @@ check("switched off after a switch", [await playingAs("1"), (ready("2", "idle"),
 // ---- answers that come late: a decision changes nothing until it is written, and doesn't count when the
 // login or your choice changed since
 const letGo = async () => { hold = null; for (const f of held.splice(0)) f(); await flush(); };
-const patched = list => list.filter(x => x !== "GET");
 const written = () => patches.filter(p => p.startsWith("PATCH ")).map(p => statusOf(JSON.parse(p.slice(p.indexOf("{"))).settings));
 const whose = u => u === "/users/@me";
 const gameEnds = async () => { const set = await playingAs("1"); await presence("dnd", []); return set; };   // online is due back
@@ -451,5 +454,104 @@ bar = false;
 await fresh("1", "online", "invisible");
 await connected(2); await presence("online", [GAME]); await after(3000);
 check("without a notice bar: a toast", [toasts.length, toasts[0]?.startsWith("You are still visible to others:")], [1, true]);
+
+// ---- Discord resets what is missing from the group of settings it is sent (docs.discord.food, "Modify User Settings
+// Proto"): the custom status and whether activity is shared are in the status' group, and so are its times
+bar = true;
+{
+    const varint = n => { const o = []; while (n > 127) { o.push(n % 128 | 128); n = Math.floor(n / 128); } return [...o, n]; };
+    const msg = (no, body) => [no << 3 | 2, ...varint(body.length), ...body];
+    const fixed = (no, n) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return [no << 3 | 1, ...b]; };
+    const CUSTOM_STATUS = msg(2, [...msg(1, [...Buffer.from("höhö")]), ...fixed(2, 1234567890123456789n), ...fixed(4, 1999999999999)]);
+    const NOT_SHARED = msg(3, [8, 0]), LATER = [0x32, 1, 7];   // show_current_game off; a field of tomorrow's
+    const group = (status, expires, created) => msg(11, [...msg(1, msg(1, [...Buffer.from(status)])), ...CUSTOM_STATUS, ...NOT_SHARED, ...expires ? fixed(4, expires) : [], ...created ? msg(5, [8, ...varint(created)]) : [], ...LATER]);
+    const other = msg(1, [8, 5]);   // another group
+    const sentWhole = () => patches.filter(p => p.startsWith("PATCH ")).map(p => JSON.parse(p.slice(p.indexOf("{"))).settings);
+    const has = (settings, part) => Buffer.from(settings, "base64").includes(Buffer.from(part));
+    const kept = s => [CUSTOM_STATUS, NOT_SHARED, LATER].map(p => has(s, p));
+    const game = async (status, expires, created) => {
+        await fresh("1", status, "dnd");
+        whole = b64([...other, ...group(status, expires, created)]);
+        await presence(status, [GAME]); await after(3000);
+        const [set] = sentWhole();
+        setting("dnd");
+        whole = b64([...other, ...group("dnd", 0, 1)]);
+        return set;
+    };
+    const ends = async () => { await presence("dnd", []); await after(3000); return sentWhole()[0]; };
+
+    const soon = Date.now() + 3600000;
+    const set = await game("idle", soon, 1700000000000);
+    check("a game: the custom status, activity sharing and an unknown field are sent back as they were", [statusOf(set), kept(set)], ["dnd", [true, true, true]]);
+    check("... dnd is for good, from now on, and other groups aren't sent", [timesOf(set).expires, timesOf(set).created.length > 2, has(set, other)], [0, true, false]);
+    const back = await ends();
+    check("... after it: idle, until when it was set to, since when it was, and the rest again",
+        [statusOf(back), timesOf(back), kept(back)], ["idle", { expires: soon, created: msg(5, [8, ...varint(1700000000000)]) }, [true, true, true]]);
+
+    await game("idle", Date.now() - 1000, 1700000000000);
+    const over = await ends();
+    check("idle was only until some time during the game: online", [statusOf(over), timesOf(over).expires, kept(over)], ["online", 0, [true, true, true]]);
+
+    await game("idle", soon, 1700000000000);
+    patches.length = 0; enabled = false; C.syncOne("AutoDNDWhilePlaying"); await flush(); await flush();
+    const off = sentWhole()[0];
+    check("switched off while playing: the same", [statusOf(off), timesOf(off).expires, kept(off)], ["idle", soon, [true, true, true]]);
+    enabled = true; C.syncOne("AutoDNDWhilePlaying");
+
+    for (const [name, bad] of [["can't be read", b64([0x5a, 9, 1])], ["are missing", undefined]]) {
+        whole = null; await fresh("1", "online", "dnd");
+        remote = bad === undefined ? undefined : null; whole = bad ?? null;
+        await presence("online", [GAME]);
+        check(`the settings ${name}: nothing is written`, patched(await after(3000)), []);
+        remote = "online"; whole = null;
+    }
+}
+
+// ---- game rules (Vencord's)
+{
+    remote = "online"; whole = null;
+    const S = Plugin.settings.store;
+    const A = { type: 0, name: "Alpha", application_id: "100" }, B = { type: 0, name: "Beta", application_id: "200" }, NO_ID = { type: 0, name: "Gamma" };
+    const start = async rules => { S.gameRules = {}; await fresh("1", "online", "dnd"); S.gameRules = rules; };
+    const plays = async (...games) => { await presence(lastSet, games); const w = patched(await after(3000)); if (w.length) setting(lastSet = w.at(-1)); return w; };
+    let lastSet = "online";
+    const begin = async rules => { lastSet = "online"; await start(rules); };
+    const set = (name, key) => ({ [key]: { name, rule: "set" } }), block = (name, key) => ({ [key]: { name, rule: "block" } });
+
+    await begin(block("Alpha", "100"));
+    check("a blocked game: nothing", await plays(A), []);
+    check("... another one beside it: still nothing", await plays(A, B), []);
+    check("... only the other one: dnd", await plays(B), ["dnd"]);
+    check("... the blocked one starts beside it: online again", await plays(B, A), ["online"]);
+
+    await begin(set("Alpha", "100"));
+    check("one game set to change it: another one doesn't", await plays(B), []);
+    check("... it does, also beside another", await plays(B, A), ["dnd"]);
+    check("... and it is put back when it ends", await plays(B), ["online"]);
+
+    await begin(block("Gamma", "exe:Gamma"));
+    check("a rule from Vencord with another key: by the name", await plays(NO_ID), []);
+
+    await begin({});
+    check("no rules: dnd", await plays(B), ["dnd"]);
+    S.gameRules = block("Beta", "200");
+    check("blocked while it runs: online again", patched(await after(3000)), ["online"]);
+    setting("online");
+    S.gameRules = {};
+    check("back on Default while it runs: dnd", patched(await after(3000)), ["dnd"]);
+    setting("dnd");
+    S.statusToSet = "idle";
+    check("another status chosen while it runs: that one", patched(await after(3000)), ["idle"]);
+    setting("idle"); lastSet = "idle";
+    check("... and online after it", await plays(), ["online"]);
+    enabled = false; C.syncOne("AutoDNDWhilePlaying");
+    S.gameRules = block("Beta", "200"); S.statusToSet = "dnd";
+    check("changed while the plugin is off: nothing", patched(await after(3000)), []);
+    enabled = true; C.syncOne("AutoDNDWhilePlaying");
+    S.gameRules = "broken";
+    lastSet = "online"; setting("online"); await presence("online", []);
+    check("rules that aren't any: as without", await plays(B), ["dnd"]);
+    check("the games that were seen are kept, each once", S.gamesSeen.map(g => `${g.key} ${g.name}`).sort(), ["100 Alpha", "200 Beta", `${GAME.application_id} osu!`, "Gamma Gamma"]);
+}
 
 done();

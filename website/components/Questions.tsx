@@ -44,16 +44,20 @@ export default function Questions() {
           see “No Access” after you sign in.
         </p>
         <p>
-          On Windows, Cinder changes that check in its own copy of Discord. This doesn’t work with every version of
-          Discord. If it doesn’t work with yours, you’ll still see “No Access”.
+          On Windows, Cinder changes that check in its own copy of Discord. On Linux, it changes it in memory each time
+          Discord starts. This doesn’t work with every version of Discord. If it doesn’t work with yours, you’ll still
+          see “No Access”.
         </p>
-        <p>If you don’t want Cinder to change the check, you can say no when you install it:</p>
+        <p>If you don’t want Cinder to change the check, you can say no:</p>
         <ul>
           <li>In the installer window, untick “Let me in where Discord shows ‘No Access’”.</li>
           <li>In PowerShell, answer no when it asks.</li>
+          <li>
+            On Linux, run <code>~/.local/bin/cinder --app-access off</code> after installing.
+          </li>
         </ul>
         <p>
-          On Mac and Linux, Cinder doesn’t change the check. Either way, your regular Discord app keeps working.
+          On Mac, Cinder doesn’t change the check. Either way, your regular Discord app keeps working.
         </p>
         <a className="textlink" href="/security">
           What changes on your computer
@@ -73,8 +77,12 @@ export default function Questions() {
       <details>
         <summary>Does it change my normal Discord?</summary>
         <p>
-          Discord’s own files stay as they are. On Windows and Mac, Cinder works as a patcher: it changes its own
-          copy of Discord, so you sign in there once more. On Linux it loads when you start Discord through Cinder’s launcher.
+          Discord’s own files stay as they are. On Windows and Mac, Cinder works as a patcher: it changes its own copy of
+          Discord. On Linux, Cinder loads when you start Discord through its launcher.
+        </p>
+        <p>
+          On Windows and Mac, Discord will ask you to sign in once, because Cinder’s copy can’t see your login. Your
+          regular Discord stays signed in.
         </p>
         <p>
           On Windows, your usual Discord icon will open Discord with Cinder. If you’d rather keep that icon for regular

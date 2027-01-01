@@ -103,6 +103,19 @@ int main() {
                                          R"({"plugin":"Alice","id":"kept"}])");
         return items.size() == 1 && items[0].id == "kept";
     });
+    check("the id for Phoenix is the item's own, also when its click has another", [] {
+        auto items = menu_json_nav_items(R"([{"plugin":"Alice","id":"c-action-7","shown":"copy"},{"plugin":"Alice","id":"b"},{"plugin":"Alice","id":"c","shown":5}])");
+        return items.size() == 3 && items[0].id == "c-action-7" && items[0].shown == "copy" && items[1].shown == "b" && items[2].shown == "c";
+    });
+    check("entries with the same id: each has its own for Phoenix, the same every time, and its click's stays", [] {
+        const char* text = R"([{"plugin":"A","id":"nav-1","shown":"copy"},{"plugin":"B","id":"copy"},{"plugin":"B","id":"nav-2","shown":"copy"},)"
+                           R"({"plugin":"B","id":"a-name-that-is-much-longer-1"},{"plugin":"B","id":"a-name-that-is-much-longer-2"}])";
+        auto items = menu_json_nav_items(text), again = menu_json_nav_items(text);
+        bool ok = items.size() == 5 && items[0].shown == "copy" && items[1].shown == "~2copy" && items[2].shown == "~3copy" &&
+                  items[0].id == "nav-1" && items[1].id == "copy" && items[4].id == "a-name-that-is-much-longer-2" && items[3].shown != items[4].shown;
+        for (size_t i = 0; ok && i < items.size(); i++) ok = items[i].shown.size() <= 23 && items[i].shown == again[i].shown;
+        return ok;
+    });
     check("text that isn't an array gives no items", [] {
         return menu_json_nav_items("{\"plugin\":\"Alice\",\"id\":\"a\"}").empty() && menu_json_nav_items("").empty() &&
                menu_json_nav_items("[{").empty();

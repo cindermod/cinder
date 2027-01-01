@@ -41,7 +41,7 @@ LOSES = {
     "events": "what Cinder puts into Discord's live connection could break it",
 }
 
-# One need per word: a symbol, or #field. a|b: one of the two is enough. a+b: both together. a?b: b, when the map has a.
+# One need per word: a symbol, or #field. a|b: one of the two is enough. a+b: both together. a?b: b, when the map has a (a?a: an a that is there has to be one the runtime takes).
 # Elements: ui/native_page.cpp native_page_init, what turns "native pages off" everywhere
 ELEMENTS = "ui_div ui_gap ui_items_center ui_child_div ui_child_str ui_child_any ui_div_into_any"
 WIDGETS = "ui_switch_new ui_button_new ui_child_button ui_select_new ui_select_label ui_select_options ui_select_value ui_select_into_any"
@@ -71,12 +71,15 @@ NEEDS = {
         "base": "gateway_peek gateway_parse_a gateway_parse_b gateway_decode gateway_on_message gateway_decode_text gateway_poll "
                 "gateway_ws_next ws_buffer_frame_a ws_buffer_frame_b bytes_static_clone rest_request rest_encode_body rest_future_poll "
                 "rest_future_drop text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs icon_names",
-        "settings": f"{ENTRY}|settings_page_dispatch_closure settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
+        "settings": f"{ENTRY}|settings_page_dispatch_closure settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page "
+                    "settings_page_has_view?settings_page_has_view",
         "pages": f"{WIN} {WIN_WIDGETS}",
         "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS} #ui_text_input_size",
         "version": f"ui_site_settings_footer {WIN}",
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
-        "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect|"
+                "message_menu_entry_item+message_menu_collect_direct+#menu_item_label+#menu_item_id+#menu_item_icon+#menu_item_disabled+#menu_item_danger "
+                "#menu_ctx_message",
         "toasts": "toast_show theme_current smolstr_new",
         "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new|global_banner_new smolstr_new",   # the last two: its button
         "modals": MODALS,
@@ -87,16 +90,21 @@ NEEDS = {
         # Discord's live connection, both ways, and the switch without which no hook goes in (core/vpcore.cpp session_hooks)
         "base": "crash_reports_gate_branch gateway_utf8_got gateway_utf8_ret_a gateway_utf8_ret_b gateway_on_message gateway_decode_text "
                 "ws_buffer_frame_a ws_buffer_frame_b bytes_static_clone",
-        "settings": f"{ENTRY} settings_page_changed #settings_page_off #settings_prev_off #settings_category_table #settings_jump_table",
+        # the staff pages are views since 2.0.102218, as the switch rows are gone: a map with the one and not the other lost it
+        "settings": f"{ENTRY} settings_page_changed #settings_page_off #settings_prev_off #settings_category_table #settings_jump_table "
+                    "ui_child_switch?settings_page_has_view",
         "pages": f"{LINUX} {LINUX_WIDGETS}",
         "plugins": f"{LINUX_WIDGETS} {TEXT_FIELDS} #ui_field_set_value_vtable #ui_text_input_size",
         "version": f"ui_site_settings_footer {LINUX}",
         "text": "paint_line paint_svg #text_run_size",
-        "menu": "message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "menu": "message_menu_entry_item+message_menu_collect|"
+                "message_menu_entry_item+message_menu_collect_direct+#menu_item_label+#menu_item_id+#menu_item_icon+#menu_item_disabled+#menu_item_danger "
+                "#menu_ctx_message",
         "toasts": "toast_show theme_current smol_str_new",
-        "modals": f"{MODALS} window_request_frame",
+        "modals": f"{MODALS} window_request_frame rail_render_direct?rail_render_direct",
         # routes build their request themselves there, so its future's size stands for rest_request
         "requests": "rest_future_poll rest_future_drop bytes_static_clone tokio_enter #tokio_context #rest_future_size #rest_opts_size",
+        "events": EVENTS,
     },
     ("osx", "arm64"): {
         "settings": f"{ENTRY} settings_set_page settings_category_table settings_page_dispatch_table #settings_page_off",
@@ -112,7 +120,7 @@ NEEDS = {
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get", "events": "gateway_ws_next"},
+NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get"},
            ("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
 # limits of the sizes are the runtime's own buffers (win_dims and lx_dims in ui/native_page.cpp).
@@ -122,13 +130,13 @@ WIDGET_SIZES = {
     "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
 }
 REQUEST_SIZES = {"rest_opts_size": (0x2a0, 0x2b8)}
-WIN_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
+NEW_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
 TAKES = {
-    ("win", "x64"): WIN_REQUEST_SIZES | WIDGET_SIZES | {
+    ("win", "x64"): NEW_REQUEST_SIZES | WIDGET_SIZES | {
         "ui_style_box": range(0x100, 0x1000, 8), "text_run_size": range(0x20, 0x81, 8),
         "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
-    ("linux", "x64"): REQUEST_SIZES | WIDGET_SIZES | {"ui_text_input_size": (0x310, 0x328)},
+    ("linux", "x64"): NEW_REQUEST_SIZES | WIDGET_SIZES | {"ui_text_input_size": (0x310, 0x328)},
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
@@ -138,13 +146,22 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
                            # an older Cinder takes every TextInput for 0x310 bytes
                            ("ui_text_input_size", 0x328): "0.96.0"}
          # an older Cinder has room for a Button of 0x360 bytes, and turns its pages off for a larger one
-         | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)}}
+         | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)},
+         # the first Cinder for Linux
+         ("linux", "x64"): {("rest_opts_size", 0x2e0): "1.2.0"}}
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
+                                  # the staff pages are views of their own: older Cinders have no settings there
+                                  "settings_page_has_view": "1.2.0",
+                                  # the message menu's builder gets ctx, not &ctx: older Cinders have no plugin entries there
+                                  "message_menu_collect_direct": "1.2.0",
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
                                   "global_banner_new": "1.0.1",
                                   # without ui_switch_row, an older Cinder turns its settings pages off
-                                  "ui_child_switch": "1.0.1"}}
+                                  "ui_child_switch": "1.0.1"},
+                ("linux", "x64"): {"message_menu_collect_direct": "1.2.0",
+                                    # the server list's render has other arguments: older Cinders' windows wait for the first chat
+                                    "rail_render_direct": "1.2.0"}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = dict.fromkeys((("win", "x64"), ("linux", "x64")), (
     ("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
@@ -154,6 +171,12 @@ AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_siz
 
 # What the same source files ask for and can do without: names -> what is lost
 NICE = {
+    "settings_body settings_body_background": "a theme's own background for the settings",
+    "chat_column": "a theme's own background for channels and direct messages",
+    "friends_page": "a theme's own background for the Friends page",
+    "chat_column_background": "a theme's own background for channels, direct messages and the Friends page",
+    "paint_quad": "a theme's pictures behind pages",
+    "tile_paint tile_paint_5": "a theme's picture on the Home button, when a map has neither",
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",
@@ -161,6 +184,7 @@ NICE = {
     "look_name_new look_name_into_any #look_name_size": "Discord's fonts and effects on names: they have their colours only",
     "ui_gpui_wndproc #ui_redraw_msg #ui_redraw_token ui_app_notify": "pages and toasts redraw a little late",
     "#ui_element_id #ui_window_viewport": "long parts of pages don't scroll by themselves",
+    "ui_field_state_new_multi ui_text_area_new ui_text_area_placeholder ui_child_text_area #ui_text_area_rows": "text settings of several lines are edited in one line",
     "#ui_scroll_handle scroll_handle_new": "scrollbars in Cinder's and plugins' windows",
     "#ui_button_variant #ui_button_scale #ui_button_icon": "buttons have text only, or one look",
     "#style_text_white_space #style_text_font_weight #style_text_font_size #style_text_color #style_padding #style_margin #style_size "
@@ -168,31 +192,44 @@ NICE = {
     "#style_overflow #style_position #style_inset #style_cursor_pointing_hand #style_flex_grow #style_flex_shrink #style_flex_basis "
     "#style_border_widths #style_border_color #interactivity_element_id": "a plainer look of plugins' own elements",
     "#settings_keep_page": "which of the staff pages stays",
-    "settings_page_has_view": "Cinder's settings on Linux, but only where the staff pages are views of their own: other builds don't have it",
+    "settings_page_has_view": "Cinder's settings, but only where the staff pages are views of their own: other builds don't have it",
+    "#menu_item_label #menu_item_id #menu_item_icon #menu_item_icon_2 #menu_item_disabled #menu_item_danger":
+        "entries in the user and channel menus, but only where the items have a size the runtime doesn't know: other builds don't have them",
+    "#menu_record_label #menu_record_id #menu_record_icon #menu_record_icon_2 #menu_record_disabled #menu_record_danger":
+        "entries in the server menu and the emoji picker's, but only where its records have a size the runtime doesn't know: other builds don't have them",
+    "#menu_chain_item #menu_chain_slot #menu_chain_menu #menu_chain_icon_2":
+        "entries in the emoji picker's menu, but only where it is a chain of a size the runtime doesn't know: other builds don't have them",
     "settings_page_subnav": "two of Discord's own entries show under Cinder's Themes page",
     "icon_names": "icons at menu entries and settings pages",
     "footer_copy_text footer_text_into_any footer_text_new footer_version_child footer_version_child_call #footer_copy_field #footer_row_bytes "
     "#footer_text_bytes #footer_text_colour #footer_text_colour_off #footer_text_loc #footer_text_variant #footer_text_size":
         "the version line stands lower or has another colour",
     "text_align_x": "icons in text that isn't left-aligned",
-    "paint_image #render_image_shift": "pictures in text",
+    "paint_image #render_image_shift": "pictures in plugins' windows, cards and pages, and in text",
+    "asset_embedded_get": "a theme's background on the login page, and plugins' pictures in place of Discord's own",
     "#text_paint_app": "nothing: the runtime has another way",
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",
     "#request_frame_force": "pages redraw a little late on Linux",
     "ui_task_post #ui_task_run #ui_task_location #ui_task_time": "toasts, windows and redraws wait for Discord's next frame on Linux",
     "app_update_end #app_pending_updates": "toasts and redraws come a little late on Wayland",
-    "#a11y_label #a11y_role": "on Linux, the names of plugins' buttons for screen readers",
+    "#a11y_label #a11y_role": "the names of plugins' buttons for screen readers",
     # other parts of Cinder in the same files, each off by itself
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
     "rest_encode_body": "plugins that change what Discord sends",
+    "rail_render rail_remeasure #rail_list": "a plugin's part below the Home button lies over the first server, and Cinder's windows wait for the first chat",
     "ui_site_rail_item #rail_items": "plugins' parts in the server list, and tooltips",
     "ui_site_typing": "plugins' parts next to the typing line",
+    "ui_site_channel_toolbar": "plugins' buttons in the channel header",
+    "member_list_child_call": "the place above the member list",
+    "member_list_child": "the place above the member list",
     "settings_sidebar": "nothing on the Mac: only a test build asks for it",
     "rich_text_glyph_runs": "on Linux, icons in the middle of formatted text",
     "ui_site_account_panel": "the place above the account panel on older versions",
     "user_panels_child_call": "the place above the account panel",
+    "member_list_child_node_call member_list_child_node": "the place above the member list on newer versions",
+    "user_panels_child_node_call user_panels_child_node": "the place above the account panel on newer versions",
     "entity_read_rich_text rich_text_set_text entity_handle_clone entity_weak_drop #pane_composer": "plugins that read or write the message box",
     "click_hitbox_is_hovered click_row_render #app_propagate #listeners_mouse_down #listeners_mouse_move #row_message_id":
         "clicks on plugins' parts and on messages",
@@ -215,8 +252,8 @@ def _hex(value):
 
 
 def _has(m, name):
-    part = m.get("symbols")
-    return isinstance(part, dict) and part.get(name) is not None
+    part = m.get("fields" if name.startswith("#") else "symbols")
+    return isinstance(part, dict) and part.get(name.lstrip("#")) is not None
 
 
 def _too_new(m, name, since, value=None):
@@ -261,7 +298,7 @@ def lacks(m, needs):
     out = []
     for need in needs.split():
         only_with, _, need = need.rpartition("?")
-        if only_with and _wrong(m, only_with):
+        if only_with and not _has(m, only_with):
             continue
         ways = [([w for w in (_wrong(m, n) for n in way.split("+")) if w], all(_has(m, n) for n in way.split("+")))
                 for way in need.split("|")]

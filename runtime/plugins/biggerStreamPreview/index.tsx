@@ -6,21 +6,40 @@
 
 /*
  * Cinder port of Vencord's BiggerStreamPreview (Devs.phil).
- * "View Stream Preview" in the user menu of someone who is live (Go Live): the stream's preview
- * image (GET /streams/<key>/preview), opened in your browser since Phoenix's image viewer cannot be
- * opened by plugins. Phoenix has no stream context menu ("stream-context"), so only the user menu
- * has it.
+ * "View Stream Preview" opens the picture in a Cinder window. The user can choose
+ * Open in Browser from there. Phoenix only offers this action on the user menu.
  */
 
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { Devs } from "@utils/constants";
 import { openImageModal } from "@utils/discord";
 import definePlugin from "@utils/types";
-import { ApplicationStreamingStore, ApplicationStreamPreviewStore, Menu } from "@webpack/common";
+import type { Stream } from "@vencord/discord-types";
+import { ApplicationStreamingStore, ApplicationStreamPreviewStore, Menu, VoiceStateStore } from "@webpack/common";
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, currentLogin } from "cinder/stores";
 
-export const handleViewPreview = async ({ guildId, channelId, ownerId }: any) => {
+let pending: (() => boolean) | undefined;
+let unsubscribe: (() => void) | undefined;
+
+function discardIfGone() {
+    if (pending && !pending()) pending = undefined;
+}
+
+export const handleViewPreview = async ({ guildId, channelId, ownerId }: Stream) => {
+    const login = currentLogin();
+    const sessionId = VoiceStateStore.getVoiceState(guildId, ownerId)?.sessionId;
+    const current = () => {
+        const voice = VoiceStateStore.getVoiceState(guildId, ownerId);
+        return accountCertain() && login === currentLogin() && !!voice?.selfStream
+            && voice.channelId === channelId && voice.sessionId === sessionId;
+    };
+    if (!current()) return;
+    pending = current;
     const previewUrl = await ApplicationStreamPreviewStore.getPreviewURL(guildId, channelId, ownerId);
-    if (!previewUrl) return;
+    if (pending !== current) return;
+    pending = undefined;
+    if (!previewUrl || !current()) return;
 
     openImageModal({
         url: previewUrl,
@@ -38,7 +57,7 @@ export const addViewStreamContext: NavContextMenuPatchCallback = (children, { us
             label="View Stream Preview"
             id="view-stream-preview"
             icon="ScreenStream"
-            action={() => stream && handleViewPreview(stream)}
+            freshNavAction action={() => stream && handleViewPreview(stream)}
             disabled={!stream}
         />
     );
@@ -58,6 +77,18 @@ export default definePlugin({
     privacy: [],
     security: [],
     uses: ["image.paint"],
+    start() {
+        unsubscribe = onAccountsChange(discardIfGone);
+    },
+    stop() {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        pending = undefined;
+    },
+    flux: {
+        VOICE_STATE_UPDATE: discardIfGone,
+        PASSIVE_UPDATE_V2: discardIfGone,
+    },
     contextMenus: {
         "user-context": userContextPatch
     }

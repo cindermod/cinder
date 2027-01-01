@@ -39,6 +39,7 @@ USES = {
     "Plugin element sites": ("plugins' own buttons in Discord", r"\bChatBarButton\b|\baddSlot(?:Provider|Renderer)\b"),
     "Navigation:": ("jumping to a channel or message", r"\bNavigationRouter\b|\btransitionTo\b"),
     "Plugin element clicks": ("clicks on messages", r"\bonMessageClick\b"),
+    "Message hover bar": ("plugins' buttons over a message", r"\bmessagePopoverButton\b|\baddMessagePopoverButton\b"),
     "Above the message text": ("plugins' own parts above a message", r"\brenderMessageAccessory\b"),
     "Inline decorations": ("plugins' own parts next to names", r"\brender(?:Message|MemberList|DM)Decoration\w*\b"),
     "Name colours": ("role colours in names", None),

@@ -7,17 +7,22 @@
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { Menu } from "@webpack/common";
 
-import { PinOrder, settings, syncPins } from "..";
+import { headersDrawn, pinAction, PinOrder, pinsReady, settings, syncPins } from "..";
 import { addChannelToCategory, canMoveChannelInDirection, currentUserCategories, isPinned, moveChannel, removeChannelFromCategory } from "../data";
+import { openCategoriesModal } from "./CategoriesModal";
 import { openCategoryModal } from "./CreateCategoryModal";
 
 function then(fn: () => void) {
-    return () => { fn(); syncPins(false); };
+    return pinAction(() => { fn(); syncPins(false); });
 }
 
 function createPinMenuItem(channelId: string) {
     const pinned = isPinned(channelId);
     const showSeparator = pinned || currentUserCategories.length > 0;
+
+    // Cinder: a PC's menus have no submenus, so every category would be an item of its own ("Pin DMs: Friends").
+    if (!headersDrawn && !pinned && currentUserCategories.length > 0)
+        return <Menu.MenuItem id="vc-pin-dm" label="Pin DMs" freshNavAction action={pinAction(() => openCategoriesModal(channelId))} />;
 
     return (
         <Menu.MenuItem
@@ -30,7 +35,7 @@ function createPinMenuItem(channelId: string) {
                         id="vc-add-category"
                         label="Add Category"
                         color="brand"
-                        action={() => openCategoryModal(null, channelId)}
+                        freshNavAction action={pinAction(() => openCategoryModal(null, channelId))}
                     />
                     {showSeparator && <Menu.MenuSeparator />}
                     {
@@ -39,7 +44,7 @@ function createPinMenuItem(channelId: string) {
                                 key={category.id}
                                 id={`pin-category-${category.id}`}
                                 label={category.name}
-                                action={then(() => addChannelToCategory(channelId, category.id))}
+                                freshNavAction action={then(() => addChannelToCategory(channelId, category.id))}
                             />
                         ))
                     }
@@ -52,14 +57,14 @@ function createPinMenuItem(channelId: string) {
                         id="vc-unpin-dm"
                         label="Unpin DM"
                         color="danger"
-                        action={then(() => removeChannelFromCategory(channelId))}
+                        freshNavAction action={then(() => removeChannelFromCategory(channelId))}
                     />
                     {
                         settings.store.pinOrder === PinOrder.Custom && canMoveChannelInDirection(channelId, -1) && (
                             <Menu.MenuItem
                                 id="move-up"
                                 label="Move Up"
-                                action={then(() => moveChannel(channelId, -1))}
+                                freshNavAction action={then(() => moveChannel(channelId, -1))}
                             />
                         )
                     }
@@ -68,10 +73,11 @@ function createPinMenuItem(channelId: string) {
                             <Menu.MenuItem
                                 id="move-down"
                                 label="Move Down"
-                                action={then(() => moveChannel(channelId, 1))}
+                                freshNavAction action={then(() => moveChannel(channelId, 1))}
                             />
                         )
                     }
+                    {!headersDrawn && <Menu.MenuItem id="vc-pin-categories" label="Categories" freshNavAction action={pinAction(() => openCategoriesModal(channelId))} />}
                 </>
             )}
         </Menu.MenuItem>
@@ -79,11 +85,13 @@ function createPinMenuItem(channelId: string) {
 }
 
 const GroupDMContext: NavContextMenuPatchCallback = (children, props) => {
+    if (!pinsReady()) return;
     const container = findGroupChildrenByChildId("leave-channel", children);
     container?.unshift(createPinMenuItem(props.channel.id));
 };
 
 const UserContext: NavContextMenuPatchCallback = (children, props) => {
+    if (!pinsReady()) return;
     const container = findGroupChildrenByChildId("close-dm", children);
     if (container) {
         const idx = container.findIndex(c => c?.props?.id === "close-dm");

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import build
 import changelog
+import release_day
 import seo
 
 HERE = Path(__file__).resolve().parent
@@ -27,6 +28,7 @@ CONTRIBUTING_LINKS = {'https://github.com/cindermod/cinder/' + page for page in 
     'blob/develop/CONTRIBUTING.md', 'blob/develop/CODE_OF_CONDUCT.md', 'blob/develop/AGENTS.md',
     'blob/develop/PROGRESS.md')}
 OUTSIDE = {   # the only page that may lead to each
+    ('project.html', 'https://narphaaa.com/'),
     ('vencord.html', 'https://github.com/Vendicated/Vencord'),
     ('index.html', 'https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access'),
 }
@@ -120,8 +122,8 @@ EARLY = re.compile(r'In testing</strong>|(?:still|currently) in testing|installe
 def check_release(page, text, release):
     # Before the release nobody gets a button or a command that doesn't work yet. After it, they have to be there.
     text = unescape(text)
-    # The .exe needs Discord's new app, so only the install page has it, next to the sentence that says so.
-    names = ['installer'] * (page == 'install.html') + ['powershell'] + ['shell'] * ('linux' in release['systems'])
+    # The .exe needs Discord's new app, so both pages ask first and have the way for everybody else, too.
+    names = ['installer', 'powershell'] + ['shell'] * ('linux' in release['systems'])
     offered = [name for name in ('installer', 'powershell', 'shell') if release[name] in text]
     if offered and not release['released']:
         raise ValueError(f'{page}: offers the {offered[0]} before the release')
@@ -152,6 +154,34 @@ def check_systems(page, text, release):
         found.append(('mac and linux', hit))
     if found:
         raise ValueError(f'{page}: has steps for {found[0][0]}, which is not out: {found[0][1][0]}')
+
+
+def release_page(release):
+    return f"{release['github']}/tag/v{release['version']}"
+
+
+def check_download(page, text, release):
+    """The card with the installer has to have the file, its checksum and the page on GitHub that lists the same one."""
+    if not (release['released'] and 'windows' in release['systems']):
+        return
+    prose = unescape(re.sub(r'(?s)<script\b.*?</script>', '', text))
+    for wanted in (f'href="{release["installer"]}"', f'<code>{release["installerSha256"]}</code>', f'href="{release_page(release)}"'):
+        if wanted not in prose:
+            raise ValueError(f'{page}: the download has no {wanted}')
+
+
+PLACE = re.compile(r'(?s)<!--# block name="([a-z]+)" -->(.*?)<!--# endblock -->'
+                   r'<!--# include virtual="/page/\1(?:\?release=[\w.%-]*)?" stub="\1" -->')
+
+
+def check_places(page, text):
+    """nginx fills these in (admin/parts.mjs). It does what every "<!--#" says, so there can't be another one."""
+    wanted = ['settings', 'announcement'] + {'index.html': ['pin'], 'changelog.html': ['planned']}.get(page, [])
+    if page == 'admin.html' or not page.endswith('.html'):
+        wanted = []
+    found = [name for name, _ in PLACE.findall(text)]
+    if found != wanted or text.count('<!--#') != 3 * len(wanted):
+        raise ValueError(f'{page}: has places for {found}, not for {wanted}, or one of them is broken')
 
 
 def is_docs_link(link):
@@ -199,12 +229,14 @@ def check_not_found(text):
 
 
 def check_preview(preview=False):
-    if f"/{RELEASE['version']}/" not in RELEASE['installer']:
-        raise ValueError('release.json: the installer has another version')
+    release_day.check(RELEASE)
     if 'linux' in RELEASE['systems'] and not re.fullmatch(r'\d+\.\d+\.\d+', RELEASE['linuxVersion']):
         raise ValueError('release.json: Linux is out, and linuxVersion has no number')
     check_authors()
     check_discord_ids()
+    for page in OUTPUT.rglob('*'):
+        if page.suffix in ('.html', '.txt') and page.parent != OUTPUT / 'static':
+            check_places(page.name, page.read_text(encoding='utf-8'))
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()
@@ -224,6 +256,8 @@ def check_preview(preview=False):
                 'builds.html','docs.html','learn.html','changelog.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
+    for page in ('index.html', 'install.html'):
+        check_download(page, (OUTPUT / page).read_text(encoding='utf-8'), RELEASE)
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
         raise ValueError('Incomplete build table')
     for system in ('windows', 'mac', 'linux'):
@@ -247,11 +281,15 @@ def check_preview(preview=False):
                     continue
                 if (name, link) in OUTSIDE:
                     continue
-                downloads = [RELEASE['installer'], RELEASE['github']] + [DEB] * ('linux' in RELEASE['systems'])
-                if RELEASE['released'] and name == 'install.html' and link in downloads:
+                if RELEASE['released'] and name in ('index.html', 'install.html') and link in (
+                        RELEASE['installer'], release_page(RELEASE)):
+                    continue
+                if RELEASE['released'] and name == 'install.html' and 'linux' in RELEASE['systems'] and link == DEB:
                     continue
                 if name == 'changelog.html' and re.fullmatch(re.escape(RELEASE['github']) + r'/tag/v\d+\.\d+\.\d+(-linux)?', link):
                     continue
+                if RELEASE['released'] and name in ('index.html', 'install.html', 'privacy.html') and link == RELEASE['powershell'].split()[1]:
+                    continue   # the script, to read it first
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue
                 if target.scheme == 'mailto' and target.path == 'security@inimi.dev':

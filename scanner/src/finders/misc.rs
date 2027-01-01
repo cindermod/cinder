@@ -278,6 +278,42 @@ pub fn listener_fields(s: &Scan) -> R<Fields> {
     Ok(out)
 }
 
+/// gpui Window: `window_view_stack`, the offset of the pointer of the stack of views being drawn (Vec<EntityId>:
+/// its length is 8 after it, an id is two u32), as phxpatch's _window_view_stack finds it on Windows. The last one
+/// is the view that paints right now. Every place that reads the last one has to name the same Vec, and
+/// Window::current_view, which returns it, has to be among them. 0x2e38 on 2.0.102204.
+pub fn view_stack(s: &Scan) -> R<Fields> { super::extra(s, "window_view_stack", window_view_stack) }
+
+fn window_view_stack(s: &Scan) -> R<i64> {
+    let (mut found, mut getter) = (BTreeSet::new(), false);
+    for (st, _) in find_bytes(s.img.pool(), VIEW_STACK, s.img.text_bytes()) {
+        let at = s.img.text.0 + st as u64;
+        if let Some((v, returns)) = view_stack_at(&s.disasm(at, at + 0x30).unwrap_or_default()) {
+            found.insert(v);
+            getter |= returns;
+        }
+    }
+    let at = one(found, "stack of views being drawn")?;
+    if !getter { miss!("stack of views being drawn: no function returns the last one at {at:#x}"); }
+    Ok(at)
+}
+
+/// mov L, [W + S + 8]; test L, L; je (short); mov P, [W + S]; mov r32, [P + L*8 - 8]
+const VIEW_STACK: &str = r"[\x48-\x4f]\x8b[\x80-\xbf]....[\x48-\x4d]\x85.\x74.[\x48-\x4f]\x8b[\x80-\xbf]....[\x40-\x47]?\x8b";
+
+/// (S, whether it is Window::current_view) for the code above, with the id's other half after it.
+fn view_stack_at(ins: &[Ins]) -> Option<(i64, bool)> {
+    let ops: Vec<&str> = ins.iter().take(6).map(|x| x.mnemonic.as_ref()).collect();
+    if ops != ["mov", "test", "je", "mov", "mov", "mov"] { return None; }
+    let a = rmatch(r"^(r\w+), qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", &ins[0].op_str)?;
+    let (len, window, at) = (&a[1], &a[2], int16(&a[3]) - 8);
+    if ins[1].op_str != format!("{len}, {len}") || !(0x1000..0x10000).contains(&at) || at % 8 != 0 { return None; }
+    let ptr = ins[3].op_str.strip_suffix(&format!(", qword ptr [{window} + {at:#x}]"))?;
+    let lo = ins[4].op_str.strip_suffix(&format!(", dword ptr [{ptr} + {len}*8 - 8]"))?;
+    let hi = ins[5].op_str.strip_suffix(&format!(", dword ptr [{ptr} + {len}*8 - 4]"))?;
+    Some((at, window == "rdi" && (lo, hi) == ("eax", "edx") && ins.get(6).is_some_and(|x| x.mnemonic == "ret")))
+}
+
 /// Whether a listener reads both halves of the event's position (its first 8 bytes) near its start.
 fn reads_position(body: &[Ins]) -> bool {
     let head = &body[..body.len().min(40)];
@@ -298,7 +334,7 @@ fn mouse_move_vec(moves: &BTreeMap<i64, BTreeSet<u64>>, down: i64) -> Option<i64
 /// `_lx_request_frame_force`: the force_render byte of RequestFrameOptions, from the per-frame
 /// closure (window_request_frame).
 pub fn request_frame_force(s: &Scan) -> R<Fields> {
-    let f = super::modal::find(s)?.window_request_frame;
+    let f = super::modal::window_request_frame(s)?;
     let ins = s.lx_body(f, Some(0x800))?;
     let cleared: BTreeSet<String> = ins.iter().filter(|x| x.mnemonic == "mov")
         .filter_map(|x| rmatch(r"^byte ptr \[r\w+ \+ (0x[0-9a-f]+)\], 0$", &x.op_str).map(|m| m[1].to_string()))
@@ -355,6 +391,27 @@ mod tests {
             assert!(IS_HOVERED.contains(from));
             assert!(!is_hovered_shape(&ins(&IS_HOVERED.replace(from, to))), "{from} -> {to}");
         }
+    }
+
+    /// Linux 2.0.102204's Window::current_view.
+    const CURRENT_VIEW: &str = "mov rcx, qword ptr [rdi + 0x2e40]; test rcx, rcx; je 0x166de47c; mov rdx, qword ptr [rdi + 0x2e38]; \
+        mov eax, dword ptr [rdx + rcx*8 - 8]; mov edx, dword ptr [rdx + rcx*8 - 4]; ret ";
+
+    #[test]
+    fn the_view_stack_is_what_current_view_returns_the_last_of() {
+        assert_eq!(view_stack_at(&ins(CURRENT_VIEW)), Some((0x2e38, true)));
+        // inlined: read the same way, but not returned
+        assert_eq!(view_stack_at(&ins(&CURRENT_VIEW.replace("ret ", "jmp 0x1000"))), Some((0x2e38, false)));
+        assert_eq!(view_stack_at(&ins(&CURRENT_VIEW.replace("rdi", "rbx"))), Some((0x2e38, false)));
+        for (from, to) in [("[rdi + 0x2e40]", "[rdi + 0x2e48]"),      // the count isn't right behind the pointer
+                           ("[rdi + 0x2e38]", "[rsi + 0x2e38]"),      // another struct
+                           ("rcx*8 - 4", "rcx*8 - 8"),                // the same half twice
+                           ("[rdx + rcx*8 - 8]", "[rdx + rax*8 - 8]"),
+                           ("test rcx, rcx", "test rcx, rdx")] {
+            assert!(CURRENT_VIEW.contains(from));
+            assert_eq!(view_stack_at(&ins(&CURRENT_VIEW.replace(from, to))), None, "{from} -> {to}");
+        }
+        assert_eq!(view_stack_at(&ins(&CURRENT_VIEW.replace("0x2e40", "0x1a0").replace("0x2e38", "0x198"))), None);   // too small for a window
     }
 
     fn vecs(v: &[(i64, &[u64])]) -> BTreeMap<i64, BTreeSet<u64>> {

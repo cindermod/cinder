@@ -16,7 +16,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-shiki-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin, themes, background } from ${JSON.stringify(path.join(R, "plugins/shikiCodeblocks/index.ts"))};\nexport { Settings } from "@api/Settings";\n`);
+fs.writeFileSync(entry, `export { default as Plugin, themes, background, tokenColours } from ${JSON.stringify(path.join(R, "plugins/shikiCodeblocks/index.ts"))};\nexport { Settings } from "@api/Settings";\n`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
@@ -26,13 +26,14 @@ await build({
 });
 
 const stored = new Map(), palettes = [], bgs = [];
-let themesReady = true, now = 1000;
+let themesReady = true, codeTokens = false, now = 1000;
 globalThis.__native = new Proxy({
     now: () => now, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     nativeHelpers: p => p === "ShikiCodeblocks" ? '["setPalette"]' : "[]",
     nativeCall: (p, name, args) => { palettes.push(JSON.parse(args)[0]); return "true"; },
-    themePluginColors: (plugin, json) => { if (!themesReady) return -1; bgs.push([plugin, JSON.parse(json)]); return 1; },
+    themePluginColors: (plugin, json) => { if (!themesReady) return -1; const j = JSON.parse(json); bgs.push([plugin, j]);
+        return [j.dark, j.light].flatMap(c => Object.keys(c ?? {})).filter(k => codeTokens || k === "background-code").length; },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
@@ -40,12 +41,12 @@ const fetched = [];
 globalThis.fetch = async url => {
     fetched.push(url);
     const light = url.includes("light");
-    return { text: async () => JSON.stringify({
+    return { ok: true, text: async () => JSON.stringify({
         colors: { "editor.background": light ? "#ffffff" : "#1e1e1e", "editor.foreground": light ? "#000000" : "#d4d4d4" },
         tokenColors: [{ scope: "keyword", settings: { foreground: light ? "#0000ff" : "#569cd6" } }],
     }) };
 };
-const { Plugin, themes, background, Settings } = await import(pathToFileURL(bundle).href);
+const { Plugin, themes, background, tokenColours, Settings } = await import(pathToFileURL(bundle).href);
 const settings = Settings.plugins.ShikiCodeblocks;
 
 let n = 0, bad = 0;
@@ -102,6 +103,47 @@ themesReady = true;
 await tick();
 check("then the background", lastBg(), ["#ffffff80", "#ffffff80"]);
 Plugin.stop();
+
+// Phoenix's tokens for code: they get the colours, whatever colours Discord's own theme gives them, and no run is recoloured.
+const code = () => { const j = bgs.at(-1)[1]; return j.dark ? ["text-code", "text-code-keyword", "text-code-string"].map(k => hex(j.dark[k])) : j; };
+codeTokens = true;
+settings.theme = themes.DarkPlus;
+settings.bgOpacity = 100;
+const sent = palettes.length;
+Plugin.start();
+await flush();
+check("tokens: the theme's colours, the foreground where it has no rule", code(), ["#d4d4d4ff", "#569cd6ff", "#d4d4d4ff"]);
+check("tokens: the same in Discord's light themes", bgs.at(-1)[1].light, bgs.at(-1)[1].dark);
+check("tokens: the background too", lastBg(), ["#1e1e1eff", "#1e1e1eff"]);
+check("tokens: no run is recoloured", palettes.length - sent, 0);
+const quiet = bgs.length;
+await tick();
+check("tokens: nothing is set twice", bgs.length - quiet, 0);
+settings.theme = themes.LightPlus;
+await tick();
+check("tokens: another theme", code(), ["#000000ff", "#0000ffff", "#000000ff"]);
+settings.tryDiscordHighlighter = 3;
+await tick();
+check("tokens: Always Discord's puts Phoenix's back", bgs.at(-1)[1], {});
+settings.tryDiscordHighlighter = 1;
+await tick();
+Plugin.stop();
+check("tokens: stop puts Phoenix's back", [bgs.at(-1)[1], palettes.length - sent], [{}, 0]);
+
+// Turned on before Cinder's themes are ready: the runs are recoloured until they are.
+themesReady = false;
+Plugin.start();
+await flush();
+check("tokens, themes not ready: recoloured", palettes.at(-1)?.[1], "#0000ff");
+themesReady = true;
+await tick();
+check("then by token only", [palettes.at(-1), code()[1]], [null, "#0000ffff"]);
+Plugin.stop();
+
+check("tokens: the most specific rule, short colours", (c => [c["text-code-operator"], c["text-code-keyword"], c["text-code-tag"]].map(hex))(tokenColours({
+    tokenColors: [{ scope: "keyword", settings: { foreground: "#abc" } }, { scope: ["keyword.operator"], settings: { foreground: "#11223344" } }],
+})), ["#11223344", "#aabbccff", null]);
+check("tokens: a theme without colours sets none", tokenColours({}), {});
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });

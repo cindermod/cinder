@@ -18,10 +18,11 @@
 
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import { loadingReady } from "cinder/stores";
 
 import { onChannelDelete, onGuildDelete, onRelationshipRemove, removeFriend, removeGroup, removeGuild } from "./functions";
 import settings from "./settings";
-import { syncAndRunChecks, syncFriends, syncGroups, syncGuilds } from "./utils";
+import { setGroupsComing, stopChecks, syncAndCheckGroups, syncAndRunChecks, syncFriends, syncGuilds, syncNewGroup } from "./utils";
 
 export default definePlugin({
     name: "RelationshipNotifier",
@@ -44,24 +45,38 @@ export default definePlugin({
     },
 
     flux: {
-        GUILD_CREATE: syncGuilds,
+        GUILD_CREATE: () => syncGuilds(),
         GUILD_DELETE: onGuildDelete,
-        CHANNEL_CREATE: syncGroups,
+        CHANNEL_CREATE: syncNewGroup,
         CHANNEL_DELETE: onChannelDelete,
         RELATIONSHIP_ADD: () => syncFriends(),
         RELATIONSHIP_UPDATE: () => syncFriends(),
         RELATIONSHIP_REMOVE(e) {
             onRelationshipRemove(e);
-            syncFriends();
+            syncFriends(undefined, e.relationship.id);
         },
-        CONNECTION_OPEN: syncAndRunChecks
+        CONNECTION_OPEN() {
+            setGroupsComing(true);
+            return syncAndRunChecks();
+        },
+        READY_SUPPLEMENTAL() {
+            setGroupsComing(false);
+            return syncAndCheckGroups();
+        }
     },
 
     async start() {
+        setGroupsComing(false);
         setTimeout(() => {
+            // A slow READY already knows the login but may still be filling both
+            // lists. CONNECTION_OPEN runs the checks when they are complete.
+            if (loadingReady()) return;
             syncAndRunChecks();
+            syncAndCheckGroups();
         }, 5000);
     },
+
+    stop: stopChecks,
 
     removeFriend,
     removeGroup,

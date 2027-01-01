@@ -26,6 +26,7 @@ SIZE = 6_000_000
 FILE, OTHER = random.Random(1).randbytes(SIZE), random.Random(2).randbytes(SIZE)
 SHA = hashlib.sha256(FILE).hexdigest()
 PROGRAMS = ["curl", "wget", "wget2"]
+PART = f".app.cinder-part-{SHA[:12]}"
 
 # What get_phoenix needs of a run. The package lands in HOME/opt.
 RUN = r"""
@@ -60,7 +61,7 @@ def cert(tmp_path_factory):
 class Server:
     """Serves FILE. plan: for each request in turn how many bytes come before the connection ends (None: all), or a status."""
     def __init__(self, cert):
-        self.plan, self.asked, self.ranges, self.files, self.hang, self.redirect = [], [], True, [FILE], False, False
+        self.plan, self.asked, self.ranges, self.files, self.hang, self.redirect, self.date = [], [], True, [FILE], False, False, ""
         me = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -94,6 +95,8 @@ class Server:
                 else:
                     self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
+                if me.date:
+                    self.send_header("Last-Modified", me.date)
                 self.end_headers()
                 self.wfile.write(data[:stop])
                 self.wfile.flush()
@@ -229,10 +232,9 @@ def test_it_gives_up_and_the_next_run_goes_on(tmp_path, cert, server, program):
     server.plan = [2_000_000, 0, 0, 0, 0, 0]
     rc, out = run(tmp_path, cert, server, program=program)
     assert rc == 1 and not (tmp_path / "got").exists() and len(server.asked) == 5, (server.asked, out)
-    assert ("Download Discord failed: it stopped 5 times in a row. Check your internet connection, then run this again. It then goes on from ") in out, out
-    left, = opt(tmp_path)
-    assert left == f".app.cinder-part-{SHA[:12]}" and f"That part waits in ~/opt/{left}." in out, out
-    half = (tmp_path / "opt" / left).read_bytes()
+    assert "Download Discord failed: it stopped 5 times in a row. Check your internet connection, then run this again." in out, out
+    assert opt(tmp_path) == [PART] and out.count("The next run goes on from ") == 1 and f"that part waits in ~/opt/{PART}." in out, out
+    half = (tmp_path / "opt" / PART).read_bytes()
     assert half and half == FILE[:len(half)]
     server.plan, server.asked = [], []
     good(tmp_path, run(tmp_path, cert, server, program=program))
@@ -241,9 +243,138 @@ def test_it_gives_up_and_the_next_run_goes_on(tmp_path, cert, server, program):
 
 def test_a_part_that_waited_and_is_damaged(tmp_path, cert, server):
     (tmp_path / "opt").mkdir()
-    (tmp_path / "opt" / f".app.cinder-part-{SHA[:12]}").write_bytes(bytes(3_000_000))
+    (tmp_path / "opt" / PART).write_bytes(bytes(3_000_000))
     good(tmp_path, run(tmp_path, cert, server))
     assert server.asked == [3_000_000, 0]
+
+
+@pytest.mark.parametrize("size", [SIZE, 0])
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_whole_package_that_waited(tmp_path, cert, server, program, size):
+    """Asked for what comes after its end, the server would say 416."""
+    (tmp_path / "opt").mkdir()
+    (tmp_path / "opt" / PART).write_bytes(FILE)
+    good(tmp_path, run(tmp_path, cert, server, program=program, size=size))
+    assert server.asked == []
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_package_that_waited_and_is_too_long(tmp_path, cert, server, program):
+    (tmp_path / "opt").mkdir()
+    (tmp_path / "opt" / PART).write_bytes(FILE + b"x")
+    good(tmp_path, run(tmp_path, cert, server, program=program, size=0))
+    assert server.asked == [SIZE + 1, 0]
+
+
+@pytest.mark.parametrize("stub", ['install_phoenix() { echo "could not be unpacked"; return 1; }', 'install_phoenix() { kill -INT $$; sleep 5; }'])
+def test_an_unpack_that_fails_or_is_stopped_keeps_the_package(tmp_path, cert, server, stub):
+    rc, out = run(tmp_path, cert, server, more=stub)
+    assert rc and opt(tmp_path) == [PART] and (tmp_path / "opt" / PART).read_bytes() == FILE, (rc, out)
+    assert out.count(f"The next run doesn't download Discord's app again: it waits in ~/opt/{PART}.") == 1, out
+    good(tmp_path, run(tmp_path, cert, server))
+    assert server.asked == [0]
+
+
+def test_a_package_made_long_ago_is_not_an_old_part(tmp_path, cert, server):
+    """wget gives a file the server's date, and curl does with remote-time."""
+    server.date = "Mon, 01 Jan 2024 00:00:00 GMT"
+    late = 'printf "remote-time\\n" >>"$HOME/.curlrc"\n'
+    rc, out = run(tmp_path, cert, server, more=late + "install_phoenix() { return 1; }")
+    assert rc == 1 and opt(tmp_path) == [PART] and (tmp_path / "opt" / PART).stat().st_mtime > time.time() - 3600, out
+
+
+@pytest.mark.parametrize("stop", ["", 'sha256() { kill -TERM $$; sleep 5; }\n'])
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_package_made_long_ago_stays_when_its_check_is_stopped(tmp_path, cert, server, program, stop):
+    """Also the part of it that waited for 13 days is new again once a run has looked at it."""
+    server.date = "Mon, 01 Jan 2024 00:00:00 GMT"
+    if not stop:
+        (tmp_path / "opt").mkdir()
+        (tmp_path / "opt" / PART).write_bytes(FILE)
+        then = time.time() - 13 * 86400
+        os.utime(tmp_path / "opt" / PART, (then, then))
+    rc, out = run(tmp_path, cert, server, program=program, more='printf "remote-time\\n" >>"$HOME/.curlrc"\n' + (stop or "install_phoenix() { return 1; }"))
+    assert rc and opt(tmp_path) == [PART] and (tmp_path / "opt" / PART).stat().st_mtime > time.time() - 3600, (rc, out)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc")
+@pytest.mark.parametrize("shell", [("sh",), ("bash",), ("busybox", "sh")], ids=" ".join)
+def test_two_runs_at_once(tmp_path, cert, server, shell):
+    """The second one leaves the file to the first, which goes on with it."""
+    server.plan, server.hang = [1_000_000], True
+    first = start(tmp_path, cert, server, more="FETCH_STALL=6")
+    part, end = tmp_path / "opt" / PART, time.monotonic() + 30
+    while not (part.exists() and part.stat().st_size):
+        assert time.monotonic() < end and first.poll() is None
+        time.sleep(0.05)
+    asked = len(server.asked)
+    second = tmp_path / "second"
+    second.mkdir()
+    rc, out = run(second, cert, server, shell=shell, more='dir_arg="$HOME/../opt/app"')
+    assert rc == 1 and f"{PART} open. That is probably another run of this installer" in out and "next run" not in out, out
+    assert part.exists() and len(server.asked) == asked, (server.asked, out)
+    out = first.communicate(timeout=60)[0].decode()
+    assert first.returncode == 0 and (tmp_path / "got").read_bytes() == FILE and opt(tmp_path) == [], out
+
+
+def test_a_full_disk_keeps_what_there_is(tmp_path, cert, server):
+    """Its files can be 2 MB at most here."""
+    if subprocess.run(["sh", "-c", "trap '' XFSZ; ulimit -f 4096"], capture_output=True).returncode:
+        pytest.skip("no ulimit -f")
+    rc, out = run(tmp_path, cert, server, more="trap '' XFSZ; ulimit -f 4096")
+    assert rc == 1 and opt(tmp_path) == [PART] and "The next run goes on from 2.1 MB" in out, out
+    server.asked = []
+    good(tmp_path, run(tmp_path, cert, server))
+    assert server.asked == [(4096 * 512)]
+
+
+def test_a_part_of_another_package_goes_and_so_does_an_old_one(tmp_path, cert, server):
+    """Its place is needed for this one. In a run that downloads nothing it stays for two weeks."""
+    (tmp_path / "opt").mkdir()
+    other, days = tmp_path / "opt" / ".app.cinder-part-0123456789ab", 86400
+    for age, stays in ((0, True), (13 * days, True), (15 * days, False)):
+        other.write_text("x")
+        os.utime(other, (time.time() - age, time.time() - age))
+        rc, out = run(tmp_path, cert, server, more="phoenix_leftovers; exit 0")
+        assert rc == 0 and other.exists() == stays, (age, out)
+    other.write_text("x")
+    good(tmp_path, run(tmp_path, cert, server))
+
+
+def test_a_package_next_to_a_folder_of_its_own_is_found_again(tmp_path, cert, server):
+    """--dir: an uninstall, and an install to the usual folder, know of it from install.conf."""
+    usual = "state_dir=$HOME/data conf=$HOME/data/install.conf owned_default=$HOME/usual/app\n"
+    fails = usual + "install_phoenix() { return 1; }"
+    again = usual + "dir_arg= prev_part=; conf_get part_of prev_part\n"
+    save = again + "phx= release_build=9 mode=alongside unpause() { :; }\ndiscord_build_now() { :; }\nsaved_base() { :; }\nput_whole() { cat >\"$1\"; }\n"
+    save = save.replace("mode=alongside unpause", "mode=alongside\nunpause")
+    for then in (again + "action=uninstall; phoenix_leftovers; exit 0", save + ': >"$work/install.sh.new"; save_record; exit 0'):
+        server.asked = []
+        rc, out = run(tmp_path, cert, server, more=fails)
+        assert rc == 1 and "The next run with the same --dir doesn't download Discord's app again" in out, out
+        assert opt(tmp_path) == [PART] and (tmp_path / "data" / "install.conf").read_text() == f"part_of={tmp_path}/opt/app\n"
+        assert (tmp_path / "data" / ".cinder-folder").exists()
+        rc, out = run(tmp_path, cert, server, more=then)
+        assert rc == 0 and opt(tmp_path) == [], out
+    assert "part_of" not in (tmp_path / "data" / "install.conf").read_text()
+    # one folder is on record: what waits next to another one goes when that changes, and so does what waits in the usual place
+    assert run(tmp_path, cert, server, more=fails)[0] == 1
+    usual_part = tmp_path / "usual" / ".app.cinder-part-0123456789ab"
+    usual_part.parent.mkdir()
+    usual_part.write_text("x")
+    elsewhere = again + 'dir_arg="$HOME/else where/app"\n'
+    assert run(tmp_path, cert, server, more=elsewhere + "install_phoenix() { return 1; }")[0] == 1
+    assert opt(tmp_path) == [] and os.listdir(tmp_path / "else where") == [PART] and usual_part.exists()
+    rc, out = run(tmp_path, cert, server, more=elsewhere)
+    assert rc == 0 and os.listdir(tmp_path / "else where") == [] and not usual_part.exists(), out
+    assert "part_of" not in (tmp_path / "data" / "install.conf").read_text()
+    # an uninstall of an app in a folder of its own finds the one in the usual place too
+    usual_part.write_text("x")
+    rc, out = run(tmp_path, cert, server, more=again + "prev_owned=$HOME/opt/app action=uninstall; phoenix_leftovers; exit 0")
+    assert rc == 0 and not usual_part.exists(), out
+    # nor does the record stay once the app is in
+    good(tmp_path, run(tmp_path, cert, server, more=usual))
+    assert "part_of" not in (tmp_path / "data" / "install.conf").read_text()
 
 
 def test_the_room_a_part_takes_is_not_asked_for_again(tmp_path, cert, server):
@@ -252,7 +383,7 @@ def test_the_room_a_part_takes_is_not_asked_for_again(tmp_path, cert, server):
     rc, out = run(tmp_path, cert, server, more=room)
     assert rc == 1 and "not enough free space" in out, out
     (tmp_path / "opt").mkdir()
-    (tmp_path / "opt" / f".app.cinder-part-{SHA[:12]}").write_bytes(bytes(3_000_000))
+    (tmp_path / "opt" / PART).write_bytes(bytes(3_000_000))
     rc, out = run(tmp_path, cert, server, more=room)
     assert rc == 0, out
 
@@ -260,7 +391,7 @@ def test_the_room_a_part_takes_is_not_asked_for_again(tmp_path, cert, server):
 def test_a_part_that_is_a_link_is_left_alone(tmp_path, cert, server):
     (tmp_path / "opt").mkdir()
     (tmp_path / "mine").write_text("mine")
-    (tmp_path / "opt" / f".app.cinder-part-{SHA[:12]}").symlink_to(tmp_path / "mine")
+    (tmp_path / "opt" / PART).symlink_to(tmp_path / "mine")
     rc, out = run(tmp_path, cert, server)
     assert rc == 0 and server.asked == [0] and (tmp_path / "mine").read_text() == "mine", out
 
@@ -299,18 +430,36 @@ def test_the_size_can_be_unknown(tmp_path, cert, server):
     good(tmp_path, run(tmp_path, cert, server, size=0))
 
 
-@pytest.mark.parametrize("sig,code", [(signal.SIGINT, 130), (signal.SIGTERM, 130)])
-def test_stopped_by_hand_leaves_nothing(tmp_path, cert, server, sig, code):
-    """In the middle of a pause. (SIGINT goes to all programs of a terminal, as Ctrl+C sends it.)"""
+@pytest.mark.parametrize("sig,code", [(signal.SIGINT, 130), (signal.SIGTERM, 130), (signal.SIGKILL, -9)])
+def test_stopped_by_hand_it_goes_on_the_next_time(tmp_path, cert, server, sig, code):
+    """In the middle of a pause. (SIGINT goes to all programs of a terminal, as Ctrl+C sends it.) SIGKILL can't be noticed."""
     server.plan = [1_000_000] + [0] * 20
     p = start(tmp_path, cert, server, more="FETCH_WAIT=30")
     end = time.monotonic() + 30
     while not (tmp_path / "work" / "again").exists():
         assert time.monotonic() < end and p.poll() is None
         time.sleep(0.05)
-    os.killpg(p.pid, sig) if sig == signal.SIGINT else p.send_signal(sig)
+    p.send_signal(sig) if sig == signal.SIGTERM else os.killpg(p.pid, sig)
     out = p.communicate(timeout=20)[0].decode()
-    assert p.returncode == code and opt(tmp_path) == [] and not (tmp_path / "work").exists(), out
+    assert p.returncode == code and opt(tmp_path) == [PART], out
+    if sig != signal.SIGKILL:
+        assert not (tmp_path / "work").exists() and out.count("The next run goes on from ") == 1, out
+    had = (tmp_path / "opt" / PART).stat().st_size
+    server.plan, server.asked = [], []
+    good(tmp_path, run(tmp_path, cert, server))
+    assert server.asked == [had] and had > 0
+
+
+def test_stopped_before_anything_came_leaves_nothing(tmp_path, cert, server):
+    server.plan = [0] * 20
+    p = start(tmp_path, cert, server, more="FETCH_WAIT=30")
+    end = time.monotonic() + 30
+    while not (tmp_path / "work" / "again").exists():
+        assert time.monotonic() < end and p.poll() is None
+        time.sleep(0.05)
+    p.terminate()
+    out = p.communicate(timeout=20)[0].decode()
+    assert opt(tmp_path) == [] and "next run" not in out, out
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="a terminal as Linux has it")

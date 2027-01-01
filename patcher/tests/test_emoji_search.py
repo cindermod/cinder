@@ -93,7 +93,7 @@ def _refused(fn, funcs, sites):
         _run(fn, funcs, sites)
     except P.PatchError as e:
         return str(e)
-    return None
+    return ""
 
 
 SITES = {SEARCH: [QUERY + 12], QUERY: [CALLER + 4]}
@@ -130,6 +130,41 @@ def test_search_refusals():
             raise AssertionError("found")
         except P.Refused:
             pass
+
+
+# The search with what to search for (0: a channel, 1: a server) as its 3rd argument, and its second caller.
+OTHER = 0x7000
+
+
+def scoped_query(scope="4531c0", stack=0x60):
+    """query with `xor r8d, r8d` and one stack argument more."""
+    code = bytes.fromhex("55" "4889ce" "48894424") + bytes([stack]) + bytes.fromhex("4889f1" + scope)
+    return code + call(QUERY + len(code), SEARCH) + bytes.fromhex("4889f0") + b"\xc3"
+
+
+def other(scope="41b801000000"):   # mov r8d, 1
+    code = bytes.fromhex("55" + scope)
+    return code + call(OTHER + len(code), SEARCH) + b"\xc3"
+
+
+def _scoped(funcs=None, sites=None, fn=_run):
+    funcs = good({QUERY: scoped_query(), SEARCH: search(limit_slot=0x90), OTHER: other(), **(funcs or {})})
+    sites = sites or {SEARCH: [f + funcs[f].index(b"\xe8") for f in (QUERY, OTHER)], QUERY: [CALLER + 4]}
+    return fn(lambda img: P.sym_emoji_search(img, scoped=True), funcs, sites)
+
+
+def test_scoped_search():
+    assert _scoped() == SEARCH
+    for funcs in ({QUERY: scoped_query("41b801000000")}, {OTHER: other("4531c0")}, {OTHER: other("4989c0")},   # 1 and 1, 0 and 0, mov r8, rax
+                  {QUERY: scoped_query("4989c0")}):
+        assert "not called for a channel" in _scoped(funcs, fn=_refused)
+    one = scoped_query()
+    assert "not called for a channel" in _scoped(sites={SEARCH: [QUERY + one.index(b"\xe8")]}, fn=_refused)   # no second caller
+    assert "more stack arguments" in _scoped({QUERY: scoped_query(stack=0x68)}, fn=_refused)
+    assert "row limit" in _scoped({SEARCH: search(limit_slot=0x88)}, fn=_refused)                            # the 10th, not the 11th
+    # The two kinds are never both found.
+    assert "not called for a channel" in _refused(lambda img: P.sym_emoji_search(img, scoped=True), good(), SITES)
+    assert "more than emoji_query" in _scoped(fn=lambda f, funcs, sites: _refused(P.sym_emoji_search, funcs, sites))
 
 
 def test_drop_refusals():

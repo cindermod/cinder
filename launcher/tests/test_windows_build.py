@@ -68,10 +68,27 @@ def test_a_download_with_another_hash_is_not_kept(tmp_path):
 
 
 def test_the_installed_packager_is_the_same_release():
-    pins = [line.split("#")[0].strip() for line in (ROOT / "installer/requirements-build.txt").read_text(encoding="utf-8").splitlines()]
-    assert f"pyinstaller=={starter.VERSION}" in pins
+    assert build.requirements(ROOT / "installer/requirements-build.txt")["pyinstaller"] == starter.VERSION
     with mock.patch("importlib.metadata.version", lambda name: "0.0.1"), pytest.raises(SystemExit, match="0.0.1 is installed"):
         starter.same_version()
+
+
+def test_every_package_of_the_build_has_a_version_and_hashes():
+    text = (ROOT / "installer/requirements-build.txt").read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines() if not line.startswith("#")]
+    assert lines[:2] == ["--require-hashes", "--only-binary :all:"]
+    packages = re.findall(r"^([a-z0-9-]+)==[0-9.]+((?: \\\n    --hash=sha256:[0-9a-f]{64})+)$", text, re.M)
+    assert 2 + sum(1 + hashes.count("--hash") for _, hashes in packages) == len(lines), "a line that is none of these"
+    scan = (ROOT / "patcher/requirements-scan.txt").read_text(encoding="utf-8")
+    assert set(re.findall(r"^[a-z0-9-]+", scan, re.M)) < {name for name, _ in packages} == set(build.requirements(ROOT / "installer/requirements-build.txt"))
+
+
+def test_another_version_of_a_package_stops_the_build():
+    there = build.requirements(ROOT / "installer/requirements-build.txt")
+    with mock.patch("importlib.metadata.version", there.__getitem__):
+        build.need_requirements()
+    with mock.patch("importlib.metadata.version", {**there, "numpy": "0.1"}.__getitem__), pytest.raises(SystemExit, match="numpy is 0.1 instead of"):
+        build.need_requirements()
 
 
 def test_cinder_is_a_plain_folder_with_details(tmp_path):

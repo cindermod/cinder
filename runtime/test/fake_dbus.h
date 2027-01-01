@@ -34,7 +34,17 @@ struct Daemon {
             execlp("dbus-daemon", "dbus-daemon", ("--config-file=" + dir + "/bus.conf").c_str(), "--nofork", "--nopidfile", nullptr);
             _exit(127);
         }
-        for (int i = 0; i < 500 && access((dir + "/bus").c_str(), F_OK) != 0; i++) usleep(10000);
+        // (The file is there a moment before anybody can connect.)
+        for (int i = 0; i < 500 && !answers(); i++) usleep(10000);
+    }
+    bool answers() const {
+        sockaddr_un a{};
+        a.sun_family = AF_UNIX;
+        strcpy(a.sun_path, (dir + "/bus").c_str());
+        const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        const bool ok = connect(fd, (sockaddr*)&a, sizeof a) == 0;
+        close(fd);
+        return ok;
     }
     void stop() {
         if (pid > 0) { kill(pid, SIGTERM); waitpid(pid, nullptr, 0); }

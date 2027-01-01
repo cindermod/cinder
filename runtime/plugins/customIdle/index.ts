@@ -15,35 +15,51 @@
  * yourself (idle, do not disturb, invisible) is never changed.
  * Phoenix makes idle imply AFK, so a timeout shorter than the AFK timeout ("Push Notification
  * Inactive Timeout") also starts notifications on your phone at the idle time.
- * Not on Cinder: Vencord's "remain in idle" (Phoenix goes online by itself when you come back).
+ * "Remain in idle": when you come back, Phoenix sends "online" by itself. That goes out as idle instead,
+ * without `afk`, so your phone stops getting notifications, and a notice asks whether to go online.
+ * Its button makes Phoenix send its status again (native.cpp, goOnline). Your own Discord may show you as
+ * online meanwhile. Only where the patcher finds what that needs, so not on Linux and macOS.
  */
 
+import { removeNotices, showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
+import { onAccountsChange } from "cinder/accounts";
+import { accountGeneration } from "cinder/stores";
 
 // Absent where the native side is not built (macOS). A helper that is there but can't run (it
 // throws) counts as not found: the plugin still loads, with Discord's 10 minutes.
-const Native = VencordNative.pluginHelpers.CustomIdle as { timerFound?(): boolean; } | undefined;
-const timerFound = (() => {
+const Native = VencordNative.pluginHelpers.CustomIdle as { timerFound?(): boolean; canRemain?(): boolean; goOnline?(): boolean; } | undefined;
+const ask = (what: "timerFound" | "canRemain" | "goOnline") => {
     try {
-        return Native?.timerFound?.() === true;
+        return Native?.[what]?.() === true;
     } catch {
         return false;
     }
-})();
+};
+const timerFound = ask("timerFound");
+const canRemain = ask("canRemain");
 
 const settings = definePluginSettings({
     idleTimeout: {
         description: timerFound
-            ? "Minutes before Discord goes idle (0: never). Idle also turns on notifications on your phone, so a short time starts them earlier. A change can take up to 10 minutes; restart Discord to use it right away."
+            ? "Minutes before Discord goes idle. Zero means never. Times under one minute round up to one minute. Going idle starts notifications on your phone. Changes can take up to 10 minutes. Restart Discord to apply them now."
             : "Minutes before Discord goes idle (0: never). Other times don't work on this system or Discord version: Discord keeps its 10 minutes.",
         type: OptionType.SLIDER,
-        // Vencord's, and a few short ones: Phoenix's - and + only stop at markers.
+        // Without the timer only the two listed options work.
         markers: timerFound ? [0, 1, 2, 3, ...makeRange(5, 60, 5)] : [0, 10],
         default: 10,
-        stickToMarkers: false
-    }
+        stickToMarkers: !timerFound
+    },
+    ...(canRemain ? {
+        remainInIdle: {
+            description: "When you come back to Discord, remain idle until you confirm you want to go online",
+            type: OptionType.BOOLEAN,
+            default: true,
+            onChange: (on: boolean) => { if (!on) release(); }
+        }
+    } : {})
 });
 
 // Discord's client marks an automatic idle by `afk` and the time it started (`since`); a status the
@@ -54,11 +70,57 @@ const isAutoIdle = (p: any) => p?.status === "idle" && (p.afk === true || (typeo
 // it has sent one, so turning the plugin on never changes an idle you had picked before.
 let chosen: string | undefined;
 
+// "Remain in idle". away: since when Phoenix is idle by itself (0: it isn't). held: you are back, and others still see you
+// as idle since then (0: no). leaving: you asked to go online, so the idle that goOnline() makes Phoenix send doesn't count.
+let away = 0, held = 0, leaving = false;
+let gen = 0, unlisten: (() => void) | undefined;
+
+const isOurs = (n: any) => n?.id === "custom-idle-back";
+function forget() {
+    if (held) setTimeout(() => { if (!held) removeNotices(isOurs); }, 0);
+    away = held = 0;
+    leaving = false;
+}
+// Online again, for the others too.
+function release() {
+    if (!held) return;
+    forget();
+    leaving = ask("goOnline");
+}
+// (later: this runs while Phoenix waits to send)
+function askToGoOnline() {
+    setTimeout(() => {
+        if (!held) return;
+        removeNotices(isOurs);
+        showNotice({
+            id: "custom-idle-back",
+            message: "Welcome back! Others still see you as idle. Go online, or dismiss this to stay idle until you have been away again.",
+            buttonText: "Go online",
+            callback: release,
+        });
+    }, 0);
+}
+
 export function rewrite(p: any) {
     if (!p || typeof p.status !== "string") return undefined;
-    if (!isAutoIdle(p)) { chosen = p.status; return undefined; }
-    if (settings.store.idleTimeout !== 0 || chosen !== "online") return undefined;
-    return { ...p, status: "online", since: 0 };
+    if (gen !== accountGeneration()) { gen = accountGeneration(); forget(); }
+    if (isAutoIdle(p)) {
+        if (settings.store.idleTimeout === 0 && chosen === "online") return { ...p, status: "online", since: 0 };
+        if (chosen === "online" && !leaving) {   // away (again): the next time you come back asks (again)
+            forget();
+            away = p.since > 0 ? p.since : Date.now();
+        }
+        return undefined;
+    }
+    chosen = p.status;
+    if (p.status !== "online" || leaving) { forget(); return undefined; }   // you picked a status, or said yes
+    if (away && canRemain && (settings.store as any).remainInIdle) {
+        held = away;
+        away = 0;
+        askToGoOnline();
+    }
+    away = 0;
+    return held ? { ...p, status: "idle", since: held, afk: false } : undefined;
 }
 
 export default definePlugin({
@@ -67,12 +129,23 @@ export default definePlugin({
     tags: ["Activity", "Customisation"],
     authors: [Devs.newwares],
     privacy: [
-        { text: "Changes after how many minutes others see you as idle." },
+        { text: "Changes after how many minutes others see you as idle, and can keep you idle until you say you are back." },
     ],
     security: [],
     settings,
 
-    start() { chosen = undefined; },
+    start() {
+        chosen = undefined;
+        forget();
+        gen = accountGeneration();
+        unlisten = onAccountsChange(() => { if (gen !== accountGeneration()) { gen = accountGeneration(); forget(); } });
+    },
+
+    stop() {
+        unlisten?.();
+        release();   // (its notice goes with the plugin)
+        forget();
+    },
 
     gatewaySend: {
         IDENTIFY(d: any) {

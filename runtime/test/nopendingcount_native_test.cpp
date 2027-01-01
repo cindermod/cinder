@@ -62,9 +62,9 @@ static bool fails() { return ++g_calls == g_fail_at; }
 static uint8_t g_row_fn[16], g_total_fn[16];
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
     if (fails()) return MH_ERROR_MEMORY_ALLOC;
-    if (target != g_row_fn && target != g_total_fn) return MH_ERROR_NOT_EXECUTABLE;   // only those two are hooked
+    if (target != g_row_fn && target != g_total_fn && target != (void*)&requests_fn) return MH_ERROR_NOT_EXECUTABLE;
     g_hooks[target] = {detour, false};
-    *orig = target == g_row_fn ? (void*)&row_orig : (void*)&total_orig;
+    *orig = target == g_row_fn ? (void*)&row_orig : target == g_total_fn ? (void*)&total_orig : (void*)&requests_fn;
     return MH_OK;
 }
 MH_STATUS WINAPI MH_EnableHook(LPVOID target) {
@@ -74,6 +74,12 @@ MH_STATUS WINAPI MH_EnableHook(LPVOID target) {
 }
 MH_STATUS WINAPI MH_RemoveHook(LPVOID target) { g_hooks.erase(target); return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS st) { return st == MH_OK ? "MH_OK" : "failed"; }
+
+// (the stub is machine code: test/return_stub_test.cpp)
+static void* g_badge_cb = nullptr;
+static void* g_badge_ret = nullptr;
+static uint8_t g_stub[16];
+void* make_return_stub(void* cb, void* ret, void**) { g_badge_cb = cb; g_badge_ret = ret; return g_stub; }
 
 // ---- helpers
 using count = uint64_t(__fastcall*)(uint64_t, uint64_t, uint64_t, uint64_t);
@@ -112,7 +118,7 @@ int main() {
     count row = (count)g_hooks[g_row_fn].detour, total = (count)g_hooks[g_total_fn].detour;
 
     // Builds the counts were not compared on: no hooks, whichever way Cinder starts it.
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", "linux-000000000000", ""}) {
         reset(other);
         cinder_install_native_patches(true);
         CHECK(g_hooks.empty());
@@ -121,9 +127,11 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("NoPendingCount: off, the badge counts were not compared on"));
     }
-    reset("phoenix-2.0.102170");   // compared as well
-    cinder_install_native_patches(true);
-    CHECK(both_enabled());
+    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344", "linux-7d70c30ec215"}) {   // compared as well
+        reset(b);
+        cinder_install_native_patches(true);
+        CHECK(both_enabled());
+    }
 
     // 2.0.101989 without one of the three symbols, or with two of them the same: nothing hooked.
     for (int which = 0; which < 6; which++) {
@@ -135,6 +143,30 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("badge counts not found"));
     }
+
+    // The badge's part: hooks the message request count too, for that one return address.
+    static uint8_t ret[1];
+    reset("phoenix-2.0.102170");
+    g_symbols["message_requests_badge_ret"] = ret;
+    cinder_install_native_patches(true);
+    CHECK(g_hooks.size() == 3 && g_badge_ret == ret && g_hooks[(void*)&requests_fn].detour == g_stub);
+    if (g_badge_cb) {
+        count badge = (count)g_badge_cb;
+        g_requests = 5;
+        g_enabled = true;
+        settings(nlohmann::json::object());
+        CHECK(badge(7, 0, 0, 0) == 0);
+        settings({{"hideMessageRequestsCount", false}});
+        CHECK((uint32_t)badge(7, 0, 0, 0) == 5 && g_store_seen == 7);
+        settings(nlohmann::json::object());
+        g_enabled = false;
+        CHECK((uint32_t)badge(7, 0, 0, 0) == 5);
+        g_enabled = true;
+    }
+    reset("phoenix-2.0.102170", true, true, true, 5);   // its hook failing leaves the two others
+    g_symbols["message_requests_badge_ret"] = ret;
+    cinder_install_native_patches(true);
+    CHECK(both_enabled());
 
     // Any MinHook call failing: both or none (the total's hook calls the Friends row's original).
     for (int at = 1; at <= 4; at++) {

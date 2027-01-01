@@ -77,6 +77,28 @@ if [ "$(uname -s)" = Linux ]; then
    # a second repair in Replace mode: what is in backup/ is never written over. linux_mode alone, sourced
    sed '$d' "$script" >"$tmp/lib0.sh"
    mkdir -p "$tmp/w"
+   # Force the second installer to finish during the copy or just before publication.
+   for race in copy publish; do
+      mkdir "$tmp/$race"
+      sh -c '
+         . "$1"; dry_run= root=$2
+         printf one >"$root/one"; printf two >"$root/two"; printf old >"$root/discord.part"
+         if [ "$3" = copy ]; then
+            cp() {
+               command cp "$@" && (unset -f cp; keep_once "$root/two" "$root/discord")
+            }
+         else
+            ln() {
+               if [ "$3" = "$root/discord" ]; then command cp "$root/two" "$3"; fi
+               command ln "$@"
+            }
+         fi
+         keep_once "$root/one" "$root/discord" &&
+            cmp -s "$root/one" "$root/discord.kept-1" && cmp -s "$root/two" "$root/discord" &&
+            [ "$(cat "$root/discord.part")" = old ] &&
+            [ -z "$(find "$root" -name "discord.????????.part" -print)" ]' sh "$tmp/lib0.sh" "$tmp/$race" "$race"
+      ok $? "two installers ($race): both backups survive and an older copy is untouched"
+   done
    repair() {
       sh -c '. "$1"; os=linux mode=replace dry_run= verbose= log=$3/log work=$3 home=$2 bindir=$2/.local/bin data_home=$2/.local/share state_dir=$2/.local/share/cinder; linux_mode' \
          sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
@@ -194,12 +216,13 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
          case="$sub is a link, record $record"; home_with "link-$(basename $sub)-$record"
          away=$h/elsewhere; mv "$d/$sub" "$away"; ln -s "$away" "$d/$sub"
          printf 'mine\n' >"$bak.part"; mkdir "$d/$sub/empty"
+         printf part >"$bak.0123abcd.part"; printf mine >"$bak.0123xyzq.part"
          [ "$record" = listed ] || rm "$d/installer-undo"
          (cd "$away" && find . | sort) >"$tmp/before"
          uninstall "$script"; kept; says "is a link, and Cinder only uses a folder of its own there"
          (cd "$away" && find . | sort) | cmp -s - "$tmp/before" && [ -L "$d/$sub" ] && [ "$(sed -n 2p "$bak")" = "# the user's own" ]; ok $? "$case: nothing in it is touched"
          rm "$d/$sub"; cp -R "$away" "$d/$sub"; rm -rf "$d/app"
-         uninstall "$d/install.sh"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak.part" ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: the second try finishes"
+         uninstall "$d/install.sh"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak.part" ] && [ ! -e "$bak.0123abcd.part" ] && [ "$(cat "$bak.0123xyzq.part")" = mine ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: the second try finishes"
          (cd "$away" && find . | sort) | cmp -s - "$tmp/before"; ok $? "$case: and that folder is as it was"
       done
       # nothing there to give back: Cinder's names in it are still not Cinder's
@@ -233,6 +256,35 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    uninstall "$script"
    [ -f "$app/.cinder-phoenix" ] && [ -z "$(find "$h/opt" -name '.app.cinder-old' -o -name '.app.cinder-next*')" ]; ok $? "$case: the download that waited and the last one go"
    [ -d "$h/opt/.app2.cinder-next" ] && [ -d "$h/opt/other.old" ] && [ -f "$app.old/.cinder-phoenix" ]; ok $? "$case: another app's stay, and a copy of the app"
+
+   # one that crashed, whose folder could not be moved then (patcher/linux_discord.py clear_failed)
+   for how in "" --purge --keep-phoenix; do
+      case="uninstall $how with what is left of a Discord that crashed"; home_with failed; app=$h/opt/app; mkdir -p "$app" "$h/opt/.app.cinder-failed" "$h/opt/.app.cinder-failed-2/mine"
+      for f in "$app" "$h/opt/.app.cinder-failed" "$h/opt/.app.cinder-failed-2"; do : >"$f/.cinder-phoenix"; : >"$f/.cinder-phoenix-files"; done
+      mkdir "$h/opt/.app.cinder-failed-old" "$h/opt/.app.cinder-failed-3"; : >"$h/opt/.app.cinder-failed-old/.cinder-phoenix"   # (another app's; not Cinder's)
+      echo mine >"$h/opt/.app.cinder-failed-2/mine/notes"; echo "phoenix_owned=$app" >>"$d/install.conf"
+      # shellcheck disable=SC2086
+      env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$script" --uninstall --yes $how >"$tmp/out" 2>&1
+      [ $? = 0 ] && [ "$(cd "$h/opt" && printf '%s ' .app* *)" = ".app.cinder-failed-old app app.kept " ] && [ "$(cat "$h/opt/app.kept/mine/notes")" = mine ]; ok $? "$case: it goes, but for the user's files"
+      says "app.kept"
+      rm -rf "$h"
+   done
+
+   # the same folder under the name that the first Cinder for Linux gave it
+   for how in "" --purge --keep-phoenix; do for what in "with a list" "without a marker" "that can't be read"; do
+      [ "$what" != "that can't be read" ] || [ "$(id -u)" != 0 ] || continue
+      case="uninstall $how, an older Cinder's folder $what"; home_with legacy; app=$h/opt/app bad=$h/opt/.app.cinder-next.bad; mkdir -p "$app" "$bad/mine" "$h/opt/.app.cinder-next"
+      for f in "$app" "$bad"; do : >"$f/.cinder-phoenix"; : >"$f/.cinder-phoenix-files"; done
+      echo mine >"$bad/mine/notes"; echo "phoenix_owned=$app" >>"$d/install.conf"
+      case $what in *marker) rm "$bad/.cinder-phoenix" ;; *read) chmod 0 "$bad/mine/notes" ;; esac
+      # shellcheck disable=SC2086
+      env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$script" --uninstall --yes $how >"$tmp/out" 2>&1
+      rc=$?; chmod -R u+rw "$h/opt"
+      case $what in *list) at=$h/opt/app.kept ;; *) at=$bad ;; esac
+      [ "$(cat "$at/mine/notes")" = mine ] && [ ! -e "$h/opt/.app.cinder-next" ] && { [ "$at" = "$bad" ] || [ ! -e "$bad" ]; }; ok $? "$case: the user's file stays, the download goes"
+      [ "$rc" = 0 ]; ok $? "$case: done"; says "$(basename "$at")"
+      rm -rf "$h"
+   done; done
 
    # A new Discord that is still tried: its way back goes with an uninstall and a purge all the same
    for how in "" --purge --keep-phoenix; do for state in '{"state": "trial", "trial": {"version": "2.0.2"}}' '{"state": "tri'; do

@@ -8,6 +8,9 @@
 // the plugin's settings page says what is missing (js/cinder.js "the host").
 const host = () => globalThis.__cinder.host;
 export const hostHas = feature => host().has(feature);
+// hostWorks(feature): hostHas, and on every desktop also what Cinder's hooks came to on this Discord. For something that
+// is drawn in one of two places: on Windows and macOS hostHas is true for a place that this Discord doesn't let Cinder in.
+export const hostWorks = feature => host().works(feature);
 export const hostState = feature => host().state(feature);
 export const hostPlatform = () => host().platform();
 export const hostInfo = () => host().info();

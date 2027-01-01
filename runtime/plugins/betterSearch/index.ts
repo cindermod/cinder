@@ -29,10 +29,10 @@ interface Filter {
     single?: boolean;
 }
 
-const BOOL = /^\s*(true|false)/i;
+const BOOL = /^\s*(true|false)(?=\s|$)/i;
 const WORD = /^\s*[^\s]+/;
-const SLOP = /^\s*(?:[0-9]|[1-9][0-9]|100)\b/;   // 0-100
-const ID = /^\s*\d{17,20}\b/;
+const SLOP = /^\s*(?:[0-9]|[1-9][0-9]|100)(?=\s|$)/;   // 0-100
+const ID = /^\s*\d{17,20}(?=\s|$)/;
 
 const trimmed = (v: string) => v.trim();
 const bool = (v: string) => String(v.trim().toLowerCase() === "true");

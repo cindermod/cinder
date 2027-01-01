@@ -119,7 +119,7 @@ export default definePlugin({
     httpBlock: {
         "POST /channels/:id/typing"({ path }) {
             const channelId = path.split("/")[2];
-            return settings.store.isEnabled && !settings.store.showTypingIn.includes(channelId);
+            return settings.store.isEnabled && !settings.store.showTypingIn.split(",").some(id => id.trim() === channelId);
         },
     },
 

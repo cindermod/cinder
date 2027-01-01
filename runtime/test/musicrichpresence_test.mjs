@@ -8,6 +8,7 @@ import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 const APP = "1108588077900898414"; // private-check: ok, Vencord's public application
 const stored = new Map(), on = new Set(["MusicRichPresence"]);
 const rest = [];
+let heldCovers = null;
 let held = null;      // while a list, the settings answers wait in it
 let remote = null, linksFail = false;   // the settings GET answers with; whether Discord takes a link
 const C = bootCinder({
@@ -25,7 +26,8 @@ const C = bootCinder({
             if (url === "/users/@me/settings-proto/1") out = remote === null ? {} : { settings: remote };
             globalThis.__cinderRestDone(id, String(status), JSON.stringify(out), status === 200 ? "" : `HTTP ${status}`);
         };
-        if (held && url === "/users/@me/settings-proto/1") held.push(reply); else setImmediate(reply);
+        if (heldCovers && url.endsWith("/external-assets")) heldCovers.push(reply);
+        else if (held && url === "/users/@me/settings-proto/1") held.push(reply); else setImmediate(reply);
         return true;
     },
 });
@@ -74,6 +76,22 @@ check("Last.fm without a key: nobody is asked", asked.length, 0);
 
 // ---- Last.fm ----
 s.apiKey = "key1";
+// An artwork reply is not permission to ask for a logo after sharing was turned off.
+const art = (name, id) => plays(track({ name, image: [{ size: "large", "#text": `https://img.example/${id}.png` }] }));
+heldCovers = [];
+answer = art("First", "first");
+const first = updatePresence();
+await flush();
+check("new text while the first cover loads", [heldCovers.length, send()[0]?.details, send()[0]?.assets.large_image], [1, "First", undefined]);
+const beforeOff = rest.length;
+sharingUpdate(SHARING_OFF, true);
+heldCovers.shift()();
+await first;
+check("no logo lookup after sharing stops", [rest.length - beforeOff, send()], [0, []]);
+heldCovers = null;
+answer = plays();
+ready(SHARING_ON);
+await flush();
 answer = plays(track(), track({ "@attr": undefined }));
 await updatePresence();
 const u = new URL(asked.at(-1)[0]);
@@ -92,6 +110,32 @@ check("the same song again: Discord isn't asked again", rest.length, before);
 answer = plays(track({ name: "Song 2" }));
 await updatePresence();
 check("a new song, same cover: the link isn't sent again", [send()[0].details, rest.length], ["Song 2", before]);
+
+// Two tracks skip ahead while the artwork is still loading. Only the newest cover can win.
+heldCovers = [];
+answer = art("Second", "second");
+const pending = updatePresence();
+await flush();
+const status = { name: "Custom Status", type: 4, state: "Here" };
+check("old track retired before the next cover", send([status]).map(a => a.details ?? a.name), ["Custom Status", "Second"]);
+answer = art("Third", "third-longer");
+const newest = updatePresence();
+await flush();
+check("skip while waiting for art", [heldCovers.length, send()[0]?.details], [2, "Third"]);
+heldCovers[1]();
+await newest;
+const latest = send()[0];
+check("the latest picture appears", [latest.details, latest.assets.large_image], ["Third", "mp:external/" + "https://img.example/third-longer.png".length]);
+heldCovers[0]();
+await pending;
+check("out of order covers leave the latest activity alone", send()[0], latest);
+answer = art("Fourth", "second");
+const warm = rest.length;
+await updatePresence();
+check("a known cover needs no request", [rest.length, send()[0]?.details], [warm, "Fourth"]);
+heldCovers = null;
+answer = plays(track({ name: "Song 2" }));
+await updatePresence();
 
 // ---- What the user hides ----
 check("invisible: nothing", send([], "invisible"), []);
@@ -146,7 +190,16 @@ s.hideWithActivity = false;
 const made = async change => { Object.assign(s, change); await updatePresence(); return send()[0]; };
 check("artist - song", (await made({ nameFormat: "artist-first" })).name, "Band & Co - Song 2");
 check("custom text", (await made({ nameFormat: "status-name", statusName: "{title} of {album}" })).name, "Song 2 of Album");
-check("an empty name isn't sent", (await made({ statusName: " " })).name, "some music");
+// Only the template supplies placeholders. A value never supplies another one.
+answer = plays(track({ name: "$&", artist: { "#text": "{album} $$" }, album: { "#text": "{title}" } }));
+const literal = "{artist} • {album} — {title} | {artist} {unknown}";
+check("literal values in the status name", (await made({ nameFormat: "status-name", statusName: literal })).name,
+    "{album} $$ • {title} — $& | {album} $$ {unknown}");
+answer = plays(track({ name: "One", artist: { "#text": "{title}" }, album: undefined }));
+check("literal values when the album is missing", (await made({ nameFormat: "album", statusName: "{artist}/{album}/{title}" })).name, "{title}//One");
+check("literal values when the service name is missing", (await made({ nameFormat: "service-name" })).name, "{title}//One");
+answer = plays(track({ name: "Song 2" }));
+check("an empty name isn't sent", (await made({ nameFormat: "status-name", statusName: " " })).name, "some music");
 const shared = await made({ shareUsername: true, clickableLinks: false, statusDisplayType: "track" });
 check("profile button, no links, song in the member list", [shared.buttons, shared.metadata, shared.details_url, shared.status_display_type], [["Last.FM Profile"], { button_urls: ["https://www.last.fm/user/alice"] }, undefined, 2]);
 check("no cover: the logo", (await made({ showAlbumCover: false })).assets, { large_text: "Album", large_image: "11" });

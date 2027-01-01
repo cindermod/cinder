@@ -36,7 +36,7 @@ command -v python3 >/dev/null 2>&1 || missing="$missing python3"
 command -v git >/dev/null 2>&1 || missing="$missing git"
 command -v cargo >/dev/null 2>&1 || missing="$missing cargo"
 if command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || missing="$missing python3>=3.9"
+    python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' || missing="$missing python3>=3.9"
 fi
 if [ -n "$missing" ]; then
     say "To build Cinder, install$missing."

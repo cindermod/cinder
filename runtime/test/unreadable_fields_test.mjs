@@ -31,7 +31,7 @@ await bundle([{ ts: `
     // fields that every plugin is asked for: one that can't be read is no reason to skip the others
     globalThis.broken = new Set(); globalThis.seen = [];
     const FIELDS = ["flux", "gateway", "contextMenus", "keybindsNeedMessageClicks", "onOpenLink", "onChannelClick", "onMessageClick", "stickerToDraft", "messageAuthorName",
-        "messageReplyName", "typingSeveralText", "typingSeveralNames", "typingDecorate", "channelListName", "renderMessageDecoration", "renderMemberListDecorator", "refuseSend"];
+        "messageReplyName", "typingSeveralText", "typingSeveralNames", "typingDecorate", "channelListName", "listUserName", "renderMessageDecoration", "renderMemberListDecorator", "refuseSend"];
     const breaking = p => { for (const f of FIELDS) { const v = p[f]; Object.defineProperty(p, f, { enumerable: true, get() { if (globalThis.broken.has(p.name)) throw new Error("no"); return v; } }); } return p; };
     definePlugin(breaking({ name: "Breaks", description: "d", authors: [] }));
     definePlugin(breaking({ name: "Guards", description: "d", authors: [], protects: "message text", flux: { MESSAGE_CREATE() { } }, gateway: { MESSAGE_CREATE() { } },
@@ -39,7 +39,7 @@ await bundle([{ ts: `
     definePlugin({ name: "Works", description: "d", authors: [], flux: { MESSAGE_CREATE() { globalThis.seen.push("flux"); }, INITIAL_GUILD() { } }, gateway: { MESSAGE_CREATE(d) { d.content = "changed"; return d; } },
         contextMenus: { "user-context"(children) { children.push({ $$typeof: Symbol.for("x") }); globalThis.seen.push("menu"); } },
         onOpenLink: () => "https://example.org/", onChannelClick(_, e) { e.preventDefault(); }, onMessageClick(m, c, e) { e.preventDefault(); }, stickerToDraft: () => true, messageAuthorName: () => "name",
-        messageReplyName: () => "name", typingSeveralText: () => "typing", typingDecorate: () => "typing", channelListName: () => "name", renderMessageDecoration: () => "deco", renderMemberListDecorator: () => "list",
+        messageReplyName: () => "name", typingSeveralText: () => "typing", typingDecorate: () => "typing", channelListName: () => "name", listUserName: () => "name", renderMessageDecoration: () => "deco", renderMemberListDecorator: () => "list",
         typingSeveralNames: () => [{ name: "a" }, { name: "b" }] });
     export default definePlugin({ name: "After", description: "d", authors: [], userColor: () => "#010203", start() { globalThis.after = true; } });
 ` }], { imports: BOOT_IMPORTS });
@@ -103,6 +103,7 @@ const works = {
     "who types": () => C.typingSeveral() === "typing" && C.typingDecorate("x") === "typing" && C.typingSeveralNames("a and b") === "1,-1,1,-1",
     "a channel's name": () => C.channelListName("7", "c") === "name",
     "a message's time": () => C.messageDecoration(raw) === "deco",
+    "a user's name in a list": () => C.rowName("8", "", "9", "u") === "name",
     "a member's name": () => C.memberDecoration("8", "9", "0") === "list",
     "the box": () => C.refuseSend("hi", "7") === false,
 };
@@ -149,6 +150,7 @@ check("and is stopped the next time too", [running(), message()], [false, "{}"])
 on.delete("Guards"); C.syncOne("Guards");
 
 // The check of a message, given as a field, can't be read when the plugin starts.
+C.beginUser();
 await bundle([{ ts: `
     import definePlugin from "@utils/types";
     import "@api/MessageEvents";
@@ -156,6 +158,7 @@ await bundle([{ ts: `
     definePlugin(late("LatePlain"));
     export default definePlugin(Object.defineProperty(late("LateGuard"), "protects", { value: "message text" }));
 ` }], { imports: BOOT_IMPORTS });
+check("both late fixtures were loaded", JSON.parse(C.endUser()).map(p => p.name), ["LatePlain", "LateGuard"]);
 globalThis.late = false; C.describe(); globalThis.late = true;
 on.add("LatePlain"); C.syncOne("LatePlain");
 check("of one that protects nothing: messages go out", message(), "");

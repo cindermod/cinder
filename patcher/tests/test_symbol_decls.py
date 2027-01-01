@@ -115,10 +115,29 @@ def test_rust_linux_registry():
 def test_rust_only_fields_are_found_and_read():
     """Each Rust-only field is written by a cinder-scan finder and read by the runtime."""
     rust = "".join(open(p).read() for p in glob.glob(os.path.join(RUST_FINDERS, "*.rs")))
-    runtime = {f for _, text in runtime_sources() for f in FIELD.findall(text)}
+    sources = dict(runtime_sources())
+    runtime = {f for text in sources.values() for f in FIELD.findall(text)}
+    # core/menu_layout.h is given the function that reads a field, so its test can give it another
+    runtime |= set(re.findall(r'\b(?:at|field)\("([a-z0-9_]+)"', sources[os.path.join("core", "menu_layout.h")]))
     for f in C.LINUX_RUST_ONLY_FIELDS:
         assert f'"{f}"' in rust, f"{f}: no cinder-scan finder writes it"
         assert f in runtime, f"{f}: the runtime does not read it (cinder_field)"
+
+
+def test_the_fields_a_map_may_lack_say_what_is_off():
+    """LINUX_EXTRA_FIELDS: cinder-scan reports each under its own name (extra(), or a note), and each has the sentence a map
+    without it carries."""
+    import map_notes
+    rust = "".join(open(p).read() for p in glob.glob(os.path.join(RUST_FINDERS, "*.rs")))
+    assert set(C.LINUX_EXTRA_FIELDS) == set(map_notes.EXTRAS) == set(re.findall(r'(?:super::extra\(s, |\bs\.note\()"(\w+)"', rust)) - {"fields"}
+    assert set(C.LINUX_EXTRA_FIELDS) <= set(C.LINUX_RUST_ONLY_FIELDS)
+    for field, why in map_notes.EXTRAS.items():
+        m = {"discord": {"platform": "linux", "arch": "x64"}, "symbols": {}, "fields": {}, "missing": [field]}
+        said = map_notes.explain(m)
+        assert said["missing"] == [] and said["not_in_this_build"] == {field: why} and map_notes.odd(said) is None
+        assert map_notes.odd({**said, "fields": {field: 8}})                       # found and not found
+        assert map_notes.reason(field, {**m, "fields": {field: 0}}) is None        # 0 is a value, too
+        assert map_notes.reason(field, {**m, "discord": {"platform": "win", "arch": "x64"}}) is None
 
 
 def test_oracle_skips_only_the_rust_only_names(tmp_path=None):

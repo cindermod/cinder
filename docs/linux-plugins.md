@@ -7,7 +7,7 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**60** have all they need, **30** work in part, **46** can't do anything yet.
+**70** have all they need, **26** work in part, **41** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -18,86 +18,81 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | BetterGifPicker | Cinder can't change this part of Discord |
 | BetterUploadButton | Cinder can't change this part of Discord |
 | CharacterCounter | Cinder can't change this part of Discord |
-| CustomCommands | Slash commands: run them when sent, and list them while typing |
-| DisableCallIdle | Cinder can't change this part of Discord |
+| CustomCommands | Run plugin slash commands when you submit them |
 | DontRoundMyTimestamps | Cinder can't change this part of Discord |
 | FavoriteEmojiFirst | Cinder can't change this part of Discord |
 | ForceOwnerCrown | Text after a name in the member list, and the owner’s crown |
-| FriendInvites | Slash commands: run them when sent, and list them while typing |
+| FriendInvites | Run plugin slash commands when you submit them |
 | GifPaste | Cinder can't change this part of Discord |
 | ImageLink | Cinder can't change this part of Discord |
 | IrcColors | The colour of the author’s name on a message |
 | LoadingQuotes | The sentences on the loading screen |
 | MessageLatency | Text and icons after the time of a message |
-| NoF1 | See, change or stop a link Discord is about to open |
+| MoreQuickReactions | Cinder can't change this part of Discord |
+| NoF1 | Keyboard shortcuts |
 | NoMaskedUrlPaste | Cinder can't change this part of Discord |
-| NoPendingCount | Cinder can't change this part of Discord |
 | NoServerEmojis | Cinder can't change this part of Discord |
 | NoSystemBadge | Cinder can't change this part of Discord |
-| NotificationVolume | Cinder can't change this part of Discord |
 | NoTypingAnimation | Cinder can't change this part of Discord |
 | NoUnblockToJump | Cinder can't change this part of Discord |
 | oneko | Cinder can't change this part of Discord |
 | OpenInApp | See, change or stop a link Discord is about to open |
-| OverrideForumDefaults | Cinder can't change this part of Discord |
-| petpet | Slash commands: run them when sent, and list them while typing |
+| petpet | Run plugin slash commands when you submit them |
 | PictureInPicture | Cinder can't change this part of Discord |
 | PinDMs | Cinder can't change this part of Discord |
 | PlatformIndicators | Text and icons after the time of a message; text after a name in the member list, and the owner’s crown; text after a name in the list of private chats |
 | PreviewMessage | Read, add to and replace the text in the message box |
 | QuickReply | Keyboard shortcuts |
 | ReplyTimestamp | The name in the line above a reply, of the message it answers |
-| RevealAllSpoilers | Show the spoilers in a message’s text as opened |
-| SecretRingToneEnabler | Cinder can't change this part of Discord |
 | ShowAllMessageButtons | Cinder can't change this part of Discord |
-| ShowMeYourName | The author’s name on a message |
+| ShowMeYourName | The author’s name on a message; the name in the line above a reply, of the message it answers |
 | SpotifyControls | Elements above the account panel |
 | SpotifyCrack | Cinder can't change this part of Discord |
-| SpotifyShareCommands | Slash commands: run them when sent, and list them while typing |
+| SpotifyShareCommands | Run plugin slash commands when you submit them |
 | StickerPaste | Put a sticker picked in the sticker picker into the message box instead of sending it |
 | TypingIndicator | The name of a channel in a server’s list |
 | UserMessagesPronouns | Text and icons after the time of a message |
 | VoiceChatDoubleClick | A click on a channel in a server’s channel list, which a plugin can take over |
-| VoiceMessages | Slash commands: run them when sent, and list them while typing |
+| VoiceMessages | Run plugin slash commands when you submit them |
 
 ## Work in part
 
 | Plugin | What is missing |
 |---|---|
 | AccountPanelServerProfile | Elements above the account panel |
-| BetterFormatting | Read, add to and replace the text in the message box; a menu that a plugin’s own element opens |
-| BetterRoleContext | Pictures in what Cinder shows: avatars, icons and previews |
-| BiggerStreamPreview | Pictures in what Cinder shows: avatars, icons and previews |
+| AddAttachments | Buttons in the bar over a message under the mouse |
+| BetterFormatting | Read, add to and replace the text in the message box |
 | CallTimer | What it changes inside Discord |
 | CustomIdle | What it changes inside Discord |
-| CustomRPC | Pictures in what Cinder shows: avatars, icons and previews |
-| EditUsers | The author’s name on a message; the name in the line above a reply, of the message it answers |
-| ExpressionManager | Pictures in what Cinder shows: avatars, icons and previews |
+| EditUsers | The author’s name on a message; the name in the line above a reply, of the message it answers; the colour of the author’s name on a message; the colour of a name in the member list |
 | FakeNitro | Keep a typed message from being sent; stop a message the user sent before it goes out, the message box kept as it was |
-| FakeProfileThemes | Pictures in what Cinder shows: avatars, icons and previews |
-| GifProviderSwitcher | Slash commands: run them when sent, and list them while typing; pictures in what Cinder shows: avatars, icons and previews |
-| ImplicitRelationships | Pictures in what Cinder shows: avatars, icons and previews |
-| InRole | Slash commands: run them when sent, and list them while typing |
-| MessageLinkEmbeds | Pictures in what Cinder shows: avatars, icons and previews |
-| PermissionsViewer | Pictures in what Cinder shows: avatars, icons and previews; a menu that a plugin’s own element opens |
-| QuickMention | Read, add to and replace the text in the message box |
+| GifProviderSwitcher | Run plugin slash commands when you submit them |
+| HideMedia | Buttons in the bar over a message under the mouse |
+| InRole | Run plugin slash commands when you submit them |
+| JumpToTop | Buttons at the top of a channel |
+| MemberCount | Elements above the member list |
+| MessageLogger | Buttons in the bar over a message under the mouse |
+| QuickMention | Buttons in the bar over a message under the mouse; read, add to and replace the text in the message box |
 | RelationshipNotifier | The bar across the top, with a button |
-| ReviewDB | Pictures in what Cinder shows: avatars, icons and previews; the bar across the top, with a button |
+| ReviewDB | The bar across the top, with a button |
 | RoleColorEverywhere | The colour of the author’s name on a message; the colour of names in a voice channel’s list |
 | SendTimestamps | Read, add to and replace the text in the message box |
-| ServerInfo | Pictures in what Cinder shows: avatars, icons and previews |
-| ShowHiddenChannels | The name of a channel in a server’s list; keep a typed message from being sent; pictures in what Cinder shows: avatars, icons and previews |
+| ShowHiddenChannels | The name of a channel in a server’s list; keep a typed message from being sent |
 | ShowHiddenThings | Text and icons after the time of a message |
-| SilentTyping | Slash commands: run them when sent, and list them while typing |
-| TypingTweaks | The colour of the author’s name on a message; the text of the typing indicator; what it changes inside Discord; pictures in what Cinder shows: avatars, icons and previews |
+| SilentTyping | Run plugin slash commands when you submit them |
+| Translate | Buttons in the bar over a message under the mouse |
+| TypingTweaks | The colour of the author’s name on a message; the text of the typing indicator; what it changes inside Discord |
 | UserVoiceShow | Text after a name in the member list, and the owner’s crown |
-| ViewIcons | Pictures in what Cinder shows: avatars, icons and previews |
+| ViewRaw | Buttons in the bar over a message under the mouse |
 | VolumeBooster | What it changes inside Discord |
-| WhoReacted | Pictures in what Cinder shows: avatars, icons and previews |
+
+- **BetterFormatting**'s button opens its menu of formats; the one you pick is copied, to paste into the message box, because Cinder can't read that box here. Text between the wrappers (`^^like this^^`) is changed when you send it.
+- **JumpToTop** works: its button is in the chat bar instead.
+- JumpToTop and **KeepCurrentChannel** (below) go to a channel through Discord's own link handler, so the regular Discord isn't opened for it.
 
 ## Have all they need
 
-AddAttachments, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewRaw, VoiceDownload, XSOverlay.
+AnonymiseFileNames, AutoDNDWhilePlaying, BetterRoleContext, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, CustomRPC, Dearrow, DisableCallIdle, Experiments, ExpressionManager, FakeProfileThemes, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, ImplicitRelationships, KeepCurrentChannel, KeywordNotify, MessageClickActions, MessageLinkEmbeds, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoPendingCount, NoProfileThemes, NoReplyMention, NotificationVolume, NoTrack, OnePingPerDM, OverrideForumDefaults, PauseInvitesForever, PermissionsViewer, ReadAllNotificationsButton, ReplaceGoogleSearch, RevealAllSpoilers, ReverseImageSearch, SecretRingToneEnabler, ServerInfo, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, VoiceDownload, WhoReacted, XSOverlay.
 
 ## For developers
 

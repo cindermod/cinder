@@ -25,7 +25,8 @@ int cinder_js_run_command(const std::string& text, uint64_t channel_id);    // c
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
 bool cinder_js_too_long_command(const std::string& text);                  // core/js.cpp
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // core/js.cpp
-int cinder_js_pre_send(const std::string& text, uint64_t channel_id);      // core/js.cpp: 0 send, 1 cancelled, 2 held
+// files: whether the message has files (1, 0), -1 when that isn't known.
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id, int files);   // core/js.cpp: 0 send, 1 cancelled, 2 held
 void cinder_set_composer_at_enter(bool on);                                // core/js.cpp
 std::string ui_inject_draft();                                             // ui/ui_inject.cpp
 bool ui_inject_box_text(const void* handle, void* app, std::string* out);
@@ -50,6 +51,29 @@ bool read_text(const char* t, size_t n, std::string* out) {
     }
 }
 
+// The files that wait in the message box (patcher/phxpatch.py _staged_files): a copy of the list, which Phoenix's own
+// drop lets go of. pane_send asks for it right after submit_classify, with the same client and channel.
+struct Files { uint64_t capacity; void* data; uint64_t size; };
+using ListFiles = void* (__fastcall*)(Files* out, void* client, uint64_t channel);
+using DropFiles = void (__fastcall*)(Files* list);
+ListFiles g_list_files = nullptr;
+DropFiles g_drop_files = nullptr;
+
+// 1: the message has files, 0: none, -1: not known on this build.
+int has_files(void* client, uint64_t channel) {
+    if (!g_list_files || !g_drop_files || !client || !channel) return -1;
+    SEH_TRY {
+        Files list{};
+        g_list_files(&list, client, channel);
+        const int any = list.size != 0;
+        g_drop_files(&list);
+        return any;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        g_list_files = nullptr;   // not what we took it for: never again
+        return -1;
+    }
+}
+
 void* keep(void* out) {
     memset(out, 0, kOutcomeSize);
     *(uint64_t*)out = kOutcomeKeep;
@@ -60,6 +84,8 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
     std::string all;
     // All of it, whatever its length: the plugins' checks below hold for a long message too.
     bool have = out && text && channel && len > 0 && read_text(text, len, &all);
+    const int files = out && channel && (have || !len) ? has_files(client, channel) : -1;
+    if (files == 1 && !len) have = true;   // a message of files alone is one too
     if (have && cinder_js_refuse_send(all, channel)) {
         static std::atomic<int> refused{0};
         if (refused.fetch_add(1) < 10) vp_log("composer: refused by a plugin (%zu bytes), kept in the box", len);
@@ -69,7 +95,7 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
     // only Phoenix knows whether it is a command of Discord or a bot, or is sent as a message. Its text
     // goes on as it was typed (a plugin's changes are for the message request), so a command stays as it is.
     auto to_phoenix = [&]() -> void* {
-        int kept = have ? cinder_js_pre_send(all, channel) : 0;
+        int kept = have ? cinder_js_pre_send(all, channel, files) : 0;
         if (!kept) return g_orig(out, client, channel, text, len, a6, a7);
         static std::atomic<int> logged_kept{0};
         if (logged_kept.fetch_add(1) < 10)
@@ -210,6 +236,9 @@ bool composer_install() {
     MH_STATUS st = MH_CreateHook(target, (void*)&classify_hook, (void**)&g_orig);
     if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("composer: submit hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
+    g_list_files = (ListFiles)cinder_symbol_opt("staged_files");
+    g_drop_files = (DropFiles)cinder_symbol_opt("staged_files_drop");
+    vp_log("composer: files at Enter: %s", g_list_files && g_drop_files ? "known" : "not found on this build");
     cinder_set_composer_at_enter(st == MH_OK);
     if (st == MH_OK) cinder_hooks_when_out(target, [] { cinder_set_composer_at_enter(false); });   // (queued, then not written)
     if (st == MH_OK) {

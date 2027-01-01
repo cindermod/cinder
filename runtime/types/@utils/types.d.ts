@@ -7,6 +7,8 @@
 // The names follow Vencord's src/utils/types.ts, what stands behind them is what Cinder does (js/cinder.js definePlugin).
 import type { ProfileBadge } from "@api/Badges";
 import type { ChatBarButtonData } from "@api/ChatButtons";
+import type { HeaderBarButtonData } from "@api/HeaderBar";
+import type { MessagePopoverButtonData } from "@api/MessagePopover";
 import type { VencordCommand } from "@api/Commands";
 import type { ContextMenuPatches } from "@api/ContextMenu";
 import type { MemberListDecoratorFactory } from "@api/MemberListDecorators";
@@ -58,9 +60,9 @@ export type HostFeature = "core" | "settings.backup" | "wait" | "settings.open" 
     | "gateway.rewrite" | "gateway.send" | "gateway.inject" | "rest" | "http.request" | "http.response" | "http.block" | "http.url"
     | "message.send" | "message.cancel" | "clipboard" | "links" | "navigate" | "links.hook" | "toast" | "notice" | "notify" | "menu.message"
     | "menu.user" | "menu.channel" | "menu.guild" | "menu.role" | "menu.expression" | "menu.element" | "modal" | "commands" | "composer.text"
-    | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.message" | "slot.serverList" | "slot.account" | "slot.settingsFooter"
+    | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.channelToolbar" | "slot.message" | "slot.messagePopover" | "slot.serverList" | "slot.memberList" | "slot.account" | "slot.settingsFooter"
     | "message.click" | "channel.click" | "text.messageHeader" | "text.authorName" | "text.replyName" | "text.memberRow" | "text.dmRow"
-    | "text.channelRow" | "text.typing" | "color.user" | "color.voice" | "message.authorColor" | "redraw" | "spoilers.reveal" | "image.inline"
+    | "text.channelRow" | "text.typing" | "color.user" | "color.voice" | "message.authorColor" | "color.memberRow" | "redraw" | "spoilers.reveal" | "image.inline"
     | "image.paint" | "image.decode" | "files.pick" | "speech" | "theme" | "assets" | "loading.quotes" | "keys" | "voice.elapsed" | "choices"
     | "native.lists" | "updater";
 
@@ -87,6 +89,8 @@ export interface HttpRequestInfo {
     path: string;
     /** The route that your plugin named, for example "/channels/:id/messages". */
     route: string;
+    /** Local to a single invite acceptance or discovery join and its reply, when supported by the host. */
+    joinId?: string;
     [name: string]: any;
 }
 /** "GET /users/:id/profile": the kind of request and its route. */
@@ -207,6 +211,16 @@ export interface PluginDef {
      * @example chatBarButton: { icon: MyIcon, render: () => <ChatBarButton tooltip="Press me" onClick={press}><MyIcon /></ChatBarButton> }
      */
     chatBarButton?: ChatBarButtonData;
+    /**
+     * A button at the top of a channel, before Discord's own.
+     * @example headerBarButton: { icon: MyIcon, render: () => <ChannelToolbarButton tooltip="Press me" icon={MyIcon} onClick={press} /> }
+     */
+    headerBarButton?: HeaderBarButtonData;
+    /**
+     * A button in the bar that comes up over a message under the mouse.
+     * @example messagePopoverButton: { icon: MyIcon, render: message => ({ label: "Press me", icon: MyIcon, onClick: () => press(message) }) }
+     */
+    messagePopoverButton?: MessagePopoverButtonData;
     /** Draws something below every message. Give back `null` to draw nothing. */
     renderMessageAccessory?: MessageAccessoryFactory;
     /** Draws something small after the time of a message. */
@@ -220,13 +234,18 @@ export interface PluginDef {
     messageAuthorName?(message: Message, name: string): string | null | undefined | void;
     /** Only in Cinder. The name above a reply, of the message that it answers. */
     messageReplyName?(answered: { id: string; channel_id: string; guild_id?: string; author: { id: string; [name: string]: any } }, name: string, reply: { id: string; timestamp?: any }): string | null | undefined | void;
+    /**
+     * Only in Cinder, on Windows. The name of a user in the member list (`where.guildId`) and in the list of private chats
+     * (`where.channelId`, not for groups), or nothing to leave it.
+     */
+    listUserName?(user: { id: string; [name: string]: any }, name: string, where: { guildId?: string; channelId?: string }): string | null | undefined | void;
     /** Only in Cinder, on Windows. The name of a channel in a server's list: a text or elements. */
     channelListName?(channel: Channel, name: string): ReactNode | void;
     /**
      * Only in Cinder. The colour of a name where Discord doesn't use the colour of the role: "#rrggbb" or a number. `null`
      * takes the colour away, nothing leaves it.
      */
-    userColor?(where: "author" | "voice" | "mention" | "roleHeader" | "typing", about: UserColorContext): string | number | null | undefined | void;
+    userColor?(where: "author" | "memberList" | "voice" | "mention" | "roleHeader" | "typing", about: UserColorContext): string | number | null | undefined | void;
     /** Only in Cinder. The names of the roles above the groups of the member list whose colour `userColor` wants to change. */
     roleHeaderNames?(): string[];
     /** Only in Cinder. The text while more people type than Discord names. */
@@ -303,8 +322,6 @@ export interface PluginDef {
     reporterTestable?: ReporterTestable;
     /** @deprecated Not in Cinder: there is no toolbox. */
     toolboxActions?: Record<string, () => void> | (() => ReactNode);
-    /** @deprecated Not in Cinder. Use `contextMenus` with "message" instead. */
-    messagePopoverButton?: { icon: IconComponent; render(message: Message): any };
     /** @deprecated Not in Cinder. Use `addProfileBadge` from `@api/Badges` in `start` instead. */
     userProfileBadge?: ProfileBadge;
     /** @deprecated Not in Cinder. Use a setting with `type: OptionType.COMPONENT` instead. */

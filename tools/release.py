@@ -70,6 +70,7 @@ import mapbehind  # noqa: E402
 import mapplatforms  # noqa: E402
 import net  # noqa: E402
 import sign_release  # noqa: E402
+import update_levels  # noqa: E402
 from installer_runtime import QJS_MARK, has_probes, runtime_evidence  # noqa: E402
 import version as cinder_version  # noqa: E402
 
@@ -251,6 +252,39 @@ def linux_program_warnings(found, version, head):
     if not source or mapplatforms.source_in(scanner) != source:
         out.append(f"{name} cinder-scan was built from other source than scanner/ of this commit (build it again: scanner/build_release.sh)")
     return [w for w in out if w]
+
+
+def committed(paths, head):
+    """{path: its bytes in the commit head, None when it isn't there}. ValueError when git can't tell."""
+    r = subprocess.run(["git", "-C", REPO, "cat-file", "--batch"], input="".join(f"{head}:{p}\n" for p in paths).encode(), capture_output=True)
+    out, stream = {}, io.BytesIO(r.stdout)
+    for path in paths:
+        said = stream.readline().split()
+        if r.returncode or not said:
+            raise ValueError(f"git can't read commit {head}")
+        if said[-1] == b"missing":
+            out[path] = None
+            continue
+        data = stream.read(int(said[2]))
+        stream.read(1)
+        out[path] = data if said[1] == b"blob" else None
+    return out
+
+
+def linux_source_warnings(found, head):
+    """Which files that the Linux bundle has from the repository aren't the release commit's, byte for byte."""
+    name = "cinder-linux-x86_64.tar.gz"
+    if name not in found:
+        return []
+    sources = {n: os.path.relpath(path, make_manifest.REPO).replace(os.sep, "/") for n, path in make_manifest.linux_patcher().items()}
+    sources |= {n: n for n in ("LICENSE", "THIRD_PARTY_NOTICES.md")}
+    try:
+        there = committed(list(sources.values()), head or "HEAD")
+        with tarfile.open(found[name], "r:gz") as t:
+            other = [n for n, source in sources.items() if (t.extractfile(n) or io.BytesIO()).read() != there[source]]
+    except (OSError, EOFError, KeyError, ValueError, tarfile.TarError, zlib.error) as e:
+        return [f"{name}: could not compare its files with the commit ({e.__class__.__name__}: {e})"]
+    return [f"{name}: not the files of commit {(head or 'HEAD')[:12]}: {', '.join(sorted(other))} (collect it again from this commit)"] if other else []
 
 
 # ---- the QuickJS each runtime was built with ---------------------------------------------------
@@ -486,10 +520,11 @@ def check_linux_bundle(path, name):
                 key = entry.name
                 while key.startswith("./"):
                     key = key[2:]
-                if key in required:
-                    if key in members:
-                        raise SystemExit(f"{name}: duplicate {key}")
-                    members[key] = entry
+                if key not in required:
+                    raise SystemExit(f"{name}: {entry.name!r} doesn't belong in it (make_manifest.py --collect puts no such file there)")
+                if key in members:
+                    raise SystemExit(f"{name}: duplicate {key}")
+                members[key] = entry
             for key in required:
                 entry = members.get(key)
                 if not entry or not entry.isfile() or not entry.size:
@@ -625,7 +660,7 @@ def build(args):
     manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
                                   min_updater=getattr(args, "min_updater", None), notes=short,
                                   notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
-                                  older=getattr(args, "older", None))
+                                  older=getattr(args, "older", None), urgent=getattr(args, "urgent", False))
     shutil.rmtree(stage)
     os.makedirs(assets)
     rows = []
@@ -656,7 +691,7 @@ def build(args):
         "base": dl_page.LINUX_BASE if linux else dl_page.BASE, "linux": linux, "others": others, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
         "warnings": version_warnings(found, version, head) + linux_program_warnings(found, version, head)
-                    + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
+                    + linux_source_warnings(found, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
                     + debug_warnings(found, debug) + pin_problem(manifest) + notes_warnings(notes),
         "out": out, "dl": dl, "notes": notes, "manifest": manifest,
         "manifest_missing": [k for k in manifest["missing"] if k.startswith("linux-") == linux], "dirty": build_id.endswith("-dirty"), "version_source": source,
@@ -693,6 +728,9 @@ def use_signed_options(args):
     if dl_page.for_linux(m) != args.linux:
         raise ValueError("the signed folder is the release for Linux: add --linux" if dl_page.for_linux(m) else
                          "the signed folder is not a release for Linux: leave out --linux")
+    if getattr(args, "urgent", False) and m.get("urgent") is not True:
+        raise ValueError("--urgent requires a release signed as urgent")
+    args.urgent = m.get("urgent") is True
     for name in ("released", "min_updater"):
         if getattr(args, name) not in (None, m.get(name)):
             raise ValueError(f"--{name.replace('_', '-')} is not what the signed release has")
@@ -949,6 +987,59 @@ def local_problems(plan, args):
     return problems
 
 
+def packed_windows_files(plan):
+    """Fingerprint the staged installer, including the actual compressed runtime."""
+    path = next((a["path"] for a in plan["assets"] if a["name"] == "CinderInstaller-windows-x86_64.exe"), None)
+    if not path:
+        raise ValueError("missing Windows x64 installer")
+    hashes = {}
+    runtime_evidence(pe_rcdata(path, 1), pe_rcdata(path, 3), hashes)
+    return hashes, hashlib.sha256(pe_rcdata(path, 5)).hexdigest()
+
+
+def runtime_delivery_problems(plan, previous):
+    """Check a Windows x64 runtime-only update against the previous client release."""
+    if not previous:
+        return ["runtime delivery needs the previous Windows release"]
+    old = previous.get("version")
+    base = str(previous.get("build", "")).removeprefix(f"{old}+")
+    parse = sign_release.updater.parse_version
+    current, target = parse(old), parse(plan["version"])
+    if current is None or not str(previous.get("build", "")).startswith(f"{old}+") or not re.fullmatch("[0-9a-f]{7,40}", base):
+        return ["cannot identify the previous Windows source commit"]
+    if not plan["head"] or target is None or target <= current:
+        return ["runtime delivery needs a newer release and its source commit"]
+    new = plan["manifest"]
+    minimum = parse(new.get("min_updater"))
+    if new.get("min_updater") and (minimum is None or minimum > current):
+        return ["the previous updater cannot install this release"]
+    try:
+        before, after = (sign_release.updater.assets(m, ("windows", "x86_64")) for m in (previous, new))
+        paths = update_levels.changed(base, plan["head"])
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as e:
+        return [f"cannot verify runtime delivery: {e}"]
+    if update_levels.plan(paths)["level"] != "L2":
+        return ["expected a runtime change without changes requiring a full client build"]
+    for role, key in (("app", "content_sha256"), ("app", "list_sha256"), ("script", "sha256")):
+        digest = before[role].get(key)
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest) or digest != after[role].get(key):
+            return [f"cannot reuse the installed {role}: changed or missing {key}"]
+    if before["runtime"]["sha256"] == after["runtime"]["sha256"]:
+        return ["the Windows runtime is unchanged"]
+    try:
+        packed, script_hash = packed_windows_files(plan)
+    except (OSError, ValueError, struct.error) as e:
+        return [f"cannot verify installer contents: {e}"]
+    if script_hash != after["script"]["sha256"]:
+        return ["the installer and update contain different install scripts"]
+    if packed.pop(make_manifest.RUNTIME_DLL, None) != after["runtime"]["sha256"]:
+        return ["the installer and update contain different Windows runtimes"]
+    if (packed.pop(make_manifest.APP_LIST, None) != after["app"]["list_sha256"]
+            or make_manifest.app_content_id(packed) != after["app"]["content_sha256"]):
+        return ["the installer and update contain different Windows app files"]
+    return []
+
+
 def online_problems(plan, args, where):
     """What this release would do wrong when it takes the place of the one that is online: at this address, or in this
     copy of it (--older)."""
@@ -956,10 +1047,13 @@ def online_problems(plan, args, where):
         online = sign_release.online_manifest(where)
     except ValueError as e:
         return [str(e)]
+    delivery = runtime_delivery_problems(plan, online) if getattr(args, "check_runtime_only", False) else []
     if not online:
+        if delivery:
+            return delivery
         print(f"\nThere is no release at {where} yet, so this one takes nothing away.")
         return []
-    out = sign_release.left_out(plan["manifest"], online, args.drop or ())
+    out = delivery + sign_release.left_out(plan["manifest"], online, args.drop or ())
     new, old = (sign_release.updater.parse_version(x["version"]) or (0,) for x in (plan, online))
     builds = sorted((plan["build"], online["build"]), key=len)      # (the same one again is fine; git can write its commit longer by then)
     if new <= old and not builds[1].startswith(builds[0]):
@@ -1203,6 +1297,8 @@ def main(argv=None):
                     help="installed launchers older than this only report the release (docs/updater.md)")
     ap.add_argument("--older", metavar="DIR", help="a copy of the tree that is online now at the same address: the download page lists its "
                                                    "versions, and a dry run says whether this release can take its place")
+    ap.add_argument("--check-runtime-only", action="store_true", help="require a Windows x64 runtime-only update from the previous release")
+    ap.add_argument("--urgent", action="store_true", help="label this update as urgent without changing update settings")
     ap.add_argument("--notes", metavar="FILE",
                     help="the release's text (plain, UTF-8) for the update notice and the release page. Default: the commit titles")
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
@@ -1224,6 +1320,8 @@ def main(argv=None):
                                                      "GitHub's latest release stays the one for Windows")
     ap.add_argument("--repo", default=GITHUB_REPO, help=f"default: {GITHUB_REPO}")
     args = ap.parse_args(argv)
+    if args.check_runtime_only and (args.linux or args.publish or not (args.draft or args.older)):
+        ap.error("--check-runtime-only needs a Windows dry run with --older or a Windows draft")
     for stream in (sys.stdout, sys.stderr):   # commit titles may hold characters a Windows console code page lacks
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
@@ -1310,7 +1408,7 @@ def main(argv=None):
     else:
         print("\nPatch maps: not looked at (--maps does, a draft always does).")
     if not args.draft:
-        return 0
+        return 2 if args.check_runtime_only and online else 0
 
     try:
         add_signed(plan, args.signed, args.tested)

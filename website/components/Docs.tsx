@@ -1,5 +1,6 @@
 import Enhancements from './Enhancements';
 import DocsMenu from './DocsMenu';
+import ThemeLabPlace from './ThemeLabPlace';
 import docs from '../generated/docs.json';
 import './docs.css';
 
@@ -22,6 +23,7 @@ export default function Docs({ page }: { page: string }) {
       />
       <article className="lesson">
         <div dangerouslySetInnerHTML={{ __html: html }} />
+        {page === 'themes' && <ThemeLabPlace />}
         <div className="chapter-links">
           {before && <a href={before.address}>← {before.title}</a>}
           {after && <a href={after.address}>{after.title} →</a>}

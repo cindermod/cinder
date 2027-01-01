@@ -6,6 +6,10 @@
 // On Wayland a browser that is open already only comes to the front with an activation token, and those the
 // compositor gives to the window that was clicked: Discord's. So a web link goes the way Phoenix's own do
 // there (symbol open_url: it gets a token and asks the portal, then the desktop's programs).
+//
+// A discord:// link (a plugin opens a channel or message, core/js.cpp n_navigate) is for this Discord. Beside a regular
+// Discord those links belong to that one, and xdg-open brought it to the front instead. So Cinder's launcher gets them
+// ($CINDER_LAUNCHER): it starts a second Phoenix, which hands the link to the running one and ends.
 #include <windows.h>
 #include "platform/linux/dbus.h"
 #include "platform/linux/os.h"
@@ -20,8 +24,10 @@
 #include "core/utf8_text.h"
 #include "core/wpath.h"
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 std::string file_uri(const std::string& path) {
@@ -72,9 +78,21 @@ bool open_by_phoenix(const std::string& target) {
     }
     return answer == 1;
 }
+
+const char* own_launcher(const std::string& target) {   // (null: another link, or Cinder wasn't started by its launcher)
+    const char* l = target.rfind("discord://", 0) == 0 ? getenv("CINDER_LAUNCHER") : nullptr;
+    return l && *l && access(l, X_OK) == 0 ? l : nullptr;
+}
 }  // namespace
 
 bool os_open(const std::string& target, std::string& why) {
+    if (const char* launcher = own_launcher(target)) {
+        const char* a[] = {launcher, target.c_str(), nullptr};
+        const int st = os_run_a_while(a, 5000);
+        if (st == 0 || st == kStillRunning) return true;
+        why = "Cinder's launcher failed (" + std::to_string(st) + ")";   // (not xdg-open then: it may open the other Discord)
+        return false;
+    }
     if (open_by_phoenix(target)) return true;
     const char* a[] = {"xdg-open", target.c_str(), nullptr};
     // Where xdg-open knows no desktop it is the program itself that runs and is waited for: one that still

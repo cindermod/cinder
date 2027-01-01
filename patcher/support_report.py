@@ -22,10 +22,10 @@ _FEATURES = (
     "http.response", "http.block", "http.url", "message.send", "message.cancel", "clipboard", "links",
     "navigate", "links.hook", "toast", "notice", "notify", "menu.message", "menu.user", "menu.channel",
     "menu.guild", "menu.role", "menu.expression", "menu.element", "modal", "commands", "composer.text",
-    "composer.refuse", "composer.stickerToDraft", "slot.chatbar", "slot.message", "slot.serverList",
-    "slot.account", "slot.settingsFooter", "message.click", "channel.click", "text.messageHeader",
+    "composer.refuse", "composer.stickerToDraft", "slot.chatbar", "slot.channelToolbar", "slot.message", "slot.messagePopover", "slot.serverList",
+    "slot.memberList", "slot.account", "slot.settingsFooter", "message.click", "channel.click", "text.messageHeader",
     "text.authorName", "text.replyName", "text.memberRow", "text.dmRow", "text.channelRow", "text.typing",
-    "color.user", "color.voice", "message.authorColor", "redraw", "spoilers.reveal", "image.inline",
+    "color.user", "color.voice", "message.authorColor", "color.memberRow", "redraw", "spoilers.reveal", "image.inline",
     "image.paint", "image.decode", "files.pick", "speech", "theme", "assets", "loading.quotes", "keys",
     "voice.elapsed", "choices", "native.lists", "updater",
 )

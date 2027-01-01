@@ -24,7 +24,8 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
       const id = selected;
       links.forEach((link, i) => {
         const current = guides[i].id === id;
-        const first = guides[i].querySelector<HTMLInputElement>('input[type=radio]');
+        // (The question about Discord's new app has no first choice.)
+        const first = guides[i].querySelector<HTMLInputElement>('.methods:not(.asks) > input[type=radio]');
         if (first && current && guides[i].hidden) first.checked = true;
         guides[i].hidden = !current;
         if (current) link.setAttribute('aria-current', 'true');

@@ -451,7 +451,7 @@ func firstBuildOutcome(dock: Bool) -> String {
 
 /// What the launcher and this installer make in Cinder's folder, and with "purge" what the runtime keeps
 /// there (as linux.py's DATA_NAMES). Nothing else is deleted: a file Cinder does not know is somebody's.
-let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed"]
+let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userplugins", "themes", "plugin-types", "plugin-builds", "plugin-data", "userplugins-removed"]
 // The names with something that changes are exactly as Cinder writes them, so that no name somebody gave a file matches:
 // .log.<6 letters or digits> (install.sh, mktemp), takeover.json.broken-<1 to 99> and datastore.json.bad-<unix time>.
 let ourNames = ["progress.txt", "progress.txt.tmp", ".log." + String(repeating: "[0-9A-Za-z]", count: 6), "progress-detail.txt",
@@ -461,7 +461,8 @@ let ourNames = ["progress.txt", "progress.txt.tmp", ".log." + String(repeating: 
 let damaged = "settings.json.damaged-" + String(repeating: "[0-9]", count: 13)
 // cinder-settings-before-import-<unix time>.json, or -<1 to 99>.json for more in one second: made before an import of Vencord settings.
 let beforeImport = "cinder-settings-before-import-" + String(repeating: "[0-9]", count: 10)
-let dataNames = ["settings.json", "settings.json.tmp", damaged + "-[0-9]", damaged + "-[1-9][0-9]",
+let dataNames = [".cinder-save-" + String(repeating: "[0-9A-Za-z]", count: 6) + ".tmp",
+                 "settings.json", "settings.json.tmp", damaged + "-[0-9]", damaged + "-[1-9][0-9]",
                  "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp",
                  "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "msglog.jsonl.old", "notification-log.json",
                  "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "user-plugins.json",

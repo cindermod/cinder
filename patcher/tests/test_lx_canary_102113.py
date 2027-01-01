@@ -69,3 +69,25 @@ def test_paint_svg_on_windows(monkeypatch, scale, found):
     else:
         with pytest.raises(phxpatch.PatchError, match="paint_svg: expected 1, found 0"):
             phxpatch.sym_paint_svg(img)
+
+
+def made_up_paint(monkeypatch, wrapped, args):
+    svg_rs, inner, wrapper = 0x1000, 0x2000, 0x3000
+    option = "\ncmp dword ptr [r9 + 8], -1" if wrapped else ""
+    funcs = {svg_rs: "call 0x2000", inner: "movss xmm1, dword ptr [rcx + 0x43b4]" + option,
+             wrapper: "mov dword ptr [rsp + 0x50], 0xffffffff\ncall 0x2000"}
+    img = SimpleNamespace(func_of=lambda f: (f & ~0xfff, (f & ~0xfff) + 0x40), disasm=lambda b, e: code(funcs[b]))
+    monkeypatch.setattr(phxpatch, "_location_funcs_any", lambda img, path: {svg_rs})
+    monkeypatch.setattr(phxpatch, "_call_sites", lambda img, f: [wrapper + 8, svg_rs + 8] if f == inner else [])
+    monkeypatch.setattr(phxpatch, "_stack_args", lambda img, f: args if f == inner else 8)
+    return img, inner, wrapper
+
+
+def test_paint_svg_is_the_small_wrapper_where_there_is_one(monkeypatch):
+    img, _, wrapper = made_up_paint(monkeypatch, True, 9)
+    assert phxpatch.sym_paint_svg(img) == wrapper
+
+
+def test_without_a_wrapper_there_is_only_paint_svg(monkeypatch):
+    img, inner, _ = made_up_paint(monkeypatch, False, 8)
+    assert phxpatch.sym_paint_svg(img) == inner

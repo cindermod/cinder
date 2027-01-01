@@ -37,6 +37,7 @@ typedef unsigned long DWORD;
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include "core/starter_click.h"
 #include <memory>
 #include <deque>
 #include <algorithm>
@@ -64,26 +65,39 @@ extern char** environ;
 #include <unordered_set>
 #include "core/plugin_authors.h"
 #include "core/plugins.h"
+#include "core/plugin_start_notes.h"
 #include "core/plugin_notes.h"
 #include "core/safe_mode.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/card_colors.h"
+#include "ui/page_gif.h"
 #include "ui/page_parts.h"
+#include "ui/option_number.h"
+#include "ui/option_state.h"
+#include "ui/slider_track.h"
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/theme_boost.h"
+#include "ui/theme_home.h"
+#include "ui/theme_icons.h"
+#include "ui/theme_sounds.h"
 #include "ui/text_pool.h"
 #include "ui/tree_window.h"
+#include "ui/ui_scale.h"
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
 #include "core/notify.h"
 #include "core/picked_file.h"
 #include "core/platform.h"
+#include "core/unsaved.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
 #include "core/js.h"
+#include "core/native_plugins.h"
+#include "core/user_native.h"
 #include "core/user_questions.h"
 #include "core/smolstr.h"
 #include "core/utf8_text.h"
@@ -109,7 +123,7 @@ static bool takes_presses() { return true; }   // platform/mac/ui_inject_mac.cpp
 bool click_actions_takes_presses();                                               // ui/click_actions.cpp
 static bool takes_presses() { return click_actions_takes_presses(); }
 #endif
-bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
+bool ui_inject_hovered(uint64_t id);                                              // ui/ui_inject.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
 // without plugins in between.
@@ -265,11 +279,14 @@ const std::string& intern(const std::string& s) {
 // Rc<dyn Fn(...)>: RcBox {strong, weak, capture}. Phoenix frees the box with its own allocator
 // once the widget is dropped, so it comes from alloc_or_oom.
 //
-// The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
-// stable (the registry only grows at startup), so a click on an old frame's widget still lands.
-struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_SOURCE,
-                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER };
+// Only the plugin's registry slot survives a reload. Capture the revision of the list
+// that supplied an option or theme, not a second snapshot taken while binding the control.
+struct Capture {
+    uint64_t action, revision;
+    constexpr Capture(uint64_t a, uint64_t r = 0) : action(a), revision(r) {}
+};
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_PLAY_GIFS, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_SWAP, K_ADD, K_SOURCE,
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD, K_TAB };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -293,12 +310,35 @@ int notif_style() {
     for (int i = 0; i < 3; i++) if (v == kNotifStyles[i]) return i;
     return 0;
 }
+std::weak_ptr<const std::string> g_remove_ask;   // UI thread, expires with the displayed removal identity
+uint64_t g_remove_since = 0;
+bool g_remove_reveal = false;   // only until the dialog has shown both choices
+uint32_t g_review_shown = 0;
+uint64_t g_review_since = 0;
+userplugins::PageReads g_page_reads;   // UI thread: since when an open plugin's page shows a question of the Plugins page too
+bool g_review_reveal = false;   // only until the plugin's page has scrolled to the download's choices
+constexpr size_t kYes = 1, kInPage = 2;   // opt of K_ANSWER and K_DOWNLOAD
+// The question belongs to the definition that opened it, even when a replacement has the same name.
+struct LiveQuestion {
+    size_t plugin = (size_t)-1;
+    uint64_t revision = 0, since = 0;
+    bool matches(size_t i, const PluginDef& p) const {
+        return plugin == i && revision && revision == p.revision && p.live == 0;
+    }
+} g_live_ask;
+uint64_t g_cpp_ask = 0;   // UI thread: the last click that brought the question about a plugin's C++
+CinderTabs g_tabs;   // UI thread, transient navigation only
+std::atomic<bool> g_themes_inline{false};
+#ifdef __APPLE__
+constexpr bool kThemesTab = false;
+#else
+constexpr bool kThemesTab = true;
+#endif
 std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3 with settings
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
 void (*g_expand_cb)(const std::string& plugin, bool open) = nullptr;
-void (*g_credit_cb)(size_t credit, uint64_t user, bool open) = nullptr;
-std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
+option_states::OpenPages g_pages;   // protected by g_expand_mu
 
 // A plugin option changed on this page: JS runs its onChange (Vencord calls it for every change,
 // not only the plugin's own writes) and answers with the options its hidden() now hides.
@@ -306,27 +346,25 @@ void (*g_setting_cb)(const std::string& plugin, const std::string& key) = nullpt
 void option_changed(const PluginDef* p, const PluginOption* o) {
     if (p && o && g_setting_cb) g_setting_cb(p->name, o->key);
 }
-// Options a Vencord hidden() / disabled() function hides or disables now, per plugin (set from the
-// JS thread).
-struct OptionState { std::unordered_set<std::string> hidden, disabled; };
-std::mutex g_option_state_mu;
-std::unordered_map<std::string, OptionState> g_option_state;
-std::unordered_set<size_t> g_in_modal;   // ... of those, the ones shown in a Phoenix modal
+
+
 std::string modal_key(const PluginDef& p) { return std::string("plugin:") + p.name; }
 
-void set_callback(uint8_t* widget, size_t slot, const void* const* vtable, uint64_t action) {
+void set_callback(uint8_t* widget, size_t slot, const void* const* vtable, Capture action) {
     uint64_t* rc = (uint64_t*)fn<Alloc>(F_ALLOC)(8, 0x10 + sizeof(Capture));
-    rc[0] = 1; rc[1] = 1; rc[2] = action;
+    rc[0] = 1; rc[1] = 1; memcpy(rc + 2, &action, sizeof action);
     *(void**)(widget + slot) = rc;
     *(const void* const**)(widget + slot + 8) = vtable;
 }
 
-const PluginDef* plugin_at(size_t i) {
-    const auto& ps = cinder_plugins();
-    return i < ps.size() ? &ps[i] : nullptr;
+PluginList::Record plugin_at(size_t i) {
+    auto entry = cinder_plugins().pin(i);
+    return entry && !entry->gone ? entry : nullptr;
 }
-const PluginOption* option_at(const PluginDef* p, size_t i) {
-    return p && i < p->options.size() ? &p->options[i] : nullptr;
+const PluginOption* option_at(const PluginDef* p, const Capture& control, OptionType type) {
+    const auto* o = plugin_option_for(p, control.revision, opt_of(control.action), type);
+    if (!o) return nullptr;
+    return option_states::editable(p->name, o->key) ? o : nullptr;
 }
 
 nlohmann::json option_value(const PluginDef& p, const PluginOption& o) {
@@ -363,32 +401,60 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         redraw_after_change(app);
         return;
     }
+    if (kind_of(a) == K_PLAY_GIFS) {     // (ui/page_gif_host.cpp asks for it at each frame)
+        cinder_setting_set_bool("Cinder", kPlayGifs, checked != 0);
+        redraw_after_change(app);
+        return;
+    }
     if (kind_of(a) == K_DEV_MODE) {
         cinder_setting_set_bool("Cinder", "developmentMode", checked != 0);
+        cinder_sync_dev_files();
+        if (!checked) {
+            g_live_ask = {};
+            cinder_end_live_reload();
+        }
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_NATIVE_CODE) {   // (on only when everything for it is there; off always)
+        if (!cinder_dev_mode()) return;
+        if (!checked || native_plugins::checks().ready) cinder_setting_set_bool("Cinder", "nativeCode", checked != 0);
         redraw_after_change(app);
         return;
     }
     if (kind_of(a) == K_THEME) {   // plugin field: index into themes_list()
         std::vector<ThemeInfo> list = themes_list();
         size_t i = plugin_of(a);
-        if (i < list.size()) {
-            themes_set_enabled(list[i].file, checked != 0);
-            vp_log("native page: theme %zu of %zu -> %d", i + 1, list.size(), (int)checked);
+        if (const auto* theme = theme_for_switch(list, self->revision, i)) {
+            const bool sounds = opt_of(a) == 1;
+            if (sounds) themes_set_sounds(theme->file, checked != 0);
+            else themes_set_enabled(theme->file, checked != 0);
+            vp_log("native page: theme %zu of %zu%s -> %d", i + 1, list.size(), sounds ? ", its sounds" : "", (int)checked);
             themes_apply(app);
         }
         native_page_request_redraw();
         return;
     }
-    const PluginDef* p = plugin_at(plugin_of(a));
-    if (kind_of(a) == K_ENABLE && p && p->off) {
-        // turned off for this version of Discord: the saved choice stays
+    const auto p = plugin_at(plugin_of(a));
+    if ((kind_of(a) == K_ENABLE || kind_of(a) == K_LIVE) && (!p || !self->revision || p->revision != self->revision)) {
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_ENABLE && p && p->fixed_enabled().has_value()) {
+        // A stale event must not overwrite the saved choice of a fixed switch.
     } else if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
         vp_log("native page: %s enabled -> %d%s", p->file_name ? "a user plugin" : p->name, (int)checked, ok ? "" : " (not saved)");
+    } else if (kind_of(a) == K_LIVE && p) {
+        if (checked && p->live == 0) g_live_ask = {plugin_of(a), p->revision, plat::now_ms()};
+        else if (!checked && p->live > 0) {
+            g_live_ask = {};
+            cinder_user_plugin_live(p->name, false);
+        }
     } else if (kind_of(a) == K_BOOL && p) {
-        if (const PluginOption* o = option_at(p, opt_of(a))) {
+        if (const PluginOption* o = option_at(p.get(), *self, OptionType::Boolean)) {
             cinder_setting_set_bool(p->name, o->key, checked != 0);
-            option_changed(p, o);
+            option_changed(p.get(), o);
         }
     }
     redraw_after_change(app);
@@ -397,9 +463,8 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 // ------------------------------------------------------------------ backup & restore
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
-// ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
-// Of a Vencord backup the page first shows what it would change (slot "import:vencord",
-// js/cinder/vencordImport.js). The file dialogs run on their own thread.
+// ({"settings": {...}}) plus "cinder": 1. Of a backup, Cinder's or Vencord's, the page first shows what
+// it would change (slot "import:vencord", js/cinder/vencordImport.js). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
 std::string g_backup_status;
@@ -495,12 +560,8 @@ DWORD WINAPI backup_thread(LPVOID param) {
             else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
-            else if (d.contains("cinder")) {
-                if (cinder_settings_import(d)) set_backup_status("Settings imported.");
-                else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
-            } else {
-                set_backup_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
-            }
+            else set_backup_status(cinder_js_preview_vencord(text, false, "", d.contains("cinder") ? kBackupFileMax : kVencordFileMax)
+                ? "" : "Could not show what the file would change: Cinder's plugins are off. Nothing was changed.");
         }
     }
 #ifdef _WIN32
@@ -522,7 +583,7 @@ const char kNotifModal[] = "notification-log", kLogsModal[] = "cinder-logs", kCr
 struct Credit { const char* name; uint64_t user; const char* role; const char* github; const char* website; };
 const Credit kCredits[] = {
     {"Inimi", 301062520679170066ull, "Creator", "InimicalPart", "https://inimi.dev"},
-    {"nathan", 443504332814417941ull, "Contributor", "narphaaa", nullptr},
+    {"nathan", 443504332814417941ull, "Contributor", "narphaaa", "https://narphaaa.com/"}, // private-check: ok, unchanged public contributor ID
     {"Ray", 516333697163853828ull, "Contributor", "1rb", nullptr},   // private-check: ok, the account Ray chose for the credits
     {"SoulThread", 514961805517258772ull, "Contributor", "soulthread2597", "https://soulthread.dev"},
 };
@@ -832,6 +893,11 @@ bool spawn_after_exit(const char* run, std::vector<std::string> args) {
 
 void relaunch_now() {
 #ifdef _WIN32
+    const auto quiet = plugin_start_notes().try_relaunch();
+    if (!quiet) {
+        tell_user("Cinder is checking recently started plugins. Try Relaunch Discord again in a minute or quit normally.");
+        return;
+    }
     wchar_t exe[4096];
     DWORD n = GetModuleFileNameW(nullptr, exe, 4096);
     if (!n || n >= 4096) { vp_log("settings: relaunch failed (no exe path)"); return; }
@@ -897,16 +963,13 @@ std::atomic<int64_t> g_link_hover{-1};   // the link under the mouse (without th
 void open_credit(size_t i) {
     if (i >= kCreditCount) return;
     vp_log("settings: credits: %s", kCredits[i].name);
-    if (modal_ready() && modal_request_open(credit_key(i))) {
-        if (g_credit_cb) g_credit_cb(i, kCredits[i].user, true);   // their picture and name (js/cinder/credits.js)
-        return;
-    }
+    if (modal_ready() && modal_request_open(credit_key(i))) return;
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
 }
 
 // An author's Discord profile, in the browser: a click on this page has no way to open Phoenix's own (nav_open_user_profile).
 void open_author(size_t plugin, size_t author) {
-    const PluginDef* p = plugin_at(plugin);
+    const auto p = plugin_at(plugin);
     if (!p || author >= p->author_ids.size()) return;
     const std::string url = author_profile_url(p->author_ids[author]);
     if (url.empty()) return;
@@ -917,6 +980,11 @@ void open_author(size_t plugin, size_t author) {
 void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     uint64_t a = self->action;
     switch (kind_of(a)) {
+    case K_TAB: {
+        const CinderTabLayout layout{kThemesTab, g_themes_inline, cinder_dev_mode()};
+        if (g_tabs.select(static_cast<CinderTab>(opt_of(a)), layout)) redraw_after_change(app);
+        return;
+    }
     case K_RELAUNCH:
         relaunch_now();   // returns only when it failed
         return;
@@ -1000,12 +1068,33 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         themes_reload();
         return;
     }
-    if (kind_of(a) == K_ANSWER) {   // plugin field: the question's id. opt 1: yes
-        cinder_user_answer(plugin_of(a), opt_of(a) == 1);
+    if (kind_of(a) == K_DOWNLOAD) {
+        const bool yes = opt_of(a) & kYes;
+        if (!g_review_shown || g_review_shown != plugin_of(a)) return;
+        if (yes && (plat::now_ms() - g_review_since < (uint64_t)userplugins::kReadMs ||
+                    ((opt_of(a) & kInPage) && !g_page_reads.read(userplugins::PageReads::Download, g_review_shown, (int64_t)plat::now_ms()))))
+            return tell_user("Check the download first, then choose Save File again.");
+        cinder_download_answer(g_review_shown, yes);
+        g_review_shown = 0;
+        return;
+    }
+    if (kind_of(a) == K_ANSWER) {   // plugin field: the question's id
+        const bool yes = opt_of(a) & kYes;
+        if (yes && (opt_of(a) & kInPage) && !g_page_reads.read(userplugins::PageReads::Question, plugin_of(a), (int64_t)plat::now_ms()))
+            return tell_user("That was quick. Read it first, then click again.");
+        cinder_user_answer(plugin_of(a), yes);
         return;
     }
     size_t pi = plugin_of(a);
-    const PluginDef* p = plugin_at(pi);
+    const auto p = plugin_at(pi);
+    if (kind_of(a) == K_LIVE) {   // the question below that switch. opt 1: yes
+        if (!p || self->revision != p->revision || !g_live_ask.matches(pi, *p)) return;
+        if (opt_of(a) == 1 && plat::now_ms() - g_live_ask.since < (uint64_t)userplugins::kReadMs) return tell_user("That was quick. Read it first, then click again.");
+        g_live_ask = {};
+        if (opt_of(a) == 1) cinder_user_plugin_live(p->name, true);
+        redraw_after_change(app);
+        return;
+    }
 #ifndef __APPLE__
     if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: cindercore.log
         std::wstring dir = native_page_cinder_dir();
@@ -1015,10 +1104,10 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         const bool folder = opt_of(a) != 3;
         if (!folder) dir += L"\\cindercore.log";
         // Off the UI thread: the disk and Explorer can take a moment to answer.
-        const bool types = opt_of(a) == 1 && cinder_dev_mode();
-        plat::start_thread(256 << 10, [dir, folder, types] {
+        const bool plugins = opt_of(a) == 1;
+        plat::start_thread(256 << 10, [dir, folder, plugins] {
             if (folder) CreateDirectoryW(dir.c_str(), nullptr);
-            if (types) cinder_dev_files(false);
+            if (plugins) cinder_watch_user_plugins();
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
@@ -1036,45 +1125,91 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     if (kind_of(a) == K_OPEN) { mac_open_dir(opt_of(a)); return; }   // platform/mac/backup_mac.mm
 #endif
     if (kind_of(a) == K_NEW_PLUGIN) {
-        plat::start_thread(256 << 10, [] {
+        static dev_files::StarterClick starter;
+        if (!cinder_dev_mode()) return;
+        auto started = starter.begin(plat::now_ms());
+        if (!started) return;
+        plat::start_thread(256 << 10, [started] {
+            started->store(true);
             const std::string name = cinder_new_plugin();
-            if (name.empty()) return tell_user("Couldn't make a new plugin. Check if your disk is full.");
-            const std::string text = "Made " + name + " in your plugins folder. Cinder asks about it the next time you open Discord.";
+            if (name.empty()) {
+                if (cinder_dev_mode()) tell_user("Couldn't create the plugin and its editor files. Check folder permissions and free space.");
+                return;
+            }
+            cinder_watch_user_plugins();
+            const std::string text = "Made " + name + " in your plugins folder. Cinder asks about it now.";
             if (toast_available()) toast_show(text, 1);
             else cinder_notify("Cinder", text, nullptr);
         });
+        if (starter.failed(started)) tell_user("Couldn't start New Plugin. Please try again.");
+        return;
+    }
+    if (kind_of(a) == K_ADD) {   // opt 0: a file, 1: a link, 2: an update of this plugin from its link
+        if (opt_of(a) == 0) cinder_add_plugin();
+        else if (opt_of(a) == 1) cinder_add_plugin_link();
+        else if (p && p->link) cinder_add_plugin_link(p->name);
+        return;
+    }
+    if (kind_of(a) == K_CPP) {   // opt 1: "Check Again" in the settings, 2 and 3: the answer to the question
+        if (opt_of(a) == 1) { if (!cinder_dev_mode()) return; native_plugins::check_again(); redraw_after_change(app); }
+        else if (p && p->file && opt_of(a) == 3 && plat::now_ms() - g_cpp_ask < (uint64_t)userplugins::kReadMs) tell_user("That was quick. Read it first, then click again.");
+        else if (p && p->file) g_cpp_ask = opt_of(a) == 0 ? plat::now_ms() : g_cpp_ask, cinder_user_plugin_native(p->name, opt_of(a) == 3 ? NativeClick::yes : opt_of(a) == 2 ? NativeClick::no : NativeClick::build);
+        return;
+    }
+    if (kind_of(a) == K_SWAP) {   // opt 1: the user's. Only what the button said when it was drawn
+        if (!p || p->gone || !p->swap_button || self->revision != p->revision || p->swap_mine == (opt_of(a) == 1)) return;
+        cinder_user_plugin_swap(p->name, opt_of(a) == 1);
+        return;
+    }
+    if (kind_of(a) == K_REMOVE) {
+        if (!p || !p->removal || p->gone) return;
+        if (opt_of(a) == 0) {
+            g_remove_ask = p->removal;
+            g_remove_reveal = true;
+            g_remove_since = plat::now_ms();
+        } else {
+            if (g_remove_ask.lock() != p->removal) return;
+            if (opt_of(a) == 1 && plat::now_ms() - g_remove_since < (uint64_t)userplugins::kReadMs)
+                return tell_user("Read the list of affected files first, then choose Move Files again.");
+            g_remove_ask.reset();
+            g_remove_reveal = false;
+            if (opt_of(a) == 1) cinder_user_plugin_remove(p->name, *p->removal);
+        }
+        redraw_after_change(app);
         return;
     }
     if (kind_of(a) == K_EXPAND) {
+        if (!p || !self->revision || self->revision != p->revision) return;
         bool open, was_modal;
         {
             std::lock_guard<std::mutex> lk(g_expand_mu);
-            open = !g_expanded.erase(pi);
-            if (open) g_expanded.insert(pi);
-            was_modal = g_in_modal.erase(pi) != 0;
+            if (plugin_at(pi) != p) return;
+            open = g_pages.open(pi);
+            was_modal = !open && g_pages.close(pi);
         }
-        if (p && g_expand_cb) g_expand_cb(p->name, open);
+        if (open) g_page_reads.opened();
+        if (g_expand_cb) g_expand_cb(p->name, open);
         // Vencord opens a plugin's settings in a modal; inline under the card when modals are off.
-        if (p && open && modal_ready() && modal_request_open(modal_key(*p))) {
-            std::lock_guard<std::mutex> lk(g_expand_mu);
-            g_in_modal.insert(pi);
-        } else if (p && !open && was_modal) {
+        if (open && modal_ready() && modal_request_open(modal_key(*p))) {
+            bool shown;
+            {
+                std::lock_guard<std::mutex> lk(g_expand_mu);
+                shown = g_pages.show_modal(pi);
+            }
+            if (!shown) modal_request_close(modal_key(*p));
+        } else if (was_modal) {
             modal_request_close(modal_key(*p));
         }
     } else if ((kind_of(a) == K_DEC || kind_of(a) == K_INC) && p) {
-        if (const PluginOption* o = option_at(p, opt_of(a))) {
+        if (const PluginOption* o = option_at(p.get(), *self, OptionType::Number); o && !o->markers.empty()) {
             nlohmann::json v = option_value(*p, *o);
             double d = v.is_number() ? v.get<double>() : 0;
             bool up = kind_of(a) == K_INC;
-            double next = d + (up ? 1 : -1);
-            if (!o->markers.empty()) {
-                // A slider: move to the next marker in that direction, staying on the slider's range.
-                next = up ? o->markers.back() : o->markers.front();
-                for (double m : o->markers)
-                    if (up ? (m > d + 1e-9 && m < next) : (m < d - 1e-9 && m > next)) next = m;
-            }
+            double next = up ? o->markers.back() : o->markers.front();
+            for (double m : o->markers)
+                if (up ? (m > d + 1e-9 && m < next) : (m < d - 1e-9 && m > next)) next = m;
             cinder_setting_set_number(p->name, o->key, next);
-            option_changed(p, o);
+            option_changed(p.get(), o);
         }
     }
     redraw_after_change(app);
@@ -1104,13 +1239,14 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void* app) {
         redraw_after_change(app);
         return;
     }
-    const PluginDef* p = plugin_at(plugin_of(a));
-    const PluginOption* o = option_at(p, opt_of(a));
+    const auto p = plugin_at(plugin_of(a));
+    if (kind_of(a) != K_SELECT) return;
+    const PluginOption* o = option_at(p.get(), *self, OptionType::Select);
     if (!o) return;
     if (v.empty() || i >= o->choices.size()) return;
     cinder_setting_set(p->name, o->key, o->choices[i].value);
     vp_log("native page: %s.%s -> choice %zu", p->name, o->key, i);
-    option_changed(p, o);
+    option_changed(p.get(), o);
     redraw_after_change(app);
 }
 
@@ -1134,7 +1270,16 @@ constexpr size_t kPosition = 0x275, kInset = 0x1c8;
 // seen in mana's Scroll component (0x98d8050), which gives its div the id "mana-scroll" when it has
 // none. gpui keeps a scrolled element's offset in element state, which needs an id.
 size_t kElementId = 0x390;   // Linux: field ui_element_id (0 when unknown: no scrolling)
-size_t kA11yLabel = 0, kA11yRole = 0;   // Linux: fields a11y_label and a11y_role (0 when unknown)
+size_t kA11yLabel = 0, kA11yRole = 0;   // Linux, Windows: fields a11y_label and a11y_role (0 when unknown)
+void read_a11y() {
+    const int64_t label = cinder_field_opt("a11y_label", 0), role = cinder_field_opt("a11y_role", 0);
+    if (kElementId && label > 0 && label < 0x400 && label % 8 == 0 && role >= 0x400 && role < 0x1000) {
+        kA11yLabel = (size_t)label;
+        kA11yRole = (size_t)role;
+    } else {
+        vp_log("native page: a11y_label and a11y_role not found on this build, screen readers get no names for plugins' buttons");
+    }
+}
 // gpui Window: viewport_size (Size<Pixels>, two f32) — Linux: field ui_window_viewport (0: unknown).
 size_t kViewport = 0;
 // Interactivity: tracked_scroll_handle (Option<ScrollHandle>, null = None) — Linux and Windows:
@@ -1156,6 +1301,17 @@ BOOL CALLBACK tallest_zed(HWND h, LPARAM lp) {
     HWND* out = (HWND*)lp;
     if (GetClientRect(h, &r) && (!*out || (GetClientRect(*out, &best) && r.bottom > best.bottom))) *out = h;
     return TRUE;
+}
+// The largest window of Phoenix in logical pixels.
+bool client_size_win(float& w, float& h) {
+    HWND at = nullptr;
+    EnumWindows(tallest_zed, (LPARAM)&at);
+    RECT r;
+    if (!at || !GetClientRect(at, &r)) return false;
+    const UINT dpi = GetDpiForWindow(at);
+    w = (float)(r.right - r.left) * 96.0f / (float)(dpi ? dpi : 96);
+    h = (float)(r.bottom - r.top) * 96.0f / (float)(dpi ? dpi : 96);
+    return true;
 }
 float client_height_win() {
     HWND h = GetForegroundWindow();
@@ -1188,6 +1344,9 @@ float viewport_height(const void* window) {
 }
 
 void put_len(uint8_t* p, uint32_t tag, float v) { memcpy(p, &tag, 4); memcpy(p + 4, &v, 4); }
+// A length Cinder chose, in px at Discord's zoom of 100%. One that was measured (the window's height, a scrollbar) is
+// already as it is on the screen: put_len.
+void put_px(uint8_t* p, float v) { put_len(p, 0, v * ui_scale()); }
 // 0xRRGGBBAA -> gpui Hsla (h, s, l, a in 0..1).
 void put_hsla(uint8_t* p, uint32_t rgba) {
     float r = (rgba >> 24 & 255) / 255.f, g = (rgba >> 16 & 255) / 255.f, b = (rgba >> 8 & 255) / 255.f, a = (rgba & 255) / 255.f;
@@ -1255,7 +1414,7 @@ void add_layered(DivBuf& parent, DivBuf& child, const nlohmann::json& st) {
     memcpy(parent.b, t.b, kDiv);
 }
 
-void add_switch(DivBuf& parent, const char* id, bool checked, const char* label, const char* desc, uint64_t action) {
+void add_switch(DivBuf& parent, const char* id, bool checked, const char* label, const char* desc, Capture action) {
     SwitchBuf a, b;
     fn<SwNew>(F_SW_NEW)(a.b, id, strlen(id), checked ? 1 : 0);
     SStr l = sstr(label);
@@ -1277,7 +1436,7 @@ void div_map(DivBuf& d, Fn f) {
     memcpy(d.b, t.b, kDiv);
 }
 
-void add_button(DivBuf& parent, const char* id, const char* label, uint64_t action) {
+void add_button(DivBuf& parent, const char* id, const char* label, Capture action) {
     ButtonBuf btn;
     SStr l = sstr(label);
     fn<BtnNew>(F_BTN_NEW)(btn.b, id, strlen(id), &l);
@@ -1342,7 +1501,7 @@ void probe_button_styles() {
            (long long)scale, (long long)icon);
 }
 #endif
-void add_button(DivBuf& parent, const char* id, const char* label, uint64_t action, BtnStyle st) {
+void add_button(DivBuf& parent, const char* id, const char* label, Capture action, BtnStyle st) {
     ButtonBuf btn;
     if (st.fallback && (st.icon < 0 || g_btn_icon <= 0)) label = st.fallback;   // no icons: a text button
     SStr l = sstr(label);
@@ -1367,6 +1526,9 @@ std::string title_of(const char* key) {
     return r;
 }
 
+// The plugin's own name for a setting ("ID List"), else one made from its key.
+std::string title_of(const PluginOption& o) { return o.title && *o.title ? o.title : title_of(o.key); }
+
 std::string json_text(const nlohmann::json& v) {
     if (v.is_string()) return v.get<std::string>();
     if (v.is_null()) return "";
@@ -1385,7 +1547,7 @@ void no_dropdowns(const char* missing) {
 
 // Discord's dropdown. Option values are their indexes ("0", "1", ...); picked < 0: none.
 void add_select(DivBuf& parent, const std::string& id, const std::string& label,
-                const std::vector<const char*>& labels, int picked, uint64_t act) {
+                const std::vector<const char*>& labels, int picked, Capture act) {
     if (!g_dropdowns) {
         add_select_value(parent, label, picked >= 0 && (size_t)picked < labels.size() ? labels[picked] : nullptr);
         return;
@@ -1425,8 +1587,8 @@ void add_select(DivBuf& parent, const std::string& id, const std::string& label,
 // 8px from a heading to its content, 16px between groups, 20px around the lines between sections.
 // Colours come from the active theme, read once per build, so the pages follow light/dark and
 // Cinder themes; the fallbacks are Phoenix's dark theme.
-struct Look { uint32_t text, muted, card, line, warn_bg, warn_line; };
-Look g_look{0xf3f3f4ff, 0xabacb2ff, 0x97979f14, 0x97979f33, 0xf8a30014, 0xfcb529ff};
+struct Look { uint32_t text, muted, card, line, warn_bg, warn_line, warn_text; };
+Look g_look{0xf3f3f4ff, 0xabacb2ff, 0x97979f14, 0x97979f33, 0xf8a30014, 0xfcb529ff, 0xfcb529ff};
 void read_look(void* app) {
     g_look.text = themes_token(app, "text-default", 0xf3f3f4ff);
     g_look.muted = themes_token(app, "text-muted", 0xabacb2ff);
@@ -1434,6 +1596,7 @@ void read_look(void* app) {
     g_look.line = themes_token(app, "border-normal", 0x97979f33);
     g_look.warn_bg = themes_token(app, "background-feedback-mod-warning", 0xf8a30014);
     g_look.warn_line = themes_token(app, "border-feedback-warning", 0xfcb529ff);
+    g_look.warn_text = themes_token(app, "text-feedback-warning", 0xfcb529ff);   // the border's colour is too dark to read
 }
 
 // macOS writes only the StyleRefinement fields checked on its build (docs/mac-ui-abi.md: text
@@ -1452,7 +1615,7 @@ uint8_t* style_of(DivBuf& d) {
 void st_text(DivBuf& d, float size, float weight, uint32_t color) {
     uint8_t* S = text_style_of(d);
     if (!S) return;
-    if (size > 0) put_len(S + kFontSize, 0, size);
+    if (size > 0) put_px(S + kFontSize, size);
     if (weight > 0 && style_of(d)) put_len(S + kFontWeight, 1, weight);
     uint32_t one = 1;
     memcpy(S + kTextColor, &one, 4);
@@ -1464,13 +1627,13 @@ void st_box(DivBuf& d, uint32_t bg, float radius, float py, float px) {
     if (!S) return;
     if (style_of(d)) {
         if (bg) { memset(S + kBackground, 0, 0x48); put_hsla(S + kBackground + 8, bg); }
-        if (radius > 0) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, radius);
+        if (radius > 0) for (int i = 0; i < 4; i++) put_px(S + kRadius + i * 8, radius);
     }
-    if (py >= 0) { put_len(S + kPadding, 0, py); put_len(S + kPadding + 16, 0, py); }
-    if (px >= 0) { put_len(S + kPadding + 8, 0, px); put_len(S + kPadding + 24, 0, px); }
+    if (py >= 0) { put_px(S + kPadding, py); put_px(S + kPadding + 16, py); }
+    if (px >= 0) { put_px(S + kPadding + 8, px); put_px(S + kPadding + 24, px); }
 }
 // Width: px, or a fraction of the parent (frac = true).
-void st_width(DivBuf& d, float v, bool frac) { if (uint8_t* S = style_of(d)) put_len(S + kWidth, frac ? 2 : 0, v); }
+void st_width(DivBuf& d, float v, bool frac) { if (uint8_t* S = style_of(d)) put_len(S + kWidth, frac ? 2 : 0, frac ? v : v * ui_scale()); }
 void st_justify_between(DivBuf& d) { if (uint8_t* S = style_of(d)) S[kJustify] = 6; }
 // StyleRefinement on 2.0.101321 (docs/native-settings-plan.md): flex_grow Option<f32> at 0xf0,
 // flex_shrink at 0xf8, border_widths Edges<Option<AbsoluteLength>> at 0x110, min_size at 0x1f8,
@@ -1499,14 +1662,17 @@ void st_no_shrink(DivBuf& d) { if (uint8_t* S = style_of(d)) put_len(S + kFlexSh
 // Normal 0, Nowrap 1) at 0xcd (docs/native-settings-plan.md); macOS checks it in the map
 // (style_text_white_space).
 constexpr size_t kWhiteSpace = 0xcd;
-void st_one_line(DivBuf& d) {
+bool st_nowrap(uint8_t* S) {
 #ifdef __APPLE__
     static const bool ok = cinder_field("style_text_white_space", -1) == (int64_t)kWhiteSpace;
-    if (!ok) return;
+    if (!ok) return false;
 #endif
+    if (S) S[kWhiteSpace] = 1;
+    return S != nullptr;
+}
+void st_one_line(DivBuf& d) {
     uint8_t* S = style_of(d);
-    if (!S) return;
-    S[kWhiteSpace] = 1;
+    if (!st_nowrap(S)) return;
     S[kOverflowX] = 2;   // Overflow::Hidden
     S[kOverflowY] = 2;
 }
@@ -1568,10 +1734,25 @@ bool scroll_read(const uint8_t* h, float v[3]) {
     return true;
 }
 
-// Back to the top (not while gpui has the offset borrowed).
+// Only change the offset while gpui has neither it nor its handle borrowed.
+uint8_t* writable_scroll_offset(uint8_t* h) {
+    if (!h || *(int64_t*)(h + 0x10) != 0) return nullptr;
+    uint8_t* off = *(uint8_t**)(h + 0x40);
+    return off && *(int64_t*)(off + 0x10) == 0 ? off : nullptr;
+}
+
 void scroll_to_top(uint8_t* h) {
-    uint8_t* off = h ? *(uint8_t**)(h + 0x40) : nullptr;
-    if (off && *(int64_t*)(off + 0x10) == 0) memset(off + 0x18, 0, 8);
+    if (uint8_t* off = writable_scroll_offset(h)) memset(off + 0x18, 0, 8);
+}
+
+bool scroll_to_end(uint8_t* h) {
+    uint8_t* off = writable_scroll_offset(h);
+    if (!off) return false;
+    // The last layout's maximum does not include the new question. At prepaint gpui
+    // clamps this to the new end (zero if everything fits).
+    const float y = -1'000'000.0f;
+    memcpy(off + 0x1c, &y, sizeof y);
+    return true;
 }
 
 // The box scrolls with the handle's offset; gpui fills in its bounds and max offset at prepaint.
@@ -1610,8 +1791,8 @@ void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_colo
     if (uint8_t* S = style_of(thumb)) {
         S[kPosition] = 1;
         put_len(S + kInset, 0, t.top);
-        put_len(S + kInset + 8, 0, right);
-        put_len(S + kWidth, 0, width);
+        put_px(S + kInset + 8, right);
+        put_px(S + kWidth, width);
         put_len(S + kHeight, 0, t.length);
     }
     add_div(area, thumb);
@@ -1619,7 +1800,7 @@ void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_colo
 
 void gap_px(DivBuf& d, float px) {
     DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, d.b, px);
+    fn<DivGap>(F_GAP)(t.b, d.b, px * ui_scale());
     memcpy(d.b, t.b, kDiv);
 }
 // A vertical stack with a fixed gap (px).
@@ -1638,7 +1819,7 @@ void hrow(DivBuf& out, float gap) {
 void space(DivBuf& parent, float px) {
     DivBuf d;
     fn<DivNew>(F_DIV)(d.b, &kLoc);
-    if (uint8_t* S = style_of(d)) put_len(S + kHeight, 0, px);
+    if (uint8_t* S = style_of(d)) put_px(S + kHeight, px);
     add_div(parent, d);
 }
 
@@ -1715,8 +1896,9 @@ void grid_filler(DivBuf& r) {
 void text_block(DivBuf& parent, const char* title, const char* desc) {
     DivBuf b;
     stack(b, 2);
-    if (title && *title) add_label(b, title, 15, 600, g_look.text);
-    if (desc && *desc) add_label(b, desc, 13, 0, g_look.muted);
+    // The sizes of Phoenix's own switch rows, which stand between these.
+    if (title && *title) add_label(b, title, 16, 600, g_look.text);
+    if (desc && *desc) add_label(b, desc, 14, 0, g_look.muted);
     add_div(parent, b);
 }
 
@@ -1724,7 +1906,7 @@ void text_block(DivBuf& parent, const char* title, const char* desc) {
 // An icon that acts as a button, laid out at the icon's size like Vencord's bare cog. Linux has
 // no press listener for plain divs yet, so the click is Phoenix's ghost button, centred in a
 // small box that clips it: its padding takes no room and its hover stays a chip around the icon.
-void icon_action(DivBuf& parent, const char* id, const char* icon, const char* fallback, uint64_t act) {
+void icon_action(DivBuf& parent, const char* id, const char* icon, const char* fallback, Capture act) {
     BtnStyle st{BV_GHOST, BS_SMALL, phoenix_icon(icon), fallback};
     if (g_btn_icon <= 0) { add_button(parent, id, "", act, st); return; }
     DivBuf box;
@@ -1732,17 +1914,17 @@ void icon_action(DivBuf& parent, const char* id, const char* icon, const char* f
     st_no_shrink(box);
     st_width(box, 26, false);
     if (uint8_t* S = style_of(box)) {
-        put_len(S + kHeight, 0, 26.0f);
+        put_px(S + kHeight, 26.0f);
         S[kJustify] = 4;
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
-        for (int k = 0; k < 4; k++) put_len(S + kRadius + k * 8, 0, 6.0f);
+        for (int k = 0; k < 4; k++) put_px(S + kRadius + k * 8, 6.0f);
     }
     add_button(box, id, "", act, st);
     add_div(parent, box);
 }
 
-void add_switch_only(DivBuf& parent, const char* id, bool checked, uint64_t action) {
+void add_switch_only(DivBuf& parent, const char* id, bool checked, Capture action) {
     SwitchBuf a, b;
     fn<SwNew>(F_SW_NEW)(a.b, id, strlen(id), checked ? 1 : 0);
     SStr l = sstr(" ");   // a (blank) label makes Phoenix lay the switch out as a row, toggle at the end
@@ -1753,7 +1935,7 @@ void add_switch_only(DivBuf& parent, const char* id, bool checked, uint64_t acti
     // Phoenix's switch keeps room for its label even when there is none. The row is made wider
     // than needed (the toggle sits at its right end) and shown through a toggle-sized box that
     // clips the rest; clipped parts take no clicks either.
-    if (uint8_t* S = style_of(row)) put_len(S + kWidth, 0, 120.0f);
+    if (uint8_t* S = style_of(row)) put_px(S + kWidth, 120.0f);
     column(box, 0);
     st_no_shrink(box);
     st_width(box, 46, false);
@@ -1763,7 +1945,7 @@ void add_switch_only(DivBuf& parent, const char* id, bool checked, uint64_t acti
 }
 
 void select_box(DivBuf& parent, float w, bool frac, const std::string& id, const std::vector<const char*>& labels,
-                int picked, uint64_t act) {
+                int picked, Capture act) {
     DivBuf box;
     column(box, 0);
     add_select(box, id, std::string(), labels, picked, act);
@@ -1781,16 +1963,82 @@ void add_select(DivBuf& parent, const PluginDef& p, size_t pi, const PluginOptio
     }
     DivBuf b;
     stack(b, 8);
-    text_block(b, pooled(title_of(o.key)), o.description);
-    select_box(b, 0, false, std::string("cinder-op-") + p.name + "-" + o.key, labels, picked, action(K_SELECT, pi, oi));
+    text_block(b, pooled(title_of(o)), o.description);
+    select_box(b, 0, false, std::string("cinder-op-") + p.name + "-" + o.key, labels, picked, {action(K_SELECT, pi, oi), p.revision});
     add_div(parent, b);
 }
 
 bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, bool numeric = false);
 
+void* g_app = nullptr;      // App*, from the current render
+void* g_window = nullptr;   // Window*, from the current render
+
+// A SLIDER's track: segments that each set their value when clicked, or when the mouse comes over them with the button
+// still down (ui/slider_track.h). UI thread. g_tracks: the definition each drawn track was made from, by plugin and
+// option; g_drag: the track a press began on.
+std::unordered_map<uint64_t, uint64_t> g_tracks;
+uint64_t g_drag = 0;
+bool mouse_down() {
+#ifdef _WIN32
+    return (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
+#else
+    return false;   // clicks only
+#endif
+}
+
+// False where boxes take no clicks: the - and + buttons are all there is then.
+bool add_track(DivBuf& row, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
+    if (!takes_presses()) return false;
+    const std::vector<double> stops = slider_track::stops(o.markers, o.minimum && o.maximum);
+    if (stops.size() < 2 || !slider_track::id(pi, oi, stops.size() - 1)) return false;
+    const nlohmann::json v = option_value(p, o);
+    const int handle = slider_track::handle_at(o.markers, stops.size(), v.is_number() ? v.get<double>() : o.markers.front());
+    const uint32_t filled = themes_token(g_app, "background-brand", 0x5865f2ff);
+    g_tracks[slider_track::id(pi, oi, 0)] = p.revision;
+    DivBuf track;
+    hrow(track, 0);
+    st_grow(track);
+    for (int i = 0; i < (int)stops.size(); i++) {
+        DivBuf hit, bar;   // hit: as high as the handle, so the thin line is easy to click
+        hrow(hit, 0);
+        st_grow(hit);
+        fn<DivNew>(F_DIV)(bar.b, &kLoc);
+        st_width(bar, 1.0f, true);
+        if (uint8_t* S = style_of(bar)) put_px(S + kHeight, i == handle ? 20.0f : 6.0f);
+        st_box(bar, i == handle ? 0xffffffff : i < handle ? filled : 0x97979f55, i == handle ? 3.0f : 0, -1, -1);
+        add_div(hit, bar);
+        if (uint8_t* S = style_of(hit)) { put_px(S + kHeight, 24); S[kCursor] = 5; }   // pointer
+        const uint64_t id = kPressTag | slider_track::id(pi, oi, (size_t)i);
+        ui_inject_add_press(hit.b, id);
+        ui_inject_add_hover(hit.b, id);
+        add_div(track, hit);
+    }
+    add_div(row, track);
+    return true;
+}
+
+void set_from_track(uint64_t link) {
+    const size_t pi = slider_track::plugin_of(link), oi = slider_track::opt_of(link), at = slider_track::segment_of(link);
+    const auto drawn = g_tracks.find(slider_track::id(pi, oi, 0));
+    const auto p = plugin_at(pi);
+    if (drawn == g_tracks.end() || !p) return;
+    const PluginOption* o = option_at(p.get(), {action(K_INC, pi, oi), drawn->second}, OptionType::Number);
+    if (!o || o->markers.empty()) return;
+    const std::vector<double> stops = slider_track::stops(o->markers, o->minimum && o->maximum);
+    if (at >= stops.size()) return;
+    const nlohmann::json v = option_value(*p, *o);
+    if (v.is_number() && v.get<double>() == stops[at]) return;
+    cinder_setting_set_number(p->name, o->key, stops[at]);
+    option_changed(p.get(), o);
+#ifdef _WIN32
+    modal_refresh_change_soon();   // (no App here: the open window's view is cached)
+#endif
+    native_page_request_page_redraw();
+}
+
 // One option, as in Vencord's plugin modal: switches as a row, everything else a label over its control.
 void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi, bool disabled) {
-    std::string title = title_of(o.key);
+    std::string title = title_of(o);
     std::string id = std::string("cinder-op-") + p.name + "-" + o.key;
     if (disabled) {
         // Vencord greys the control out; here the value is shown as muted text, with no control. One that isn't on
@@ -1811,7 +2059,7 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
     switch (o.type) {
         case OptionType::Boolean: {
             nlohmann::json v = option_value(p, o);
-            add_switch(root, pooled(id), v.is_boolean() && v.get<bool>(), pooled(title), o.description, action(K_BOOL, pi, oi));
+            add_switch(root, pooled(id), v.is_boolean() && v.get<bool>(), pooled(title), o.description, {action(K_BOOL, pi, oi), p.revision});
             return;
         }
         case OptionType::Select:
@@ -1826,10 +2074,20 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
     if (numeric && !o.markers.empty()) {
         DivBuf c;
         hrow(c, 8);
-        add_button(c, pooled(id + "-dec"), "-", action(K_DEC, pi, oi));
-        add_label(c, pooled(json_text(option_value(p, o))), 14, 600, g_look.text);
-        add_button(c, pooled(id + "-inc"), "+", action(K_INC, pi, oi));
+        add_button(c, pooled(id + "-dec"), "-", {action(K_DEC, pi, oi), p.revision});
+        const bool track = add_track(c, p, pi, o, oi);
+        if (track) add_button(c, pooled(id + "-inc"), "+", {action(K_INC, pi, oi), p.revision});
+        DivBuf now;   // always as wide, so + stays where it is while the value changes
+        hrow(now, 0);
+        st_width(now, 48, false);
+        st_no_shrink(now);
+        if (uint8_t* S = style_of(now)) S[kJustify] = 4;   // center
+        add_label(now, pooled(json_text(option_value(p, o))), 14, 600, g_look.text);
+        add_div(c, now);
+        if (!track) add_button(c, pooled(id + "-inc"), "+", {action(K_INC, pi, oi), p.revision});
         add_div(b, c);
+        // A slider with bounds also accepts values between markers. Reuse the number editor's validation.
+        if (o.minimum && o.maximum) add_string_field(b, p, o, true);
     } else if ((o.type == OptionType::String || o.type == OptionType::Select || numeric) && add_string_field(b, p, o, numeric)) {
         // the text field (a plain NUMBER is a text field too, as in Vencord)
     } else {
@@ -1843,8 +2101,6 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
 // created once and kept for the session; the text is read back every frame.
 alignas(16) uint8_t g_search[0x20];
 bool g_search_made = false;
-void* g_app = nullptr;      // App*, from the current render
-void* g_window = nullptr;   // Window*, from the current render
 
 // Copies a SharedString's text out (inline, static or Arc<str>).
 std::string sstr_text(const SStr& s) {
@@ -1875,7 +2131,12 @@ std::string search_text() {
 // changed elsewhere (an import, a plugin) is pushed into the field.
 // synced: the field's text when last looked at; stored: the setting's text then. Typing changes
 // the first, an outside change the second, so a number half typed ("2.") is never overwritten.
-struct alignas(16) StringField { uint8_t entity[0x20]; std::string synced, stored; };
+struct alignas(16) StringField {
+    uint8_t entity[0x20];
+    std::string synced, stored;
+    uint64_t revision = 0;
+    bool refresh = false, invalid = false;
+};
 std::unordered_map<std::string, StringField*> g_string_fields;   // "plugin\0key" -> field (leaked)
 const void* g_set_value_vtable = nullptr;
 
@@ -1912,6 +2173,34 @@ std::string field_text(const StringField& f) {
     return entity_field_text(g_app, f.entity, r) ? r : f.synced;
 }
 
+#ifdef _WIN32
+// Leyline's TextArea, the box of several lines: TextInput draws one line and doesn't take Enter, whatever its
+// FieldState allows. All four or none. The finders refuse a TextArea whose size and places they don't know (the patcher, _win_text_area).
+struct TextArea {
+    static constexpr size_t kSize = 0x1c0;   // the largest: 0x1b0 until 2.0.102170
+    // two Option<u8>, the least and the most: set or not, and the number. A map without the field is of an older build.
+    size_t rows = (size_t)cinder_field_opt("ui_text_area_rows", 0x198);
+    FieldNew state = (FieldNew)cinder_symbol_opt("ui_field_state_new_multi");
+    InputNew make = (InputNew)cinder_symbol_opt("ui_text_area_new");
+    InputStr placeholder = (InputStr)cinder_symbol_opt("ui_text_area_placeholder");
+    DivChild child = (DivChild)cinder_symbol_opt("ui_child_text_area");
+    explicit operator bool() const { return state && make && placeholder && child && rows >= 0x100 && rows + 4 <= kSize; }
+};
+static_assert(sizeof(InputBuf) >= TextArea::kSize, "InputBuf holds a TextArea too");
+const TextArea& text_area() {
+    static const TextArea t;
+    return t;
+}
+// out: `box` with the field in it. From min_rows to 15 lines, as in Discord's own dialogs; then it scrolls.
+void add_text_area(DivBuf& out, DivBuf& box, InputBuf& a, InputBuf& b, const void* entity, SStr& ph, uint8_t min_rows) {
+    text_area().make(a.b, entity);
+    text_area().placeholder(b.b, a.b, &ph);
+    const uint8_t rows[] = {1, min_rows, 1, 15};
+    memcpy(b.b + text_area().rows, rows, sizeof rows);
+    text_area().child(out.b, box.b, b.b);
+}
+#endif
+
 // Adds the option's text field; false when this build has no way to set a field's text.
 bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, bool numeric) {
     if (!g_text_fields || !g_set_value_vtable || !g_app || !g_window) return false;
@@ -1920,40 +2209,60 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
         return v.is_string() ? v.get<std::string>() : v.is_null() ? std::string() : v.dump();
     };
     std::string stored = stored_text();
-    auto save = [&](const std::string& text) {
-        if (!numeric) { cinder_setting_set_string(p.name, o.key, text); option_changed(&p, &o); return; }
-        const char* s = text.c_str();
-        char* end = nullptr;
-        double d = strtod(s, &end);
-        while (end && *end == ' ') end++;
-        if (!text.empty() && end && *end == 0 && std::isfinite(d)) { cinder_setting_set_number(p.name, o.key, d); option_changed(&p, &o); }
-    };
     std::string key = std::string(p.name) + '\0' + o.key;
     StringField*& f = g_string_fields[key];
-    if (!f) {
+    const bool created = !f;
+    if (created) {
         f = new StringField{};
-        fn<FieldNew>(F_FIELD_NEW)(f->entity, g_app, g_window);
-        WATCH_FIELD(f->entity);
-        if (!stored.empty() && !field_set(*f, stored)) vp_log("native page: could not fill %s.%s", p.name, o.key);
-        f->synced = f->stored = stored;
-    } else {
-        std::string cur = field_text(*f);
-        if (cur != f->synced) {
-            save(cur);
-            f->synced = cur;
-            f->stored = stored_text();
-        } else if (stored != f->stored) {
-            field_set(*f, stored);
-            f->synced = f->stored = stored;
+        FieldNew make = fn<FieldNew>(F_FIELD_NEW);
+#ifdef _WIN32
+        if (o.multiline) {
+            if (text_area()) make = text_area().state;
+            else vp_log("native page: no field of several lines on this build, %s.%s has one", p.name, o.key);
         }
+#endif
+        make(f->entity, g_app, g_window);
+        WATCH_FIELD(f->entity);
+    }
+    const std::string cur = created ? std::string() : field_text(*f);
+    if (created || f->refresh || f->revision != p.revision || (stored != f->stored && (numeric || cur == f->synced))) {
+        // Do not write a draft back when the page reopens or another editor changed the setting.
+        if (cur != stored && !field_set(*f, stored)) {
+            f->refresh = true;
+            vp_log("native page: could not fill %s.%s", p.name, o.key);
+            return false;
+        }
+        f->synced = f->stored = stored;
+        f->revision = p.revision;
+        f->refresh = f->invalid = false;
+    } else if (cur != f->synced) {
+        double d = 0;
+        f->invalid = numeric && !read_option_number(cur, o.minimum, o.maximum, d);
+        if (!f->invalid) {
+            if (numeric) cinder_setting_set_number(p.name, o.key, d);
+            else cinder_setting_set_string(p.name, o.key, cur);
+            option_changed(&p, &o);
+            f->stored = stored_text();
+        }
+        f->synced = cur;
     }
     InputBuf a, b;
-    fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
-    SStr ph = sstr(o.description && *o.description ? o.description : "");
-    fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &ph);
+    SStr ph = sstr(!o.markers.empty() ? "Exact value" : o.placeholder ? o.placeholder : numeric ? "Enter a number" : "Enter a value");
     DivBuf t;
-    fn<DivChild>(F_CHILD_INPUT)(t.b, root.b, b.b);
+#ifdef _WIN32
+    if (o.multiline && text_area()) {
+        add_text_area(t, root, a, b, f->entity, ph, 3);
+    } else
+#endif
+    {
+        fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
+        fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &ph);
+        fn<DivChild>(F_CHILD_INPUT)(t.b, root.b, b.b);
+    }
     memcpy(root.b, t.b, kDiv);
+    if (numeric && f->invalid) {
+        add_label(root, pooled(option_number_hint(o.minimum, o.maximum) + ". Current value " + f->stored + "."), 14, 0, g_look.text);
+    }
     return true;
 }
 
@@ -1995,7 +2304,7 @@ bool contains_ci(const char* hay, const std::string& needle) {
     return lower(h).find(lower(needle)) != std::string::npos;
 }
 
-void build_themes(DivBuf& root, bool own_page);
+
 
 // Vencord's Quick Actions: a card holding a grid of grey pills (icon and label), three to a row
 // and each as wide as its column. The pills are Phoenix's secondary buttons, so their colours,
@@ -2046,7 +2355,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
     else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
-    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what it would change first.",
+    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what a file would change first.",
               14, 0, g_look.muted);
     space(sec, 4);
     add_label(sec, "Settings Export contains:", 14, 600, g_look.text);
@@ -2058,6 +2367,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
         add_label(l, "\xE2\x80\x94 Notification Style", 14, 0, g_look.text);
         add_div(sec, l);
     }
+    add_label(sec, "The file also has the keys that you saved for Translate and Last.fm in it, so don't share it.", 14, 0, g_look.text);
     space(sec, 4);
     DivBuf b;
     hrow(b, 8);
@@ -2075,15 +2385,37 @@ void build_backup(DivBuf& root, const std::string& warning) {
     add_div(root, sec);
 }
 
-std::atomic<bool> g_themes_inline{false};
+
 std::atomic<bool> g_staff_visible{false};
+
+// The second switch of Development mode, and what it needs.
+void add_native_code(DivBuf& sec) {
+    space(sec, 8);
+    rule(sec);
+    space(sec, 8);
+    if (user_native::kUnavailable) return add_label(sec, user_native::kUnavailable, 14, 0, g_look.muted);
+    const native_plugins::Checks c = native_plugins::checks();
+    add_switch(sec, "cinder-native-code", native_plugins::wanted(), "Native code (C++)",
+               "Plugins in your plugins folder can have C++ code. Cinder builds it on your computer and asks before it does. Such code can do anything on your PC, not only in Discord, and Cinder can't stop it.",
+               action(K_NATIVE_CODE));
+    if (c.running) add_label(sec, "Looking for a compiler...", 14, 0, g_look.muted);
+    for (const auto& k : c.list) add_label(sec, pooled(k.name + ": " + k.text), 14, k.found ? 0 : 600, k.found ? g_look.muted : g_look.text);
+    if (!c.running && !c.ready) add_label(sec, "This can be turned on when everything is there.", 14, 0, g_look.muted);
+    if (!c.running) {
+        DivBuf row;
+        hrow(row, 8);
+        add_button(row, "cinder-native-check", "Check Again", action(K_CPP, 0, 1), {BV_SECONDARY, BS_SMALL});
+        space(sec, 4);
+        add_div(sec, row);
+    }
+}
 
 // Vencord's "Settings" section: its core switches, as rows (title and description on the left,
 // the switch on the right) with a thin line between them. Cinder's core settings: NoTrack's
 // "Block Discord Analytics" (Vencord shows the same option here) and, for accounts that see
 // Discord's staff pages, keeping Experiments.
 void build_core_settings(DivBuf& root) {
-    struct Row { const char* id; bool on; const char* title; const char* desc; uint64_t act; };
+    struct Row { const char* id; bool on; const char* title; const char* desc; Capture act; };
     std::vector<Row> rows;
     const auto& ps = cinder_plugins();
     for (size_t i = 0; i < ps.size(); i++) {
@@ -2093,18 +2425,21 @@ void build_core_settings(DivBuf& root) {
             if (strcmp(o.key, "disableAnalytics") != 0 || o.type != OptionType::Boolean) continue;
             nlohmann::json v = option_value(ps[i], o);
             rows.push_back({"cinder-core-analytics", v.is_boolean() && v.get<bool>(), "Block Discord Analytics", o.description,
-                            action(K_BOOL, i, k)});
+                            {action(K_BOOL, i, k), ps[i].revision}});
         }
     }
     if (g_staff_visible)
         rows.push_back({"cinder-keep-staff", cinder_setting_bool("Cinder", "keepStaffPage", false), "Keep Discord's Experiments page",
-                        "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. On: Experiments stays and Themes moves onto this page. Restart Discord to apply.",
+                        "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. When enabled, Experiments stays and Themes gets a tab on this page. Restart Discord to apply.",
                         action(K_KEEP_STAFF)});
     rows.push_back({"cinder-privacy-notes", cinder_setting_bool("Cinder", "privacyNotes", true), "Show privacy notes",
                     "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
                     action(K_PRIVACY_NOTES)});
+    rows.push_back({"cinder-play-gifs", cinder_setting_bool("Cinder", kPlayGifs, kPlayGifsDefault), "Play GIFs in themes",
+                    "A theme's GIF behind a page moves while you use Discord. That takes noticeably more of your processor, and a lot on a computer without a graphics card. It stands still when this is off, when Discord is in the background, or when your system asks for less movement.",
+                    action(K_PLAY_GIFS)});
     rows.push_back({"cinder-dev-mode", cinder_dev_mode(), "Development mode",
-                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it.",
+                    "For people who make plugins. Turning this on sets up your editor. New Plugin creates a starter plugin. Errors show the lines around them. When you turn this off, live reload stops. Loaded C++ stays active until Discord closes. Only the C++ part stays off at the next start.",
                     action(K_DEV_MODE)});
     DivBuf sec;
     section(sec, "Settings");
@@ -2114,6 +2449,7 @@ void build_core_settings(DivBuf& root) {
         if (r) { space(sec, 8); rule(sec); space(sec, 8); }
         add_switch(sec, rows[r].id, rows[r].on, rows[r].title, rows[r].desc, rows[r].act);
     }
+
     add_div(root, sec);
 }
 
@@ -2190,7 +2526,7 @@ void cinder_mark(DivBuf& parent) {
     uint8_t* S = style_of(disc);
     if (!S) return;   // not reached: Div::new always gives a style
     st_width(disc, 96, false);
-    put_len(S + kHeight, 0, 96.0f);
+    put_px(S + kHeight, 96.0f);
     st_box(disc, 0x1e1f22ff, 48, -1, -1);
     S[kPosition] = 0;   // relative: the layers are placed against it
     for (int i = 0; i < 3; i++) {
@@ -2270,7 +2606,7 @@ void cinder_modal(DivBuf& root, const std::string& key, const char* title, uint6
     if (uint8_t* S = style_of(root)) {
         float vh = viewport_height(g_window);
         float h = vh > 0 ? (std::max)(240.0f, vh - 96.0f) : 640.0f;
-        if (tall) put_len(S + kHeight, 0, (std::min)(h, 760.0f));
+        if (tall) put_len(S + kHeight, 0, (std::min)(h, 760.0f * ui_scale()));
         else put_len(S + kMaxHeight, 0, h);
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
@@ -2404,8 +2740,8 @@ bool credit_look(DivBuf& box, size_t i, const char* what) {
     return true;
 }
 
-// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay for
-// somebody Discord hasn't loaded by itself: nobody is asked for here.
+// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay if
+// the background lookup could not load a credit.
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;
@@ -2421,7 +2757,7 @@ void credit_modal(DivBuf& root, size_t i) {
         if (!avatar) hrow(disc, 0);
         st_no_shrink(disc);
         st_width(disc, 56, false);
-        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); if (!avatar) S[kJustify] = 4; }
+        if (uint8_t* S = style_of(disc)) { put_px(S + kHeight, 56.0f); if (!avatar) S[kJustify] = 4; }
         if (!avatar) {   // the initial in a flame-coloured disc
             st_box(disc, card::kBack, 28, -1, -1);
             add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
@@ -2442,7 +2778,11 @@ void credit_modal(DivBuf& root, size_t i) {
     }, buttons, false);
 }
 
+std::atomic<void (*)()> g_credits_cb{nullptr};
 void cinder_banner(DivBuf& root) {
+    static uint64_t told = 0;   // (the page is drawn again and again while it is open)
+    if (const uint64_t now = plat::now_ms(); now - told >= 1000)
+        if (auto* fn = g_credits_cb.load()) told = now, fn();
     DivBuf box, main;
     hrow(box, 16);
     st_box(box, card::kBack, 8, 16, 24);
@@ -2473,15 +2813,43 @@ void safe_mode_card(DivBuf& root) {
     space(root, 8);
 }
 
+// What isn't kept at the moment, on the pages where people change something. The notices of core/settings.cpp say it
+// themselves when saving is paused; all: also the one about a damaged file, which is no hurry (the Cinder page).
+void saving_cards(DivBuf& root, const std::string& warning, bool all) {
+    const unsaved::Cards settings = unsaved::settings_cards(!warning.empty(), cinder_settings_paused(), all);
+    const bool data = unsaved::failing(unsaved::kData) || unsaved::data_refused();
+    if (!settings.notice && !settings.failing && !data) return;
+#ifdef __APPLE__
+    const std::filesystem::path dir = plat::data_dir();
+#else
+    const std::filesystem::path dir = wpath(native_page_cinder_dir());
+#endif
+    const char* folder = pooled(path_text(dir));
+    const char* check = pooled(std::string("Check that your disk isn't full and that you may write in ") + folder + ". Cinder tries again by itself.");
+    if (settings.notice) {
+        info_card(root, "Settings recovery", {pooled(warning)}, true);
+        space(root, 20);
+    }
+    if (settings.failing) {
+        info_card(root, "Your changes aren't saved", {"Cinder can't write settings.json. What you change works, but it is gone when Discord closes.", check}, true);
+        space(root, 20);
+    }
+    if (unsaved::data_refused()) {
+        info_card(root, "Plugin data isn't saved", {"Cinder couldn't read datastore.json, where plugins keep their data, and couldn't set it aside either. So it leaves the file as it is: plugins have none of their data this time, and what they keep now is gone when Discord closes.",
+                                                    pooled(std::string("Check that you may read and write the file in ") + folder + ", then restart Discord.")}, true);
+        space(root, 20);
+    } else if (data) {
+        info_card(root, "Plugin data isn't saved", {"Cinder can't write datastore.json, where plugins keep their data. What is new in it is gone when Discord closes.", check}, true);
+        space(root, 20);
+    }
+}
+
 // The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
 void build_cinder(DivBuf& root) {
     const std::string warning = cinder_settings_warning();
-    if (!warning.empty()) {
-        info_card(root, "Settings recovery", {pooled(warning)}, true);
-        space(root, 20);
-    }
+    saving_cards(root, warning, true);
     safe_mode_card(root);
     cinder_banner(root);
     space(root, 20);
@@ -2500,7 +2868,9 @@ void build_cinder(DivBuf& root) {
         if (relaunch_possible()) qa.push_back({"cinder-relaunch", "Relaunch Discord", "Redo", action(K_RELAUNCH)});
         qa.push_back({"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)});
         qa.push_back({"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)});
-        if (cinder_dev_mode()) qa.push_back({"cinder-new-plugin", "New Plugin", "File", action(K_NEW_PLUGIN)});
+        qa.push_back({"cinder-add-plugin", "Add Plugin", "File", action(K_ADD)});
+        if (modal_ready()) qa.push_back({"cinder-add-link", "Add from a Link", "Link", action(K_ADD, 0, 1)});
+
         qa.push_back({"cinder-source", "View Source Code", "LinkExternalSmall", action(K_SOURCE)});
         quick_actions(sec, qa);
         add_div(root, sec);
@@ -2509,7 +2879,7 @@ void build_cinder(DivBuf& root) {
     build_core_settings(root);
     divider(root);
     build_notifications(root);
-    if (g_themes_inline) { divider(root); build_themes(root, false); }
+
     divider(root);
     build_backup(root, warning);
 }
@@ -2539,9 +2909,9 @@ void add_component(DivBuf& root, const PluginDef& p, const char* key) {
 
 // What a plugin's definition says about security and privacy, a line each under its description.
 void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
-    for (const char* t : p.security) add_label(d, t, size, 0, g_look.warn_line);
+    for (const char* t : p.security) add_label(d, t, size, 0, g_look.warn_text);
     if (cinder_setting_bool("Cinder", "privacyNotes", true))
-        for (const char* t : p.privacy) add_label(d, t, size, 0, g_look.warn_line);
+        for (const char* t : p.privacy) add_label(d, t, size, 0, g_look.warn_text);
 }
 
 // A name is one line on its card: a plugin's own can be as long as it likes.
@@ -2561,14 +2931,15 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     add_div(head, name);
     bool has = !p.options.empty() || !p.components.empty();
     icon_action(head, pooled(std::string("cinder-ex-") + p.name), has ? "Settings" : "CircleInformation",
-                has ? "Settings" : "Info", action(K_EXPAND, i));
-    if (p.off) add_label(head, "Off", 14, 600, g_look.muted);   // no switch: the saved choice counts again later
-    else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
+                has ? "Settings" : "Info", {action(K_EXPAND, i), p.revision});
+    if (const auto fixed = p.fixed_enabled()) add_label(head, *fixed ? "Required" : "Off", 14, 600, g_look.muted);
+    else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, {action(K_ENABLE, i), p.revision});
     add_div(c, head);
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
-    if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_line);
+    if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
+    if (p.swap) add_label(c, p.swap, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
@@ -2577,14 +2948,15 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
 void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
     DivBuf head, name;
     hrow(head, 8);
+    if (uint8_t* S = style_of(head)) S[kAlignItems] = 2;   // flex-start: the X stays at the top beside a long description
     stack(name, 4);
     st_grow(name);
     add_label(name, shown_name(p), 20, 700, g_look.text);
-    if (p.unchecked) add_label(name, p.unchecked, 13, 0, g_look.warn_line);
+    if (p.unchecked) add_label(name, p.unchecked, 13, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(name, p.description, 14, 0, g_look.text);
     add_plugin_notes(name, p, 13);
     add_div(head, name);
-    icon_action(head, pooled(std::string("cinder-cl-") + p.name), "XLarge", "Close", action(K_EXPAND, i));
+    icon_action(head, pooled(std::string("cinder-cl-") + p.name), "XLarge", "Close", {action(K_EXPAND, i), p.revision});
     add_div(c, head);
 }
 
@@ -2617,33 +2989,181 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
     if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }
 
-void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
+// A question of the Plugins page. It stands on the page of the plugin that it is about as well: an open page covers the others.
+// in_page: kInPage there, 0 on the Plugins page.
+void download_card(DivBuf& parent, const PluginDownload& review, size_t in_page) {
+    if (review.id != g_review_shown) {
+        g_review_shown = review.id;
+        g_review_since = plat::now_ms();
+    }
+    if (in_page && g_page_reads.drawn(userplugins::PageReads::Download, review.id, (int64_t)plat::now_ms())) g_review_reveal = true;
+    DivBuf c, row;
+    card(c, 16, 8);
+    st_border(c, g_look.warn_line);
+    add_label(c, pooled("Save " + review.file + " from " + review.host + "?"), 16, 600, g_look.text);
+    add_label(c, "Only save a plugin you chose and trust. Saving puts the file in your plugins folder.", 14, 0, g_look.text);
+    if (review.update) add_label(c, "This replaces the installed file. The old copy moves to userplugins-removed.", 14, 600, g_look.text);
+    hrow(row, 8);
+    const auto id = (in_page ? "page-" : "") + std::to_string(review.id);
+    add_button(row, pooled("cinder-download-no-" + id), "Cancel", action(K_DOWNLOAD, review.id, in_page), {});
+    add_button(row, pooled("cinder-download-yes-" + id), "Save File", action(K_DOWNLOAD, review.id, kYes | in_page), {BV_SECONDARY});
+    add_div(c, row);
+    add_div(parent, c);
+}
+void question_card(DivBuf& parent, const userplugins::Shown& q, size_t in_page) {
+    if (in_page) g_page_reads.drawn(userplugins::PageReads::Question, q.id, (int64_t)plat::now_ms());
+    const std::string id = (in_page ? "page-" : "") + std::to_string(q.id);
+    DivBuf c;
+    card(c, 16, 8);
+    st_box(c, g_look.warn_bg, 0, -1, -1);
+    st_border(c, g_look.warn_line);
+    add_label(c, pooled(q.title), 20, 600, g_look.text);
+    for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
+    for (const std::string& l : q.important) add_label(c, pooled(l), 14, 600, g_look.text);
+    add_label(c, "Plugins from outside Cinder can", 14, 600, g_look.text);
+    for (const std::string& l : q.can) add_label(c, pooled("\xE2\x80\xA2 " + l), 14, 0, g_look.text);
+    add_label(c, pooled(q.trust), 14, 0, g_look.text);
+    DivBuf row;
+    hrow(row, 8);
+    add_button(row, pooled("cinder-ask-no-" + id), q.replaces ? "Use Cinder's" : "Keep It Off", action(K_ANSWER, (size_t)q.id, in_page), {});
+    add_button(row, pooled("cinder-ask-yes-" + id), q.replaces ? "Use Mine" : "Allow", action(K_ANSWER, (size_t)q.id, kYes | in_page), {BV_SECONDARY});
+    add_div(c, row);
+    add_div(parent, c);
+}
+
+void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = nullptr) {
+    bool reopened;
+    { std::lock_guard<std::mutex> lk(g_expand_mu); reopened = g_pages.take_refresh(i); }
+    if (reopened) {
+        for (const PluginOption& o : p.options) {
+            if (o.type != OptionType::Number) continue;
+            auto it = g_string_fields.find(std::string(p.name) + '\0' + o.key);
+            if (it != g_string_fields.end() && it->second) it->second->refresh = true;
+        }
+    }
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
     if (p.note) {
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
     }
+    bool asked = false;
+    for (const userplugins::Shown& q : cinder_user_questions(p.name)) question_card(c, q, kInPage), asked = true;
+    if (p.swap) {
+        DivBuf box;
+        stack(box, 8);
+        add_label(box, p.swap, 14, 600, g_look.text);
+        if (p.swap_button && !asked) {   // (the question has the same two buttons)
+            DivBuf row;
+            hrow(row, 8);
+            add_button(row, pooled(std::string("cinder-swap-") + p.name), p.swap_button, {action(K_SWAP, i, p.swap_mine ? 0 : 1), p.revision}, {BV_SECONDARY, BS_SMALL});
+            add_div(box, row);
+        }
+        std::istringstream lines(p.swap_details ? p.swap_details : "");
+        for (std::string line; std::getline(lines, line);) add_label(box, pooled(line), 13, 0, g_look.muted);
+        add_div(c, box);
+    }
+    if (p.live >= 0)
+        add_switch(c, pooled(std::string("cinder-live-") + p.name), p.live > 0, "I'm working on this plugin",
+                   "Live reload: every change in its folder runs without asking, right after you save it.", {action(K_LIVE, i), p.revision});
+    if (g_live_ask.plugin == i && !g_live_ask.matches(i, p)) g_live_ask = {};
+    if (g_live_ask.matches(i, p)) {
+        DivBuf ask;
+        card(ask, 16, 8);
+        st_border(ask, g_look.warn_line);
+        add_label(ask, pooled(std::string("Working on ") + p.name + "?"), 16, 600, g_look.text);
+        add_label(ask, "Every change in this folder runs without asking. Only do this with a plugin that you write yourself: whatever a program or another person puts into the folder runs too, and can read your messages and act as you.", 14, 0, g_look.text);
+        add_label(ask, "It switches itself off after 14 days without a change.", 14, 0, g_look.text);
+        DivBuf row;
+        hrow(row, 8);
+        add_button(row, pooled(std::string("cinder-live-no-") + p.name), "Keep Asking", {action(K_LIVE, i, 0), p.revision}, {});
+        add_button(row, pooled(std::string("cinder-live-yes-") + p.name), "Run Every Change", {action(K_LIVE, i, 1), p.revision}, {BV_SECONDARY});
+        add_div(ask, row);
+        add_div(c, ask);
+    }
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
         add_label(a, "Authors", 16, 600, g_look.text);
+        if (p.unchecked && std::none_of(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; }))
+            add_label(a, "The plugin says this itself. Cinder hasn't checked it.", 13, 0, g_look.muted);   // (with profiles plugin_authors says it)
         plugin_authors(a, p, i);
         add_div(c, a);
+    }
+    if (p.unchecked) {
+        DivBuf can;
+        stack(can, 4);
+        add_label(can, "What it can do", 16, 600, g_look.text);
+        for (const char* t : plugin_notes::kPowers) add_label(can, t, 14, 0, g_look.muted);
+        if (p.authors.empty()) add_label(can, "It doesn't say who made it.", 14, 0, g_look.muted);
+        add_div(c, can);
+    }
+    if (p.cpp) {
+        DivBuf box;
+        stack(box, 4);
+        add_label(box, "C++ code", 16, 600, g_look.text);
+        std::istringstream lines(p.cpp);
+        for (std::string line; std::getline(lines, line);) add_label(box, pooled(line), 14, 0, p.cpp_bad ? g_look.text : g_look.muted);
+        if (p.cpp_button) {
+            DivBuf row;
+            hrow(row, 8);
+            space(box, 4);
+            // The no is where "Build" was: a double click is no yes.
+            if (p.cpp_ask) add_button(row, pooled(std::string("cinder-cpp-no-") + p.name), "Don't Build It", action(K_CPP, i, 2), {BV_SECONDARY, BS_SMALL});
+            add_button(row, pooled(std::string("cinder-cpp-") + p.name), p.cpp_button, action(K_CPP, i, p.cpp_ask ? 3 : 0), {BV_SECONDARY, BS_SMALL});
+            add_div(box, row);
+        }
+        add_div(c, box);
     }
     if (!p.options.empty() || !p.components.empty()) {
         DivBuf box;
         stack(box, 16);
         add_label(box, "Settings", 16, 600, g_look.text);
-        OptionState st;
-        {
-            std::lock_guard<std::mutex> lk(g_option_state_mu);
-            auto it = g_option_state.find(p.name);
-            if (it != g_option_state.end()) st = it->second;
+        const auto st = option_states::read(p.name);
+        for (size_t k = 0; k < p.options.size(); k++) {
+            const auto& o = p.options[k];
+            const bool hidden = st.hidden.count(o.key) != 0;
+            const bool disabled = o.unavailable || st.disabled.count(o.key) != 0;
+            if (hidden || disabled) {
+                // A field can return with the same definition after another option changes.
+                // Discard the old draft, including a keystroke the last paint did not consume.
+                auto f = g_string_fields.find(std::string(p.name) + '\0' + o.key);
+                if (f != g_string_fields.end() && f->second) f->second->refresh = true;
+            }
+            if (!hidden) add_option(box, p, i, o, k, disabled);
         }
-        for (size_t k = 0; k < p.options.size(); k++)
-            if (!st.hidden.count(p.options[k].key)) add_option(box, p, i, p.options[k], k, st.disabled.count(p.options[k].key) > 0);
         for (const char* key : p.components)
             if (!st.hidden.count(key)) add_component(box, p, key);
+        add_div(c, box);
+    } else {
+        add_label(c, "There are no settings for this plugin.", 14, 0, g_look.muted);
+    }
+    if (p.file) {
+        DivBuf box, row;
+        stack(box, 8);
+        add_label(box, "File", 16, 600, g_look.text);
+        add_label(box, pooled(std::string(p.file) + " in your plugins folder"), 14, 0, g_look.muted);
+        hrow(row, 8);
+        if (p.link && modal_ready()) {
+            add_label(box, pooled(std::string("From ") + p.link + ". Cinder looks for an update only when you click the button, and that server then sees your IP address."), 14, 0, g_look.muted);
+            add_button(row, pooled(std::string("cinder-update-") + p.name), "Check for an Update", action(K_ADD, i, 2), {BV_SECONDARY, BS_SMALL});
+        }
+        add_button(row, pooled(std::string("cinder-remove-") + p.name), "Remove", action(K_REMOVE, i), {BV_SECONDARY, BS_SMALL});
+        add_div(box, row);
+        if (const auto review = cinder_download_review(); review.id && review.update && review.plugin == p.name) {
+            download_card(box, review, kInPage);
+            if (g_review_reveal && scroll_to_end(scroll)) g_review_reveal = false;
+        }
+        if (p.removal && p.removal == g_remove_ask.lock()) {
+            add_label(box, pooled(std::string("Move ") + p.file + " to userplugins-removed?"), 16, 600, g_look.text);
+            if (p.siblings) add_label(box, pooled(std::string("This also removes ") + p.siblings + "."), 14, 0, g_look.text);
+            add_label(box, "Your settings stay. Erasing Cinder data during uninstall deletes removed plugins and their settings.", 14, 0, g_look.text);
+            DivBuf choices;
+            hrow(choices, 8);
+            add_button(choices, pooled(std::string("cinder-keep-") + p.name), "Keep It", action(K_REMOVE, i, 2), {});
+            add_button(choices, pooled(std::string("cinder-move-") + p.name), "Move Files", action(K_REMOVE, i, 1), {BV_SECONDARY});
+            add_div(box, choices);
+            if (g_remove_reveal && scroll_to_end(scroll)) g_remove_reveal = false;
+        }
         add_div(c, box);
     }
 }
@@ -2686,44 +3206,33 @@ void plugin_modal(DivBuf& root, const PluginDef& p, size_t i) {
     st_box(body, 0, 0, 20, 24);
     ScrollState& s = g_scrolls[modal_key(p)];
     st_scroll_tracked(body, "cinder-plugin-modal", s);
-    plugin_body(body, p, i);
+    plugin_body(body, p, i, s.h);
     scroll_area(area, body, s, themes_token(g_app, "scrollbar-thin-thumb", 0x1a1a1eff));
     add_div(root, area);
 }
 
 // In a start with plugins off a switch shows what is saved, which is what counts at the next start.
 bool switch_on(const PluginDef& p) {
+    if (auto fixed = p.fixed_enabled()) return *fixed;
     return cinder_safe_start() ? cinder_setting_bool(p.name, "enabled", p.enabledByDefault) : cinder_plugin_enabled(p.name, p.enabledByDefault);
 }
 
 // The files in the plugins folder that wait for an answer (core/user_questions.h), before everything else on the page.
 void user_questions(DivBuf& root) {
+    if (const auto review = cinder_download_review(); review.id) {
+        download_card(root, review, 0);
+        space(root, 12);
+    }
     for (const userplugins::Shown& q : cinder_user_questions()) {
-        const std::string id = std::to_string(q.id);
-        DivBuf c;
-        card(c, 16, 8);
-        st_box(c, g_look.warn_bg, 0, -1, -1);
-        st_border(c, g_look.warn_line);
-        add_label(c, pooled(q.title), 20, 600, g_look.text);
-        for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
-        for (const std::string& l : q.important) add_label(c, pooled(l), 14, 600, g_look.text);
-        add_label(c, "Plugins from outside Cinder can", 14, 600, g_look.text);
-        for (const std::string& l : q.can) add_label(c, pooled("\xE2\x80\xA2 " + l), 14, 0, g_look.text);
-        add_label(c, pooled(q.trust), 14, 0, g_look.text);
-        DivBuf row;
-        hrow(row, 8);
-        add_button(row, pooled("cinder-ask-no-" + id), "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
-        add_button(row, pooled("cinder-ask-yes-" + id), "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
-        add_div(c, row);
-        add_div(root, c);
+        question_card(root, q, 0);
         space(root, 12);
     }
 }
 
 void build_plugins(DivBuf& root) {
     const auto& ps = cinder_plugins();
-    std::vector<size_t> order(ps.size());
-    for (size_t i = 0; i < order.size(); i++) order[i] = i;
+    std::vector<size_t> order;
+    for (size_t i = 0; i < ps.size(); i++) if (!ps[i].gone) order.push_back(i);
     std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return _stricmp(ps[a].name, ps[b].name) < 0; });
     int filter = g_filter;
     bool icons = g_btn_icon > 0;
@@ -2737,16 +3246,17 @@ void build_plugins(DivBuf& root) {
         bool open = false;
         {
             std::lock_guard<std::mutex> lk(g_expand_mu);
-            open = g_expanded.insert(dev_pending).second;
+            open = !ps[dev_pending].gone && g_pages.open(dev_pending);
         }
         if (open && modal_request_open(modal_key(ps[dev_pending]))) {
             std::lock_guard<std::mutex> lk(g_expand_mu);
-            g_in_modal.insert(dev_pending);
+            g_pages.show_modal(dev_pending);
         }
         vp_log("native page: dev expand %s (%s)", ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name, open ? "modal requested" : "already open");
         dev_pending = (size_t)-1;
     }
     user_questions(root);
+    saving_cards(root, cinder_settings_warning(), false);
     safe_mode_card(root);
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
                                           icons ? "Plugins with a cog wheel have settings you can modify!" : "Plugins with a Settings button have settings you can modify!"});
@@ -2780,7 +3290,7 @@ void build_plugins(DivBuf& root) {
         for (size_t j = 0; j < 2; j++) {
             if (k + j >= shown.size()) { grid_filler(r); continue; }
             size_t i = shown[k + j];
-            { std::lock_guard<std::mutex> lk(g_expand_mu); open[j] = g_expanded.count(i) && !g_in_modal.count(i); }
+            { std::lock_guard<std::mutex> lk(g_expand_mu); open[j] = g_pages.inline_open(i); }
             plugin_card(r, ps[i], i, switch_on(ps[i]));
         }
         add_div(grid, r);
@@ -2790,26 +3300,26 @@ void build_plugins(DivBuf& root) {
     add_div(root, sec);
 }
 
-void build_themes(DivBuf& root, bool own_page) {
+void build_themes(DivBuf& root) {
     if (!themes_ready()) {
         add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
         return;
     }
-    if (own_page) safe_mode_card(root);
-    else {
-        DivBuf h;
-        section(h, "Themes");
-        add_div(root, h);
-        space(root, 8);
-    }
+    saving_cards(root, cinder_settings_warning(), false);
+    safe_mode_card(root);
     info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
                                     "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});
+    std::vector<ThemeInfo> list = themes_list();
+    if (themes_under_gradient(g_app) && std::any_of(list.begin(), list.end(), [](const ThemeInfo& t) { return t.enabled; })) {
+        space(root, 12);
+        info_card(root, "A Nitro theme is on", {"Discord draws its gradient over the server list, the channels and the chat, so your theme doesn't show there.",
+                                                "To see all of your theme, choose a plain one, such as Dark, in Discord's Appearance settings."});
+    }
     space(root, 20);
     DivBuf sec;
     section(sec, "Local Themes");
     quick_actions(sec, {{"cinder-open-themes", "Open Themes Folder", "Folder", action(K_OPEN, 0, 2)},
                         {"cinder-reload-themes", "Reload Themes", "Refresh", action(K_THEME_RELOAD)}});
-    std::vector<ThemeInfo> list = themes_list();
     if (list.empty()) add_label(sec, "No themes yet.", 14, 0, g_look.muted);
     DivBuf grid;
     stack(grid, 12);
@@ -2827,13 +3337,37 @@ void build_themes(DivBuf& root, bool own_page) {
             st_grow(name);
             add_label(name, pooled(t.name), 15, 700, g_look.text);
             add_div(head, name);
-            add_switch_only(head, pooled("cinder-theme-" + t.file), t.enabled, action(K_THEME, k + j));
+            add_switch_only(head, pooled("cinder-theme-" + t.file), t.enabled, {action(K_THEME, k + j), t.revision});
             add_div(c, head);
             if (!t.description.empty()) add_label(c, pooled(t.description), 13, 0, g_look.muted);
             std::string info = t.author.empty() ? "" : "by " + t.author + " \xC2\xB7 ";
-            info += std::to_string(t.colours) + (t.colours == 1 ? " colour" : " colours");
+            bool first = true;
+            auto has = [&](int n, const char* one, const char* more) {
+                info += (first ? "" : ", ") + std::to_string(n) + (n == 1 ? one : more);
+                first = false;
+            };
+            if (t.colours || (!t.icons && !t.sounds && !t.peek && !t.boost_row)) has(t.colours, " colour", " colours");
+            if (t.icons) has(t.icons, " icon", " icons");
+            if (t.sounds) has(t.sounds, " sound", " sounds");
+            for (const auto& [there, what] : {std::pair{t.peek, "a boost character"}, {t.boost_row, "a boost row"}})
+                if (there) info += (first ? "" : ", ") + std::string(what), first = false;
             for (const std::string& n : t.notes) info += ", " + n;
+            if (const char* n = t.enabled ? theme_boost_note(t.peek, t.boost_row) : ""; *n) info += std::string(", ") + n;
+            if (const char* n = theme_icons_note(t.icons > 0, t.tray, t.taskbar); *n) info += std::string(", ") + n;
+            if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
+            const char* no_sounds = t.sounds ? theme_sounds_note() : "";
+            if (*no_sounds) info += std::string(", ") + no_sounds;
             add_label(c, pooled(info), 12, 0, g_look.muted);
+            if (t.sounds && !*no_sounds) {
+                DivBuf row, text;
+                hrow(row, 8);
+                stack(text, 0);
+                st_grow(text);
+                add_label(text, "Use this theme's sounds", 13, 0, g_look.text);
+                add_div(row, text);
+                add_switch_only(row, pooled("cinder-theme-sounds-" + t.file), t.sounds_on, {action(K_THEME, k + j, 1), t.revision});
+                add_div(c, row);
+            }
             add_div(r, c);
         }
         add_div(grid, r);
@@ -2843,14 +3377,51 @@ void build_themes(DivBuf& root, bool own_page) {
     add_div(root, sec);
 }
 
+
+void build_development(DivBuf& root) {
+    if (!cinder_dev_mode()) return;
+    safe_mode_card(root);
+    DivBuf sec;
+    section(sec, "Development");
+    add_label(sec, "Create a starter plugin or open your userplugins folder to edit its files.", 14, 0, g_look.muted);
+    space(sec, 8);
+    quick_actions(sec, {{"cinder-new-plugin", "New Plugin", "File", action(K_NEW_PLUGIN)},
+                        {"cinder-dev-folder", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)}});
+    space(sec, 8);
+    add_label(sec, "Open a local plugin on the Plugins tab to manage live reload. Turn off Development mode in General to stop live reload.", 14, 0, g_look.muted);
+    add_native_code(sec);
+    add_div(root, sec);
+}
+
+void build_tabs(DivBuf& root, CinderTab active, CinderTabLayout layout) {
+    DivBuf row;
+    hrow(row, 8);
+    auto tab = [&](CinderTab which, const char* id, const char* title) {
+        if (!layout.visible(which)) return;
+        const bool current = which == active;
+        const char* label = current && g_btn_variant <= 0 ? pooled(std::string(title) + " (selected)") : title;
+        add_button(row, id, label, action(K_TAB, 0, (size_t)which), {current ? BV_PRIMARY : BV_SECONDARY, BS_SMALL});
+    };
+    tab(CinderTab::General, "cinder-tab-general", "General");
+    tab(CinderTab::Plugins, "cinder-tab-plugins", "Plugins");
+    tab(CinderTab::Themes, "cinder-tab-themes", "Themes");
+    tab(CinderTab::Development, "cinder-tab-dev", "Development");
+    add_div(root, row);
+    space(root, 16);
+}
+
 bool build(int page, void* out) {
     read_look(g_app);
     DivBuf root;
     column(root, 0);   // spacing is explicit (space(), divider())
-    switch (page) {
-        case 0: build_cinder(root); break;
-        case 1: build_plugins(root); break;
-        default: build_themes(root, true); break;
+    const CinderTabLayout layout{kThemesTab, g_themes_inline, cinder_dev_mode()};
+    const auto active = g_tabs.page(page, layout);
+    if (layout.show_tabs(page)) build_tabs(root, active, layout);
+    switch (active) {
+        case CinderTab::General: build_cinder(root); break;
+        case CinderTab::Plugins: build_plugins(root); break;
+        case CinderTab::Themes: build_themes(root); break;
+        case CinderTab::Development: build_development(root); break;
     }
     fn<DivIntoAny>(F_DIV_INTO_ANY)(out, root.b);
     return true;
@@ -2859,9 +3430,12 @@ bool build(int page, void* out) {
 // A fault inside a builder (a wrong guess about this build) turns the native pages off for the
 // rest of the session instead of taking Discord down; the body is then rendered by Phoenix.
 #ifndef __APPLE__
+// A call of its own: with the page built inside build_guarded, gcc takes the page's locals for the guard's (core/seh.h).
+__declspec(noinline) bool build_in_guard(int page, void* out) { return build(page, out); }
+
 bool build_guarded(int page, void* out, DWORD* code) {
     SEH_TRY {
-        return build(page, out);
+        return build_in_guard(page, out);
     } SEH_EXCEPT(*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -2936,6 +3510,18 @@ const void* find_set_value_vtable(uint8_t* exe) {
 }
 }  // namespace
 
+bool native_page_window_size(const void* window, float& w, float& h) {
+#ifdef _WIN32
+    if (!kViewport) return client_size_win(w, h);
+#endif
+    if (!kViewport || !window) return false;
+    SEH_TRY {
+        memcpy(&w, (const uint8_t*)window + kViewport, 4);
+        memcpy(&h, (const uint8_t*)window + kViewport + 4, 4);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return true;
+}
+
 // Switch::label/description where the build inlined them into each caller (2.0.101652): the same
 // steps with the inner part's setter (ui_switch_inner_*), which the patcher checked works on the
 // 0x1e8-byte inner part at offset 0 of a 0x258-byte Switch.
@@ -2965,7 +3551,7 @@ void* sw_row_built(void* out, void* sw) {
     fn<DivNew>(F_DIV)(row.b, &kLoc);
     if (uint8_t* S = style_of(row)) S[kPosition] = 0;
 #ifdef __linux__
-    st_box(row, 0, 0, spacing(12), -1);
+    st_box(row, 0, 0, 12, -1);
 #endif
     st_width(row, 1.0f, true);
     g_child_switch(out, row.b, sw);
@@ -3018,13 +3604,7 @@ bool lx_dims() {
     };
     int64_t eid = cinder_field("ui_element_id", -1);
     kElementId = eid > 0 && eid < 0x1000 ? (size_t)eid : 0;
-    int64_t label = cinder_field_opt("a11y_label", 0), role = cinder_field_opt("a11y_role", 0);
-    if (kElementId && label > 0 && label < 0x400 && label % 8 == 0 && role >= 0x400 && role < 0x1000) {
-        kA11yLabel = (size_t)label;
-        kA11yRole = (size_t)role;
-    } else {
-        vp_log("native page: a11y_label and a11y_role not found on this build, screen readers get no names for plugins' buttons");
-    }
+    read_a11y();
     int64_t vp = cinder_field("ui_window_viewport", -1);
     kViewport = vp > 0 && vp < 0x40000 ? (size_t)vp : 0;
     int64_t sh = cinder_field("ui_scroll_handle", -1);
@@ -3091,6 +3671,7 @@ bool win_dims() {
         if (eid == kNoField) vp_log("native page: the element id offset is unknown on this build, element trees do not scroll");
         else vp_log("native page: element id offset %#llx not usable (style box %#zx), element trees do not scroll", (long long)eid, kStyleBox);
     }
+    read_a11y();
     // Scrollbars, on builds whose map has both. Without them everything scrolls as it did, unseen.
     int64_t sh = cinder_field_opt("ui_scroll_handle", 0);
     g_scroll_new = (ScrollNew)cinder_symbol_opt("scroll_handle_new");
@@ -3194,7 +3775,7 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_SW_DESC && (g_sw_inner_desc = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_description"))) {
             p = (uint8_t*)&sw_desc_inlined;
         } else if (i == F_SPACING) {
-            vp_log("native page: spacing not found, using 4px steps");
+            vp_log("native page: spacing not found, using 4px steps, and Cinder's parts don't follow the zoom");
         } else if (i == F_DEFERRED_ANY) {
             vp_log("native page: deferred not found, zIndex ignored");
         } else if (i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL) {
@@ -3301,6 +3882,7 @@ bool native_page_init(uint8_t* exe) {
 #endif
     user_look_init(fn<Alloc>(F_ALLOC));
     plat::start_thread(512 << 10, notif_preload);
+    g_ui_spacing = (Spacing)g_fn[F_SPACING];
     g_ready = true;
     return true;
 }
@@ -3337,7 +3919,7 @@ bool native_page_init(uint8_t* exe) {
             g_fn[i] = (void*)&sw_desc_inlined;
             continue;
         } else if (i == F_SPACING) {
-            vp_log("native page: spacing not found, using 4px steps");
+            vp_log("native page: spacing not found, using 4px steps, and Cinder's parts don't follow the zoom");
             continue;
         } else if (i == F_DEFERRED_ANY) {
             vp_log("native page: deferred not found, zIndex ignored");
@@ -3369,6 +3951,7 @@ bool native_page_init(uint8_t* exe) {
     if (!button_styles()) vp_log("native page: button style fields not in the map, text buttons");
     vp_log("native page: ready (redraw %s)", mac_redraw_init() ? "through App::notify" : "off: ui_app_notify not found");
     plat::start_thread(512 << 10, notif_preload);
+    g_ui_spacing = (Spacing)g_fn[F_SPACING];
     g_ready = true;
     return true;
 }
@@ -3393,6 +3976,12 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     return true;
 }
 
+void native_hsla(uint8_t* p, uint32_t rgba) { put_hsla(p, rgba); }
+uint8_t* native_div_background_at(uint8_t* div) {
+    uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    return S ? S + kBackground : nullptr;
+}
 bool native_div_background(uint8_t* div, uint32_t rgba) {
     uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
     uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
@@ -3443,7 +4032,7 @@ bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t
     if (!S) return false;
     S[kPosition] = 1;
     for (int e = 1; e < 4; e++) put_len(S + kInset + 8 * e, 0, 0.0f);   // right, bottom, left
-    put_len(S + kHeight, 0, height);
+    put_px(S + kHeight, height);
     decorate(o.b, ctx);
     fn<DivChild>(F_CHILD_DIV)(t.b, div, o.b);
     memcpy(div, t.b, kDiv);
@@ -3462,7 +4051,7 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
     len(0x1c8 + 8, 0);    // right
     len(0x1c8 + 16, 0);   // bottom
     len(0x1c8 + 24, 0);   // left
-    len(0x1f0, height);
+    len(0x1f0, height * ui_scale());
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     if (decorate) {
         DivBuf o;
@@ -3482,11 +4071,11 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
 }
 
 // Like native_page_wrap (the element stays in the flow, in a plain column the size of its content),
-// plus a marker: a Div absolutely positioned at the wrapper's top left (inset top 0, left 0),
+// plus a marker: a Div absolutely positioned at the wrapper's top left (top and left at `inset`),
 // exactly `size` x `size`, added after the element. Absolute, it takes no place in the layout, and
 // its explicit size makes its hitbox a known one; it does not occlude, so the element keeps its own
 // hover and clicks. `decorate` gets the marker.
-int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx, float inset) {
     if (!g_ready || !any || !decorate) return 0;
     DivBuf d, t, o;
     column(o, 0);
@@ -3498,8 +4087,8 @@ int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     auto len = [&](size_t off, float v) { uint32_t tag = 0; memcpy(S + off, &tag, 4); memcpy(S + off + 4, &v, 4); };
     S[kPosition] = 1;
-    len(kInset, 0);        // top
-    len(kInset + 24, 0);   // left
+    len(kInset, inset);        // top
+    len(kInset + 24, inset);   // left
     len(kWidth, size);
     len(kHeight, size);
     decorate(o.b, ctx);
@@ -3509,6 +4098,15 @@ int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div
 }
 
 // A layer ("layer" in a node's style: gpui's deferred) can be drawn over what clips its parent.
+// Whether a <textarea> gets a box of several lines here.
+bool native_tree_large_text() {
+#ifdef _WIN32
+    return g_text_fields && text_area();
+#else
+    return false;
+#endif
+}
+
 bool native_page_layers() { return g_ready && g_fn[F_DEFERRED_ANY] != nullptr; }
 
 // Phoenix's global allocator (memory Phoenix frees with its own dealloc). nullptr if not ready.
@@ -3563,7 +4161,7 @@ bool build_modal(const std::string& key, void* out) {
     if (key.compare(0, 7, "plugin:") != 0) return false;
     const auto& ps = cinder_plugins();
     for (size_t i = 0; i < ps.size(); i++) {
-        if (key.compare(7, std::string::npos, ps[i].name) != 0) continue;
+        if (ps[i].gone || key.compare(7, std::string::npos, ps[i].name) != 0) continue;
         read_look(g_app);
         DivBuf root;
         plugin_modal(root, ps[i], i);
@@ -3615,6 +4213,11 @@ bool native_page_press(uint64_t id, int button) {
     if ((id & kPressMask) != kPressTag) return false;
     const uint64_t link = id & ~kPressMask;
     if (button != 0) return true;
+    if (slider_track::is(link)) {
+        g_drag = link >> 8;
+        set_from_track(link);
+        return true;
+    }
     if (is_author_link(link)) open_author(author_link_plugin(link), author_link_author(link));
     else open_credit((size_t)link);
     return true;
@@ -3622,6 +4225,13 @@ bool native_page_press(uint64_t id, int button) {
 bool native_page_hover(uint64_t id, bool on) {
     if ((id & kPressMask) != kPressTag) return false;
     int64_t i = (int64_t)(id & ~kPressMask);
+    if (slider_track::is((uint64_t)i)) {
+        if (on && g_drag == (uint64_t)i >> 8) {
+            if (mouse_down()) set_from_track((uint64_t)i);
+            else g_drag = 0;
+        }
+        return true;
+    }
     int64_t cur = g_link_hover.load();
     if (on) g_link_hover = i;
     else if (cur == i) g_link_hover = -1;
@@ -3716,11 +4326,7 @@ bool native_page_modal_scroll_stale() {
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).
 void native_page_modal_closed(const std::string& key) {
     tree_scrolls_closed(key);
-    if (key.starts_with(kCreditPrefix)) {
-        const size_t i = (size_t)atoi(key.c_str() + sizeof kCreditPrefix - 1);
-        if (i < kCreditCount && g_credit_cb) g_credit_cb(i, kCredits[i].user, false);
-        return;
-    }
+    if (key.starts_with(kCreditPrefix)) return;   // credits stay ready between visits
     if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
             it->second.live = false;
@@ -3739,8 +4345,7 @@ void native_page_modal_closed(const std::string& key) {
         bool was;
         {
             std::lock_guard<std::mutex> lk(g_expand_mu);
-            was = g_in_modal.erase(i) != 0;
-            if (was) g_expanded.erase(i);
+            was = g_pages.dismiss_modal(i);
         }
         if (was && g_expand_cb) g_expand_cb(ps[i].name, false);
     }
@@ -3844,7 +4449,7 @@ void bare_row(DivBuf& out) {
 
 void set_gap(DivBuf& d, float px) {
     DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, d.b, px);
+    fn<DivGap>(F_GAP)(t.b, d.b, px * ui_scale());
     memcpy(d.b, t.b, kDiv);
 }
 
@@ -3855,14 +4460,26 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // the field's text with the last text reported: a change is typing and goes to the listener (JS
 // onChange); a "v" from JS that differs from both is pushed into the field (a controlled value).
 // Needs the App and Window of the render (native_tree_set_context); without them the placeholder
-// is drawn as text.
+// is drawn as text. "rows": the fewest lines of a box of several lines (native_tree_large_text; else one line).
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed; std::deque<std::string> sent; };
+// "id" is the one it was drawn with last.
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener, id; std::deque<std::string> sent; };
 std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
+void* g_tree_app_last = nullptr;   // the App of the last render; it stays where it is
 void (*g_tree_input_cb)(const std::string& id, const std::string& text) = nullptr;
+
+// The field has this text now: the listener is told if that is new to it.
+bool tree_input_report(TreeInput& f, const std::string& cur) {
+    if (cur == f.synced) return false;
+    f.synced = cur;
+    f.sent.push_back(cur);
+    if (f.sent.size() > 8) f.sent.pop_front();
+    if (g_tree_input_cb) g_tree_input_cb(f.id, cur);
+    return true;
+}
 
 void tree_input(DivBuf& out, const nlohmann::json& n) {
     static const nlohmann::json kEmpty = nlohmann::json::object();
@@ -3875,23 +4492,39 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
         if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
         return;
     }
-    TreeInput*& f = g_tree_inputs[id];
-    if (!f) {
+    // A controlled input can keep one field across profiles. Its listener
+    // changes on each switch, so pending edits belong to the previous form.
+    const std::string field = has_v ? n.value("field", std::string()) : std::string();
+    const int rows = native_tree_large_text() ? std::clamp(n.value("rows", 0), 0, 15) : 0;
+    // A field's state is for one line or for several, so each kind has its own.
+    TreeInput*& f = g_tree_inputs[(rows ? "\n" : "") + (field.empty() ? id : field)];
+    const bool created = !f;
+    if (created) {
         f = new TreeInput{};
-        fn<FieldNew>(F_FIELD_NEW)(f->entity, app, g_tree_window);
+        FieldNew make = fn<FieldNew>(F_FIELD_NEW);
+#ifdef _WIN32
+        if (rows) make = text_area().state;
+#endif
+        make(f->entity, app, g_tree_window);
         WATCH_FIELD(f->entity);
-        if (!v.empty()) entity_field_set(app, f->entity, v);
+    }
+    if (created || (!field.empty() && f->listener != id)) {
+        f->sent.clear();
+        if ((!created || !v.empty()) && !entity_field_set(app, f->entity, v) && !field.empty()) {
+            // Never bind the previous profile's text to a new listener.
+            if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
+            return;
+        }
+        if (!field.empty()) f->listener = id;
+        f->id = id;
         f->synced = f->pushed = v;
     } else {
         std::string cur;
         if (entity_field_text(app, f->entity, cur)) {
             bool echo = has_v && std::find(f->sent.begin(), f->sent.end(), v) != f->sent.end();
             if (has_v && !f->sent.empty() && v == f->sent.back()) f->sent.clear();   // JS caught up
-            if (cur != f->synced) {
-                f->synced = cur;
-                f->sent.push_back(cur);
-                if (f->sent.size() > 8) f->sent.pop_front();
-                if (g_tree_input_cb) g_tree_input_cb(id, cur);
+            f->id = id;
+            if (tree_input_report(*f, cur)) {
                 if (has_v) f->pushed = v;
             } else if (has_v && v != f->pushed && v != cur && !echo) {
                 entity_field_set(app, f->entity, v);
@@ -3903,12 +4536,18 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
         }
     }
     InputBuf a, b;
-    fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
     SStr phs = tree_text(ph);
-    fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
     DivBuf box, t;
     column(box, 0);
-    fn<DivChild>(F_CHILD_INPUT)(t.b, box.b, b.b);
+#ifdef _WIN32
+    if (rows) add_text_area(t, box, a, b, f->entity, phs, (uint8_t)rows);
+    else
+#endif
+    {
+        fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
+        fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
+        fn<DivChild>(F_CHILD_INPUT)(t.b, box.b, b.b);
+    }
     memcpy(box.b, t.b, kDiv);
     const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
     tree_style(box, st);
@@ -4006,12 +4645,13 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
             uint8_t* inter = *(uint8_t**)(out.b + 8);
             uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;   // kStyleBox
             if (S) S[0x27d] = 5;   // kCursor: pointer
-            spoken_as(out, n.value("link", 0) ? AR_LINK : AR_BUTTON, "cinder-" + std::to_string(id), n.value("al", std::string()));
+            // "ah": aria-hidden. Without a role and an id Phoenix tells a screen reader nothing about it.
+            if (!n.value("ah", 0)) spoken_as(out, n.value("link", 0) ? AR_LINK : AR_BUTTON, "cinder-" + std::to_string(id), n.value("al", std::string()));
         }
         if (hv) ui_inject_add_hover(out.b, id);
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
         // "hbg": the background while the mouse is over it (ui/hover_colors.h).
-        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id)) {
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && ui_inject_hovered(id)) {
             if (scroll) outer["bg"] = *h;
             else tree_style(out, nlohmann::json{{"bg", *h}});
         }
@@ -4035,7 +4675,7 @@ bool num(const nlohmann::json& st, const char* k, float& out) {
 void edges(uint8_t* S, size_t off, const nlohmann::json& st, const char* k) {
     auto it = st.find(k);
     if (it == st.end() || !it->is_array() || it->size() != 4) return;
-    for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + off + i * 8, 0, (*it)[i].get<float>());
+    for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_px(S + off + i * 8, (*it)[i].get<float>());
 }
 
 void tree_style(DivBuf& d, const nlohmann::json& st) {
@@ -4054,18 +4694,18 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (!S) return;
     float v;
     if (num(st, "color", v)) { uint32_t one = 1; memcpy(S + kTextColor, &one, 4); put_hsla(S + kTextColor + 4, st["color"].get<uint32_t>()); }
-    if (num(st, "size", v)) put_len(S + kFontSize, 0, v);
+    if (num(st, "size", v)) put_px(S + kFontSize, v);
     if (num(st, "weight", v)) put_len(S + kFontWeight, 1, v);   // Option<f32>: tag 1 = Some
     edges(S, kPadding, st, "p");
     edges(S, kMargin, st, "m");
     if (st.value("fullWidth", 0)) put_len(S + kWidth, 2, 1.0f);
-    else if (num(st, "w", v)) put_len(S + kWidth, 0, v);
-    if (num(st, "h", v)) put_len(S + kHeight, 0, v);
+    else if (num(st, "w", v)) put_px(S + kWidth, v);
+    if (num(st, "h", v)) put_px(S + kHeight, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
         put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
     }
-    if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
+    if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_px(S + kRadius + i * 8, v);
     if (st.value("center", 0)) {
         S[kJustify] = 4;
         S[kAlignItems] = 4;
@@ -4079,14 +4719,15 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "justify", jv) && jv >= 0 && jv <= 8) S[kJustify] = (uint8_t)jv;
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
-    if (num(st, "minh", v)) put_len(S + kMinSize + 8, 0, v);
-    if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
+    if (num(st, "minh", v)) put_px(S + kMinSize + 8, v);
+    if (num(st, "maxh", v)) put_px(S + kMaxHeight, v);
     if (st.value("fit", 0))
         if (const float most = window_max_height(viewport_height(g_tree_window)); most > 0) put_len(S + kMaxHeight, 0, most);
     if (st.value("fixed", 0)) put_len(S + kFlexShrink, 1, 0.0f);   // keeps its size where there is too little room
     if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
     if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
-        for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + kInset + i * 8, 0, (*it)[i].get<float>());
+        for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_px(S + kInset + i * 8, (*it)[i].get<float>());
+    if (st.value("nowrap", 0)) st_nowrap(S);
     if (st.value("clip", 0)) { S[kOverflowX] = 2; S[kOverflowY] = 2; }   // Overflow::Hidden
     // Scrolling (Overflow::Scroll on y) needs an element id; "sid" is a stable one from cinder/ui.js
     // (at most 23 bytes, so the SmolStr is inline and nothing needs freeing).
@@ -4120,21 +4761,41 @@ void native_page_read_entity(const void* entity, void* app) {
     fn<EntityGet>(F_ENTITY_GET)((uint8_t*)app + 0x28, id[0], id[1]);
 }
 
+// Forget the slot before a file with the same name can be registered again.
+// JS has already removed its renderers. Only the native window may need closing.
+void native_page_plugin_gone(const std::string& name) {
+    const auto& ps = cinder_plugins();
+    for (size_t i = 0; i < ps.size(); ++i) {
+        if (!ps[i].gone || name != ps[i].name) continue;
+        bool modal;
+        {
+            std::lock_guard<std::mutex> lk(g_expand_mu);
+            modal = g_pages.close(i);
+        }
+        if (modal) modal_request_close(modal_key(ps[i]));
+        return;
+    }
+}
+
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
-void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open)) { g_credit_cb = fn; }
+// Keep the order of the native cards. IDs must reach JS as strings without rounding.
+std::string native_page_credit_ids() {
+    std::string ids;
+#ifndef __APPLE__
+    for (const auto& credit : kCredits) {
+        if (!ids.empty()) ids += ',';
+        ids += std::to_string(credit.user);
+    }
+#endif
+    return ids;
+}
+void native_page_set_credits_listener(void (*fn)()) { g_credits_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
 void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled) {
-    {
-        std::lock_guard<std::mutex> lk(g_option_state_mu);
-        OptionState next{{hidden.begin(), hidden.end()}, {disabled.begin(), disabled.end()}};
-        OptionState& cur = g_option_state[plugin];
-        if (next.hidden == cur.hidden && next.disabled == cur.disabled) return;
-        cur = std::move(next);
-    }
-    native_page_request_page_redraw();
+    if (option_states::update(plugin, hidden, disabled)) native_page_request_page_redraw();
 }
 
 // Test drivers (platform/mac/debug_mac.mm), so a test needs no clicks on the page: the Plugins
@@ -4147,15 +4808,28 @@ void native_page_debug_search(const std::string& text) {
 bool native_page_debug_expand(const std::string& plugin, bool open) {
     const auto& ps = cinder_plugins();
     for (size_t i = 0; i < ps.size(); i++) {
-        if (plugin != ps[i].name) continue;
-        { std::lock_guard<std::mutex> lk(g_expand_mu); if (open) g_expanded.insert(i); else g_expanded.erase(i); }
+        if (ps[i].gone || plugin != ps[i].name) continue;
+        { std::lock_guard<std::mutex> lk(g_expand_mu); if (open) g_pages.open(i); else g_pages.close(i); }
         if (g_expand_cb) g_expand_cb(ps[i].name, open);
         native_page_request_redraw();
         return true;
     }
     return false;
 }
-void native_tree_set_context(void* app, void* window) { g_tree_app = app; g_tree_window = window; }
+void native_tree_set_context(void* app, void* window) {
+    g_tree_app = app;
+    g_tree_window = window;
+    if (app) g_tree_app_last = app;
+}
+// A window of Cinder's isn't built again for every key (modal.cpp), and fields are read when it is. So a click on Save
+// right after typing came before the last letters: what is clicked asks for them first. UI thread, in an event.
+void native_tree_report_typing() {
+    if (!g_tree_app_last) return;
+    for (auto& [key, f] : g_tree_inputs) {
+        std::string cur;
+        if (f && !f->id.empty() && entity_field_text(g_tree_app_last, f->entity, cur)) tree_input_report(*f, cur);
+    }
+}
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree_input_cb = fn; }
 
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {

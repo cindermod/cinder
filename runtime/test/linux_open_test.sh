@@ -18,7 +18,8 @@ echo "$# $*" > "$OPEN_DIR/args.new" && mv "$OPEN_DIR/args.new" "$OPEN_DIR/args"
 [ -z "$FAKE_SLEEP" ] || sleep "$FAKE_SLEEP"
 exit "${FAKE_EXIT:-0}"
 FAKE
-chmod +x "$OPEN_DIR/bin/xdg-open"
+sed 's/echo "/echo "launcher /' "$OPEN_DIR/bin/xdg-open" > "$OPEN_DIR/a launcher"
+chmod +x "$OPEN_DIR/bin/xdg-open" "$OPEN_DIR/a launcher"
 bus=$(command -v dbus-daemon >/dev/null && echo bus) || echo "SKIP the session bus's part: no dbus-daemon"
 # shellcheck disable=SC2086
 PATH="$OPEN_DIR/bin:$PATH" out/linux_open_test "$OPEN_DIR" $bus

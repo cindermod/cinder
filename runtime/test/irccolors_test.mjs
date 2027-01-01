@@ -29,9 +29,7 @@ const rgb = s => [16, 8, 0].map(n => Number(s) >> n & 255);
 check("named as Vencord's", Plugin.name, "IrcColors");
 check("needs a host that colours author names", Plugin.requires, ["message.authorColor"]);
 const memberList = JSON.parse(C.describe()).find(p => p.name === "IrcColors").options.find(o => o.key === "memberListColors");
-check("the member list's colours: shown as off, and as not there yet", [memberList.unavailable, memberList.default], [true, false]);
-check("and only that option can't be used", states.get("IrcColors").disabled, ["memberListColors"]);
-check("it says what stays as it is", memberList.description.includes("names in the member list keep Discord's color"), true);
+check("the member list's colours: on, as in Vencord", [memberList.unavailable, memberList.default], [undefined, true]);
 check("off: Phoenix's colour", ask(), "");
 enabled.IrcColors = true;
 C.sync();
@@ -47,6 +45,17 @@ check("the hue is the hash's", [...Array(20).keys()].every(i => {
 }), true);
 
 const S = Plugin.settings.store;
+const row = (colored = "") => C.rowColor("10", "123456789012345678", "alice", colored);
+check("the member list: the same colour", row(), one);
+S.memberListColors = false;
+check("... not with its switch off, the messages keep theirs", [row(), ask()], ["", one]);
+S.memberListColors = true;
+S.applyColorOnlyToUsersWithoutColor = true;
+check("... nor over a role's colour, if that is to stay", [row("1"), row()], ["", one]);
+S.applyColorOnlyToUsersWithoutColor = false;
+S.applyColorOnlyInDms = true;
+check("... nor in a server, if only DMs get them", row(), "");
+S.applyColorOnlyInDms = false;
 const before = changed;
 S.seed = "x";
 check("a setting drops the kept colours", changed > before, true);

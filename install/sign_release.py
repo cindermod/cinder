@@ -1,8 +1,8 @@
 """Signs a release folder (OUT/dl of tools/release.py) with Cinder's release key, by hand.
 
     python install/sign_release.py key-check                   is it the right private key? Signs and stores nothing
-    python install/sign_release.py look FOLDER                  is it whole? Prints its code, for after the tests
-    python install/sign_release.py sign FOLDER --tested CODE    signs it, if it is still the folder with that code
+    python install/sign_release.py look FOLDER                  is it whole? Prints what it is and its code, for after the tests
+    python install/sign_release.py sign FOLDER --tested CODE    says what it is, and signs it if it is still the folder with that code
     python install/sign_release.py check FOLDER --tested CODE   is it that folder, and signed with Cinder's key?
     python install/sign_release.py pin PUBLIC_KEY_FILE          writes a public key into the launcher and installers
 
@@ -141,6 +141,14 @@ def same(root, folder, tested):
     if code != tested.strip().lower():
         raise ValueError(f"this is a whole release, but not the one that was tested (its code is {code})")
     return manifests
+
+
+def about(manifests):
+    """What the folder is, in lines for the person who signs it: from the bytes that get signed."""
+    m = json.loads(manifests["manifest.json"].decode("utf-8"))
+    lines = [f"Cinder {m['version']}, build {m['build']}, for {', '.join(m['systems'])}, released {m['released']}",
+             *(f"  {f['sha256']}  {f['url']} ({f['os']}-{f['arch']}, {f['role']}, {f['size']} bytes)" for f in m["files"])]
+    return "\n".join("".join(c if c.isprintable() else ascii(c)[1:-1] for c in line) for line in lines)
 
 
 # ---- the release that is online
@@ -372,8 +380,8 @@ def key_check(root, ask=ask):
 
 
 def sign(root, folder, tested, ask=ask):
-    same(root, folder, tested)
-    print("The folder is exactly the one that was tested.")
+    manifests = same(root, folder, tested)
+    print(f"{about(manifests)}\nThe folder is exactly the one that was tested.")
     seed = seed_of(ask())
     try:
         manifests = same(root, folder, tested)         # again: somebody may have changed it in the meantime
@@ -399,7 +407,7 @@ def main(argv=None):
     cmd = parser.add_subparsers(dest="action", required=True)
     cmd.add_parser("pin", help="write a public key into the launcher and both installers").add_argument("public", type=Path)
     cmd.add_parser("key-check", help="ask for the private key and say whether it is Cinder's. Signs and stores nothing")
-    for action, what in (("look", "check a folder and print its code"), ("sign", "sign a tested folder"),
+    for action, what in (("look", "check a folder, print what it is and its code"), ("sign", "sign a tested folder"),
                          ("check", "check a signed folder")):
         p = cmd.add_parser(action, help=what)
         p.add_argument("folder", type=Path)
@@ -418,7 +426,8 @@ def main(argv=None):
             key_check(ROOT)
             print("ALL GOOD: that is Cinder's release key. Nothing was signed or stored.")
         elif a.action == "look":
-            print(f"The folder is whole. Its code: {look(ROOT, a.folder)}")
+            code, manifests = examine(ROOT, a.folder)
+            print(f"{about(manifests)}\nThe folder is whole. Its code: {code}")
         elif a.action == "sign":
             same(ROOT, a.folder, a.tested)
             keeps_every_system(a.folder, a.online, a.drop)

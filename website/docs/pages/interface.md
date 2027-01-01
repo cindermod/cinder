@@ -161,6 +161,81 @@ Removes it.
 - `ChatBarButtonMap` {inner}: the list of all buttons.
 - `_injectButtons` {stub}: Vencord’s web patches call it.
 
+## `@api/HeaderBar` {on: Windows only}
+
+Buttons at the top of a channel, to the left of Discord's own. The `headerBarButton` field does the same.
+
+```tsx
+const ClockIcon = () => <PhoenixIcon name="Clock" size={20} />;
+
+headerBarButton: {
+    icon: ClockIcon,
+    render: ({ channel }) => (
+        <ChannelToolbarButton tooltip="Which channel is this?" icon={ClockIcon} onClick={() => showToast(channel.name)} />
+    )
+}
+```
+
+`render` gets the open channel. Return `null` for a channel that gets no button. A button with a higher `priority` stands further left.
+
+### `ChannelToolbarButton`
+
+The button itself. `tooltip` is the text under it, and `icon` is its icon.
+
+`selected` draws it as switched on. `onClick` runs on a left-click and `onContextMenu` on a right-click.
+
+### `addChannelToolbarButton(id, render, priority)`
+
+Adds a button while the plugin runs.
+
+### `removeChannelToolbarButton(id)`
+
+Removes it.
+
+### `channelToolbarWorks()`
+
+Tells you whether Cinder can draw these buttons here. If not, use a button next to the message box or a menu.
+
+### More of `@api/HeaderBar`
+
+- `ChannelToolbarButtonMap` {inner}: the list of all buttons.
+
+## `@api/MessagePopover` {on: Windows only}
+
+Buttons in the bar that comes up over a message under the mouse, after the quick reactions. The `messagePopoverButton` field does the same.
+
+```tsx
+const ClockIcon = () => <PhoenixIcon name="Clock" size={20} />;
+
+messagePopoverButton: {
+    icon: ClockIcon,
+    render: message => ({
+        label: "When was this?",
+        icon: ClockIcon,
+        onClick: () => showToast(new Date(message.timestamp).toString())
+    })
+}
+```
+
+`render` gets the message and returns the button: `label` is the text above it, `onClick` runs on a left-click and `onContextMenu` on a right-click. Return `null` for a message that gets no button.
+
+### `addMessagePopoverButton(id, render, icon)`
+
+Adds a button while the plugin runs.
+
+### `removeMessagePopoverButton(id)`
+
+Removes it.
+
+### `messagePopoverWorks()`
+
+Tells you whether Cinder can draw these buttons here. If not, offer the same in the message’s menu.
+
+### More of `@api/MessagePopover`
+
+- `MessagePopoverButtonMap` {inner}: the list of all buttons.
+- `_buildPopoverElements` {inner}: the buttons for one message.
+
 ## `@utils/modal`
 
 A modal is a window inside Discord. It closes with its own buttons or when you click outside it.

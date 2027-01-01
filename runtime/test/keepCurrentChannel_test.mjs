@@ -32,8 +32,9 @@ await build({
 // __native.navigate was asked to open.
 const stored = new Map();
 const navigated = [];
+let overlap = false;
 globalThis.__native = new Proxy({
-    now: () => 1000, pluginEnabled: () => true, log: () => { },
+    now: () => 1000, pluginEnabled: () => true, log: () => { }, changesHeld: () => overlap,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => JSON.stringify({ VencordStore: { KeepCurrentChannel_previousData: { guildId: null, channelId: "200" } } }),
     navigate: path => { navigated.push(path); return true; },
@@ -56,7 +57,7 @@ const check = (name, got, want) => {
 };
 
 const READY = () => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
-    user: { id: "1", username: "me" },
+    user: { id: "1", username: "me" }, session_id: "s1",
     guilds: [{ id: "100", owner_id: "1", roles: [{ id: "100", permissions: "3072" }], channels: [{ id: "200", type: 0 }, { id: "201", type: 0 }] }],
     private_channels: [{ id: "500", type: 1, recipient_ids: ["8"] }],
 } }));
@@ -86,12 +87,10 @@ await Plugin.start();
 await settle();
 check("saved channel already open: not opened again", navigated.length, 1);
 
-// Restarted with a channel you can't see any more: nothing opened, and saving goes on.
+// Switched on after READY with a stale channel. No second READY is expected.
 await DataStore.set("KeepCurrentChannel_previousData", { guildId: "100", channelId: "999" });
 Plugin.stop();
 await Plugin.start();
-await settle();
-READY();
 await settle();
 check("saved channel gone: nothing opened", navigated.length, 1);
 C.paneChannel("201");
@@ -104,6 +103,14 @@ Plugin.stop();
 await Plugin.start();
 await settle();
 check("after READY: opened at start", navigated.at(-1), "/channels/100/200");
+
+// A start stopped while reading its saved channel cannot navigate after it was switched off.
+Plugin.stop();
+const beforeStop = navigated.length;
+const pendingStart = Plugin.start();
+Plugin.stop();
+await pendingStart;
+check("stopped during startup", navigated.length, beforeStop);
 
 // Windows 989 live case: nothing saved, started before READY with no channel open: an empty save
 // is not written (the first pane report being a CHANNEL_SELECT is in selected_test).
@@ -121,6 +128,61 @@ Plugin.stop();
 await Plugin.start();
 await settle();
 check("an old empty save: the open channel is kept instead", await saved(), { guildId: "100", channelId: "201" });
+
+// Enabling during a resume waits for RESUMED, which has no CONNECTION_OPEN.
+Plugin.stop();
+await DataStore.set("KeepCurrentChannel_previousData", { guildId: "100", channelId: "999" });
+C.intercept("send:6", JSON.stringify({ op: 6, d: { session_id: "s1" } }));
+await Plugin.start();
+C.paneChannel("200");
+await settle();
+check("no write while resuming", (await saved()).channelId, "999");
+C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} }));
+C.paneChannel("201");
+await settle();
+check("resumed without a second READY", (await saved()).channelId, "201");
+
+// While switching, the old guild is still in the stores. The new login shares
+// that guild, but parts of its channel list arrive in different READY steps.
+Plugin.stop();
+await DataStore.set("KeepCurrentChannel_previousData", { guildId: "100", channelId: "200" });
+const beforeSwitch = navigated.length;
+C.intercept("send:2", JSON.stringify({ op: 2, d: {} }));
+await Plugin.start();
+check("the old account still knows the channel", navigated.length, beforeSwitch);
+Plugin.stop();
+const steps = C.storeSteps("READY", {
+    user: { id: "2", username: "other" }, session_id: "s2",
+    guilds: [{ id: "101", channels: [] }, { id: "100", channels: [{ id: "200", type: 0 }, { id: "201", type: 0 }] }]
+});
+check("a READY slice remains", steps.next().done, false);
+await Plugin.start();
+C.paneChannel("500");
+await settle();
+check("the first READY slice cannot replace the saved channel", (await saved()).channelId, "200");
+Array.from(steps);   // finish feeding the rest of the guilds
+C.dispatchFlux("CONNECTION_OPEN", { type: "CONNECTION_OPEN" });
+await settle();
+check("restored once the new account knows the channel", navigated.slice(beforeSwitch), ["/channels/100/200"]);
+C.paneChannel("201");
+await settle();
+check("saving with the new account", (await saved()).channelId, "201");
+
+// If two sessions overlap, skip this startup restore. Never jump back later.
+Plugin.stop();
+await DataStore.set("KeepCurrentChannel_previousData", { guildId: "100", channelId: "200" });
+const beforeOverlap = navigated.length;
+overlap = true;
+await Plugin.start();
+C.paneChannel("500");
+await settle();
+check("no write during overlap", (await saved()).channelId, "200");
+overlap = false;
+C.paneChannel("201");
+C.dispatchFlux("CONNECTION_OPEN", { type: "CONNECTION_OPEN" });
+await settle();
+check("no late navigation when the overlap clears", navigated.length, beforeOverlap);
+check("a new selection is saved", (await saved()).channelId, "201");
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });

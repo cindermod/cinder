@@ -4,7 +4,9 @@ Where a plugin's file goes, how Cinder loads it and where to look when it doesn'
 
 ## A user plugin
 
-Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDATA%\Cinder\userplugins`. You don't need Cinder's source for this.
+Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDATA%\Cinder\userplugins`. On Linux, the default is `~/.local/share/cinder/userplugins`.
+
+If you chose a different data folder, open `userplugins` there. You don't need Cinder's source for this.
 
 - `myPlugin.tsx` is a plugin in a single file.
 - `myPlugin\index.tsx` is a plugin in its own folder, for when it has several files.
@@ -12,7 +14,9 @@ Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDAT
 
 If there is a folder and a zip with the same name, Cinder uses the folder.
 
-The file can end in `.tsx`, `.ts`, `.jsx` or `.js`. Cinder translates TypeScript and JSX itself, so you build nothing. The source is the same as for a built-in plugin.
+Use a lowercase file extension such as `.tsx`, `.ts`, `.jsx` or `.js`. A `.d.ts` file only provides types.
+
+Cinder translates TypeScript and JSX itself, so you build nothing. The source is the same as for a built-in plugin.
 
 ```ts myPlugin.ts
 import definePlugin from "@utils/types";
@@ -27,20 +31,34 @@ export default definePlugin({
 });
 ```
 
-Restart Discord. Under Cinder Settings, Plugins, Cinder asks if you want to allow the file, and your answer takes effect the next time Discord starts. Then turn on the plugin there.
+**Linux 1.1.0 and Windows 1.0.1**. After copying the file, restart Discord. Open Cinder Settings, then Plugins, and review the file.
+
+Restart Discord again for your decision to take effect. You can then turn on the plugin.
+
+**Windows 1.1.0**. **Add Plugin** in Cinder's settings also puts a file or zip there, and **Add from a Link** downloads one.
+
+The link has to start with `https://` and end with the file's name, and the file can have up to 5 MB. The preview lists recognized code files in the plugin. A ZIP can contain other files too.
+
+Choose **Review in Plugins**, then check the file and server at the top of **Plugins**. Choose **Save File** to put it in your plugins folder or **Cancel** to discard it. It looks for an update only when you click **Check for an Update** on the plugin's page.
+
+Adding a different file under an existing name requires you to move the old one first. For an update from a link, **Save File** moves the previous copy to `userplugins-removed`.
+
+Declining changed code can leave the plugin off. To restore the old file, follow [Remove a plugin](#remove-a-plugin).
+
+Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Windows 1.1.0 you can do this without restarting Discord. Then turn on the plugin there.
 
 ### What a user plugin can't do
 
 - Its types aren't checked. Your editor does that.
 - `patches` for Discord's web app do nothing in Discord's new app. The plugin's page says so.
-- It can't contain C++. See [native C++](/docs-native).
+- On Windows 1.1.0 it can only contain C++ if it's a folder, and only after two switches and a question. See [native C++](/docs-native#who-can-use-it).
 - It can only have the name of a built-in plugin to [replace it](#replace-a-built-in-plugin).
 - `enabledByDefault`, `required` and `hidden` do nothing in it. Only the user can turn it on.
 - It can only import files that it names in quotes, such as `"./helper"`.
 
 Cinder asks again whenever your file, or one it imports, has changed.
 
-### Replace a built-in plugin {since: 1.0.2}
+### Replace a built-in plugin {since: 1.1.0}
 
 Give your plugin the same name and a higher `version`. A built-in plugin without a version counts as 1.0.0.
 
@@ -56,15 +74,32 @@ export default definePlugin({
 - Cinder's question names the plugin that yours replaces. Both use the same settings.
 - When an update brings Cinder's own plugin to your version or a higher one, Cinder's is used again.
 - Settings, Updater and NoTrack can't be replaced.
-- If the built-in plugin has a part in C++, that part stays Cinder's.
+- To get Cinder's own back, take your file out of the folder, then turn the plugin on.
+- If the built-in plugin has a part in C++, that part stays Cinder's, unless [yours has C++ too](/docs-native#who-can-use-it).
 
-### Development mode {since: 1.0.2}
+### Remove a plugin {since: 1.1.0}
+
+On Windows 1.1.0, click **Remove** on its page under Plugins. Check the file and the names of any other plugins that will move with it. Choose **Move Files** or **Keep It**.
+
+Cinder moves the file, ZIP or folder to `userplugins-removed` beside `userplugins`. Your settings stay. If the file contains several plugins, they all move together.
+
+To restore a plugin, check the copy in `userplugins-removed` and move it back into `userplugins`. Avoid overwriting an existing copy. Review the files again when Cinder asks.
+
+**Before uninstalling**, copy any files you want to keep to a location outside Cinder's data folder. The option to erase Cinder data also deletes removed plugins, earlier versions and settings.
+
+### Development mode {since: 1.1.0}
 
 Turn it on under Cinder Settings. It's for people who make plugins:
 
-- **Open Plugins Folder** also writes Cinder's types and a `tsconfig.json` for your editor. It then completes the names of everything you can import, and underlines what doesn't exist.
-- **New Plugin** makes a folder with a first plugin in it.
+- Turning on Development mode writes Cinder's types and `userplugins/tsconfig.json` for your editor. Plugins with their own folder get a config for that project. Cinder keeps your edits to the configs.
+- **Open Plugins Folder** opens the folder in your file manager.
+- **New Plugin** makes a folder with a first plugin in it. In Windows 1.1.0 it also supplies missing TypeScript definitions, even if you have never opened the plugins folder. If a save fails, a retry uses the next free folder name and leaves the earlier folder alone.
 - When a plugin can't start, its page shows the lines around the error.
+- On Windows 1.1.0, **I'm working on this plugin**, on the page of a plugin with its own folder, turns on live reload. Changes inside that folder can run as soon as you save. A plugin that imports files outside its folder needs ordinary approval. If the new code fails to load, the previous version can keep running. If the new version loads but its `start()` fails, the old one has already stopped. Check the Plugins page for errors.
+
+Live reload turns off after 14 days without a change, and when you turn off Development mode. Turning Development mode back on requires fresh permission for live reload.
+
+For plugins with [their own C++](/docs-native#who-can-use-it), loaded C++ stays active until Discord closes. The JavaScript part can still run on its own.
 
 A `tsconfig.json` that you have changed stays as it is. The types are in `plugin-types`, beside the `userplugins` folder.
 
@@ -86,11 +121,21 @@ A built-in plugin can import a library from npm, and the build puts it inside. A
 
 For a user plugin, put the library's file beside `index.tsx`. Then `import … from "gifenc"` finds `gifenc.js` or `gifenc\index.js` in the plugin's own folder. The build looks there first too, so the code is the same in both places.
 
-It has to be the version with `import` and `export` (ES module). Its file name often ends in `.esm.js` or `.mjs`.
+Choose an ES module with `import` and `export`. For example, save the library's ES module as `gifenc.js` beside `index.tsx`. Cinder's user plugin loader does not resolve `.mjs` files.
 
 ## Reload while Discord runs
 
-After you change a user plugin, you need to restart Discord. A built-in one can be swapped while Discord runs. Start Discord with the environment variable `CINDER_JS_DIR` set to the `runtime` folder of your source, then run this after each change:
+### Change a user plugin {since: 1.1.0}
+
+On Linux 1.1.0, restart Discord after editing the files and again after approving the changes.
+
+On Windows 1.1.0, Cinder notices when a file in the `userplugins` folder is added, changed or removed. It asks about new and changed files, and you don't need to restart Discord. With [live reload](#development-mode) it doesn't ask.
+
+The new version starts from the beginning. Cinder calls `stop()` of the one before, and removes its timers and listeners. What a plugin keeps in its variables is gone, so save what you need in the settings.
+
+### Change a built-in plugin
+
+Start Discord with the environment variable `CINDER_JS_DIR` set to the `runtime` folder of your source, then run this after each change:
 
 ```sh
 node runtime/tools/build_plugins.mjs --only myPlugin
@@ -118,7 +163,7 @@ People share this file when they ask for help. Never log names, IDs or anything 
 - If the log says that it imports a module Cinder doesn’t have, that import doesn't exist here. See [all imports](/docs-imports).
 - If it's in the list but can't be turned on, something it needs is missing in this version of Discord. Its settings page tells you what.
 
-### Cinder switched my plugin off {since: 1.0.2}
+### Cinder switched my plugin off {since: 1.1.0}
 
 Its card says "Switched off by Cinder", and its page tells you why. Switch it on to try again.
 

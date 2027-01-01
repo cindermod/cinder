@@ -94,6 +94,18 @@ def test_the_shape_message_top_cpp_relies_on():
     refused(swapped("call 0x30000", "jmp 0x10200"))
 
 
+def test_branches_before_the_call():
+    """2.0.102307: `test; je` over a few lines and a jmp over the other branch, both before the call."""
+    def with_jumps(je, jmp, last="mov ecx, 2"):
+        at = len(START + VECTORS) + 4   # the line after the id's
+        return {TEXT: code(rest=REST[:4] + ["test r12, r12", f"je {TEXT + at + je:#x}", "xor ecx, ecx", f"jmp {TEXT + at + jmp:#x}", last] + REST[4:])}
+    assert P._message_text(Image(with_jumps(4, 5))) == {"fn": TEXT, "id": 0x1f8}
+    assert P._message_text(Image(with_jumps(4, 7))) == {"fn": TEXT, "id": 0x1f8}   # to the call itself
+    refused(with_jumps(4, 8))                    # past the call
+    refused(with_jumps(-2, 5))                   # back
+    refused(with_jumps(4, 5, "mov edx, 2"))      # one branch writes the argument
+
+
 def test_a_fifth_argument():
     """START's frame has its return address at rbp + 0xf0, so the fifth argument is at rbp + 0x118."""
     at = "mov rax, qword ptr [rbp + {:#x}]"

@@ -90,9 +90,9 @@ export interface User extends UserJSON {
     /** The username, with `#1234` behind it for a bot. */
     readonly tag: string;
     isBot(): boolean;
-    /** The address of the person's picture. `size` is 128 if you leave it out. */
+    /** The cached server picture, then the account picture or default. Size defaults to 128. Pass false for a still picture. */
     getAvatarURL(guildId?: string | null, size?: number, canAnimate?: boolean): string;
-    /** Always `false`: Cinder doesn't have pictures for one server. */
+    /** Whether Cinder knows a custom avatar for this person in that server. */
     hasAvatarForGuild(guildId?: string): boolean;
     /** @deprecated Not on Cinder. Use `public_flags`. */
     publicFlags?: undefined;

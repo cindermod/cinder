@@ -3,6 +3,8 @@ import { randomBytes, createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { planRequest } from './plan-tools.mjs';
+import { part } from './parts.mjs';
 import { defaults, settings } from './settings.mjs';
 
 const origin = 'https://cinder.inimi.dev';
@@ -18,7 +20,7 @@ const getCookie = (req, key) =>
     ?.split('=')[1];
 const digest = (value) => createHash('sha256').update(value).digest('base64url');
 
-export function server({ owner, file, stats, request = fetch }) {
+export function server({ owner, file, stats, request = fetch, planSite = null, logins = 10000 }) {
   if (typeof owner !== 'string' || !/^[0-9]{17,20}$/.test(owner))
     throw Error('Missing Discord owner ID');
   const pending = new Map(),
@@ -30,7 +32,7 @@ export function server({ owner, file, stats, request = fetch }) {
   function upgrade(value, base = defaults) {
     const { mapReviews, announcementType, announcementTitle, announcementEnabled } = base;
     const { pluginAuthors, pluginCredits } = base;
-    const { pinEnabled, pinOwn, pinWord, pinText, pinTone, pinRelease } = base;
+    const { pinEnabled, pinOwn, pinWord, pinText, pinTone, pinRelease, planned } = base;
     return settings({
       mapReviews,
       announcementType,
@@ -44,10 +46,38 @@ export function server({ owner, file, stats, request = fetch }) {
       pinText,
       pinTone,
       pinRelease,
+      planned,
       ...value,
     });
   }
   for (const record of history) record.settings = upgrade(record.settings);
+  // What everybody may see.
+  function published() {
+    const { revision, at, settings: site } = history[0];
+    const settings = { ...site };
+    if (!site.announcementEnabled || !site.announcement.trim())
+      Object.assign(settings, { announcement: '', announcementTitle: '' });
+    if (!site.pinEnabled) Object.assign(settings, { pinWord: '', pinText: '' });
+    if (site.planned.show !== 'own') settings.planned = { ...defaults.planned, show: site.planned.show };
+    // The editor keeps the name and link of an author who isn't shown. Nobody else gets them.
+    settings.pluginAuthors = Object.fromEntries(
+      Object.entries(site.pluginAuthors).map(([id, author]) => [
+        id,
+        author.show === 'shown' ? author : { name: '', link: '', show: author.show },
+      ]),
+    );
+    return { revision, at, settings };
+  }
+  function save(next) {
+    const updated = [
+      { revision: history[0].revision + 1, at: new Date().toISOString(), settings: next },
+      ...history.slice(0, 50),
+    ];
+    writeFileSync(file + '.tmp', JSON.stringify(updated), { mode: 0o600, flush: true });
+    renameSync(file + '.tmp', file);
+    history = updated;
+    return history[0];
+  }
   const api = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -68,22 +98,18 @@ export function server({ owner, file, stats, request = fetch }) {
       const { pathname, searchParams } = new URL(req.url, origin);
       const get = req.method === 'GET';
       if (get && pathname === '/api/site') {
-        const { revision, at, settings: site } = history[0];
-        const settings = { ...site };
-        if (!site.announcementEnabled || !site.announcement.trim())
-          Object.assign(settings, { announcement: '', announcementTitle: '' });
-        if (!site.pinEnabled) Object.assign(settings, { pinWord: '', pinText: '' });
-        // The editor keeps the name and link of an author who isn't shown. Nobody else gets them.
-        settings.pluginAuthors = Object.fromEntries(
-          Object.entries(site.pluginAuthors).map(([id, author]) => [
-            id,
-            author.show === 'shown' ? author : { name: '', link: '', show: author.show },
-          ]),
-        );
-        return send(200, { revision, at, settings });
+        return send(200, published());
+      }
+      // nginx asks for these and puts them into the pages. Visitors can't.
+      if (get && pathname.startsWith('/page/')) {
+        const html = part(pathname.slice(6), published(), searchParams.get('release'));
+        if (html === undefined) return send(404);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.end(html);
       }
       if (get && pathname === '/api/auth/login') {
-        if (pending.size >= 1000) return send(429);
+        // The oldest makes room: however many are begun, a new one can always be finished.
+        while (pending.size >= logins) pending.delete(pending.keys().next().value);
         const state = random(),
           verifier = random(),
           browser = random();
@@ -160,7 +186,8 @@ export function server({ owner, file, stats, request = fetch }) {
         res.setHeader('Set-Cookie', cookie('session', '', 0));
         return send(200);
       }
-      if (pathname !== '/api/admin') return send(404);
+      const plans = pathname === '/admin/mcp' && typeof planSite === 'function';
+      if (!plans && pathname !== '/api/admin') return send(404);
       if (req.headers['content-type'] !== 'application/json') return send(415);
       const parts = [];
       let size = 0;
@@ -168,6 +195,19 @@ export function server({ owner, file, stats, request = fetch }) {
         size += part.length;
         if (size > 256 * 1024) return send(413);
         parts.push(part);
+      }
+      // A slow request can outlive the session or finish after logout.
+      if (sessions.get(key) !== user || user.expires <= Date.now()) return send(401);
+      if (plans) {
+        let message;
+        try {
+          message = JSON.parse(Buffer.concat(parts).toString());
+        } catch {
+          return send(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+        }
+        const reply = planRequest(message, history, save, planSite());
+        if (!reply) { res.writeHead(202); return res.end(); }
+        return send(200, reply);
       }
       let next;
       try {
@@ -181,13 +221,7 @@ export function server({ owner, file, stats, request = fetch }) {
       } catch {
         return send(400);
       }
-      const updated = [
-        { revision: history[0].revision + 1, at: new Date().toISOString(), settings: next },
-        ...history.slice(0, 20),
-      ];
-      writeFileSync(file + '.tmp', JSON.stringify(updated), { mode: 0o600, flush: true });
-      renameSync(file + '.tmp', file);
-      history = updated;
+      save(next);
       return send(200, panel());
     } catch {
       if (req.url.startsWith('/api/auth/callback')) return redirect('/admin?error=discord');
@@ -204,5 +238,12 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     owner: process.env.CINDER_OWNER_ID,
     file: join(process.env.STATE_DIRECTORY, 'history.json'),
     stats: process.env.CINDER_STATS,
+    // Only enable alongside a matching website build. The public docs service remains read-only.
+    planSite: process.env.CINDER_OWNER_PLANS === '1' && process.env.CINDER_SITE_BUILD ? () => {
+      const root = process.env.CINDER_SITE_BUILD;
+      const release = JSON.parse(readFileSync(join(root, 'components/release.json'), 'utf8'));
+      const { planned: built } = JSON.parse(readFileSync(join(root, 'generated/changelog.json'), 'utf8'));
+      return { release, built };
+    } : null,
   }).listen(37194, '127.0.0.1');
 }

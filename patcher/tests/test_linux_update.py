@@ -248,6 +248,42 @@ def test_a_release_for_another_system_is_refused():
     assert len(web.asked) > 1 and not U.load_state(h.paths).get("error")       # (this one says linux)
 
 
+def test_only_identical_linux_payloads_can_skip_the_offer():
+    import make_manifest
+
+    web = Web()
+    bundle = web.manifest["files"][0]
+    with tempfile.TemporaryDirectory() as folder:
+        bundle.update(make_manifest.linux_content(write(os.path.join(folder, LU.BUNDLE), web.files[LU.BUNDLE])))
+    assert bundle.get("content_sha256")
+    for changed in ("", "app/libcinder.so", "app/cinder-scan", "app/patcher/linux.py", "app/patcher/extra.py",
+                    "app/cinder-modules.txt", "install.sh", "current minimum", "managed minimum",
+                    "older minimum", "old manifest"):
+        h = Home("notify")
+        write(os.path.join(h.root, "install.sh"), web.files["install.sh"])
+        write(os.path.join(h.app, "libcinder.so"), b"\x7fELF new")
+        scanner = write(os.path.join(h.app, "cinder-scan"), b"\x7fELF scan")
+        os.chmod(scanner, 0o755)
+        write(os.path.join(h.app, "patcher", "linux.py"), "# new linux.py")
+        write(os.path.join(h.app, "patcher", "updater.py"), "# new updater.py")
+        write(os.path.join(h.app, "cinder-modules.txt"), "linux.py\nupdater.py\n")
+        builds = web.manifest["discord"]["linux-x86_64"]["builds"] = {DISCORD: {"status": "ok"}}
+        if changed == "current minimum":
+            write(os.path.join(h.root, "paused"), DISCORD)
+            builds[DISCORD]["cinder"] = "0.15.0"
+        elif changed in ("managed minimum", "older minimum"):
+            LU.set_install_conf(h.root, phoenix_owned="/opt/cinder-phoenix")
+            builds["2.0.101990" if changed == "managed minimum" else "2.0.101988"] = {"status": "ok", "cinder": "0.15.0"}
+        elif changed == "old manifest":
+            bundle.pop("content_sha256")
+        elif changed:
+            write(os.path.join(h.root, changed), "changed")
+        h.tick(web, now=1000)
+        state = U.load_state(h.paths)
+        assert state["state"] == ("idle" if changed in ("", "older minimum") else "available"), (changed, state)
+        assert state["current"] == OLD and not state.get("error")
+
+
 def test_a_check_waits_its_interval():
     h = Home("notify")
     w = Web()
@@ -1560,6 +1596,58 @@ def test_update_now_and_the_mode_from_the_command_line():
         raise AssertionError("a checkout install was offered a release")
 
 
+def want(h, web):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        rc = LU.want(h.root, h.lx(), opener=web.open, tell=lambda *a: h.told.append(a))
+    return rc, out.getvalue()
+
+
+def test_update_now_works_with_updates_off():
+    """--status names the command then too. It is a yes for this release only, and updates stay off."""
+    h = Home("off")
+    rc, out = want(h, Web())
+    assert rc == 0 and "0.15.0 is ready" in out and h.state()["state"] == "staged" and "Discord starts" in out, out
+    assert "it goes in at the next start" in status_of(h)[0], status_of(h)
+    w = Web()
+    h.tick(w, now=time.time() + 10 * LU.CHECK_EVERY)                          # (still nobody looks by itself)
+    assert not w.asked and h.apply(now=time.time()) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == NEW
+    assert U.read_json(h.paths.config)["updates"] == "off" and not h.state().get("wanted")
+    # a yes from before "off" is none
+    h = Home("notify")
+    assert want(h, Web())[0] == 0
+    U.write_json(h.paths.config, {"updates": "off"})
+    assert h.apply(now=time.time()) == 0 and not h.runs and "updates are off" in status_of(h)[0]
+    assert want(h, Web())[0] == 0 and h.apply(now=time.time()) == LU.EXIT_RELAUNCH
+
+
+def test_update_now_that_got_nothing_fails():
+    wrong = Web()
+    for f in wrong.manifest["files"]:
+        if f["role"] == "bundle":
+            f["arch"] = "aarch64"
+    gone = Web()
+    del gone.files["install.sh"]
+    for w, why in ((wrong, "the release has no bundle for linux-x86_64"), (gone, "could not download"), (Web(unlisted="pause", builds=()), "does not list Discord")):
+        for mode in ("notify", "off"):
+            rc, out = want(Home(mode), w)
+            assert rc == 1 and why in out, (mode, out)
+    h = Home("notify")
+    assert want(h, Web(version="0.14.0", build=OLD)) == (0, f"Cinder {OLD} is up to date.\n")
+
+
+def test_updates_alone_says_the_mode():
+    for text, mode in ((None, "auto"), ('{"updates": "notify"}', "notify"), ('{"updates": "off"}', "off"), ("{", "notify")):
+        h = Home(None)
+        os.chmod(h.root, 0o700)
+        if text:
+            write(h.paths.config, text)
+        r = subprocess.run([sys.executable, os.path.join(PATCHER, "linux.py"), "--updates"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                           env={**os.environ, "HOME": h.t, "CINDER_DATA_DIR": h.root})
+        assert r.returncode == 0 and f"(updates: {mode})" in r.stdout and "--updates auto, notify or off" in r.stdout, (text, r)
+        assert (open(h.paths.config).read() if text else os.path.exists(h.paths.config)) == (text or False)
+
+
 def test_status_says_the_mode_that_counts():
     for text, mode, rest in ((None, "auto", "it goes in at the next start"), ('{"updates": "auto"}', "auto", "it goes in at the next start"),
                              ('{"updates": "notify"}', "notify", "--update-now installs it"), ('{"upd', "notify", "--update-now installs it"),
@@ -1886,6 +1974,7 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
         os.chmod(phoenix, 0o755)
         runtime = write(os.path.join(t, "libcinder.so"), b"\x7fELF")
         write(os.path.join(root, "runtime", "libcinder.so"), b"\x7fELF")
+        write(os.path.join(root, "runtime", "vp-symbols.json"), "{}")
         write(os.path.join(root, "runtime", "stamp"), linux.stamp(phoenix, runtime))
         write(os.path.join(root, "install.sh"), "#!/bin/sh\nexit 0\n")
         write(os.path.join(root, "update.json"), json.dumps({"state": "staged"}, indent=1))

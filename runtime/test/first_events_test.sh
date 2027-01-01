@@ -11,7 +11,8 @@ lib=$PWD/out/libcinder.so
 [ -f "$lib" ] || { echo "run the runtime build first ($lib is missing)" >&2; exit 2; }
 dir=$(mktemp -d "${TMPDIR:-/tmp}/cinder-first-events.XXXXXX")
 dir=$(cd "$dir" && pwd -P)   # CINDER_TARGET is compared with the program's real path
-trap 'rm -rf "${dir:?}"' EXIT
+holder=
+trap '[ -z "$holder" ] || kill "$holder" 2>/dev/null || true; rm -rf "${dir:?}"' EXIT
 trap 'exit 130' INT TERM
 fail=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
@@ -23,6 +24,8 @@ cat >"$dir/first.cpp" <<'CPP'
 #include <cstring>
 #include <link.h>
 #include <string>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 using Parse = void* (*)(void* out, const uint8_t* text, size_t len);
 extern "C" {
@@ -36,13 +39,15 @@ alignas(4096) Parse slot[512] = {from_utf8};   // (a page of its own: Cinder lea
 void* parse_a(void* out, const uint8_t* text, size_t len);
 void* parse_b(void* out, const uint8_t* text, size_t len);
 extern const uint8_t ret_a[], ret_b[], crash_gate[], buffer_frame_a[], buffer_frame_b[], static_clone[];
+void* tray(void* out, uint64_t state, uint64_t has_size, uint64_t size);         // the tray icon's picture: none
+uint64_t* picture(uint64_t* out, void* bundle, const char* path, size_t len);   // Discord's lookup of its own pictures: it has none
 }
 // A payload's functions; one of them frees it.
 static void nothing() {}
 static void (*const bytes_vtable[8])() = {nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing};
 asm(R"(
 .text
-.globl parse_a, parse_b, ret_a, ret_b, crash_gate, buffer_frame_a, buffer_frame_b, static_clone
+.globl tray, picture, parse_a, parse_b, ret_a, ret_b, crash_gate, buffer_frame_a, buffer_frame_b, static_clone
 parse_a: sub $8, %rsp
     call *slot(%rip)
 ret_a: add $8, %rsp
@@ -66,6 +71,16 @@ buffer_frame_a: mov %rdi, %rax
 buffer_frame_b: mov %rdi, %rax
     mov %rsi, %r8
     mov %rdx, %rcx
+    ret
+    .zero 16, 0xcc
+    .balign 16
+tray: mov %rdi, %rax
+    movq $-1, (%rdi)
+    ret
+    .zero 16, 0xcc
+    .balign 16
+picture: mov %rdi, %rax
+    movq $-2, (%rdi)
     ret
     .zero 16, 0xcc
     .balign 16
@@ -101,6 +116,8 @@ static void write_map() {
     put("crash_reports_gate_branch", crash_gate, hex(crash_gate));
     put("ws_buffer_frame_a", buffer_frame_a, hex(buffer_frame_a));
     put("ws_buffer_frame_b", buffer_frame_b, hex(buffer_frame_b));
+    put("tray_icon_load", (const void*)tray, hex((const uint8_t*)tray));
+    put("asset_embedded_get", (const void*)picture, hex((const uint8_t*)picture));
     put("bytes_static_clone", static_clone, hex(static_clone));
     printf("}}\n");
 }
@@ -128,14 +145,21 @@ static void until(const char* log, const char* what) { for (int i = 0; i < 1200 
 int main(int argc, char** argv) {
     if (argc < 3) { write_map(); return 0; }
     const char* log = argv[2];
+    // Discord's own lock, before anything else (platform/linux/first.cpp).
+    if (flock(open((std::string(getenv("HOME")) + "/app.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600), LOCK_EX | LOCK_NB) != 0) return 3;
     printf("hooked in: %d %d %d\n", slot[0] != from_utf8, *(volatile const uint8_t*)buffer_frame_a == 0xe9, *(volatile const uint8_t*)buffer_frame_b == 0xe9);
+    uint64_t none[3] = {};
+    const bool first_frame = *(volatile const uint8_t*)picture == 0xe9 && *(volatile const uint8_t*)tray == 0xe9;
+    printf("first frame: %d %d\n", first_frame, picture(none, nullptr, "icons/a.svg", 11) == none && none[0] == ~1ull);
     const std::string hello = R"({"t":null,"s":null,"op":10,"d":{"heartbeat_interval":41250}})";
     // It signs in, as Discord does with what it has cached.
     const std::string identify = R"({"op":2,"d":{"token":"x","properties":{},"presence":{"status":"online","activities":[]},)"
                                  R"("client_state":{"guild_versions":{"100000000000000009":"5"},"private_channels_version":"7","read_state_version":12}}})";
     uint64_t frame[8] = {(uint64_t)bytes_vtable, (uint64_t)identify.data(), identify.size()}, out[8];
-    ((void* (*)(void*, void*, void*, uint64_t*))(void*)buffer_frame_a)(out, out, out, frame);
-    printf("asked for everything: %d\n", std::string((const char*)frame[1], frame[2]).find("\"guild_versions\":{}") != std::string::npos);
+    if (!strcmp(argv[1], "ready") || !strcmp(argv[1], "alone")) {   // (the others' session is older; a sign-in waits until the plugins are loaded)
+        ((void* (*)(void*, void*, void*, uint64_t*))(void*)buffer_frame_a)(out, out, out, frame);
+        printf("asked for everything: %d\n", std::string((const char*)frame[1], frame[2]).find("\"guild_versions\":{}") != std::string::npos);
+    }
     uint64_t r[3];
     parse_a(r, (const uint8_t*)hello.data(), hello.size());
     if (!strcmp(argv[1], "alone")) {   // Cinder has no thread of its own, so nothing here waits for one
@@ -177,17 +201,18 @@ ${CXX:-g++} -O1 -std=c++20 -w -rdynamic -fPIE -pie $SAN_FLAGS "$dir/first.cpp" -
 mkdir "$dir/lib"
 ln -s "$lib" "$dir/lib/libcinder.so"   # (Cinder reads the map beside it)
 "$dir/first" >"$dir/lib/vp-symbols.json"
-# In place of one of Cinder's plugins (CINDER_JS_DIR): it writes down what it gets. Loading it takes a while.
+# In place of one of Cinder's plugins (CINDER_JS_DIR): it writes down what it gets. Loading it takes a while, and so does its
+# start: INITIAL_GUILD comes right after the sign-in, which waited for the loading, and is to find the start still running.
 mkdir -p "$dir/js/out/gen/plugins/viewRaw"
 cat >"$dir/js/out/gen/plugins/viewRaw/index.js" <<'JS'
 import definePlugin from "@utils/types";
 import { FluxDispatcher } from "@webpack/common";
-const until = Date.now() + 500;
-while (Date.now() < until);
+const work = () => { const until = Date.now() + 500; while (Date.now() < until); };
+work();
 const got = [];
 export default definePlugin({
     name: "FirstEvents", description: "Notes the first events", authors: [], required: true,
-    start() { FluxDispatcher.subscribe("ONLY_AT_START", () => { got.push("asked-for-at-start"); }); },
+    start() { work(); FluxDispatcher.subscribe("ONLY_AT_START", () => { got.push("asked-for-at-start"); }); },
     gateway: { READY: d => ({ ...d, changed: true, name: "Al\0ice", path: "\\u0000" }) },
     flux: {
         INITIAL_GUILD() { got.push("INITIAL_GUILD"); },
@@ -199,11 +224,17 @@ export default definePlugin({
 JS
 ulimit -c 0
 lib_dir=lib limit=
-run() {   # $1: ready, older, flood or alone, $2: a name for the run, $3: broken, when its files are, or pipes
+run() {   # $1: ready, older, flood or alone, $2: a name for the run, $3: broken, when its files are, pipes, or held: the last Discord still ends
     at=$dir/$2
     mkdir -m 700 "$at" "$at/data" "$at/home"   # (Cinder takes no folder that others can look into)
     if [ "${3:-}" = broken ]; then mkdir "$at/data/settings.json"; echo '{"broken' >"$at/data/blocked.json"; fi
     if [ "${3:-}" = pipes ]; then mkfifo "$at/data/settings.json" "$at/data/blocked.json"; fi   # (nobody ever writes into them)
+    if [ "${3:-}" = held ]; then
+        flock -F "$at/data/core.lock" sleep 5 &
+        holder=$!
+        while flock -n "$at/data/core.lock" true; do kill -0 "$holder" 2>/dev/null || { ok 1 "something holds the lock"; break; }; sleep 0.1; done
+    fi
+    echo damaged >"$at/data/login-picture.bin"
     [ "$1" != alone ] || echo '{"plugins":{}}' >"$at/data/settings.json"   # (its backup is made on a thread)
     log=$at/data/cindercore.log
     r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
@@ -221,6 +252,11 @@ before() { a=$(line "$1"); b=$(line "$2"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" 
 
 check_ready() {
 says "hooked in: 1 1 1" "what Discord sends and gets is hooked before main()"
+says "first frame: 1 1" "so is what Discord needs for its first frame, and it gets its own pictures until a theme is read"
+before "hooks: batch session: " "hooks: batch first frame: 2 of 2 in" "that comes after the session's hooks"
+[ "$(grep -c "hook asset_embedded_get @ " "$log")" = 1 ] && [ "$(grep -c "asset overrides: on, " "$log")" = 1 ] && r=0 || r=1
+ok $r "and once, also when the start goes on on Cinder's thread"
+before "the login picture of the last start isn't used: its size is wrong" "hooks: batch first frame: " "the login picture of the last start is looked for before the first frame, in Cinder's folder"
 says "asked for everything: 1" "the first sign-in asks for everything"
 says "INITIAL_GUILD waited for the plugins to start: 1" "the first event waits for the plugins"
 says "READY as a plugin changed it: 1" "a plugin can change READY"
@@ -240,6 +276,12 @@ run ready "with files that can't be read" broken
 check_ready
 run ready "with files that nobody could read to the end" pipes
 check_ready
+run ready "opened again while the last one still ends" held
+check_ready
+wait "$holder"
+holder=
+in_log "start: the last Discord was still ending, waited " "the log says that it waited"
+in_log "session is hooked before it goes on" "and when the hooks went in"
 [ $fail = 0 ] || tail -n 30 "$log"
 
 run older older
@@ -263,6 +305,7 @@ sed 's/"ws_buffer_frame_b"/"none"/' "$dir/lib/vp-symbols.json" >"$dir/part/vp-sy
 lib_dir=part
 run ready "with a function that isn't found"
 lib_dir=lib
+says "first frame: 1 1" "that keeps nothing else out"
 says "hooked in: 1 0 0" "what isn't sent through both hooks passes none"
 says "INITIAL_GUILD waited for the plugins to start: 1" "the first event waits all the same"
 in_log "session is NOT hooked as it should be (what it gets: yes, what it sends: no" "the log says what is hooked"
@@ -278,6 +321,7 @@ if [ "$(id -u)" != 0 ] && command -v prlimit >/dev/null; then
     [ $(($(date +%s) - began)) -lt 8 ] && r=0 || r=1
     ok $r "nothing waits for plugins that never come"
     says "hooked in: 1 1 1" "a step that fails doesn't keep the hooks out"
+    says "first frame: 1 1" "nor those for the first frame"
     says "READY as it came: 1" "Discord gets its READY"
     in_log "start: settings: " "the log says which step failed"
     in_log "its thread could not be started" "and that Cinder is off"

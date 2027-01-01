@@ -5,6 +5,7 @@ import contextlib
 import ctypes
 import errno
 import io
+import json
 import os
 import re
 import stat
@@ -67,7 +68,7 @@ class Pc:
         self.reads.append(path)
         target = Path(path).read_text()
         self.meanwhile()
-        return {"target": target, "args": "", "icon": ICON}
+        return {"target": target, "args": "--processStart Discord.exe" if target.endswith("Update.exe") else "", "icon": ICON}
 
     def write(self, path, target, workdir, description, icon):
         """Changes the copy it gets, which is not the icon itself yet."""
@@ -184,17 +185,28 @@ def test_one_on_another_drive_that_cannot_be_replaced_or_was_changed(pc, other_d
 def test_the_users_original_is_never_replaced(pc):
     pc.backups[0].parent.mkdir()
     pc.backups[0].write_text("the user's own")
-    for version in ("one", "two", "one"):
+    for version in ("app-1.0.1", "app-1.0.2", "app-1.0.1"):
         pc.icons[0].write_text(DISCORD + rf"\{version}\Discord.exe")
         assert pc.look() and pc.icons[0].read_text() == pc.exe
-    assert pc.saved() == {"shortcut-1.lnk": "the user's own", "shortcut-1.lnk.kept-1": DISCORD + r"\one\Discord.exe",
-                          "shortcut-1.lnk.kept-2": DISCORD + r"\two\Discord.exe"}
+    assert pc.saved() == {"shortcut-1.lnk": "the user's own", "shortcut-1.lnk.kept-1": DISCORD + r"\app-1.0.1\Discord.exe",
+                          "shortcut-1.lnk.kept-2": DISCORD + r"\app-1.0.2\Discord.exe"}
 
 
 @pytest.mark.parametrize("target", [r"C:\Games\Other.exe", DISCORD + r"PTB\Update.exe"])
 def test_an_icon_that_points_somewhere_else_stays(pc, target):
     pc.icons[0].write_text(target)
     assert pc.look() == [] and pc.icons[0].read_text() == target and not pc.writes and not pc.saved()
+
+
+@pytest.mark.parametrize("file,args", [
+    ("Update.exe", "--uninstall"), ("Update.exe", ""), ("Discord.exe", "--custom"),
+    ("Discord.exe", "--start-inactive"), ("Other.exe", ""), ("Update.exe", "--processStart Other.exe"),
+])
+def test_changed_commands_are_left_alone(pc, file, args):
+    target = DISCORD + chr(92) + file
+    pc.icons[0].write_text(target)
+    assert pc.look(read=lambda path: {"target": target, "args": args}) == []
+    assert pc.icons[0].read_text() == target and not pc.writes and not pc.saved()
 
 
 def in_the_start_menu(pc, target):
@@ -491,6 +503,7 @@ def prev(tmp_path):
         Path(path).write_text(target)
     p.icon = lambda name, target: (tmp_path / name).write_text(target) and str(tmp_path / name)
     p.go = lambda *where, **how: cinder.shortcut.open_app_again(str(p.home), where, **{"read": lambda path: {"target": Path(path).read_text()}, "write": write, **how})
+    p.discover = lambda **how: cinder.shortcut.open_app_again(str(p.home), **{"read": lambda path: {"target": Path(path).read_text()}, "write": write, **how})
     return p
 
 
@@ -588,6 +601,111 @@ def test_one_that_goes_while_it_is_read(prev):
 def test_a_link_is_left_out(prev, tmp_path):
     os.symlink(prev.icon("real.lnk", prev.old), tmp_path / "Discord.lnk")
     assert prev.go(str(tmp_path / "Discord.lnk")) == [] and not prev.wrote
+
+
+@pytest.fixture
+def recorded(tmp_path, prev, monkeypatch):
+    """The installer uses APPDATA for Programs, even with a redirected Start menu. Only look in this test's folders."""
+    desk = tmp_path / "Desktop"
+    menu = tmp_path / PROGRAMS
+    bar = tmp_path / "Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
+    monkeypatch.setattr(cinder.shortcut, "known_folder", {cinder.shortcut.PROGRAMS: str(tmp_path / "Redirected"), cinder.shortcut.DESKTOP: str(desk)}.get)
+    folders = [desk, menu, menu / "Discord Inc", menu / "Startup", bar]
+    (prev.home / "takeover").mkdir()
+    icons, entries = [], []
+    for i, folder in enumerate(folders, 1):
+        folder.mkdir(parents=True, exist_ok=True)
+        backup = prev.home / f"takeover/shortcut-{i}.lnk"
+        backup.write_text("original")
+        icon = folder / f"My chat {i}.LnK"
+        icon.write_text(prev.old)
+        entries.append({"kind": "shortcut", "path": str(icon), "backup": str(backup)})
+        icons.append(icon)
+
+    def save(mode="Replace", items=entries):
+        (prev.home / "install.json").write_text(json.dumps({"mode": mode, "takeover": items}), encoding="utf-8-sig")
+    save()
+    return SimpleNamespace(icons=icons, entries=entries, save=save)
+
+
+def test_update_repairs_recorded_names_including_startup(prev, recorded):
+    recorded.save(mode="Alongside")
+    assert not prev.discover() and not prev.wrote
+    recorded.save(items=[*recorded.entries, recorded.entries[0]])
+    assert not prev.discover() and len(prev.wrote) == 5
+    assert all(p.read_text() == prev.exe for p in recorded.icons)
+    assert all(Path(e["backup"]).read_text() == "original" for e in recorded.entries)
+    assert not prev.discover() and len(prev.wrote) == 5
+
+
+def test_update_leaves_other_icons_alone(prev, recorded, tmp_path):
+    a, b, c, d, e = recorded.entries
+    another = tmp_path / "Other.lnk"
+    another.write_text(prev.old)
+    other_target = str(prev.home / "ptb/app.prev/Cinder.exe")
+    recorded.icons[3].write_text(other_target)
+    missing = recorded.icons[4].with_name("Removed.lnk")
+    recorded.save(items=[None, {}, dict(a, backup=None), dict(b, backup=str(another)), dict(c, created=True), d, dict(e, kind="protocol"),
+                         dict(a, path=str(another)), dict(a, path=str(missing)), dict(a, path=[]), dict(a, path="bad\0.lnk")])
+    assert not prev.discover() and not prev.wrote and not missing.exists()
+    assert another.read_text() == prev.old and recorded.icons[3].read_text() == other_target
+    assert recorded.icons[0].read_text() == prev.old
+
+
+def test_update_keeps_the_old_folder_when_a_recorded_icon_is_busy(prev, recorded):
+    def read(path):
+        if path == str(recorded.icons[3]):
+            raise PermissionError("busy")
+        return {"target": Path(path).read_text()}
+    assert prev.discover(read=read) == [(str(recorded.icons[3]), "can't be read: busy")]
+    assert len(prev.wrote) == 4 and recorded.icons[3].read_text() == prev.old
+    assert not prev.discover() and recorded.icons[3].read_text() == prev.exe
+
+
+def test_missing_backup_keeps_the_old_target_until_the_link_is_gone(prev, recorded):
+    icon = recorded.icons[0]
+    entry = dict(recorded.entries[0], backup=str(prev.home / "takeover/shortcut-20.lnk"))
+    recorded.save(items=[entry])
+    assert prev.discover() == [(str(icon), "the shortcut backup is missing or not a plain file")]
+    assert not prev.wrote and icon.read_text() == prev.old
+    gone = icon.with_name("Gone.lnk")
+    recorded.save(items=[dict(entry, path=str(gone))])
+    assert not prev.discover() and not gone.exists()
+    icon.write_text("a different target")
+    recorded.save(items=[entry])
+    assert not prev.discover() and not prev.wrote
+
+
+def test_a_busy_recorded_link_does_not_stop_discovery(prev, recorded, monkeypatch):
+    lstat = os.lstat
+    busy = str(recorded.icons[0])
+
+    def look(path, *args, **kwargs):
+        if path == busy:
+            raise PermissionError("busy")
+        return lstat(path, *args, **kwargs)
+    monkeypatch.setattr(os, "lstat", look)
+    assert prev.discover() == [(busy, "can't be read: busy")]
+    assert len(prev.wrote) == 4 and all(p.read_text() == prev.exe for p in recorded.icons[1:])
+
+
+def test_an_icon_removed_during_the_read_does_not_hold_the_old_folder(prev, recorded):
+    icon = recorded.icons[0]
+    recorded.save(items=[recorded.entries[0]])
+
+    def read(path):
+        assert path == str(icon)
+        icon.unlink()
+        raise OSError("gone")
+    assert not prev.discover(read=read) and not prev.wrote and not icon.exists()
+
+
+def test_a_damaged_record_does_not_prevent_repair_of_the_usual_names(prev, recorded):
+    usual = recorded.icons[0].with_name("Discord.lnk")
+    usual.write_text(prev.old)
+    (prev.home / "install.json").write_text("{")
+    assert prev.discover() and usual.read_text() == prev.exe
+    assert all(p.read_text() == prev.old for p in recorded.icons)
 
 
 def test_where_it_looks(monkeypatch):
@@ -728,6 +846,20 @@ def test_a_real_icon_that_opens_the_cinder_from_before_an_update(tmp_path):
     assert cinder.shortcut.open_app_again(str(tmp_path), [icon]) == [] and locked(icon)
     assert cinder.shortcut.read(icon) == {"target": exe, "args": "--retry", "icon": f"{exe},0"}
     os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real shortcuts are Windows'")
+def test_the_recorded_startup_link_keeps_its_arguments_after_an_update(prev, recorded):
+    icon = str(recorded.icons[3].with_name("My Discord.lnk"))
+    recorded.save(items=[dict(recorded.entries[3], path=icon)])
+    look = f"{prev.exe},0"
+    make(icon, prev.old, look, "-- --start-minimized")
+    os.chmod(icon, stat.S_IREAD)
+    try:
+        assert cinder.shortcut.open_app_again(str(prev.home)) == [] and locked(icon)
+        assert cinder.shortcut.read(icon) == {"target": prev.exe, "args": "-- --start-minimized", "icon": look}
+    finally:
+        os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="real shortcuts are Windows'")

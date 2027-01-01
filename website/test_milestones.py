@@ -59,11 +59,12 @@ class MilestoneTests(unittest.TestCase):
         self.known(change={typo: 'Themes work on Linux.', gone: None})
         self.assertEqual(self.shown(), [('5 Dec 2026', '200 Plugins work.'), ('2 Dec 2026', 'Themes work on Linux.')])
 
-    def test_only_the_newest_are_shown(self):
+    def test_none_is_dropped(self):
         self.commit('chore: start')
         self.known({'date': f'2026-11-{n:02}', 'text': f'Milestone number {n}.'} for n in range(1, 21))
         self.assertEqual(self.shown()[0], ('20 Nov 2026', 'Milestone number 20.'))
-        self.assertEqual(len(self.shown()), milestones.SHOWN)
+        self.assertEqual(self.shown()[-1], ('1 Nov 2026', 'Milestone number 1.'))
+        self.assertEqual(len(self.shown()), 20)
 
     def test_a_shallow_copy_is_refused(self):
         self.commit('feat: a')

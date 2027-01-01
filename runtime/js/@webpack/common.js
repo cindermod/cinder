@@ -138,11 +138,16 @@ export const useState = C.useState, useEffect = C.useEffect, useLayoutEffect = C
 export const useRef = C.useRef, useCallback = C.useCallback, useReducer = C.useReducer;
 
 // Discord's TextInput / TextArea: onChange gets the text (and the name). Drawn as Phoenix text fields.
-/** @param {{ value?: any, defaultValue?: any, onChange?: (text: string, name?: string) => void, placeholder?: string, name?: string, id?: string, type?: string, style?: Record<string, any> }} props */
-export function TextInput({ value, defaultValue, onChange, placeholder, name, id, type, style }) {
-    return C.h("input", { type: type ?? "text", value, defaultValue, placeholder, name, id, style, onChange: e => onChange?.(e.currentTarget.value, name) });
+/** @param {{ value?: any, defaultValue?: any, onChange?: (text: string, name?: string) => void, placeholder?: string, name?: string, id?: string, inputRevision?: number, type?: string, style?: Record<string, any> }} props */
+export function TextInput({ value, defaultValue, onChange, placeholder, name, id, inputRevision, type, style }) {
+    return C.h("input", { type: type ?? "text", value, defaultValue, placeholder, name, id, inputRevision, style, onChange: e => onChange?.(e.currentTarget.value, name) });
 }
-export function TextArea(props) { return TextInput({ ...props, type: "text" }); }
+/** @param {Parameters<typeof TextInput>[0] & { rows?: number }} props */
+export function TextArea({ rows, ...props }) {
+    return C.h("textarea", { ...TextInput(props).props, type: undefined, rows });
+}
+// Cinder's own: whether a TextArea has several lines here. Else it has one, which keeps no line breaks.
+export const textAreaKeepsLines = () => N.largeText?.() === true;
 export const moment = undefined;
 // No live re-render on Phoenix: the getter runs each time Cinder asks the plugin for its output.
 export const useStateFromStores = (stores, getState) => getState();
@@ -307,7 +312,7 @@ export const Forms = {
     FormTitle: ({ children, tag, style }) => VcText({ tag: tag ?? "h5", size: "xs", weight: "bold", style: { color: "var(--header-secondary, #b5bac1)", textTransform: "uppercase", marginBottom: 8, ...style }, children }),
     FormText: ({ children, style }) => VcText({ size: "sm", style: { color: "var(--text-muted)", ...style }, children }),
     FormSection: ({ children, title, style }) => C.h("div", { style: { display: "flex", flexDirection: "column", gap: 8, ...style } }, title ? Forms.FormTitle({ children: title }) : null, children),
-    FormDivider: ({ style }) => C.h("div", { style: { height: 1, width: "100%", background: "var(--background-modifier-accent, #3f4147)", margin: "8px 0", ...style } }),
+    FormDivider: ({ style }) => C.h("div", { style: { height: 1, width: "100%", flexShrink: 0, background: "var(--background-modifier-accent, #3f4147)", margin: "8px 0", ...style } }),
     FormSwitch: ({ children, note, value, onChange, disabled, hideBorder }) => VcFormSwitch({ title: children, description: note, value, onChange, disabled, hideBorder }),
 };
 export const FormTitle = Forms.FormTitle, FormText = Forms.FormText, FormSection = Forms.FormSection, FormDivider = Forms.FormDivider;
@@ -322,12 +327,14 @@ const ACTION_VARIANTS = { "critical-primary": "dangerPrimary", "critical-seconda
 export function Modal({ title, subtitle, actions = [], actionBarInput, notice, input, onClose, size = ModalSize.MEDIUM, children, ...rest }) {
     return ModalRoot({
         ...rest, onClose, size, children: [
+            // The subtitle has a line of its own: a long one beside the X pushed it out of the window.
             ModalHeader({
+                style: { flexDirection: "column", alignItems: "stretch", gap: 0 },
                 children: [
-                    C.h("div", { style: { display: "flex", flexDirection: "column", width: "100%" } },
-                        VcText({ size: "lg", weight: "bold", children: title }),
-                        subtitle ? VcText({ size: "sm", style: { color: "var(--text-muted)" }, children: subtitle }) : null),
-                    C.h("div", { style: { color: "var(--interactive-normal, #b5bac1)", padding: 4 }, onClick: () => onClose?.() }, "✕"),
+                    C.h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8 } },
+                        C.h("div", { style: { width: "100%" } }, VcText({ size: "lg", weight: "bold", children: title })),
+                        C.h("div", { style: { color: "var(--interactive-normal, #b5bac1)", padding: 4, flexShrink: 0 }, onClick: () => onClose?.() }, "✕")),
+                    subtitle ? VcText({ size: "sm", style: { color: "var(--text-muted)" }, children: subtitle }) : null,
                 ],
             }),
             input ? C.h("div", { style: { padding: "0 16px 8px 16px" } }, input) : null,
@@ -366,12 +373,14 @@ export function TabBar({ selectedItem, onItemSelect, children, style }) {
 }
 TabBar.Item = function TabBarItem(props) { return { type: "cinder-tab", props }; };
 
-// Discord's Timestamp: the date as its message timestamps show it ("12/15/2026 10:08 PM").
+// Discord's Timestamp, as above its messages: "10:08 PM" today, "Yesterday at 10:08 PM", else "12/15/26, 10:08 PM".
 export function Timestamp({ timestamp, compact, style }) {
     const d = timestamp instanceof Date ? timestamp : new Date(timestamp);
     const h = d.getHours() % 12 || 12, m = String(d.getMinutes()).padStart(2, "0"), ap = d.getHours() < 12 ? "AM" : "PM";
-    const time = `${h}:${m} ${ap}`;
-    return C.h("span", { style }, compact ? time : `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${time}`);
+    const time = `${h}:${m} ${ap}`, now = new Date();
+    const on = days => d.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() - days).toDateString();
+    return C.h("span", { style }, compact || on(0) ? time : on(1) ? `Yesterday at ${time}`
+        : `${d.getMonth() + 1}/${d.getDate()}/${String(d.getFullYear()).slice(-2)}, ${time}`);
 }
 
 // Discord's Select (options; isSelected/select/serialize) and SearchableSelect (value/onChange):
@@ -393,10 +402,26 @@ function OptionList({ options, isSelected, pick, max }) {
 }
 export function Select({ options = [], isSelected, select, serialize, placeholder, closeOnSelect = true, isDisabled, maxVisibleItems = 8 }) {
     const [open, setOpen] = C.useState(false);
-    const current = options.find(o => isSelected?.(o.value));
+    const [page, setPage] = C.useState(0);
+    // A plain Select has no search field. Offer every option without building a long list in one frame.
+    const size = Number.isFinite(maxVisibleItems) ? Math.max(1, Math.floor(maxVisibleItems)) : 8;
+    const selected = options.findIndex(o => isSelected?.(o.value));
+    const last = Math.max(0, Math.ceil(options.length / size) - 1);
+    const current = Math.min(page, last);
+    const toggle = next => {
+        if (next) setPage(Math.max(0, Math.floor(selected / size)));
+        setOpen(next);
+    };
     return C.h("div", { style: { display: "flex", flexDirection: "column", gap: 4, width: "100%" } },
-        SelectBox({ label: current?.label, placeholder, open, setOpen, disabled: isDisabled }),
-        open ? OptionList({ options, max: maxVisibleItems, isSelected: o => !!isSelected?.(o.value), pick: o => { select?.(o.value); if (closeOnSelect) setOpen(false); } }) : null);
+        SelectBox({ label: options[selected]?.label, placeholder, open: open && !isDisabled, setOpen: toggle, disabled: isDisabled }),
+        open && !isDisabled && last > 0 ? C.h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8 } },
+            VcButton({ variant: "secondary", size: "small", disabled: current === 0, onClick: () => setPage(current - 1), children: "Previous" }),
+            C.h("span", {}, (current + 1) + " of " + (last + 1)),
+            VcButton({ variant: "secondary", size: "small", disabled: current === last, onClick: () => setPage(current + 1), children: "Next" })) : null,
+        open && !isDisabled ? OptionList({
+            options: options.slice(current * size, (current + 1) * size), max: size,
+            isSelected: o => !!isSelected?.(o.value), pick: o => { select?.(o.value); if (closeOnSelect) setOpen(false); }
+        }) : null);
 }
 export function SearchableSelect({ options = [], value, onChange, placeholder, closeOnSelect = true, maxVisibleItems = 5, multi, isDisabled }) {
     const [open, setOpen] = C.useState(false);
@@ -404,7 +429,10 @@ export function SearchableSelect({ options = [], value, onChange, placeholder, c
     const values = multi ? [].concat(value ?? []) : [value];
     const current = multi ? options.filter(o => values.includes(o.value)).map(o => o.label).join(", ") || undefined : options.find(o => o.value === value)?.label;
     const q = query.trim().toLowerCase();
-    const shown = q ? options.filter(o => String(o.label).toLowerCase().includes(q)) : options;
+    // A chosen one that the short list would leave out comes first, so it is seen and marked.
+    const place = options.findIndex(o => values.includes(o.value));
+    const all = place >= maxVisibleItems ? [options[place], ...options.filter((_, i) => i !== place)] : options;
+    const shown = q ? options.filter(o => String(o.label).toLowerCase().includes(q)) : all;
     const pick = o => {
         if (multi) onChange?.(values.includes(o.value) ? values.filter(v => v !== o.value) : [...values, o.value]);
         else onChange?.(o.value);

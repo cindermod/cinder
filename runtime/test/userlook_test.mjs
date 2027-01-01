@@ -23,6 +23,7 @@ const people = {
 const profile = { user_profile: { pronouns: "they/them", bio: "Hi", theme_colors: [1, 2], accent_color: 5, profile_effect: { id: "400000000000000001", expires_at: null } }, badges: [{ id: "b", description: "Badge", icon: "5555" }], premium_type: 2, premium_since: "2026-01-02T03:04:05.000Z" };
 
 const asked = [], slots = new Map(), loaded = new Set(), wanted = new Set(), logged = [];
+let holdProfile, releaseProfile;
 let online = true, now = 1_800_000_000_000;
 Date.now = () => now;
 const picture = (url, w, h, r) => `${url} ${w}x${h} r${r}`;
@@ -39,7 +40,9 @@ const C = bootCinder({
             : !people[who] ? [404, { code: 10013, message: "Unknown User" }]
             : !sub ? [200, people[who]]
             : who === FRIEND || who === SHARED ? [200, { user: people[who], ...profile }] : [403, { code: 50001, message: "Missing Access" }];
-        setImmediate(() => globalThis.__cinderRestDone(id, String(status), body && JSON.stringify(body), status === 200 ? "" : `HTTP ${status}`));
+        const reply = () => globalThis.__cinderRestDone(id, String(status), body && JSON.stringify(body), status === 200 ? "" : `HTTP ${status}`);
+        if (sub === "profile" && who === holdProfile) releaseProfile = reply;
+        else setImmediate(reply);
         return true;
     },
 });
@@ -54,7 +57,8 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1000000000
 const wait = async promise => {
     let over = false;
     promise.then(() => over = true, () => over = true);
-    while (!over) { await new Promise(setImmediate); now += 50; C.tick(); }
+    for (let i = 0; i < 200 && !over; i++) { await new Promise(setImmediate); now += 50; C.tick(); }
+    if (!over) throw new Error("mock lookup never finished");
     return promise;
 };
 const fetchUserLook = (...a) => wait(look_(...a)), fetchUserProfile = (...a) => wait(profile_(...a));
@@ -198,38 +202,183 @@ for (let i = 0; i < 5000; i++) describe(h(StyledName, { user, name: `N${i}` }), 
 const before = new Set(showed.keys());
 ok("many others in between: a new id, none of the old ones", !before.has(draw([crowd[0]])[0]) && !mixed);
 
-// ---- the window of a credit: only whom Discord has loaded by itself, nobody is asked for ----
+// ---- the window of a credit: fill missing cards through the signed-in account ----
 const credit = () => [...slots.keys()].filter(k => k.startsWith("credit:")).sort();
 loaded.clear(); questions();
 now += 601_000;
 const seen = who => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: `9${who.slice(-3)}`, channel_id: "700", author: people[who], content: "hi", mentions: [] } }));
-C.creditShown("0", STRANGER, "1");
-await settle(); renderAll();
-check("somebody Discord hasn't loaded: today's window", credit(), []);
-seen(STRANGER);
+const credits = [STRANGER, GONE, FRIEND, DELETED].join(",");
+const openCredits = ids => { C.prepareCredits(ids); C.creditsShown(); };   // (with the page that shows them open)
+C.tick(); await settle();   // finish overdue periodic work before timing the reply
+wanted.clear();
+const defaultFace = id => `${cdn}embed/avatars/${Number((BigInt(id) >> 22n) % 6n)}.png 56x56 r28`;
+says({ id: FRIEND, username: "alice", avatar_decoration_data: people[FRIEND].avatar_decoration_data });
+loaded.add(defaultFace(FRIEND));
+openCredits(credits);
 renderAll();
-check("their name as soon as it has", [credit(), texts(slots.get("credit:0:name")).join("")], [["credit:0:name"], "Carol"]);
-loaded.add(`https://cdn.discordapp.com/avatars/${STRANGER}/a_1111.webp?size=128 56x56 r28`);
-renderAll();
-check("... and the avatar when its picture is there", credit(), ["credit:0:avatar", "credit:0:name"]);
-check("in both Discord's own element, inside a box: the native side looks for it among the children only", credit().map(k => slots.get(k)).map(n => [n.t, n.c.map(c => c.t + " " + c.k)]), [["div", ["look avatar"]], ["div", ["look name"]]]);
-C.creditShown("0", STRANGER, "");
-check("closed: gone", credit(), []);
-seen(DELETED);
-for (const [who, id] of [["an unknown id", GONE], ["a deleted account", DELETED]]) {
-    C.creditShown("1", id, "1");
-    await settle(); renderAll();
-    check(`${who}: today's window stays`, credit(), []);
-    C.creditShown("1", id, "");
-}
-C.creditShown("0", STRANGER, "1");
-renderAll();
-check("known already: there at the first drawing", credit(), ["credit:0:avatar", "credit:0:name"]);
-C.creditShown("0", STRANGER, "1");
-renderAll();
-C.creditShown("0", STRANGER, "");
-check("opened twice, closed once: gone", credit(), []);
 await settle();
-check("no request from any of it", questions(), []);
+check("a partial user never flashes a cached default avatar", credit(), ["credit:2:name"]);
+ok("the decoration starts while the avatar is unknown", wanted.has(`${cdn}avatar-decoration-presets/a_2222.png?size=160&passthrough=false 68x68 r0`));
+loaded.delete(defaultFace(FRIEND));
+renderAll();
+ok("no unnecessary default image request", !wanted.has(defaultFace(FRIEND)));
+now += 17; C.tick(); await settle();
+check("a reply starts the missing avatar before the next lookup",
+    [wanted.has(`${cdn}avatars/${STRANGER}/a_1111.webp?size=128 56x56 r28`), asked.filter(q => q.startsWith("GET /users/")).length], [true, 1]);
+const advanceLookups = async () => {
+    for (let i = 0; i < 6; i++) { now += 550; C.tick(); await settle(); renderAll(); }
+};
+await advanceLookups();
+check("one basic lookup per missing or partial card", questions(), [STRANGER, GONE, FRIEND, DELETED].map(id => `GET /users/${id}`));
+check("the missing name appears before a click", texts(slots.get("credit:0:name")).join(""), "Carol");
+ok("the missing user stays outside the store", !UserStore.getUser(STRANGER));
+renderAll();
+const faces = [STRANGER, FRIEND].map(id => `${cdn}avatars/${id}/a_1111.webp?size=128 56x56 r28`);
+const decoration = `${cdn}avatar-decoration-presets/a_2222.png?size=160&passthrough=false 68x68 r0`;
+check("before any click: both avatars and the decoration start together", [...faces, decoration].map(url => wanted.has(url)), [true, true, true]);
+check("unknown and deleted accounts stay empty", credit(), ["credit:0:name", "credit:2:name"]);
+check("the third card keeps its own name", texts(slots.get("credit:2:name")).join(""), "Alice");
+for (const url of faces) loaded.add(url);
+renderAll();
+check("a fast avatar waits for its decoration", credit(), ["credit:0:name", "credit:2:name"]);
+now += 1499;
+renderAll();
+check("periodic redraws do not restart the wait", credit(), ["credit:0:name", "credit:2:name"]);
+now++;
+renderAll();
+check("a missing decoration cannot hide the face forever", slots.get("credit:0:avatar")?.c[0].c.length, 1);
+loaded.add(decoration);
+renderAll();
+check("all known cards ready before opening", credit(), ["credit:0:avatar", "credit:0:name", "credit:2:avatar", "credit:2:name"]);
+check("native look elements in both cards", credit().map(k => slots.get(k)).map(n => [n.t, n.c.map(c => c.t + " " + c.k)]),
+    Array(2).fill([["div", ["look avatar"]], ["div", ["look name"]]]).flat());
+check("the decoration is already there", slots.get("credit:2:avatar").c[0].c.length, 2);
+now += 601_000;
+await advanceLookups();
+check("periodic redraws never repeat the lookups, even after a miss", questions(), []);
+seen(STRANGER);
+seen(FRIEND);
+seen(DELETED);
+renderAll();
+const firstCard = slots.get("credit:0:avatar");
+openCredits(credits);
+renderAll();
+ok("the same list keeps the prepared slots", slots.get("credit:0:avatar") === firstCard);
+// Four known profiles, including two whose snowflakes differ only in the last digit.
+seen(SHARED);
+people[BLACK] = everything(BLACK, "Erin");
+people[BLACK].avatar_decoration_data.asset = "a_3333";
+seen(BLACK);
+const allCards = [FRIEND, SHARED, STRANGER, BLACK];
+openCredits(allCards.join(","));
+renderAll();
+const allFaces = allCards.map(id => `${cdn}avatars/${id}/a_1111.webp?size=128 56x56 r28`);
+ok("every card started its own image before opening", allFaces.every(url => wanted.has(url)));
+for (const url of allFaces) loaded.add(url);
+renderAll();
+check("only the fourth card waits for a new decoration", credit().filter(k => k.endsWith(":avatar")),
+    ["credit:0:avatar", "credit:1:avatar", "credit:2:avatar"]);
+const fourth = decoration.replace("a_2222", "a_3333");
+ok("the missing layer is warming already", wanted.has(fourth));
+loaded.add(fourth);
+renderAll();
+const layers = () => allCards.map((_, i) => slots.get(`credit:${i}:avatar`)?.c[0].c.length);
+check("all four faces and decorations before opening", layers(), [2, 2, 2, 2]);
+const cardNames = () => allCards.map((_, i) => texts(slots.get(`credit:${i}:name`)).join(""));
+check("each name follows its own id", cardNames(), ["Alice", "Bob", "Carol", "Erin"]);
+C.flux("USER_UPDATE", JSON.stringify({ op: 0, t: "USER_UPDATE", d: { id: SHARED, global_name: null, avatar_decoration_data: null } }));
+renderAll();
+check("a removed display name falls back to the username", cardNames(), ["Alice", "bob", "Carol", "Erin"]);
+check("only that decoration disappears", layers(), [2, 1, 2, 2]);
+const signedIn = C.accountCertain;
+C.accountCertain = () => false;
+C.accountsChanged();
+renderAll(true);
+check("a populated store cannot keep old credit slots during a switch", credit(), []);
+C.accountCertain = signedIn;
+C.uiSchedule(true, "RESUMED");
+renderAll(true);
+check("resume restores all four cards from the same account", [cardNames(), layers()],
+    [["Alice", "bob", "Carol", "Erin"], [2, 1, 2, 2]]);
+openCredits("");
+check("no cards requested: release all slots", credit(), []);
+await settle();
+check("no requests for complete profiles or repeat visits", questions(), []);
+seen(PLAIN);
+loaded.add(defaultFace(PLAIN));
+openCredits(PLAIN);
+renderAll();
+check("an explicit null avatar still shows the default", credit(), ["credit:0:avatar", "credit:0:name"]);
+openCredits("");
+const another = "100000000000000010";
+people[another] = everything(another, "Hana");
+const certain = C.accountCertain;
+C.accountCertain = () => false;
+openCredits(another);
+await advanceLookups();
+check("no requests without a confirmed account", questions(), []);
+C.accountCertain = certain;
+await advanceLookups();
+check("after sign-in only the missing user is requested", questions(), [`GET /users/${another}`]);
+check("received name", texts(slots.get("credit:0:name")).join(""), "Hana");
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "100000000000000098", username: "other" }, guilds: [] } }));
+renderAll();
+check("a different account cannot see the previous answer", credit(), []);
+openCredits("");
+await advanceLookups();
+check("a late reply cannot restore removed cards", credit(), []);
+now += 601_000;
+questions();
+const missingName = "100000000000000011", queued = "100000000000000012";
+people[missingName] = everything(missingName, "Iris");
+people[queued] = everything(queued, "Jules");
+const partial = { ...people[missingName] };
+delete partial.global_name;
+says(partial);
+online = false;
+openCredits([missingName, queued].join(","));
+await advanceLookups();
+check("a missing global name starts a lookup, the outage holds the next", questions(), [`GET /users/${missingName}`]);
+online = true;
+await advanceLookups();
+check("do not race the shared backoff", questions(), []);
+now += 61_000;
+await advanceLookups();
+check("recover both missed cards after an outage", questions(), [missingName, queued].map(id => `GET /users/${id}`));
+check("resolved display name wins when absent locally", texts(slots.get("credit:0:name")).join(""), "Iris");
+check("the held credit is ready too", texts(slots.get("credit:1:name")).join(""), "Jules");
+openCredits("");
+now += 601_000;
+questions();
+openCredits([REFUSED, OFFLINE].join(","));
+await advanceLookups();
+check("a refusal stops the next lookup", questions(), [`GET /users/${REFUSED}`]);
+now += 3_601_000;
+await advanceLookups();
+check("no retry loop after refusal", questions(), []);
+check("no cards from a refused lookup", credit(), []);
+openCredits("");
+// A store fallback and a separate profile request must both belong to the same sign-in.
+const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
+const first = "100000000000000098", second = "100000000000000097";
+check("fresh profile", (await fetchUserProfile(FRIEND))?.bio, "Hi");
+C.accountCertain = () => false;
+check("hide the cached profile during uncertainty", UserProfileStore.getUserProfile(FRIEND), undefined);
+C.accountCertain = certain;
+check("same sign-in can use the cache", UserProfileStore.getUserProfile(FRIEND)?.bio, "Hi");
+says({ id: queued, username: "previous" });
+const pendingLook = look_(queued, { profile: true });
+login(second);
+check("do not fall back to the old user after switching", await wait(pendingLook), undefined);
+login(first);
+check("returning to an account needs a new profile", UserProfileStore.getUserProfile(FRIEND), undefined);
+says(people[SHARED]);
+holdProfile = SHARED;
+const pendingProfile = look_(SHARED, { profile: true });
+for (let i = 0; i < 40 && !releaseProfile; i++) { await new Promise(setImmediate); now += 50; C.tick(); }
+if (!releaseProfile) throw new Error("profile request never started");
+login(second);
+releaseProfile();
+check("discard the whole look if the profile finishes after a switch", await wait(pendingProfile), undefined);
 ok("nothing about them in the log", !logged.some(t => /10000000000000000\d|alice|bob|carol|dave|erin/i.test(t)), logged.join("\n"));
 done();

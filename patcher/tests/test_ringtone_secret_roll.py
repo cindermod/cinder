@@ -45,9 +45,14 @@ def near_code(jae=bytes.fromhex("0f834f000000"), split=bytes.fromhex("4889c1 48c
     out += lea(snow, FN + len(out), NAMES + len(BEAT))
     at = FN + len(ROLL)
     out += cmove
-    plain = at + len(jae) + int.from_bytes(jae[2:6], "little")
+    plain = at + len(jae) + int.from_bytes(jae[2:6] if jae[0] == 0x0f else jae[1:], "little")
     out += bytes([0xeb, plain - (FN + len(out) + 2)])
     return out + b"\x90" * (plain - FN - len(out)) + b"\xc3", at
+
+
+def short_code(**kw):
+    """Canary 2.0.102318's: the second one's registers, with a short jae."""
+    return near_code(jae=bytes.fromhex("734a"), **kw)
 
 
 class Img:
@@ -83,6 +88,22 @@ def test_the_989_roll():
 def test_the_102180_roll():
     text, jae = near_code()
     assert find(text) == jae
+
+
+def test_the_canary_102318_roll():
+    text, jae = short_code()
+    assert text[jae - FN] == 0x73 and find(text) == jae
+
+
+@pytest.mark.parametrize("change", [
+    dict(split=bytes.fromhex("4889c1 48c1e920 4885c0 4c8d74c911")),   # the first form's length with the second's name
+    dict(split=bytes.fromhex("4889c1 48c1e920 4885c0 488d5cc912")),
+    dict(snow=b"\x48\x8d\x1d"),
+    dict(cmove=bytes.fromhex("480f45f8")),
+])
+def test_another_short_roll_is_refused(change):
+    with pytest.raises(phxpatch.PatchError):
+        find(short_code(**change)[0])
 
 
 @pytest.mark.parametrize("change", [
@@ -191,7 +212,7 @@ def named(p):
     return NAME_OF[p[0]]
 
 
-@pytest.mark.parametrize("made", [code, near_code])
+@pytest.mark.parametrize("made", [code, near_code, short_code])
 def test_what_the_runtimes_changes_pick(made):
     text, jae = made()
     for rand in RANDOM:

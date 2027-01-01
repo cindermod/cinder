@@ -101,8 +101,8 @@ before() {   # NAME FIRST SECOND: the transcript of run NAME has FIRST, and befo
 # counts and ids are --verbose detail (and always in install.log).
 # Without a terminal (--yes, `cinder --uninstall` from a menu or a script) the Phoenix the script
 # downloaded stays: removing it unasked could take a running Discord. Asked, Remove is the default.
-has linux-uninstall "Phoenix at ~/.local/opt/cinder-phoenix was installed by Cinder: Keep it (default)"
-lacks linux-uninstall "Remove Phoenix installed by Cinder"
+has linux-uninstall "Cinder downloaded Discord's new app (~/.local/opt/cinder-phoenix): Keep it (default)"
+lacks linux-uninstall "Remove Discord's new app"
 has linux-uninstall "Settings and plugins stay in ~/.local/share/cinder"
 has linux-uninstall "Remove Cinder and put back what it changed"
 has macos-uninstall "Remove Cinder and give Discord back its entry points"
@@ -115,13 +115,17 @@ lacks linux-no-phoenix "privacy notes"   # nobody is there to ask
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
 has linux-no-phoenix "Discord shows \"No Access\" after you log in"
+has linux-no-phoenix "Cinder lets you in there where it can. To keep that page: cinder --app-access off"
+lacks linux-no-phoenix "Cinder can't grant access"
+has macos-no-phoenix "Cinder can't grant access. Your regular Discord keeps working either way."
+lacks macos-no-phoenix "--app-access"
 has linux-no-phoenix "can put your account at risk"
 lacks linux-no-phoenix "DiscordPhoenixPatcher"
 has linux-no-phoenix "Open Discord from your app menu."
 has linux-no-phoenix "Log in once in Discord's new app"
-has linux-no-phoenix "need about 6.0 MB on your disk for it"
+has linux-no-phoenix "need about 8.0 MB of free disk space for it"
 has linux-no-phoenix "Some plugins don't work on Linux yet. Cinder's Plugins page shows which."
-lacks macos-no-phoenix "on your disk"
+lacks macos-no-phoenix "disk space"
 lacks macos-no-phoenix "Some plugins don't work on Linux yet"
 lacks linux-update "Some plugins don't work on Linux yet"
 lacks linux-no-phoenix "SHA-256"
@@ -158,6 +162,7 @@ has linux-verbose "found $((total - 2)) of $total Discord functions"
 has linux-verbose "optional missing: spotify_auto_pause_poll, rtc_status_label"
 with_env CINDER_TEST_SCAN="$fix/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
 has linux-required "Some of Cinder's features are off on this version of Discord"
+has linux-required "cinder --status (found "   # (in one line with that they are wider than a terminal)
 lacks linux-required "optional missing"
 
 # A Phoenix this script did not install shows its build id, not discord-packaging.json's format
@@ -455,6 +460,7 @@ lacks linux-no-decoder "could not be unpacked"
 # ...and without the module too: a real run fetches it, a dry run only says so and goes on.
 with_env CINDER_TEST_NO_DECODER=1 CINDER_TEST_PY_BROTLI=0 run linux-no-brotli linux x86_64 home-linux-empty 0 --yes --verbose
 has linux-no-brotli "would fetch the brotli module from PyPI into a temporary folder"
+before linux-no-brotli "Cinder will" "would fetch the brotli module"   # (what the system lacks comes after the plan)
 has linux-no-brotli "Set up Discord's new app"
 lacks linux-no-brotli "setting up a Python venv"
 # ...also when python3 has the module at first and no longer later: a venv that is there is a real
@@ -466,7 +472,7 @@ for np_n in 1 2 3; do
    mkdir -p "$np_venv/bin" "$np_bin"
    echo 0 >"$np_bin/probes"
    printf '#!/bin/sh\necho used >>"%s/marker"\n' "$np_venv" >"$np_venv/bin/python"
-   printf '#!/bin/sh\nif [ "$*" = "-c import brotli" ]; then\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit\nfi\nexec "%s" "$@"\n' \
+   printf '#!/bin/sh\ncase "$*" in "-c "*"; import brotli")\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit ;;\nesac\nexec "%s" "$@"\n' \
       "$np_bin" "$np_bin" "$np_n" "$np_real" >"$np_bin/python3"
    chmod +x "$np_venv/bin/python" "$np_bin/python3"
    echo untouched >"$np_venv/marker"
@@ -694,7 +700,7 @@ TEOF
 fi
 
 # Discord's package (336 MB) is downloaded next to its target too, not into the temp folder (often RAM
-# and small): a hidden file, deleted once unpacked, when the step fails, and by the next run. For real
+# and small): a hidden file, deleted once the app is in, and kept for the next run when the step fails. For real
 # (Linux; sourced, with a stand-in fetch that copies the fixture package and notes where it went).
 if [ "$(uname -s)" = Linux ]; then
    pkg=$(find "$fix/fixtures" -path '*/linux/x64/2.0.101652/full.distro' | head -n 1)
@@ -716,17 +722,17 @@ if [ "$(uname -s)" = Linux ]; then
       rd_rc=$?
    }
    rd_run real-download "$pkg"
-   if [ "$rd_rc" = 0 ] && [ "$(cat "$rd_h/fetch-dest" 2>/dev/null)" = "$rd_h/opt/.cinder-phoenix.cinder-download" ] &&
+   if [ "$rd_rc" = 0 ] && [ "$(cat "$rd_h/fetch-dest" 2>/dev/null)" = "$rd_h/opt/.cinder-phoenix.cinder-part-$(sha256sum "$pkg" | cut -c1-12)" ] &&
       [ -x "$rd_h/opt/cinder-phoenix/bin/discord-phoenix" ] && [ "$(ls -A "$rd_h/opt")" = cinder-phoenix ]; then
       printf 'ok    %-26s downloaded next to the target, then deleted\n' linux-real-download
    else printf 'FAIL  %-26s exit %s, downloaded to %s, left %s, see %s\n' linux-real-download "$rd_rc" \
       "$(cat "$rd_h/fetch-dest" 2>/dev/null)" "$(ls -A "$rd_h/opt" 2>/dev/null | tr '\n' ' ')" "$out/linux-real-download.sh.txt"; fail=$((fail + 1)); fi
    rd_run real-download-bad "$out/bad.distro"
-   if [ "$rd_rc" = 1 ] && [ -z "$(ls -A "$rd_h/opt" 2>/dev/null)" ]; then
-      printf 'ok    %-26s a failed unpack leaves nothing\n' linux-real-download-bad
+   if [ "$rd_rc" = 1 ] && [ "$(ls -A "$rd_h/opt" 2>/dev/null)" = ".cinder-phoenix.cinder-part-$(sha256sum "$out/bad.distro" | cut -c1-12)" ]; then
+      printf 'ok    %-26s a failed unpack leaves only the package\n' linux-real-download-bad
    else printf 'FAIL  %-26s exit %s, left %s, see %s\n' linux-real-download-bad "$rd_rc" \
       "$(ls -A "$rd_h/opt" 2>/dev/null | tr '\n' ' ')" "$out/linux-real-download-bad.sh.txt"; fail=$((fail + 1)); fi
-   # A run that was killed (no cleanup) left its package and unpack folder: the next real run deletes
+   # A run of an older installer that was killed (no cleanup) left its package and unpack folder: the next real run deletes
    # them; a dry run changes nothing outside its temp folder, so it leaves them.
    lo="$out/home-linux-leftover"; mkdir -p "$lo/.local/opt/.cinder-phoenix.cinder-new"
    : >"$lo/.local/opt/.cinder-phoenix.cinder-download"
@@ -762,6 +768,10 @@ case $nr_out in
 esac
 if [ -n "$nr_ok" ]; then printf 'ok    %-26s a real run stops\n' linux-no-room-real
 else printf 'FAIL  %-26s %s\n' linux-no-room-real "$nr_out"; fail=$((fail + 1)); fi
+nr_out=$(sh -c '. "$1"; room_said 1660000 1621000; echo; room_said 1660000 1000000' sh "$out/install-lib.sh")
+if [ "$nr_out" = "it needs about 1.7 GB, and 39.9 MB of that is missing
+it needs about 1.7 GB, 1.0 GB is free" ]; then printf 'ok    %-26s never the same number twice\n' linux-no-room-numbers
+else printf 'FAIL  %-26s %s\n' linux-no-room-numbers "$nr_out"; fail=$((fail + 1)); fi
 
 # The swap of a downloaded Phoenix (install_phoenix, sourced; the unpack is a stand-in that copies a
 # tree). A first rename that fails (the folder is a mount point: EBUSY) fails the step and leaves the

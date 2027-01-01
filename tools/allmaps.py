@@ -47,6 +47,7 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hostinfo  # noqa: E402
+import phase_memory  # noqa: E402
 import mapai  # noqa: E402
 import mapbehind  # noqa: E402
 import mapfix  # noqa: E402
@@ -61,6 +62,7 @@ import mapshape  # noqa: E402
 import mapverify  # noqa: E402
 import discord_manifests as dm  # noqa: E402
 import buildinfo  # noqa: E402
+import map_notes  # noqa: E402
 import mapapply  # noqa: E402
 from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, a_person_is_here, new_run, put, runs, size_of, write_own  # noqa: E402
 from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
@@ -376,6 +378,8 @@ def worker(spec_path):
                   "again": not reasons and isinstance(e, OSError)}      # a full disk isn't the build's fault
     answer["missing"] = dict(_errors_in(spec["scratch"], "warnings"))
     answer["scan_cache"] = _read_json(os.path.join(spec["scratch"], "symbols-cache.json")) or None
+    if timer.private_mb:
+        answer["sampled_private_mb"] = timer.private_mb
     answer["phases"] = {phase: round(s, 1) for _, phase, s, _ in timer.rows}
     with open(os.path.join(job, "answer.json"), "x", encoding="utf-8") as f:
         json.dump(answer, f)
@@ -402,13 +406,16 @@ def _package(t, root, download):
     return mp.package(root.work, t["feed"], download)
 
 
-def unpack(t, root, run, download, unpacked):
+def unpack(t, root, run, download, unpacked, samples=None):
     """The target's stock folder, unpacked into a new place in run. Returns (path, phases)."""
     t0 = time.monotonic()
-    distro = _package(t, root, download)
+    samples = {} if samples is None else samples
+    with phase_memory.sample(samples, "download"):
+        distro = _package(t, root, download)
     phases, t1 = {"download": round(time.monotonic() - t0, 1)}, time.monotonic()
     stock = os.path.join(_job(run, t["name"][:-len(".json")]), "stock", mp.CHANNEL_DIRS[t["channel"]], f"phoenix-{t['build']}")
-    mapplatforms.adapter(*key(t), need_scan=False).unpack(distro, stock, unpacked)
+    with phase_memory.sample(samples, "unpack"):
+        mapplatforms.adapter(*key(t), need_scan=False).unpack(distro, stock, unpacked)
     return stock, phases | {"unpack": round(time.monotonic() - t1, 1)}
 
 
@@ -456,14 +463,17 @@ def make(t, root, run, args, download=dm.download, run_worker=hostinfo.run, unpa
     """Download, unpack and scan the target. Returns scan()'s answer with "seconds". unpacked: the caller
     keeps the unpacked build (answer["stock"]) and empties it; without it, it is emptied here."""
     t0, mine, phases, stock = time.monotonic(), Unpacked() if unpacked is None else unpacked, {}, None
+    samples = {}
     try:
-        stock, phases = unpack(t, root, run, download, mine)
+        stock, phases = unpack(t, root, run, download, mine, samples)
         answer = scan(t, root, run, args, stock, run_worker, **({"edits": list(edits)} if edits else {}))
     except Exception as e:                            # noqa: BLE001  (one target never stops the run)
         answer = {"error": f"{type(e).__name__}: {e}", "again": True}
     finally:
         if unpacked is None:
             mine.empty()
+    if samples:
+        answer["sampled_private_mb"] = samples | answer.get("sampled_private_mb", {})
     return {"peak_mb": None} | answer | {"stock": stock, "phases": phases | (answer.get("phases") or {}),
                                          "seconds": round(time.monotonic() - t0, 1)}
 
@@ -512,6 +522,9 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
     """What came of one target, filled into t: "result", "why", "notes" (plain sentences), and for a
     map "symbols", "fields", "missing" and "change" (against the old map, with the plugins it
     touches). This is the one result that whoever looks at a target gets."""
+    t.pop("sampled_private_mb", None)
+    if answer.get("sampled_private_mb"):
+        t["sampled_private_mb"] = answer["sampled_private_mb"]
     t.update({k: answer.get(k) for k in ("seconds", "peak_mb", "phases")}, notes=[], again=bool(answer.get("again")))
     m = answer.get("found")
     for k in ("change", "symbols", "fields", "missing", "lacks"):       # from a try before this one
@@ -529,7 +542,7 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
     t.update(result="made" if good else "experimental", why="" if good else m["checks"]["static"],
              symbols=len(m["symbols"]), fields=len(m["fields"]), missing=mapimpact.missing(m), signed=False)
     t["lacks"] = {feature: x._asdict() for feature, x in mapneeds.missing(m).items()}
-    t["notes"] += mapneeds.excepted(m)
+    t["notes"] += mapneeds.excepted(m) + map_notes.extras_off(m)
     if old:
         change = mapimpact.compare(m, old)
         touches = mapimpact.plugins(change["lost"] + change["fields_lost"], t["platform"], plugin_index)
@@ -671,6 +684,7 @@ class AiLook:
         m = _read_map(self.root.waiting, t["name"]) if sha is not None else None
         if sha is not None and (m is None or _whole_sha256(m) != sha):
             return None
+        answer.pop("sampled_private_mb", None)
         return {"seconds": 0, "phases": {}, "peak_mb": None} | answer | {"found": m}
 
     @staticmethod
@@ -853,7 +867,7 @@ class AiLook:
             return
         if self.answer.get("found"):
             self.answer["found"] = mapai.mark(self.answer["found"], "waiting", "nobody", "no AI has answered yet", self.fix)
-        keep = {k: v for k, v in self.answer.items() if k not in ("found", "stock", "map")}
+        keep = {k: v for k, v in self.answer.items() if k not in ("found", "stock", "map", "sampled_private_mb")}
         write_own(os.path.join(self.root.waiting, _review_name(t["name"])), json.dumps({
             "finders": t["finders"], "package": t["feed"]["package_sha256"], "edits": self.edits, "fix": self.fix, "answer": keep,
             "map": _whole_sha256(self.answer["found"]) if self.answer.get("found") else None}) + "\n", self.run)      # see _saved
@@ -895,6 +909,10 @@ def details(targets):
     for t in targets:
         text = ([t["why"]] if t.get("why") and (t["result"] != "todo" or t["why"].startswith("not begun")) else []) \
             + list(t.get("notes") or ())
+        for name, mb in (t.get("sampled_private_mb") or {}).items():
+            seconds = (t.get("phases") or {}).get(name)
+            duration = f" in {seconds} s" if seconds is not None else ""
+            text.append(f"{name}{duration}, sampled process peak {mb} MiB private.")
         ai = t.get("ai")
         if ai:
             text.append(f"{ai['by']} {ai['answer']} it on {ai['when'].replace('T', ' ')}: {ai['reason']}"
@@ -1061,12 +1079,26 @@ def _side_by_side(todo, root, run, args, state, download, run_worker, log):
             return make(t, root, run, args, loads, scans)
     with concurrent.futures.ThreadPoolExecutor(room.jobs) as pool:
         try:
-            waiting = {pool.submit(one, t): t for t in todo}
-            left = set(waiting)
-            while left:                               # in short steps: Windows sees Ctrl+C only between two waits
-                done, left = concurrent.futures.wait(left, timeout=0.5, return_when=concurrent.futures.FIRST_COMPLETED)
-                for f in sorted(done, key=lambda f: numbers[id(waiting[f])]):
-                    yield waiting[f], f.result()
+            # Wait on a separate queue. An interrupt during the wait must not leave the
+            # workers trying to notify an abandoned waiter while shutdown joins them.
+            finished = queue.SimpleQueue()
+            waiting = {}
+            for i, t in enumerate(todo):
+                future = pool.submit(one, t)
+                waiting[i] = future
+                future.add_done_callback(lambda _, index=i: finished.put(index))
+            while waiting:
+                try:
+                    done = [finished.get(timeout=0.5)]   # Windows checks Ctrl+C between waits
+                except queue.Empty:
+                    continue
+                for _ in range(len(waiting) - 1):
+                    try:
+                        done.append(finished.get_nowait())
+                    except queue.Empty:
+                        break
+                for i in sorted(done):
+                    yield todo[i], waiting.pop(i).result()
         finally:                                      # an error or Ctrl+C: the step that runs ends, no other one begins
             room.close()
             pool.shutdown(wait=False, cancel_futures=True)

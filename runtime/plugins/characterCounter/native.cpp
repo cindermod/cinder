@@ -1,18 +1,18 @@
 // Copyright (c) 2026 Cinder contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// CharacterCounter: Vencord's character counter for the chat input ("123/2000" while the draft is
-// not empty). Native, because it runs on every keystroke.
+// CharacterCounter: show count/max in the chat input. Phoenix gives its counter a row of its
+// own. Start at 0/max so typing or clearing the first character never moves the conversation.
 //
 // Phoenix (2.0.101321) has its own counter in the composer, shown only in the last 10% of the limit
 // or past it (docs/research-text-injection.md, section 2):
-//   - counter_state (0xbdc9d4d)(out, count, max) fills the counter's props: +0 kind (1 = show the
-//     number, 2 = no counter), +8 remaining, +0x28 upsell state, +0x30 max, +0x38 count, +0x40 flair.
-//     After it, the counter is made visible whenever the draft is not empty.
+//   - counter_state (0xbdc9d4d)(out, count, max) fills the counter's props: +0 kind (0 = only the
+//     Nitro icon, 1 = show the number, 2 = no counter), +8 remaining, +0x28 upsell state, +0x30 max, +0x38 count, +0x40 flair.
+//     Show the counter even when the draft is empty.
 //   - counter_render (0x670234f)(props) formats the number inline and makes it a SmolStr with
 //     SmolStr::new (0xaefc9a9): its first SmolStr::new call is the number. While it runs, that one
 //     call gets "count/max" instead.
-// Colours stay Phoenix's (red past the limit).
+// Its colour, as Vencord's plugin: core/counter_color.h, set where the text is painted.
 //
 // 2.0.101652 inlines counter_state into its caller, counter_props (0x1147b275; 0xbdc9bd1 on
 // 2.0.101321)(out, text ptr, text len, max), which counts the draft's UTF-16 units itself and
@@ -29,9 +29,14 @@
 #include <cstring>
 #include <string>
 #include "MinHook.h"
+#include "core/counter_color.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/smolstr.h"
+// The standalone plugin SDK reports registration. The built-in runtime also reports late failure.
+#if __has_include("core/smolstr_status.h")
+#include "core/smolstr_status.h"
+#endif
 #include "core/symbols.h"
 
 #include "core/log.h"
@@ -49,15 +54,35 @@ fn8_t g_state_orig = nullptr, g_render_orig = nullptr, g_props_orig = nullptr;
 int64_t g_remaining = 8, g_max = 0x30, g_count = 0x38, g_flair = 0x40, g_upsell = 0x28;
 
 
-thread_local char t_text[48];
+thread_local const char* t_text = "";
 thread_local bool t_armed = false;
 
-bool enabled() { return cinder_plugin_enabled("CharacterCounter", false); }
+// A bare remaining count is misleading at zero. Keep the host behavior if formatting is unavailable.
+std::atomic<bool> g_format_ready{false};
+
+bool enabled() {
+    if (!g_format_ready.load()) return false;
+#if __has_include("core/smolstr_status.h")
+    if (!cinder_smolstr_filters_ready()) return false;
+#endif
+    return cinder_plugin_enabled("CharacterCounter", false);
+}
 
 // Show the number for a draft Phoenix shows no counter for (kind 2), as the near-the-limit
-// counter does.
+// counter does. Where Phoenix draws its Nitro icon instead of the number (kind 0: an account with Nitro past 2000
+// characters) or next to it, only the number stays, as Vencord's patch of the upsell does.
 void fill(uint8_t* out, u64 count, u64 max) {
-    if (!out || count == 0 || count > max || *(u64*)out != 2 || !enabled()) return;
+    if (!out || !max || max > INT64_MAX) return;
+    const u64 kind = *(u64*)out;
+    if (kind > 2 || !enabled()) return;
+    if (kind != 2) {   // Phoenix filled the props itself
+        if (*(u64*)(out + g_max) != max || *(u64*)(out + g_count) != count) return;
+        *(u64*)out = 1;
+        out[g_upsell] = 0xff;
+        out[g_flair] = 0;
+        return;
+    }
+    if (count > max) return;
     *(u64*)out = 1;
     *(int64_t*)(out + g_remaining) = (int64_t)(max - count);
     out[g_upsell] = 0xff;   // no Nitro upsell
@@ -75,6 +100,8 @@ u64 __fastcall state_hook(ARGS8) {
 // UTF-16 units of the UTF-8 draft, as Phoenix counts them: a lead byte from 0xf0 is 2, a
 // continuation byte 0, any other byte 1.
 bool utf16_units(const uint8_t* p, u64 n, u64* out) {
+    // A zero-length draft can lack a data pointer. A missing nonempty draft is not a zero.
+    if (!n) { *out = 0; return true; }
     if (!p || n > (64u << 20)) return false;
     // The count lives inside the guard (core/seh.h): it is not valid after a fault.
     SEH_TRY {
@@ -94,7 +121,7 @@ u64 __fastcall props_hook(ARGS8) {
     if (!logged.exchange(true)) vp_log("CharacterCounter: counter props (draft %llu bytes, limit %llu, kind %llu)",
                                        (unsigned long long)a3, (unsigned long long)a4, a1 ? (unsigned long long)*(u64*)a1 : 0ull);
     u64 count = 0;
-    if (a1 && *(u64*)a1 == 2 && enabled() && utf16_units((const uint8_t*)a2, a3, &count)) fill((uint8_t*)a1, count, a4);
+    if (a1 && *(u64*)a1 <= 2 && enabled() && utf16_units((const uint8_t*)a2, a3, &count)) fill((uint8_t*)a1, count, a4);
     return r;
 }
 
@@ -102,9 +129,11 @@ u64 __fastcall render_hook(ARGS8) {
     const uint8_t* p = (const uint8_t*)a1;
     bool armed = false;
     if (p && *(const u64*)p == 1 && enabled()) {
-        snprintf(t_text, sizeof t_text, "%llu/%llu", (unsigned long long)*(const u64*)(p + g_count),
-                 (unsigned long long)*(const u64*)(p + g_max));
+        t_text = counter_color::show(*(const u64*)(p + g_count), *(const u64*)(p + g_max),
+                                     cinder_setting_bool("CharacterCounter", "colorEffects", true));
         t_armed = armed = true;
+    } else {
+        counter_color::hide();
     }
     u64 r = g_render_orig(PASS8);
     if (armed) t_armed = false;
@@ -142,9 +171,11 @@ void start() {
     g_remaining = rem, g_max = max, g_count = count, g_flair = flair, g_upsell = upsell;
     bool ok = state ? hook("char_counter_state", state, (void*)&state_hook, (void**)&g_state_orig)
                     : hook("char_counter_props", props, (void*)&props_hook, (void**)&g_props_orig);
-    // The text swap needs both hooks; without them the counter still shows Phoenix's own number.
-    if (ok && cinder_smolstr_filter(smol_filter)) hook("char_counter_render", render, (void*)&render_hook, (void**)&g_render_orig);
-    vp_log("CharacterCounter: hooks %s%s", ok ? "on" : "failed", g_render_orig ? "" : " (no count/max text)");
+    bool ready = ok && cinder_smolstr_filter(smol_filter)
+        && hook("char_counter_render", render, (void*)&render_hook, (void**)&g_render_orig);
+    g_format_ready = ready;
+    if (ready) cinder_hooks_when_out(render, [] { g_format_ready = false; });
+    vp_log("CharacterCounter: hooks %s", ready ? "on" : "failed");
 }
 
 }  // namespace

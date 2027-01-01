@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <vector>
 #include <mutex>
 #include <string>
@@ -156,9 +157,10 @@ bool frame_hash(const uint8_t* ptr, size_t len, uint64_t* hash) {
     return true;
 }
 
-const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
+const std::string* on_frame_once(const uint8_t* ptr, size_t len, bool* ready) {
     bool clear = false;
     std::string name = event_name(ptr, len, &clear);
+    *ready = name == "READY";
     watch_session(name, len);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
@@ -191,41 +193,51 @@ const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     return cinder_gateway_keep(std::move(repl));
 }
 
-// Phoenix checks some frames twice (on Linux, frames over 1 MiB pass two from_utf8 sites): the
-// same dispatch again (the same text but for a new login token, right after) is not handed to plugins a second time but gets
+// Phoenix checks a frame twice when the buffer it was unpacked into is over 1 MiB (on Linux through two from_utf8 sites):
+// the same dispatch again (the same text but for a new login token) is not handed to plugins a second time but gets
 // the same answer, so a rewrite applies to whichever parse Phoenix keeps. The parsers don't say which
 // connection a frame came over: two accounts' READYs can have the same number and size, not the same text.
+// The second check comes right after the first, but for READY: Phoenix checks that one again only when it needs the whole text
+// once more (the connection ends before it is done with READY, or a part can't be read), after READY_SUPPLEMENTAL and maybe in
+// another thread. So the last few READYs are remembered too: one that counted twice was one without a login, and plugins
+// couldn't change anything until the old connection was forgotten. Only READYs: each has a session of its own in it, while two
+// sign-ins can bring the same READY_SUPPLEMENTAL.
+struct SeenFrame { long long seq = -1; size_t len = 0; uint64_t hash = 0; const std::string* answer = nullptr; uint64_t at = 0; };
+
 const std::string* on_frame(const uint8_t* ptr, size_t len) {
     if (g_injecting) return nullptr;   // our own frame: already in its final form
     static std::mutex mu;
-    static long long last_seq = -1;
-    static size_t last_len = 0;
-    static uint64_t last_hash = 0;
-    static const std::string* last_repl = nullptr;
+    static SeenFrame last, readys[4];
+    static size_t next_ready = 0;
     long long seq = frame_seq(ptr, len);
     uint64_t hash = 0;
     if (seq > 0 && !frame_hash(ptr, len, &hash)) seq = -1;
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);
-        if (seq == last_seq && len == last_len && hash == last_hash && (!last_repl || g_kept.again(last_repl, plat::now_ms())))
-            return last_repl;
+        auto same = [&](const SeenFrame& f) {
+            return seq == f.seq && len == f.len && hash == f.hash && (!f.answer || g_kept.again(f.answer, f.at, plat::now_ms()));
+        };
+        if (same(last)) return last.answer;
+        for (const SeenFrame& f : readys) if (same(f)) return f.answer;
     }
     g_kept.forget(plat::now_ms());
     const std::string* r;
+    bool ready = false;
     if (g_diag) {
         auto t0 = std::chrono::steady_clock::now();
-        r = on_frame_once(ptr, len);
+        r = on_frame_once(ptr, len, &ready);
         double us = us_of(std::chrono::steady_clock::now() - t0);
         std::lock_guard<std::mutex> lk(g_diag_mu);
         DiagTime& t = g_diag_times[event_name(ptr, len)];
         t.n++; t.total_us += us;
         if (us > t.max_us) { t.max_us = us; t.max_len = len; }
     } else {
-        r = on_frame_once(ptr, len);
+        r = on_frame_once(ptr, len, &ready);
     }
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);
-        last_seq = seq; last_len = len; last_hash = hash; last_repl = r;
+        last = {seq, len, hash, r, plat::now_ms()};
+        if (ready) readys[next_ready++ % std::size(readys)] = last;
     }
     return r;
 }

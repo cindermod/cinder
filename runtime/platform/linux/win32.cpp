@@ -126,8 +126,11 @@ static void (*g_before_crash)() = nullptr;
 static std::atomic_flag g_crashing = ATOMIC_FLAG_INIT;   // a fault in fn itself must not call it again
 void cinder_before_crash(void (*fn)()) { g_before_crash = fn; }
 
+std::atomic<bool> cinder_crashed{false};   // a quit is none any more (platform/linux/exit.cpp)
+
 // Not a guard's: written to the log (after the lines that still waited for it), then to whoever handled it before.
 static void pass_on(int sig, siginfo_t* info, void* ctx) {
+    cinder_crashed = true;
     if (g_before_crash && !g_crashing.test_and_set()) {
         g_before_crash();
         g_crashing.clear();

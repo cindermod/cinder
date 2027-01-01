@@ -57,9 +57,10 @@ int phoenix_icon(const std::string& icon);
 void context_menu_convert_item(uint8_t* out, const MenuItem& item);
 // Whether the menu item layout is known on this build (checked, or learned from built items).
 bool context_menu_layout_known();
-// ui/nav_menus.cpp's item size on this build (0x210 on 2.0.101321, 0x218 on 2.0.101652): where the
-// items keep Phoenix's disabled flag.
-void context_menu_note_item_size(size_t size);
+// ui/nav_menus.cpp's items on this build (core/menu_layout.h): where they keep Phoenix's disabled flag, and
+// on a build whose parts the map tells, all of them.
+struct MenuItemLayout;
+void context_menu_note_item_layout(const MenuItemLayout& layout);
 // Label and id offsets proven on an item nav_menus.cpp made itself, and that item (`size` bytes,
 // nothing set on it yet), which tells the icon's offset (see context_menu.cpp).
 bool context_menu_adopt_layout(size_t label, size_t id, const uint8_t* fresh, size_t size);

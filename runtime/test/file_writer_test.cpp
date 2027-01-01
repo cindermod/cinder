@@ -16,6 +16,7 @@
 #include "core/health.h"
 #include "core/log.h"
 #include "core/platform.h"
+#include "core/unsaved.h"
 
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -62,7 +63,10 @@ static double ms_since(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
 }
 
+static std::atomic<int> g_told[2];   // [failing]
+
 int main() {
+    unsaved::listen([](unsaved::What what, bool now) { if (what == unsaved::kData) g_told[now]++; });
     {   // the process ends right after a change, without a flush
         int p[2];
         if (pipe(p)) return 2;
@@ -116,6 +120,60 @@ int main() {
     CHECK(soon([] { return disk("/c/data.json").back() == "b"; }, 10000));   // by itself
     CHECK(soon([] { return said("data.json written again, after ") == 1 && said("health file data.json 1") == 1; }));
     CHECK(cinder_files_flush());
+
+    // Plugins' data, and only that: people hear of it at the third failure in a row, and when it works again.
+    CHECK(!unsaved::failing(unsaved::kData) && g_told[1] == 0);
+    g_broken = true;
+    cinder_file_put("/c/notification-log.json", "n");
+    cinder_file_put("/c/datastore.json", "d");
+    CHECK(soon([] { return said("cannot write datastore.json") == 1; }));
+    CHECK(!unsaved::failing(unsaved::kData));
+    CHECK(soon([] { return unsaved::failing(unsaved::kData); }, 10000) && g_told[1] == 1 && g_told[0] == 0);
+    cinder_files_flush();
+    CHECK(g_told[1] > 1);   // each further try that fails is told too (Said below decides what of it is said)
+    g_broken = false;
+    CHECK(cinder_files_flush() && !unsaved::failing(unsaved::kData) && g_told[0] == 1);
+    const int before = g_told[1];
+    unsaved::refuse_data();   // it can't be read either
+    CHECK(unsaved::data_refused() && unsaved::failing(unsaved::kData) && g_told[1] == before + 1);
+
+    {   // what is said, and how often
+        unsaved::Said s;
+        CHECK(!s.say(false, 0) && s.say(true, 0) && s.say(false, 5) && !s.say(false, 6));
+        CHECK(!s.say(true, 10) && !s.say(false, 20));   // a disk that is full on and off
+        constexpr uint64_t later = 5 + unsaved::Said::kAgain;
+        CHECK(!s.say(true, 30) && !s.say(true, 60000) && s.say(true, later));   // ... and then stays full: said after all
+        CHECK(!s.say(true, later + 60000) && !s.say(true, 3 * later) && s.say(false, 3 * later + 1));   // once, however long it lasts
+    }
+    {   // which cards: a notice about a damaged file from before doesn't take the place of the one about writes that fail now
+        using unsaved::settings_cards;
+        auto is = [](unsaved::Cards c, bool notice, bool failing) { return c.notice == notice && c.failing == failing; };
+        unsaved::tried(unsaved::kSettings, 0);
+        CHECK(is(settings_cards(true, false, true), true, false) && is(settings_cards(true, false, false), false, false) && is(settings_cards(true, true, false), true, false));
+        unsaved::tried(unsaved::kSettings, 3);
+        CHECK(is(settings_cards(true, false, true), true, true) && is(settings_cards(true, false, false), false, true));
+        CHECK(is(settings_cards(true, true, true), true, false) && is(settings_cards(false, true, false), false, true) && is(settings_cards(false, false, true), false, true));
+        unsaved::tried(unsaved::kSettings, 0);
+        CHECK(is(settings_cards(false, false, true), false, false));
+    }
+
+    {   // a file that is to be gone: whoever comes last counts
+        const std::string path = (std::filesystem::temp_directory_path() / ("cinder-file-writer-test.gone." + std::to_string(getpid()))).string();
+        auto there = [&] { return std::filesystem::exists(path); };
+        auto make = [&] { if (FILE* f = fopen(path.c_str(), "w")) fclose(f); };
+        make();
+        cinder_file_remove(path);
+        CHECK(!cinder_file_pending(path, text) && cinder_files_flush() && !there());
+        cinder_file_remove(path);      // (not there: nothing to do)
+        CHECK(cinder_files_flush());
+        make();
+        cinder_file_remove(path);
+        cinder_file_put(path, "new");
+        CHECK(cinder_files_flush() && disk(path.c_str()).back() == "new");
+        cinder_file_put(path, "newer");
+        cinder_file_remove(path);
+        CHECK(cinder_files_flush() && !there() && !cinder_file_pending(path, text));
+    }
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

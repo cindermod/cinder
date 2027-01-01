@@ -175,7 +175,9 @@ def look(lx, phoenix, runtime, root):
         lx.log("could not download a patch map that the server offers; the next look tries again")
         offers = None               # not looked at, whatever else comes of this look
     if not hit.get("patch_map"):
-        return _take_away(lx, phoenix, runtime, root, exe_sha, hit, offers, lx.map_entry(m, exe_sha)["removed"] if m else [])
+        why = hit.get("why_scan", lx.NO_MAP)
+        return _take_away(lx, phoenix, runtime, root, exe_sha, hit, offers, lx.map_entry(m, exe_sha)["removed"] if m else [],
+                          lx.LATE_MAP if m and why == lx.NO_MAP else why)
     if m is None or not mapapply.supersedes(m, hit.get("made", 0), hit.get("not_looked_for") or ()):
         _change(root, exe_sha, hit, offered=offers)
         if unread:
@@ -195,16 +197,18 @@ def look(lx, phoenix, runtime, root):
     return "new"
 
 
-def _take_away(lx, phoenix, runtime, root, exe_sha, hit, offers, removed):
+def _take_away(lx, phoenix, runtime, root, exe_sha, hit, offers, removed, why):
     """What a signed map says that scans get wrong in this Discord goes from the saved scan. Nothing else of the map is
-    used: the scan is from this Cinder's own finders. offers: None when not all of the maps could be read."""
+    used: the scan is from this Cinder's own finders. offers: None when not all of the maps could be read. why: why there is a
+    scan, for the status, which must not go on saying that there is no map."""
     new = copy.deepcopy(hit)
     new["errors"] = lx.without_removed(new["map"], new["errors"], removed, types.SimpleNamespace(found={}))
     if new["map"] == hit["map"]:
-        _change(root, exe_sha, hit, offered=offers)
+        if _change(root, exe_sha, hit, offered=offers, why_scan=why) and why == lx.LATE_MAP:
+            keep.put(os.path.join(root, "runtime", "patch-source.txt"), f"{lx.FROM_SCAN} ({why}; saved earlier)\n")
         return "none newer" if offers else ""
     with _start_lock(root) as mine:
-        if not mine or not _change(root, exe_sha, hit, map=new["map"], errors=new["errors"], offered=offers):
+        if not mine or not _change(root, exe_sha, hit, map=new["map"], errors=new["errors"], offered=offers, why_scan=why):
             return ""
         lx.prepare(phoenix, runtime, root, quiet=True)
     lx.log("the patch map says that a scan gets something wrong in this Discord: off from Discord's next start")

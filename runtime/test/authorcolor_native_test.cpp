@@ -43,6 +43,8 @@ bool cinder_smolstr_make(void*, const char*, size_t) { return false; }
 void cinder_smolstr_drop(void*) {}
 uint32_t cinder_deco_gen() { return g_gen; }
 void* modal_app() { return nullptr; }
+static int g_redraws = 0;
+void native_page_request_redraw() { g_redraws++; }
 uint32_t themes_token(void*, const char*, uint32_t) { return g_background; }
 bool cinder_js_message_decoration(uint64_t, std::string&) { return false; }
 bool cinder_js_message_author_name(uint64_t, const std::string&, std::string& out) { out = g_rename; return true; }
@@ -111,6 +113,10 @@ int main() {
     g_name_fn[0x34] = 0x4c;
     CHECK(message_header_install() && draw(none) && g_js_calls == 0);
     g_name_fn[0x34] = 0x4d;
+    for (const char* b : {"phoenix-2.0.102335", "phoenix-2.0.102344"}) {   // compared, and argument 4 is no colour there
+        g_build = b;
+        CHECK(message_header_install() && draw(none) && g_js_calls == 0);
+    }
     g_build = "phoenix-2.0.102170";                     // compared as well
     CHECK(message_header_install() && !draw(none) && g_js_calls == 1);
     g_js_calls = 0;
@@ -140,8 +146,25 @@ int main() {
     CHECK(!draw(role, false));
     g_js_free = false;
     g_gen++;
+    g_redraws = 0;
     CHECK(!draw(role, false) && near(g_color.h, 1 / 3.0f));
+    CHECK(g_redraws == 1);                              // ... and drawn again, as it may be another one now
     g_js_free = true;
+    g_js_rgb = 0xff6666;
+    CHECK(!draw(role, false) && near(g_color.h, 0) && g_redraws == 1);
+    g_js_free = false;
+    CHECK(draw(role) && g_redraws == 2);                // a new message's name
+    for (int i = 0; i < 40; i++) { draw(role); Sleep(20); }
+    const int redraws = g_redraws;
+    draw(role);
+    CHECK(redraws > 2 && g_redraws == redraws);         // JS stays busy: not for ever
+    g_js_free = true;
+    draw(role);
+    g_js_free = false;
+    draw(role);
+    CHECK(g_redraws == redraws + 1);                    // it answered in between
+    g_js_free = true;
+    g_js_rgb = 0x66ff66;
 
     // Every hue, too dark and too light, on dark, light, grey, black and white backgrounds.
     for (uint32_t bg : {0x323339u, 0xfbfbfbu, 0x777777u, 0x000000u, 0xffffffu, 0x1a1a1eu})

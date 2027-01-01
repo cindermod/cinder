@@ -48,6 +48,13 @@ def install_linux_sh(path):
                           env={"HOME": os.environ["HOME"], "PATH": path}).stdout.strip()
 
 
+def test_the_compiler_in_the_settings():
+    """The switch "Native code (C++)" names the same package (runtime/core/user_native.cpp compiler_package)."""
+    with open(os.path.join(REPO, "runtime", "core", "user_native.cpp"), encoding="utf-8") as f:
+        table = "".join(re.findall(r"kPackages\[\]\[2\] = \{(.*)\};", f.read()))
+    assert dict(re.findall(r'\{"([^"]+)", "([^"]+)"\}', table)) == {PM_EXE[pm]: linux.PKGS[pm]["cxx"] for pm in PM_EXE}
+
+
 def test_package_hints_agree():
     """linux.py PKGS/INSTALL_CMD, install.sh (pkg_hint, the prerequisites offer) and install-linux.sh
     name the same packages and the same command for each package manager."""
@@ -114,7 +121,7 @@ case "$*" in
   *"import brotli"*) exit {0 if py_brotli else 1} ;;
   *"import venv"*) exit {0 if py_venv else 1} ;;
   *"import sys"*) exit 0 ;;
-  "-m venv "*) mkdir -p "$3/bin"; printf '#!/bin/sh\nexit 0\n' > "$3/bin/python"; chmod +x "$3/bin/python"; exit 0 ;;
+  "-I -m venv "*) mkdir -p "$4/bin"; printf '#!/bin/sh\nexit 0\n' > "$4/bin/python"; chmod +x "$4/bin/python"; exit 0 ;;
 esac
 exit 1
 """)
@@ -218,7 +225,7 @@ def test_the_module_from_pypi_is_one_known_file():
         if "pip" in cmd:
             with open(cmd[-1]) as f:
                 asked.append((cmd, f.read()))
-        return 1 if "import brotli" in cmd else 0
+        return 1 if linux_discord.IMPORT_BROTLI in cmd else 0
 
     with tempfile.TemporaryDirectory() as t:
         with mock.patch.object(linux_discord, "_quiet", quiet), mock.patch.object(linux_discord.shutil, "which", lambda n: None):
@@ -226,10 +233,10 @@ def test_the_module_from_pypi_is_one_known_file():
         path = fake_tools(t, py_brotli=False)
         with open(os.path.join(path, "python3"), "w") as f:       # (its venv has a python that writes down what pip is asked)
             f.write(f"""#!/bin/sh
-[ "$2" = venv ] || exit 1
-mkdir -p "$3/bin"
-printf '%s\\n' '#!/bin/sh' 'printf "%s " "$@" >"{t}/args"; for f in "$@"; do :; done; cat "$f" >"{t}/file"' >"$3/bin/python"
-chmod +x "$3/bin/python"
+[ "$3" = venv ] || exit 1
+mkdir -p "$4/bin"
+printf '%s\\n' '#!/bin/sh' 'printf "%s " "$@" >"{t}/args"; for f in "$@"; do :; done; cat "$f" >"{t}/file"' >"$4/bin/python"
+chmod +x "$4/bin/python"
 """)
         os.makedirs(os.path.join(t, "work"))
         assert install_sh(path, f"work={t}/work state_dir={t}/state owned_default={t}/apps/phoenix dry_run=; brotli_python").endswith("/bin/python")

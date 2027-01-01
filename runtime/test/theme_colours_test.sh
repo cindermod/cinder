@@ -9,5 +9,5 @@ trap 'rm -rf "$dir"' EXIT
 # shellcheck disable=SC2086
 ${CXX:-c++} -std=c++20 -O1 -g -pthread $SAN_FLAGS -ffunction-sections -Wl,--gc-sections \
     -I. -Ithird_party/json -Iplatform/linux/include -Ithird_party/minhook/include test/theme_colours_test.cpp \
-    platform/linux/win32.cpp -ldl -o "$dir/test"
+    ui/theme_assets.cpp ui/theme_lottie.cpp core/zip_read.cpp platform/linux/win32.cpp -ldl -o "$dir/test"
 "$dir/test"
