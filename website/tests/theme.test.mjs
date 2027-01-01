@@ -1,11 +1,12 @@
 // The preview on /docs-themes reads themes with a parser of its own (components/themeFile.mjs). It has to give the same as Cinder's,
 // runtime/ui/themes.cpp. Both are tested with runtime/test/theme_cases.json; the results in it come from themes.cpp.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { withColour } from '../components/themeEdit.mjs';
+import { nameIn, withColour, withName } from '../components/themeEdit.mjs';
 import { BASES, convert, jsonTrouble, parseColour, readTheme, toHex } from '../components/themeFile.mjs';
 import { blocks } from '../docs/markdown.mjs';
 import { fromCode, themeData } from '../docs/themes.mjs';
@@ -122,6 +123,36 @@ test('a colour field changes one value and leaves the rest', () => {
       }
   }
   assert.ok(done > 1000, `only ${done}`);
+});
+
+test('any name can be added, also one that this page does not know', () => {
+  const white = 0xfefdfcff;
+  const json = '{\n  "colors": {\n    "brand": "#111"\n  }\n}\n';
+  assert.equal(withName(json, 'json', 0, 'some-new-name', white, names), json.replace('{\n    "brand"', '{\n    "some-new-name": "#fefdfc",\n    "brand"'));
+  assert.equal(withName('.theme-dark {\n  --brand-500: #111;\n}\n', 'css', 0, 'some-new-name', white, names), '.theme-dark {\n  --brand-500: #111;\n  --some-new-name: #fefdfc;\n}\n');
+  assert.equal(readTheme(withName(json, 'json', 0, 'text-normal', white, names), 'json', names).over[0].get('text-default'), white); // an older name
+  assert.equal(withName(json.replace('brand', 'constructor'), 'json', 0, 'text-link', white, names)?.includes('constructor'), true);
+  for (const [words, name] of [['text-default', 'text-default'], [' --Text-Default: ', 'text-default'], ['var(--a-b)', 'a-b'], ['"brand",', null], ['a b', null], ['', null], ['-', null], ['a--b', null], ['x: red', null], ['a"b', null], ['<b>', null], ['__proto__', null], ['a'.repeat(81), null]])
+    assert.equal(nameIn(words), name, words);
+});
+
+test('every name has what its field needs', () => {
+  const all = data.groups.flatMap((group) => group.names);
+  assert.equal(all.filter(({ main }) => main).length, 10);
+  assert.equal(new Set(all.map(({ name }) => name)).size, all.length);
+  for (const { name, label } of all) assert.ok(label.length <= 24, name);
+  assert.ok(!Object.hasOwn(data.tokens, 'brand'));
+  const folder = mkdtempSync(path.join(tmpdir(), 'cinder-names-'));
+  try {
+    const colours = { dark: '#111111', light: '#eeeeee' };
+    const only = (...names) => (writeFileSync(path.join(folder, 'names.json'), JSON.stringify({ groups: [{ title: 'A', names }] })), themeData(cpp, folder));
+    assert.equal(only({ name: 'a-b', label: 'A', what: 'It.', ...colours }).tokens['a-b'], '#111111ff');
+    assert.throws(() => only({ name: 'a-b', what: 'It.', ...colours }), /a-b needs a label/);
+    assert.throws(() => only({ name: 'a-b', label: 'A', what: 'It.', ...colours }, { name: 'a-c', label: 'A', what: 'It.', ...colours }), /needs a label of its own/);
+    assert.throws(() => only({ name: 'a-b', label: 'A', what: 'It.', dark: 'red', light: '#fff' }), /needs a dark and a light colour/);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });
 
 test('mistakes in JSON are named with their line', () => {

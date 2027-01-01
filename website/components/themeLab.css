@@ -1,79 +1,151 @@
-/* The preview of a theme on /docs-themes. The practice Discord itself comes from practice.css; here it takes its colours from the
-   theme. #theme-lab makes these rules stronger than those. */
-#theme-lab .pd {
+/* The preview of a theme on /docs-themes and /theme-builder. The practice Discord itself comes from practice.css; here it takes its
+   colours from the theme. #theme-lab is only the place on /docs-themes: here it makes these rules stronger than those. */
+:is(.theme-lab,#theme-lab) .pd {
   --frame:var(--app-frame-background); --lowest:var(--background-base-lowest); --chat:var(--chat-background);
   --high:var(--background-surface-high); --higher:var(--background-surface-higher); --highest:var(--background-surface-highest);
   --strong:var(--text-strong); --words:var(--text-default); --subtle:var(--text-subtle); --muted:var(--text-muted); --link:var(--text-link);
   --edge:var(--border-normal); --hover:var(--interactive-background-hover); --picked:var(--interactive-background-selected);
   --brand:var(--background-brand); height:430px;
 }
-#theme-lab .pd :is(.pd-inside,#pd-never) { grid-template:minmax(0,1fr) auto / 58px 190px minmax(0,1fr); grid-template-areas:"servers side main" "account account main" }
-#theme-lab .pd .pd-servers > span { display:grid; place-items:center; width:40px; height:40px; background:var(--high); border-radius:12px; font-size:14px; font-weight:600 }
-#theme-lab .pd .pd-servers > .on { background:var(--brand); color:#fff }
-#theme-lab .pd .pd-side nav { padding:12px 8px }
-#theme-lab .pd .pd-entry { color:var(--interactive-text-default) }
-#theme-lab .pd .pd-entry.on { background:var(--picked); color:var(--interactive-text-active) }
-#theme-lab .pd .over { background:var(--hover) }
-#theme-lab .pd .pd-main > header { background:var(--background-base-lower) }
-#theme-lab .pd .pd-log { position:relative; overflow:hidden }
-#theme-lab .pd .pd-log ol { padding:0 0 14px; margin:0 }
-#theme-lab .pd .pd-message { margin:0; padding-block:8px }
-#theme-lab .pd .pd-message:hover { background:none }
-#theme-lab .pd .pd-message.over { background:var(--message-background-hover) }
-#theme-lab .pd .pd-message.to-me { background:var(--message-mentioned-background-default) }
-#theme-lab .pd .pd-head b { font-weight:600; color:var(--strong) }
-#theme-lab .pd .pd-mention { background:color-mix(in srgb,var(--brand) 30%,transparent); color:var(--mention-foreground) }
-#theme-lab .pd .lab-sign { display:block; width:max-content; margin-top:4px; padding:1px 8px; background:color-mix(in srgb,var(--brand) 20%,transparent); border:1px solid var(--brand); border-radius:8px; font-size:14px }
-#theme-lab .pd .lab-menu { position:absolute; right:14px; bottom:14px; display:grid; width:150px; padding:6px; background:var(--higher); border:1px solid var(--edge); border-radius:8px; box-shadow:0 8px 24px #0004; font-size:14px }
-#theme-lab .pd .lab-menu span { padding:6px 8px; border-radius:4px }
-#theme-lab .pd .lab-foot { flex:none; display:flex; gap:8px; padding:0 10px 14px }
-#theme-lab .pd .lab-box { flex:1; min-width:0; padding:10px 14px; background:var(--channeltextarea-background); border:1px solid var(--edge); border-radius:8px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-#theme-lab .pd .lab-button { padding:10px 16px; background:var(--brand); color:#fff; border-radius:8px; font-weight:500 }
+:is(.theme-lab,#theme-lab) .pd :is(.pd-inside,#pd-never) { grid-template:minmax(0,1fr) auto / 58px 190px minmax(0,1fr); grid-template-areas:"servers side main" "account account main" }
+:is(.theme-lab,#theme-lab) .pd .pd-servers > span { display:grid; place-items:center; width:40px; height:40px; background:var(--high); border-radius:12px; font-size:14px; font-weight:600 }
+:is(.theme-lab,#theme-lab) .pd .pd-servers > .on { background:var(--brand); color:#fff }
+:is(.theme-lab,#theme-lab) .pd .pd-side nav { padding:12px 8px }
+:is(.theme-lab,#theme-lab) .pd .pd-entry.on { background:var(--picked) }
+:is(.theme-lab,#theme-lab) .pd .pd-entry { cursor:pointer }
+:is(.theme-lab,#theme-lab) .pd .lab-name.default { color:var(--interactive-text-default) }
+:is(.theme-lab,#theme-lab) .pd .lab-icon.default { color:var(--interactive-icon-default) }
+:is(.theme-lab,#theme-lab) .pd .lab-name.hover { color:var(--interactive-text-hover) }
+:is(.theme-lab,#theme-lab) .pd .lab-icon.hover { color:var(--interactive-icon-hover) }
+:is(.theme-lab,#theme-lab) .pd .lab-name.active { color:var(--interactive-text-active) }
+:is(.theme-lab,#theme-lab) .pd .lab-icon.active { color:var(--interactive-icon-active) }
+:is(.theme-lab,#theme-lab) .pd .over { background:var(--hover) }
+:is(.theme-lab,#theme-lab) .pd .pd-main > header { background:var(--background-base-lower) }
+:is(.theme-lab,#theme-lab) .pd .pd-log { position:relative; overflow:hidden }
+:is(.theme-lab,#theme-lab) .pd .pd-log ol { padding:0 0 14px; margin:0 }
+:is(.theme-lab,#theme-lab) .pd .pd-message { margin:0; padding-block:8px }
+:is(.theme-lab,#theme-lab) .pd .pd-message:hover { background:none }
+:is(.theme-lab,#theme-lab) .pd .pd-message.over { background:var(--message-background-hover) }
+:is(.theme-lab,#theme-lab) .pd .pd-message.to-me { background:var(--message-mentioned-background-default) }
+:is(.theme-lab,#theme-lab) .pd .pd-head b { font-weight:600; color:var(--strong) }
+:is(.theme-lab,#theme-lab) .pd .pd-mention { background:color-mix(in srgb,var(--brand) 30%,transparent); color:var(--mention-foreground) }
+:is(.theme-lab,#theme-lab) .pd .lab-sign { display:block; width:max-content; margin-top:4px; padding:1px 8px; background:color-mix(in srgb,var(--brand) 20%,transparent); border:1px solid var(--brand); border-radius:8px; font-size:14px }
+:is(.theme-lab,#theme-lab) .pd .lab-menu { position:absolute; right:14px; bottom:14px; display:grid; width:150px; padding:6px; background:var(--higher); border:1px solid var(--edge); border-radius:8px; box-shadow:0 8px 24px #0004; font-size:14px }
+:is(.theme-lab,#theme-lab) .pd .lab-menu span { padding:6px 8px; border-radius:4px }
+:is(.theme-lab,#theme-lab) .pd .lab-foot { flex:none; display:flex; gap:8px; padding:0 10px 14px }
+:is(.theme-lab,#theme-lab) .pd .lab-box { flex:1; min-width:0; padding:10px 14px; background:var(--channeltextarea-background); border:1px solid var(--edge); border-radius:8px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+:is(.theme-lab,#theme-lab) .pd .lab-button { padding:10px 16px; background:var(--brand); color:#fff; border-radius:8px; font-weight:500 }
 @container practice (max-width:539px) {
-  #theme-lab .pd :is(.pd-inside,#pd-never) { grid-template-columns:44px 96px minmax(0,1fr) }
-  #theme-lab .pd :is(.pd-servers,.pd-account,#pd-never) { display:flex }
-  #theme-lab .pd :is(.pd-side,#pd-never) { display:block }
-  #theme-lab .pd .pd-servers > span { width:32px; height:32px; font-size:12px }
-  #theme-lab .pd .pd-side h3 { padding-inline:8px; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-  #theme-lab .pd .pd-side nav { padding:8px 4px }
-  #theme-lab .pd .pd-entry { padding-inline:4px; gap:3px; font-size:13px }
-  #theme-lab .pd .pd-entry svg { width:14px }
-  #theme-lab .pd .pd-main { border-left:1px solid var(--edge) }
-  #theme-lab .pd .pd-message { grid-template-columns:28px minmax(0,1fr); column-gap:8px; padding-inline:8px }
-  #theme-lab .pd .pd-message .pd-face,#theme-lab .pd .pd-message svg { width:28px !important; height:28px !important }
-  #theme-lab .pd :is(.pd-text,.lab-box) { font-size:14px; line-height:20px }
-  #theme-lab .pd .lab-menu { display:none }
+  :is(.theme-lab,#theme-lab) .pd :is(.pd-inside,#pd-never) { grid-template-columns:44px 96px minmax(0,1fr) }
+  :is(.theme-lab,#theme-lab) .pd :is(.pd-servers,.pd-account,#pd-never) { display:flex }
+  :is(.theme-lab,#theme-lab) .pd :is(.pd-side,#pd-never) { display:block }
+  :is(.theme-lab,#theme-lab) .pd .pd-servers > span { width:32px; height:32px; font-size:12px }
+  :is(.theme-lab,#theme-lab) .pd .pd-side h3 { padding-inline:8px; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  :is(.theme-lab,#theme-lab) .pd .pd-side nav { padding:8px 4px }
+  :is(.theme-lab,#theme-lab) .pd .pd-entry { padding-inline:4px; gap:3px; font-size:13px }
+  :is(.theme-lab,#theme-lab) .pd .pd-entry svg { width:14px }
+  :is(.theme-lab,#theme-lab) .pd .pd-main { border-left:1px solid var(--edge) }
+  :is(.theme-lab,#theme-lab) .pd .pd-message { grid-template-columns:28px minmax(0,1fr); column-gap:8px; padding-inline:8px }
+  :is(.theme-lab,#theme-lab) .pd .pd-message .pd-face,:is(.theme-lab,#theme-lab) .pd .pd-message svg { width:28px !important; height:28px !important }
+  :is(.theme-lab,#theme-lab) .pd :is(.pd-text,.lab-box) { font-size:14px; line-height:20px }
+  :is(.theme-lab,#theme-lab) .pd .lab-menu { display:none }
 }
 
-#theme-lab { margin:20px 0 }
-#theme-lab button { min-height:44px; padding:8px 14px; font:600 .92rem system-ui,sans-serif; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:10px; cursor:pointer }
-#theme-lab button:hover { border-color:#767fb5 }
-#theme-lab button:disabled { opacity:.5; cursor:default }
-#theme-lab button[aria-pressed=true] { color:var(--peach); background:#22213f; border-color:var(--peach) }
-#theme-lab button small { margin-left:5px; color:var(--sub); font-weight:500 }
-#theme-lab button small:empty { display:none }
+:is(.theme-lab,#theme-lab) button { min-height:44px; padding:8px 14px; font:600 .92rem system-ui,sans-serif; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:10px; cursor:pointer }
+:is(.theme-lab,#theme-lab) button:hover { border-color:#767fb5 }
+:is(.theme-lab,#theme-lab) button:disabled { opacity:.5; cursor:default }
+:is(.theme-lab,#theme-lab) button[aria-pressed=true] { color:var(--peach); background:#22213f; border-color:var(--peach) }
+:is(.theme-lab,#theme-lab) button small { margin-left:5px; color:var(--sub); font-weight:500 }
+:is(.theme-lab,#theme-lab) button small:empty { display:none }
 .lab-row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px }
 .lab-row.small { margin:0; gap:6px }
 .lab-ask { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; padding:10px 14px; background:#40301f; border-radius:10px }
-#theme-lab .lab-ask p { flex:1 1 220px; margin:0; color:#ffd9a8 }
+:is(.theme-lab,#theme-lab) .lab-ask p { flex:1 1 220px; margin:0; color:#ffd9a8 }
 .lab-under { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin-top:12px }
-#theme-lab .lab-under p { flex:1 1 220px; margin:0; font-size:.9rem }
+:is(.theme-lab,#theme-lab) .lab-under p { flex:1 1 220px; margin:0; font-size:.9rem }
 .pd [data-token] { cursor:pointer }
-#theme-lab .lab-picked { min-height:3em; margin:14px 0 8px; font-size:.94rem }
+:is(.theme-lab,#theme-lab) .lab-picked { min-height:3em; margin:14px 0 8px; font-size:.94rem }
 .lab-fields { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px }
-.lab-fields label { display:flex; align-items:center; gap:10px; min-height:44px; padding:4px 10px 4px 6px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:10px; font-size:.92rem; font-weight:600; cursor:pointer }
-.lab-fields label:hover,.lab-fields label[data-picked=true] { border-color:var(--peach) }
-#theme-lab .lab-fields input { flex:none; width:36px; height:34px; min-height:0; padding:0; background:none; border:0; border-radius:8px; cursor:pointer }
+.lab-fields label { scroll-margin:16px; display:flex; align-items:center; gap:10px; min-height:44px; padding:4px 10px 4px 6px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:10px; font-size:.92rem; font-weight:600; cursor:pointer }
+.lab-fields label:hover { background:#1f2447 }
+/* Only one field has this frame: the chosen one. */
+.lab-fields label[data-picked=true] { background:#22213f; border-color:var(--peach); box-shadow:inset 0 0 0 1px var(--peach) }
+.lab-fields input:focus-visible { outline-offset:1px }
+.lab-colour span { min-width:0 }
+.lab-colour code { display:block; font-size:.74rem; font-weight:500; line-height:1.35; color:#aeb0d6; overflow-wrap:anywhere }
+:is(.theme-lab,#theme-lab) .lab-fields input { flex:none; width:36px; height:34px; min-height:0; padding:0; background:none; border:0; border-radius:8px; cursor:pointer }
 .lab-text { margin-top:22px }
 .lab-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px }
 .lab-head label { flex:1 1 auto; color:var(--text); font-weight:650 }
-#theme-lab textarea { display:block; box-sizing:border-box; width:100%; height:330px; padding:14px 16px; resize:vertical; color:var(--text); background:#090b1e; border:1px solid var(--line); border-radius:12px; font:14px/1.55 ui-monospace,Consolas,monospace; tab-size:2 }
-#theme-lab textarea[aria-invalid=true] { border-color:#ffb078 }
+:is(.theme-lab,#theme-lab) textarea { display:block; box-sizing:border-box; width:100%; height:330px; padding:14px 16px; resize:vertical; color:var(--text); background:#090b1e; border:1px solid var(--line); border-radius:12px; font:14px/1.55 ui-monospace,Consolas,monospace; tab-size:2 }
+:is(.theme-lab,#theme-lab) textarea[aria-invalid=true] { border-color:#ffb078 }
 .lab-notes { margin-top:8px; padding:10px 14px; background:#143a3d; border-radius:10px }
-#theme-lab .lab-notes p { margin:0; font-size:.94rem; color:#b9f4e2; overflow-wrap:anywhere }
-#theme-lab .lab-notes p + p { margin-top:6px }
+:is(.theme-lab,#theme-lab) .lab-notes p { margin:0; font-size:.94rem; color:#b9f4e2; overflow-wrap:anywhere }
+:is(.theme-lab,#theme-lab) .lab-notes p + p { margin-top:6px }
 .lab-notes[data-bad=true] { background:#40301f }
-#theme-lab .lab-notes[data-bad=true] p { color:#ffd9a8 }
-#theme-lab .lab-said { min-height:44px; margin:8px 0 0; font-size:.92rem }
-#theme-lab .lab-promise { margin:4px 0 0; font-size:.88rem }
-@media(max-width:600px) { #theme-lab textarea { font-size:16px; height:300px } .lab-head label { flex-basis:100% } }
+:is(.theme-lab,#theme-lab) .lab-notes[data-bad=true] p { color:#ffd9a8 }
+:is(.theme-lab,#theme-lab) .lab-said { min-height:44px; margin:8px 0 0; font-size:.92rem }
+:is(.theme-lab,#theme-lab) .lab-promise { margin:4px 0 0; font-size:.88rem }
+@media(max-width:600px) { :is(.theme-lab,#theme-lab) textarea { font-size:16px; height:300px } .lab-head label { flex-basis:100% } }
+.lab-more { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin-top:14px }
+:is(.theme-lab,#theme-lab) .lab-more { margin-bottom:16px }
+.lab-more a { display:inline-flex; align-items:center; min-height:46px; padding:0 20px; font-weight:700; text-decoration:none; color:#301522; background:#ffb467; border-radius:11px }
+.lab-more a:hover { color:#301522; background:#ffcf93 }
+.lab-more span { font-size:.92rem; color:var(--sub) }
+
+/* Every place of the chosen colour blinks three times, 1.25 times a second. The second name only starts it again. */
+.pd { --flash:#ffffff61; --flash-line:#fff }
+.pd[data-flash=black] { --flash:#0000004d; --flash-line:#000 }
+.pd [data-blink=area] { animation:lab-area .8s ease-in-out 3 }
+.pd [data-blink=words] { animation:lab-words .8s ease-in-out 3 }
+.pd [data-blink=line] { animation:lab-line .8s ease-in-out 3 }
+.pd hr[data-blink] { animation-name:lab-rule }
+.pd[data-turn="1"] [data-blink=area] { animation-name:lab-area-again }
+.pd[data-turn="1"] [data-blink=words] { animation-name:lab-words-again }
+.pd[data-turn="1"] [data-blink=line] { animation-name:lab-line-again }
+.pd[data-turn="1"] hr[data-blink=line] { animation-name:lab-rule-again }
+@keyframes lab-area { 0%,100% { box-shadow:inset 0 0 0 100vmax transparent } 50% { box-shadow:inset 0 0 0 100vmax var(--flash) } }
+@keyframes lab-words { 50% { color:transparent } }
+@keyframes lab-line { 50% { border-color:var(--flash-line) } }
+@keyframes lab-rule { 50% { background-color:var(--flash-line) } }
+@keyframes lab-area-again { 0%,100% { box-shadow:inset 0 0 0 100vmax transparent } 50% { box-shadow:inset 0 0 0 100vmax var(--flash) } }
+@keyframes lab-words-again { 50% { color:transparent } }
+@keyframes lab-line-again { 50% { border-color:var(--flash-line) } }
+@keyframes lab-rule-again { 50% { background-color:var(--flash-line) } }
+/* Without movement a line around each place stays instead. */
+@media(prefers-reduced-motion:reduce) {
+  .pd [data-blink] { outline:2px solid var(--flash-line); outline-offset:-2px }
+  .pd [data-blink=words] { outline-offset:1px }
+}
+
+/* The builder: the preview stays in view, the colours are beside it. On a phone they are below it. */
+.lab-tools { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 24px }
+:is(.theme-lab,#theme-lab) .lab-main { color:#301522; background:#ffb467; border-color:#ffb467 }
+:is(.theme-lab,#theme-lab) .lab-main:hover { background:#ffcf93 }
+:is(.lab-builder,#theme-lab) > .lab-said { margin:0 0 6px; min-height:1.6em }
+.lab-sides { display:grid; align-items:start; grid-template-columns:minmax(0,1.35fr) minmax(400px,1fr); gap:28px }
+.lab-look { position:sticky; top:14px }
+:is(.lab-builder,#theme-lab) .lab-look .pd { height:clamp(380px,100vh - 372px,620px) }
+:is(.theme-lab,#theme-lab) .lab-look .lab-row { margin-bottom:10px }
+:is(.theme-lab,#theme-lab) .lab-look .lab-picked { min-height:3em; margin:10px 0 0 }
+.lab-row.lab-tabs { margin:14px 0 }
+.lab-panel .lab-under { margin-top:0 }
+.lab-panel h3 { margin:22px 0 10px; font-size:1.02rem }
+.lab-panel .lab-fields { grid-template-columns:repeat(auto-fill,minmax(230px,1fr)) }
+.lab-panel .lab-text { margin-top:0 }
+.lab-panel textarea { height:min(60vh,560px) }
+.lab-stop { margin-bottom:12px; padding:10px 14px; color:#ffd9a8; background:#40301f; border-radius:10px }
+.lab-add { margin-top:30px; padding-top:4px; border-top:1px solid var(--line) }
+.lab-add div { display:flex; gap:8px; margin-top:10px }
+:is(.theme-lab,#theme-lab) .lab-add input[type=text] { flex:1; min-width:0 }
+:is(.theme-lab,#theme-lab) .lab-add input[type=color] { flex:none; width:46px; padding:4px }
+#lab-add-help { min-height:1.6em; margin-top:6px; color:#ffd9a8; font-size:.92rem }
+@media(max-width:960px) {
+  .lab-sides { display:block }
+  .lab-look { top:0; z-index:3; margin-inline:-6px; padding:6px 6px 8px; background:var(--ink); border-bottom:1px solid var(--line) }
+  :is(.lab-builder,#theme-lab) .lab-look .pd { height:min(42svh,340px) }
+  :is(.theme-lab,#theme-lab) .lab-look .lab-picked { min-height:4.4em; margin-top:6px; font-size:.86rem; line-height:1.45 }
+  .lab-panel { margin-top:14px }
+  .lab-panel .lab-fields label { scroll-margin-top:calc(min(42svh,340px) + 100px) }
+}
+@media(max-width:560px) { .lab-panel .lab-fields { grid-template-columns:minmax(0,1fr) } }

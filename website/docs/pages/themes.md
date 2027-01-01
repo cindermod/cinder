@@ -10,6 +10,8 @@ A theme changes Discord's colours: backgrounds, text, buttons, links and mention
 
 The colours from a Vencord theme can still work. See [A .css theme](#a-css-theme).
 
+Colours that your theme doesn't set stay Discord's own. If one part of Discord keeps its old colour, your theme needs one more name.
+
 Cinder never runs a theme. It only reads the colours from it.
 
 ## Try it here
@@ -19,6 +21,8 @@ Start with an example, change a colour and see what happens. You can use the col
 This is our practice Discord, so the real one can look a little different.
 
 [lab]
+
+The [theme builder](/theme-builder) has more room, and a field for every name on this page. It takes your theme along.
 
 ## Use your theme in Discord
 

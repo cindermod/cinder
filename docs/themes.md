@@ -1,7 +1,8 @@
 # Themes
 
 Cinder themes recolour Phoenix. This file is the short version. For a step-by-step guide with a live preview, examples
-and the most useful names, see [Make a theme](https://cinder.inimi.dev/docs-themes).
+and the most useful names, see [Make a theme](https://cinder.inimi.dev/docs-themes). The
+[theme builder](https://cinder.inimi.dev/theme-builder) has a field for each of those names.
 
 To add a theme, open **Cinder Settings → Themes**:
 

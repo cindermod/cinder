@@ -76,7 +76,7 @@ Don't open an issue or a pull request, post anything or write to anybody unless 
 | write or port a plugin | [docs/writing-plugins.md](docs/writing-plugins.md), then a small plugin such as `runtime/plugins/textReplace` |
 | know if a Vencord plugin works here | [docs/plugin-status.md](docs/plugin-status.md) |
 | write a plugin for desktop and phone | [docs/portable-plugin/README.md](docs/portable-plugin/README.md) |
-| write a theme | [docs/themes.md](docs/themes.md) |
+| write a theme | [docs/themes.md](docs/themes.md). A person can also make one in the [theme builder](https://cinder.inimi.dev/theme-builder) |
 | build Cinder | [docs/building.md](docs/building.md), [docs/development.md](docs/development.md) |
 | understand patch maps, or make one for a new Discord build | [docs/patch-maps.md](docs/patch-maps.md) |
 | help somebody install it | [docs/install.md](docs/install.md) |

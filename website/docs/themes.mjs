@@ -1,4 +1,4 @@
-// What /docs-themes takes from Cinder's code, from names.json and from our example themes.
+// What /docs-themes and /theme-builder take from Cinder's code, from names.json and from our example themes.
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import * as md from './markdown.mjs';
@@ -27,7 +27,13 @@ export function themeData(cpp, folder) {
   const code = fromCode(cpp);
   // Every name that the page knows, with its colour in the dark theme if names.json has one. Discord has many more.
   const tokens = Object.fromEntries(Object.values(code.aliases).flat().map((name) => [name, '']));
-  for (const { name, dark } of groups.flatMap(({ names }) => names)) tokens[name] = dark.padEnd(9, 'f');
+  const all = groups.flatMap(({ names }) => names);
+  for (const { name, label, what, dark, light } of all) {
+    if (!label || !what || all.some((one) => one.name !== name && one.label === label)) throw new Error(`names.json: ${name} needs a label of its own and an explanation`);
+    if (name === 'brand') continue; // Cinder's own word. It stands for many names.
+    if (![dark, light].every((colour) => /^#[0-9a-f]{6}([0-9a-f]{2})?$/.test(colour))) throw new Error(`names.json: ${name} needs a dark and a light colour`);
+    tokens[name] = dark.padEnd(9, 'f');
+  }
   return { ...code, tokens, groups, examples };
 }
 
