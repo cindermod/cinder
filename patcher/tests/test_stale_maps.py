@@ -65,6 +65,22 @@ def test_only_a_symbol_nobody_looked_for_makes_a_map_stale():
     assert mapapply.not_looked_for({"discord": {"platform": "beos"}}) == []
 
 
+
+def test_a_linux_map_from_before_pictures_is_stale():
+    """It has what paints a picture, but not how one lies in memory: its finders never looked for that."""
+    def a_map(platform="linux", symbols=("paint_image",), **fields):
+        rest = [n for n in cinder_symbols.declared(mapapply.FINDERS[platform]) if n not in symbols]
+        return {"discord": {"platform": platform}, "symbols": dict.fromkeys(symbols, {}), "missing": rest, "fields": fields}
+    old, new = a_map(rail_list=880), a_map(rail_list=880, render_image_shift=0)
+    assert mapapply.not_looked_for(old) == ["render_image_shift"]
+    assert mapapply.not_looked_for(new) == []                                      # (0 is a value, too)
+    assert mapapply.not_looked_for(a_map(symbols=())) == []                        # nothing that paints one: nothing to know
+    assert mapapply.not_looked_for(a_map("win")) == []                             # Windows has a way for maps without it
+    assert mapapply.not_looked_for({**old, "not_in_this_build": {"render_image_shift": "why"}}) == []
+    assert mapapply.supersedes({**new, "made": 2}, 2, mapapply.not_looked_for(old))
+    assert not mapapply.supersedes({**old, "made": 3}, 2, mapapply.not_looked_for(new))
+
+
 def test_supersedes():
     def sup(new, old):
         return mapapply.supersedes(new, mapapply.made(old), mapapply.not_looked_for(old))

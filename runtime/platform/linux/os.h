@@ -1,6 +1,7 @@
 #pragma once
 // Desktop services the Windows build gets from Win32/COM, on Linux (platform/linux/os.cpp).
 // Each degrades to "not available" when the helper program or library is missing.
+#include <cstdint>
 #include <string>
 
 // A file chosen in the desktop's open dialog (platform/linux/filedialog.cpp); "" when cancelled, or when there
@@ -16,6 +17,9 @@ int os_pointer_inside();
 // Image bytes (PNG, JPEG, GIF's first frame, BMP; WebP with the system's libwebp) to straight-alpha
 // RGBA, at most 4096 x 4096 (platform/linux/image.cpp). False for anything else.
 bool os_decode_image(const std::string& bytes, int& w, int& h, std::string& rgba);
+// The same as BGRA pixels to free(), made smaller to fit max_w x max_h (aspect kept, never larger): what gpui
+// draws. Null for anything else. Slow for a big picture: not on Phoenix's threads.
+uint8_t* os_decode_bgra(const std::string& bytes, int max_w, int max_h, int& w, int& h);
 // Whether Discord is on Wayland. A WAYLAND_DISPLAY that is set but empty means the user forces X11.
 bool os_wayland();
 // Whether PATH has the program.

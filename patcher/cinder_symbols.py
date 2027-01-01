@@ -480,6 +480,9 @@ LINUX_RUST_ONLY = (
     "paint_svg_inner",
     "app_access_answer",
 )
+# Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
+# finder of any other field stops the map (tools/mapplatforms.py).
+LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift")
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
@@ -488,6 +491,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "render_image_shift",
     "a11y_label",
     "a11y_role",
     "a11y_node_role",

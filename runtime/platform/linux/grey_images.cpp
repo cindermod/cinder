@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/inline_icons.h"
 #include "core/log.h"
 #include "core/seh.h"
 #include "core/symbols.h"
@@ -89,7 +90,9 @@ bool wants_grey(const GreyRect& r, float radius) {
 
 void* image_hook(void* window, const float* bounds, const float* image, const float* radii, void* arc, size_t frame,
                  uint8_t grey) {
-    if (g_row && !grey && image && radii && wants_grey({image[0], image[1], image[2], image[3]}, radii[0])) {
+    // Those of plugins' elements are not among the attachments that `removed` counts through.
+    const bool counts = g_row && !(g_row->which == GreyImages::removed && inline_image_painting());
+    if (counts && !grey && image && radii && wants_grey({image[0], image[1], image[2], image[3]}, radii[0])) {
         grey = 1;
         static bool logged = false;
         if (!logged) { logged = true; vp_log("grey images: first one drawn (%.0fx%.0f)", image[2], image[3]); }

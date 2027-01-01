@@ -578,6 +578,7 @@
     "window_modifiers": 17384,
     "tokio_context": -5200,
     "rest_opts_size": 696,
+    "render_image_shift": 8,
     "a11y_label": 232,
     "a11y_role": 1265,
     "a11y_node_role": 124,

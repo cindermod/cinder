@@ -56,12 +56,12 @@ export const FEATURE_SYMBOLS = {
     "spoilers.reveal": ["spoiler_is_open"],
     "loading.quotes": ["loading_tip_text"],
     "assets": ["asset_embedded_get"],
+    "image.paint": ["paint_image", "paint_line"],
 };
 // Features that a function of the Linux code answers, whatever the patcher finds: [the file, the function].
 export const LINUX_ANSWERS = {
     "keys": ["platform/linux/os.cpp", "cinder_keys_on"],
     "links.hook": ["platform/linux/os.cpp", "cinder_link_hook_on"],
-    "image.paint": ["core/inline_icons.cpp", "inline_pictures_on"],
 };
 
 // name -> the platforms whose patcher finds it, as patcher/cinder_symbols.py declares them.

@@ -43,6 +43,7 @@ void themes_on_colours(void (*)()) {}
 void* modal_app() { return nullptr; }
 void cinder_tooltip_region(const float*, const std::string&, const void*, void*) {}
 void cinder_fetch_no_redirect(std::string, std::string, std::vector<std::pair<std::string, std::string>>, std::string, std::function<void(FetchResult)>) {}
+uint8_t* os_decode_bgra(const std::string&, int, int, int&, int&) { return nullptr; }   // (platform/linux/image.cpp: no picture is loaded here)
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
 void CinderFaultGuard::caught() noexcept {}
