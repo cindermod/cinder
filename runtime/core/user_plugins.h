@@ -242,6 +242,14 @@ inline std::string for_plugins(const std::string& module) {
     if (module == "js/@webpack.js") return "js/cinder/webpackForPlugins.js";
     return module;
 }
+// What an error says, with the names that a plugin imports the two by.
+inline std::string asked_names(std::string text) {
+    for (const std::string name : {"@webpack/common", "@webpack"}) {
+        const std::string module = for_plugins("js/" + name + ".js");
+        for (size_t at = 0; (at = text.find(module, at)) != std::string::npos; at += name.size()) text.replace(at, module.size(), name);
+    }
+    return text;
+}
 // The module of Cinder's that a name like "@api/Badges" or "cinder/rest" means, else "".
 inline std::string module_name(const std::string& name) {
     if (name.compare(0, 1, "@") != 0 && name.compare(0, 6, "cinder") != 0) return "";

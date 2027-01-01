@@ -1531,7 +1531,7 @@ std::string user_error() {
         const std::string name = stack.substr(at, colon - at);
         if (g_user_modules.path(name)) where = g_user_modules.readable(name) + ", line " + std::to_string(atoi(stack.c_str() + colon + 1)) + ": ";
     }
-    return where + (message.empty() ? "it stopped with an error" : g_user_modules.readable(message));
+    return where + (message.empty() ? "it stopped with an error" : g_user_modules.readable(userplugins::asked_names(message)));
 }
 
 // Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder. The caller holds
