@@ -1862,7 +1862,7 @@ def test_launcher_text():
     apply = text[text.index("--apply-staged"):].splitlines()
     assert [line.strip() for line in apply[1:3]] == ["rc=$?", 'say "$said"'] and apply[3].strip().startswith(f"[ $rc = {LU.EXIT_RELAUNCH} ] ")
     assert linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
-    assert f"every={LU.CHECK_EVERY}\n" in text and f"every={LU.AGAIN_EVERY} " in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
+    assert f"$age -lt {LU.CHECK_EVERY} ]" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
     assert "|--update-now|--updates|" in text
     # the update comes before the pause and the scan (it may lift the pause and changes the runtime)
     assert text.index("--apply-staged") < text.index('"$data/paused"') < text.index("--scan-only")
@@ -2231,12 +2231,15 @@ def test_the_next_start_cleans_a_download_cut_short():
 
 
 def _due(h, minutes):
-    """What the launcher script says this long after update.json was written: is a check due?"""
+    """What the launcher script says this long after the last round: is a check due?"""
     functions = re.findall(r"(?s)\nfresh\(\) .*?\n}\n", open(h.conf["launcher"]).read())[0]
     write(os.path.join(h.root, "discord.json"), "{}")   # (looked at just now)
-    at = time.time() - minutes * 60
-    os.utime(h.paths.state, (at, at))
-    return subprocess.run(["sh", "-c", f"data='{h.root}'\n{functions}\ncheck_due"], timeout=60).returncode == 0
+    at = os.stat(h.paths.state).st_mtime
+    os.utime(h.paths.state, (at - minutes * 60, at - minutes * 60))
+    try:
+        return subprocess.run(["sh", "-c", f"data='{h.root}'\n{functions}\ncheck_due"], timeout=60).returncode == 0
+    finally:
+        os.utime(h.paths.state, (at, at))
 
 
 @unittest.skipUnless(sys.platform == "linux", "the shell launcher runs on Linux")
@@ -2244,18 +2247,43 @@ def test_the_launcher_comes_back_soon_after_a_check_that_did_not_end_well():
     """Discord opens at login, before the network is up, and is quit before six hours have passed. Day after day."""
     def offline(url, timeout=60):
         raise OSError("Name or service not known")
-    assert linux.AGAIN_EVERY == LU.AGAIN_EVERY and linux.CHECK_EVERY == LU.CHECK_EVERY
     h = Home("auto")
     LU.tick(h.root, h.lx(), opener=offline, now=1000, tell=lambda *a: None)
     assert h.state()["state"] == "failed" and not _due(h, 10) and _due(h, 30)
+    # A look that comes for something else meanwhile (Discord's own end) doesn't put it off.
+    LU.tick(h.root, h.lx(), opener=offline, now=1000 + 20 * 60, tell=lambda *a: None)
+    assert h.state()["checked_at"] == 1000 and not _due(h, 1) and _due(h, 10)
     h.tick(Web(), now=1000 + 30 * 60)
     assert h.state()["state"] == "staged" and not _due(h, 30) and _due(h, 361)
-    for cut in ("checking", "downloading"):   # the session ended meanwhile: as good as a failed one
-        h = Home("auto")
-        U.save_state(h.paths, {"state": cut, "latest": "0.15.0", "latest_build": NEW, "checked_at": 1000})
-        assert not _due(h, 10) and _due(h, 30), cut
-        h.tick(Web(), now=1000 + 30 * 60)
-        assert h.state()["state"] == "staged", cut
+
+
+@unittest.skipUnless(sys.platform == "linux", "the shell launcher runs on Linux")
+def test_the_launcher_comes_back_soon_after_a_check_that_was_cut_short():
+    """The session ends, and nothing of the check runs any more: what it wrote before has to do."""
+    class Gone(BaseException):
+        pass
+    for at, state in (("manifest.json", "checking"), (LU.BUNDLE, "downloading")):
+        h, web = Home("auto"), Web()
+        seen = []
+
+        def cut(url, timeout=60, at=at, state=state, h=h, web=web, seen=seen):
+            if at in url:
+                seen.append((h.state()["state"] == state, _due(h, 10), _due(h, 30)))
+                raise Gone
+            return web(url, timeout)
+        with contextlib.suppress(Gone):
+            LU.tick(h.root, h.lx(), opener=cut, now=None, tell=lambda *a: None)
+        assert seen == [(True, False, True)], (at, seen)
+
+
+@unittest.skipUnless(sys.platform == "linux", "the shell launcher runs on Linux")
+def test_the_launcher_does_not_come_back_soon_with_the_updates_off():
+    def offline(url, timeout=60):
+        raise OSError("Name or service not known")
+    h = Home("off")
+    write(h.paths.request, json.dumps({"action": "check"}))
+    LU.tick(h.root, h.lx(), opener=offline, now=1000, tell=lambda *a: None)
+    assert h.state()["state"] == "failed" and not _due(h, 30) and _due(h, 361)
 
 
 def test_a_release_that_waits_goes_in_after_a_check_cut_short():

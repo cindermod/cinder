@@ -45,7 +45,7 @@ import updater as U  # noqa: E402
 
 OS_ARCH = ("linux", "x86_64")
 BUNDLE = "cinder-linux-x86_64.tar.gz"
-CHECK_EVERY = U.CHECK_EVERY       # 6 hours; the launcher script gates on update.json's age the same
+CHECK_EVERY = U.CHECK_EVERY       # 6 hours; the launcher script gates on update.json's age the same (_come_back)
 RETRY_EVERY = U.RETRY_EVERY
 AGAIN_EVERY = RETRY_EVERY - 300   # after a check that failed or was cut short (the launcher looks every 30 minutes, and not a moment too early)
 APPLY_TRIES = U.APPLY_TRIES
@@ -329,6 +329,25 @@ def drop_unwanted(paths, st):
 
 
 TAKING = ".taking"     # update-request.json.<time>.<id>.taking: a request a round has taken
+CUT_SHORT = ("failed", "checking", "downloading")   # (the last two: a check that didn't get to its end)
+
+
+def _come_back(paths, now=None):
+    """The launcher script looks only at update.json's age: after a check that failed, and while one is at work (it can be cut
+    short), the file is made that much older, so that the next look comes after AGAIN_EVERY and not after CHECK_EVERY."""
+    now = time.time() if now is None else now
+    with contextlib.suppress(OSError, U.StateUnreadable):
+        st = U.load_state(paths)
+        if st.get("state") not in CUT_SHORT or st.get("mode") == "off":
+            return
+        try:
+            left = float(st["checked_at"]) + AGAIN_EVERY - now
+        except (KeyError, TypeError, ValueError):
+            left = 0
+        at = time.time() + min(max(left, 0), AGAIN_EVERY) - CHECK_EVERY
+        os.utime(paths.state, (at, at))
+
+
 TAKING_STALE = 600    # seconds: one this old was left by a round that died while reading it
 
 
@@ -370,7 +389,10 @@ def check(paths, root, lx, cfg, discord, opener=U.open_url, now=None):
     with _update_lock(paths) as acquired:
         if not acquired:
             return U.load_state(paths), None, None
-        return _check(paths, root, lx, cfg, discord, opener, now)
+        try:
+            return _check(paths, root, lx, cfg, discord, opener, now)
+        finally:
+            _come_back(paths, now)
 
 
 def _check(paths, root, lx, cfg, discord, opener, now):
@@ -392,6 +414,7 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     # A downloaded release stays "staged" meanwhile: cut short here, the next start still installs it.
     st["state"] = "staged" if st.get("state") == "staged" and staged_latest(paths, st) else "checking"
     U.save_state(paths, dict(st, looking=True))
+    _come_back(paths, now)
     try:
         m, fbase = U.read_manifest(base, opener)
         # (one key signs the releases of every system)
@@ -473,6 +496,7 @@ def stage(paths, m, fbase, opener=U.open_url):
     files = assets(m)
     need_room(paths.home, files["bundle"]["size"] * ROOM)
     with U.new_stage(paths, version, receipt=True, intact=_intact) as dest:
+        _come_back(paths)   # (it says "downloading" now)
         _stage_files(dest, m, files, fbase, opener)
     _log(f"Cinder {version} is downloaded and checked; it goes in at the next start of Discord")
     return version
@@ -563,6 +587,7 @@ def _drain(root, lx, opener, now, tell):
                     action, scope, newest = request
                     U.give_back_request(paths, action and dict(scope or {}, action=action, newest=newest))
                     raise
+                _come_back(paths, checked_at)
                 if request == ("install", None, True):
                     result = U.load_state(paths)
                 previous = request
@@ -620,7 +645,7 @@ def _tick(root, lx, paths, opener, now, tell, request):
     # (without "discord" the last check was an older Cinder's: linux_discord.py needs to know which builds work)
     due = req != "restart" and (req is not None or last is None or now - last >= CHECK_EVERY
                                 or ("discord" not in st and st.get("state") != "failed")
-                                or now < last or (st.get("state") in ("failed", "checking", "downloading") and now - last >= AGAIN_EVERY))
+                                or now < last or (st.get("state") in CUT_SHORT and now - last >= AGAIN_EVERY))
     if (mode == "off" and req != "check" and not bind) or not due:
         st["mode"] = mode
         drop_unwanted(paths, st)   # (a yes for another release than update.json names: no check to wait for)
@@ -905,6 +930,8 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restar
         if not acquired:
             return 0
         try:
+            if U.load_state(paths).get("looking"):   # left by a check that was cut short: this start is no check (installing_elsewhere)
+                U.update_state(paths, lambda st: st.pop("looking", None))
             _recover(paths, root, lx, now)
             if not release_install(root, lx):
                 return done
