@@ -56,6 +56,12 @@ test('missing sources are distinct from an absent map or stale build', () => {
   );
   assert.equal(match(key, feed, new Map(), {}, now).label, 'No matching map');
 });
+test('Linux on Arm, which Discord has not released, is no broken feed', () => {
+  for (const targets of [{}, { 'linux/arm64/stable': { unavailable: true } }])
+    assert.equal(match('linux/arm64/stable', { targets }, maps, {}, now).label, 'Not released by Discord yet');
+  assert.equal(match('linux/arm64/stable', null, maps, {}, now).label, 'Feed unavailable');
+  assert.equal(match('win/arm64/stable', { targets: {} }, maps, {}, now).label, 'Feed unavailable');
+});
 test('reject malformed indexes and exclude unsigned, experimental and malformed entries', () => {
   assert.throws(() => published({ format: 2, maps: [] }));
   assert.equal(

@@ -54,11 +54,18 @@ uint8_t __fastcall is_open_hook(const void* set, const Key* key) {
 }
 
 // Whether it still is that lookup: its start, and the compare of an entry with the key (u64, then u16).
+struct Lookup { uint8_t start[17]; size_t at; uint8_t compare[15]; size_t n_start, n_compare; };
+constexpr Lookup kLookups[] = {
+    {{0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0x79, 0x18, 0x00, 0x0f, 0x84, 0x9b, 0x00, 0x00, 0x00}, 0x7a,
+     {0x4c, 0x3b, 0x4f, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x44, 0x3b, 0x57, 0xf8, 0x74, 0x25}, 17, 15},   // Windows
+    {{0x48, 0x83, 0x7f, 0x18, 0x00, 0x0f, 0x84, 0xa6, 0x00, 0x00, 0x00, 0x41, 0x56, 0x53, 0x50}, 0x7c,
+     {0x49, 0x3b, 0x7b, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x45, 0x3b, 0x43, 0xf8, 0x74, 0x2c}, 15, 15},   // Linux
+};
 bool looks_up_spoilers(const uint8_t* fn) {
-    static const uint8_t start[] = {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0x79, 0x18, 0x00, 0x0f, 0x84, 0x9b, 0x00, 0x00, 0x00};
-    static const uint8_t compare[] = {0x4c, 0x3b, 0x4f, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x44, 0x3b, 0x57, 0xf8, 0x74, 0x25};
     SEH_TRY {
-        return memcmp(fn, start, sizeof start) == 0 && memcmp(fn + 0x7a, compare, sizeof compare) == 0;
+        for (const Lookup& l : kLookups)
+            if (memcmp(fn, l.start, l.n_start) == 0 && memcmp(fn + l.at, l.compare, l.n_compare) == 0) return true;
+        return false;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -87,7 +94,7 @@ bool spoilers_reveal(const std::vector<uint64_t>& ids) {
 
 bool spoilers_install() {
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("spoilers: off, not compared on %s", *build ? build : "this build"); return false; }
+    if (!cinder_build_compared_on_linux_too()) { vp_log("spoilers: off, not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* fn = cinder_symbol_opt("spoiler_is_open");
     if (!fn) { vp_log("spoilers: lookup not found on this build"); return false; }
     if (!looks_up_spoilers(fn)) { vp_log("spoilers: off, the lookup is not the known one"); return false; }

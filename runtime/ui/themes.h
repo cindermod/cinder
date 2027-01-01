@@ -42,7 +42,7 @@ LoginFrom themes_login_from();
 void themes_on_pages(void (*fn)(const theme_pages::Pages&));
 // The picture behind a page is there: everything is drawn again. Or why it can't be used (not ""), for the cards of the themes
 // that have it. Any thread.
-void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why);
+void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why, bool still = false);
 // The active theme's colour for a token ("text-muted", ...) as 0xRRGGBBAA, or fallback. UI thread,
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);

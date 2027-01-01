@@ -36,6 +36,9 @@ bool cinder_hook(const char* name, void* detour, void** orig) {
     return true;
 }
 
+static std::shared_ptr<const Picture> g_home;
+void theme_home_set(std::shared_ptr<const Picture> p) { g_home = std::move(p); }
+
 static std::shared_ptr<const Picture> plain(uint8_t v, int side = 64) {
     return std::make_shared<Picture>(Picture{side, side, std::vector<uint8_t>((size_t)side * side * 4, v)});
 }
@@ -112,9 +115,9 @@ int main(int, char** argv) {
     Media sounds = m;
     sounds.icons[HOME] = plain(1);
     g_listener(sounds);
-    CHECK(!telling());                                             // not the tray's
+    CHECK(!telling() && g_home == sounds.icons[HOME]);             // not the tray's, but the Home button's
     g_listener({});
-    CHECK(over() && scrolls == 2 && last == 1);                    // off: Discord's own, at once
+    CHECK(!g_home && over() && scrolls == 2 && last == 1);         // off: Discord's own, at once
     // Nobody asks for a picture: a few times, then it stops.
     answers = false;
     g_listener(m);

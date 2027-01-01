@@ -21,9 +21,9 @@ SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
-                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp", "ui/theme_pages.cpp"),
+                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp", "ui/theme_pages.cpp", "ui/theme_home.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
-                       "platform/linux/ui_task.cpp", "ui/theme_pages.cpp"),
+                       "ui/rail_heights.cpp", "platform/linux/ui_task.cpp", "ui/theme_pages.cpp", "ui/theme_home.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -268,7 +268,7 @@ def test_a_linux_build_without_the_switchs_row(allow):
 
 
 def test_the_values_of_a_request(allow):
-    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
+    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
         m = a_map(system)
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size
@@ -280,7 +280,7 @@ def test_the_values_of_a_request(allow):
     assert set(mn.missing(m)) == {"requests"} and "doesn't take 0x2e0" in mn.why_not(m)
     with open(os.path.join(RUNTIME, "core", "request_opts.h"), encoding="utf-8") as f:
         known = [int(x, 16) for x in re.findall(r"^constexpr size_t k\w+ = (0x\w+);", f.read(), re.M)]
-    assert mn.TAKES["win", "x64"]["rest_opts_size"] == tuple(known), "the runtime knows other sizes now"
+    assert mn.TAKES["win", "x64"]["rest_opts_size"] == mn.TAKES["linux", "x64"]["rest_opts_size"] == tuple(known), "the runtime knows other sizes now"
 
 
 def test_a_new_value_needs_the_cinder_that_knows_it(allow, monkeypatch):
@@ -372,6 +372,48 @@ def test_a_message_menu_that_hands_over_its_context_needs_a_newer_cinder(allow, 
     allow({})
     m["cinder_min"] = "1.1.0"
     assert set(mn.missing(m)) == {"menu"}
+
+
+def test_what_the_first_linux_release_may_not_know(allow, monkeypatch):
+    # since 2.0.102221, 2.0.102305 and 2.0.102220
+    linux = ("linux", "x64")
+    menu, rail = "message_menu_collect_direct", "rail_render_direct"
+    m = a_map(linux, channel="canary")
+    m["cinder_min"] = "9999.0.0"
+    assert mn.missing(m) == {}
+    m["symbols"][menu] = m["symbols"].pop("message_menu_collect")
+    assert set(mn.missing(m)) == {"menu"}                       # it doesn't say where an item's parts are
+    m["fields"].update({f"menu_item_{part}": 0x100 for part in ("label", "id", "icon", "disabled", "danger")})
+    m["symbols"][rail], m["fields"]["rest_opts_size"] = m["symbols"][menu], 0x2e0
+    monkeypatch.setitem(mn.SINCE_SYMBOL, linux, {menu: None, rail: None})
+    monkeypatch.setitem(mn.SINCE, linux, {("rest_opts_size", 0x2e0): None})
+    gone = mn.missing(m)
+    assert set(gone) == {"menu", "modals", "requests"}
+    assert gone["menu"].names == [f"{menu} (no released Cinder takes it yet)"] and gone["modals"].names == [f"{rail} (no released Cinder takes it yet)"]
+    assert gone["requests"].names == ["rest_opts_size (a field: no released Cinder takes 0x2e0 yet)"]
+    monkeypatch.undo()
+    allow({})
+    assert mn.SINCE_SYMBOL[linux] == {menu: "1.2.0", rail: "1.2.0"} and mn.SINCE[linux] == {("rest_opts_size", 0x2e0): "1.2.0"}
+    assert mn.missing(m) == {}
+    m["cinder_min"] = "1.1.0"
+    assert set(mn.missing(m)) == {"menu", "modals", "requests"}
+
+
+def test_a_linux_map_without_the_settings_views(allow):
+    # 2.0.102347 was scanned without them, and Cinder would have had no place in Discord's settings
+    allow({})
+    m = a_map(("linux", "x64"), channel="canary")
+    m["cinder_min"] = "9999.0.0"
+    view, switch = "settings_page_has_view", "ui_child_switch"
+    head = m["symbols"]["modal_open"]
+    m["symbols"].pop(view, None)
+    m["symbols"].pop(switch, None)
+    m["symbols"]["ui_switch_row"] = head
+    assert mn.missing(m) == {}                                  # 2.0.102204 draws these pages another way
+    m["symbols"][switch] = m["symbols"].pop("ui_switch_row")
+    assert mn.missing(m)["settings"].names == [view]
+    m["symbols"][view] = head
+    assert mn.missing(m) == {}
 
 
 def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
