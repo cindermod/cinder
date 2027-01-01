@@ -874,7 +874,7 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
                     <span style={{ color: "var(--text-muted)" }}>
                         {data.hasOptedOut ? "This user opted out of ReviewDB."
                             : reviewCount > 0 ? "No visible reviews on this page."
-                                : `Looks like nobody reviewed this ${type === ReviewType.User ? "user" : "server"} yet.`}
+                                : `Looks like nobody reviewed this ${type === ReviewType.User ? "user" : "server"} yet. You could be the first!`}
                     </span>
                 )}
             </div>
@@ -923,7 +923,7 @@ const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
         <Menu.MenuItem
             id="vc-rdb-user-reviews"
             label="View Reviews"
-            icon="Quote"
+            icon="WindowLaunch"
             freshNavAction action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
         />
     );
@@ -965,7 +965,7 @@ export default definePlugin({
                 <Menu.MenuItem
                     id="vc-rdb-server-reviews"
                     label="View Reviews"
-                    icon="Quote"
+                    icon="WindowLaunch"
                     freshNavAction action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
                 />
             );

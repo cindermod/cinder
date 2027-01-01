@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <malloc.h>
 #include <atomic>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include "core/platform.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/ui_scale.h"
 
 using std::string;
 
@@ -89,12 +91,18 @@ static void* div_new(Div* out, const void*) {
     return out;
 }
 static void* same(void* out, const void* self) { return memcpy(out, self, sizeof(Div)); }
-static void* gap(void* out, const void* self, float) { return memcpy(out, self, sizeof(Div)); }
+static float g_gap = 0;
+static void* gap(void* out, const void* self, float px) { g_gap = px; return memcpy(out, self, sizeof(Div)); }
+static float g_zoom = 1;   // Discord's, in its spacing function
+static float spacing(uint8_t token) { return (float)token * g_zoom; }
+static std::vector<uint8_t> g_style;   // of the last Div that was done: the outermost one
 static Element* made(Div* d) {   // a Div's into_any: moved out of
     Element* e = new Element;
     memcpy(&e->label, d->inter + kLabel, 24);
     e->role = d->inter[kRole];
     e->kids = std::move(*d->kids);
+    const uint8_t* style = *(uint8_t**)(d->inter + kStyleBox);
+    g_style.assign(style, style + 0x400);
     free(*(void**)(d->inter + kStyleBox));
     free(d->inter);
     delete d->kids;
@@ -134,7 +142,7 @@ static bool g_old = false;   // a build without SmolStr::new
 uint8_t* cinder_symbol_opt(const char* name) {
     static const std::map<string, void*> f = {
         {"ui_div", (void*)&div_new}, {"ui_flex", (void*)&same}, {"ui_flex_col", (void*)&same}, {"ui_items_center", (void*)&same},
-        {"ui_gap", (void*)&gap}, {"ui_child_div", (void*)&child_div}, {"ui_child_any", (void*)&child_any},
+        {"ui_gap", (void*)&gap}, {"ui_spacing", (void*)&spacing}, {"ui_child_div", (void*)&child_div}, {"ui_child_any", (void*)&child_any},
         {"ui_child_str", (void*)&child_str}, {"ui_div_into_any", (void*)&div_into_any},
         {"ui_switch_new", (void*)&missing}, {"ui_switch_label", (void*)&missing}, {"ui_switch_description", (void*)&missing},
         {"ui_switch_row", (void*)&missing}, {"ui_button_new", (void*)&missing}, {"ui_child_button", (void*)&missing},
@@ -202,6 +210,34 @@ static string clicked(int id, const string& name) { return ",\"click\":" + std::
 
 extern "C" const char* __lsan_default_suppressions() { return "leak:tree_input\n"; }   // what is known of a field stays for the session (its texts: g_live)
 
+// Discord's zoom: the lengths of a plugin's element follow it, as Discord's own do
+struct Length { uint32_t tag; float v; };
+static bool is(size_t at, uint32_t tag, float v) {
+    Length l;
+    memcpy(&l, g_style.data() + at, sizeof l);
+    return l.tag == tag && std::abs(l.v - v) < .001f;
+}
+static void zoom() {
+    const string style = ",\"dir\":\"row\",\"st\":{\"size\":12,\"weight\":600,\"w\":40,\"h\":20,\"p\":[4,8,4,8],\"m\":[2,0,2,0],\"radius\":8,"
+                         "\"gap\":6,\"minh\":10,\"maxh\":100,\"pos\":1,\"inset\":[16,null,null,0]}";
+    for (float z : {0.5f, 0.75f, 1.0f, 1.25f, 2.0f}) {
+        g_zoom = z;
+        draw(box(text("x"), style));
+        const bool all = is(0x38, 0, 12 * z) && is(0x1e8, 0, 40 * z) && is(0x1f0, 0, 20 * z) && is(0x198, 0, 4 * z) && is(0x1a0, 0, 8 * z) &&
+                         is(0x218, 0, 2 * z) && is(0x130, 0, 8 * z) && is(0x200, 0, 10 * z) && is(0x210, 0, 100 * z) && is(0x1c8, 0, 16 * z);
+        check(("every length at " + std::to_string((int)(z * 100)) + "%").c_str(), all && std::abs(g_gap - 6 * z) < .001f);
+        check("... but not how bold it is", is(0x30, 1, 600));
+        draw(box(text("x"), ",\"st\":{\"fullWidth\":1}"));
+        check("... nor a full width", is(0x1e8, 2, 1));
+    }
+    g_zoom = 1;
+    check("a number that is no zoom changes nothing", ui_scale_from(0) == 1 && ui_scale_from(400) == 1 && ui_scale_from(-50) == 1 && ui_scale_from(NAN) == 1);
+    check("Discord's least and most zoom", ui_scale_from(50) == 0.5f && ui_scale_from(200) == 2);
+    g_ui_spacing = nullptr;
+    check("a build without the spacing function: as at 100%", ui_scale() == 1);
+    g_ui_spacing = &spacing;
+}
+
 int main(int argc, char** argv) {
     g_old = argc > 1 && !strcmp(argv[1], "old");
     printf("a build %s SmolStr::new\n", g_old ? "without" : "with");
@@ -209,6 +245,7 @@ int main(int argc, char** argv) {
     check("the pretend Phoenix has what the elements need", native_page_init(exe));
     if (g_bad) { printf("%s", g_log.c_str()); return 1; }
 
+    zoom();
     const string longer = "A text of the plugin that is longer than what fits inside, number ", accents = "\xc3\xa9t\xc3\xa9 \xf0\x9f\x8f\xae ";
     using V = std::vector<string>;
     check("a short, a long and an accented text", draw(box(text("short") + "," + text(longer) + "," + text(accents + longer))) == V{"short", longer, accents + longer});

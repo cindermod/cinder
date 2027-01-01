@@ -22,6 +22,7 @@
 #include "core/seh.h"
 #include "core/symbols.h"
 #include "json.hpp"
+#include "ui/ui_scale.h"
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void modal_redraw_note_rail(const void* cx);                                      // ui/modal.cpp
@@ -37,6 +38,7 @@ RailRenderDirect g_render_direct = nullptr;
 ListRemeasure g_remeasure = nullptr;
 size_t g_list = 0;
 std::shared_ptr<const nlohmann::json> g_measured;   // the part the heights are from (UI thread)
+float g_measured_scale = 1;   // ... and the zoom: the part is as high as that makes it
 bool g_failed = false;
 
 bool forget_heights(uint8_t* list) {
@@ -56,7 +58,11 @@ void before_render(uint8_t* rail, void* window, void* cx) {
     modal_capture(window, *(void**)cx);
     if (!g_failed) {
         auto part = ui_inject_slot("serverlist-above");
-        if (part != g_measured && forget_heights(rail + g_list)) g_measured = std::move(part);
+        const float scale = ui_scale();
+        if ((part != g_measured || (part && scale != g_measured_scale)) && forget_heights(rail + g_list)) {
+            g_measured = std::move(part);
+            g_measured_scale = scale;
+        }
         if (g_failed) vp_log("server list: its list isn't where it was found, plugins' parts there may lie over an icon");
     }
 }
