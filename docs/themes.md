@@ -66,9 +66,9 @@ the theme as `Dusk/theme.json`. Choose **Reload Themes** and enable **Dusk**.
 To share it, zip `theme.json` at the top level and rename the archive to `Dusk.ctheme`.
 Use either the folder or the archive. Keeping both adds two switches with the same name.
 Cinder reads the shared colours in memory and leaves the files in place.
-A package needs a name, can have up
-to 128 entries and must fit in 4 MiB both compressed and uncompressed. Keep `theme.json`
-within 256 KiB. For earlier builds, share the same colours as a plain `Dusk.json` file.
+A package needs a name, can have up to 128 entries and must fit in 4 MiB both compressed
+and uncompressed. Keep `theme.json` within 256 KiB. For earlier builds, share the same
+colours as a plain `Dusk.json` file.
 
 ## Icons in a theme
 
