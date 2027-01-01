@@ -3,6 +3,7 @@
 
 // Small helpers of Discord's web client that plugins take from @webpack/common, written anew: its API's addresses, ways to
 // a channel, dates as text, signals to the message box, and the few lodash functions that plugins call.
+import { NavigationRouter } from "@webpack/common";
 import { RestAPI } from "cinder/rest";
 import { ChannelStore, shownChannelId } from "cinder/stores";
 
@@ -39,7 +40,7 @@ export const Constants = {
 function go(channelId, messageId) {
     if (!channelId) return;
     C.noteNavigate?.();
-    N.navigate(`/channels/${C.channelGuild?.(String(channelId)) ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
+    NavigationRouter.transitionToGuild(C.channelGuild?.(String(channelId)), channelId, messageId);
 }
 export const ChannelRouter = {
     transitionToChannel: channelId => go(channelId),
@@ -73,11 +74,6 @@ export const ApplicationAssetUtils = {
         return kind === "mp" ? `https://media.discordapp.net/${rest}` : kind === "spotify" ? `https://i.scdn.co/image/${rest}` : undefined;
     },
 };
-// FluxDispatcher.dispatch({ type: "LOCAL_ACTIVITY_UPDATE", socketId, activity }): the same module, one after the other.
-export function localActivity({ socketId, activity }) {
-    const owner = C.currentOwner();
-    return import("cinder/localActivity").then(m => m.setLocalActivity(socketId, activity, owner));
-}
 
 // ---- ComponentDispatch: signals between the parts of Discord's page --------------------------------
 // The message box is the only part that is there to hear one: INSERT_TEXT puts a text at its end, CLEAR_TEXT empties it.
@@ -133,13 +129,40 @@ export const DateUtils = {
 };
 
 // ---- lodash ----------------------------------------------------------------------------------------
-const pick = by => typeof by === "function" ? by : typeof by === "string" || typeof by === "number" ? x => String(by).split(".").reduce((v, k) => v?.[k], x) : by == null ? x => x
-    : x => Object.entries(by).every(([k, v]) => isEqual(x?.[k], v));
-const order = (a, b) => a === b ? 0 : a === undefined ? 1 : b === undefined ? -1 : a < b ? -1 : a > b ? 1 : 0;
+// What stands at a path: "a", "a.b[0]" or ["a", "b"].
+function at(x, path) {
+    if (!Array.isArray(path)) {
+        if (x != null && path in Object(x)) return x[path];
+        path = String(path).match(/[^.[\]]+/g) ?? [];
+    }
+    return path.reduce((v, k) => v?.[k], x);
+}
+// Whether everything that `want` has is in x too. It can have more, and lists in any order, as in lodash's matches().
+function matches(x, want, inner = true) {
+    if (Array.isArray(want)) return Array.isArray(x) && want.every(w => x.some(v => matches(v, w)));
+    if (kindOf(want) !== "Object") return isEqual(x, want);
+    return x != null && (!inner || kindOf(x) === "Object") && Object.entries(want).every(([k, v]) => k in Object(x) && matches(x[k], v));
+}
+// What plugins pass for a function: the function, a path, { key: value } or ["key", value].
+const pick = by => typeof by === "function" ? by : by == null ? x => x
+    : Array.isArray(by) ? x => at(x, by[0]) === undefined && by[1] === undefined ? x != null && by[0] in Object(x) : matches(at(x, by[0]), by[1])
+        : typeof by === "object" ? x => matches(x, by, false) : x => at(x, by);
+// From small to large; what has no place there comes last, in lodash's order: symbols, null, undefined, NaN.
+const last = v => v === undefined ? 3 : v === null ? 2 : typeof v === "symbol" ? 1 : v !== v ? 4 : 0;
+const order = (a, b) => last(a) - last(b) || (last(a) ? 0 : a < b ? -1 : a > b ? 1 : 0);
+const kindOf = v => Object.prototype.toString.call(v).slice(8, -1);
+const same = (a, b) => a === b || a !== a && b !== b;
+const bytesOf = v => v instanceof ArrayBuffer ? new Uint8Array(v) : v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : v;
 function isEqual(a, b, seen = new Map()) {
-    if (Object.is(a, b) || a === b) return true;
-    if (a === null || b === null || typeof a !== "object" || typeof b !== "object" || Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
-    if (a instanceof Date || a instanceof RegExp) return isEqual(a instanceof Date ? a.getTime() : String(a), b instanceof Date ? b.getTime() : String(b));
+    if (same(a, b)) return true;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+    const kind = kindOf(a);
+    if (kind !== kindOf(b) || "constructor" in a && "constructor" in b && a.constructor !== b.constructor) return false;
+    if (a instanceof Error && b instanceof Error) return a.name === b.name && a.message === b.message;
+    if (a instanceof RegExp) return String(a) === String(b);
+    if (/^(Date|Number|String|Boolean|BigInt|Symbol)$/.test(kind)) return same(a.valueOf(), b.valueOf());
+    if (/^(Promise|WeakMap|WeakSet|WeakRef)$/.test(kind)) return false;   // (nobody can look into them)
+    if (a instanceof ArrayBuffer || ArrayBuffer.isView(a)) { const x = bytesOf(a), y = bytesOf(b); return x.length === y.length && x.every((v, i) => same(v, y[i])); }
     if (seen.get(a) === b) return true;   // a circle
     seen.set(a, b);
     if (a instanceof Map) return a.size === b.size && [...a].every(([k, v]) => b.has(k) && isEqual(v, b.get(k), seen));
@@ -149,27 +172,28 @@ function isEqual(a, b, seen = new Map()) {
 }
 // The global timers, not cinder/timers': they are the calling plugin's and end with it.
 function debounce(fn, wait = 0, { leading = false, trailing = true, maxWait } = {}) {
-    let timer, args, self, result, last = -Infinity, first = 0;
-    const run = () => { const a = args, s = self; args = self = undefined; last = Date.now(); return result = fn.apply(s, a); };
-    const due = () => {
-        const now = Date.now(), left = Math.min(calledAt + wait - now, maxWait === undefined ? Infinity : first + maxWait - now);
-        if (left > 0) { timer = globalThis.setTimeout(due, left); return; }
-        timer = undefined;
-        if (trailing && args) run(); else args = self = undefined;
-    };
-    let calledAt = 0;
+    wait = Number(wait) || 0;
+    const longest = maxWait === undefined ? Infinity : Math.max(Number(maxWait) || 0, wait);
+    let timer, args, self, result, called, ran = 0;   // (when it was called and when fn ran, the last time each)
+    const run = now => { const a = args, s = self; args = self = undefined; ran = now; return result = fn.apply(s, a); };
+    const left = now => called === undefined || now < called ? 0 : Math.min(called + wait, ran + longest) - now;
+    const end = now => { timer = undefined; if (trailing && args) return run(now); args = self = undefined; return result; };
+    const due = () => { const now = Date.now(), ms = left(now); if (ms > 0) timer = globalThis.setTimeout(due, ms); else end(now); };
     function debounced(...a) {
-        const now = calledAt = Date.now();
-        args = a; self = this;
+        const now = Date.now(), over = left(now) <= 0;
+        args = a; self = this; called = now;
         if (timer === undefined) {
-            first = now;
-            if (leading && now - last >= wait) run();
             timer = globalThis.setTimeout(due, wait);
+            if (over) { ran = now; if (leading) run(now); }
+        } else if (over && longest < Infinity) {   // the longest time is over before the timer came
+            globalThis.clearTimeout(timer);
+            timer = globalThis.setTimeout(due, wait);
+            run(now);
         }
         return result;
     }
-    debounced.cancel = () => { globalThis.clearTimeout(timer); timer = args = self = undefined; };
-    debounced.flush = () => { if (timer === undefined) return result; globalThis.clearTimeout(timer); timer = undefined; return args ? run() : result; };
+    debounced.cancel = () => { globalThis.clearTimeout(timer); ran = 0; timer = args = self = called = undefined; };
+    debounced.flush = () => { if (timer === undefined) return result; globalThis.clearTimeout(timer); return end(Date.now()); };
     return debounced;
 }
 export const lodash = {
@@ -179,10 +203,10 @@ export const lodash = {
     throttle: (fn, wait = 0, { leading = true, trailing = true } = {}) => debounce(fn, wait, { leading, trailing, maxWait: wait }),
     findLastIndex: (list, by) => (list ?? []).findLastIndex(x => pick(by)(x)),
     isEqual: (a, b) => isEqual(a, b),
-    mapValues: (o, by) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k, typeof by === "function" ? by(v, k, o) : pick(by)(v)])),
+    mapValues: (o, by) => Object.fromEntries(Object.entries(o ?? {}).map(([k, v]) => [k, pick(by)(v, k, o)])),
     partition: (list, by) => { const yes = [], no = []; for (const x of Array.isArray(list) ? list : Object.values(list ?? {})) (pick(by)(x) ? yes : no).push(x); return [yes, no]; },
     sortBy: (list, ...by) => {
-        const keys = by.flat().map(pick);
+        const keys = by.flat().map(k => Array.isArray(k) ? x => at(x, k) : pick(k));
         if (!keys.length) keys.push(pick());
         return (Array.isArray(list) ? [...list] : Object.values(list ?? {})).map(x => [x, keys.map(k => k(x))]).sort((a, b) => { for (const i of keys.keys()) { const o = order(a[1][i], b[1][i]); if (o) return o; } return 0; }).map(([x]) => x);
     },

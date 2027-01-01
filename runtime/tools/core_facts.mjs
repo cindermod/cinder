@@ -26,3 +26,9 @@ for (const d of fs.readdirSync(path.join(R, "plugins"))) {
 export const BOOT_IMPORTS = [...(fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").match(/const char\* boot = "(.*)";/)?.[1] ?? "")
     .matchAll(/import \\"([^"\\]+)\\"/g)].map(m => m[1]);
 if (!BOOT_IMPORTS.length) throw new Error("core_facts: could not read the boot imports in core/js.cpp");
+
+// The modules that the user's own plugins get more of than Cinder's (core/user_plugins.h for_plugins()): { "@webpack/common":
+// "cinder/commonForPlugins", ... }.
+export const FOR_PLUGINS = Object.fromEntries([...(fs.readFileSync(path.join(R, "core/user_plugins.h"), "utf8").match(/^inline std::string for_plugins\([\s\S]*?^\}/m)?.[0] ?? "")
+    .matchAll(/module == "js\/([^"]+)\.js"\) return "js\/([^"]+)\.js"/g)].map(m => [m[1], m[2]]));
+if (!FOR_PLUGINS["@webpack/common"]) throw new Error("core_facts: could not read for_plugins() in core/user_plugins.h");

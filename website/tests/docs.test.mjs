@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -88,6 +90,18 @@ test('the examples import only what exists', () => {
       for (const name of names.split(',').map((one) => one.trim())) if (!exports[module]?.includes(name)) wrong.push(`${page}: ${name} from ${module}`);
   }
   assert.deepEqual(wrong, []);
+});
+
+test('the pages fit the code', () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'docs-'));
+  try {
+    const { status, stderr } = spawnSync(process.execPath, [path.join(here, '../docs/build.mjs'), folder], { encoding: 'utf8' });
+    assert.equal(status, 0, stderr);
+    const api = JSON.parse(readFileSync(path.join(folder, 'docs-api.json'), 'utf8'));
+    assert.match(api.find(([names, module]) => module === '@webpack/common' && names.includes('ChannelRouter'))[3], /transitionToChannel/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('the search puts the name before the text', () => {

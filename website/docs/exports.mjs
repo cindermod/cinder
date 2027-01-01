@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { FOR_PLUGINS } from '../../runtime/tools/core_facts.mjs';
 
 export const modules = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../runtime/js');
 
@@ -50,6 +51,8 @@ export function allExports(root = modules) {
     if (file === 'cinder.js') continue; // the core itself, which runs before any module
     all[file.slice(0, -3)] = namesOf(file.slice(0, -3));
   }
+  // The user's own plugins get more under some names, and the docs are for them.
+  for (const [module, more] of Object.entries(FOR_PLUGINS)) if (all[more]) all[module] = all[more];
   return Object.fromEntries(Object.entries(all).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
@@ -96,7 +99,9 @@ export function shapeOf(module, name, root = modules, read = {}) {
   if (!existsSync(file)) return {};
   read[module] ??= shapes(readFileSync(file, 'utf8'), `${module}.js`);
   const { found, from } = read[module];
-  return found[name] ?? (from[name] ? shapeOf(from[name][0], from[name][1], root, read) : {});
+  if (found[name]) return found[name];
+  const [next, there] = from[name] ?? [FOR_PLUGINS[module], name];
+  return next ? shapeOf(next, there, root, read) : {};
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) console.log(JSON.stringify(allExports(process.argv[2]), null, 1));

@@ -17,13 +17,14 @@
 // bootCinder(impl, opts): fakeNative(impl, opts) as globalThis.__native, then js/cinder.js run;
 // returns globalThis.__cinder.
 //
-// bundle(specs, { imports, plugins }): bundles specs (and what they import) into one module as
+// bundle(specs, { imports, plugins, user }): bundles specs (and what they import) into one module as
 // Cinder's build does, with Cinder's js/ modules aliased in, and imports it. A spec is a path under
 // runtime/ ("plugins/x/index.tsx", "js/cinder/rest.js"; a plugin folder finds its index), a module
 // name ("@webpack/common", "cinder/ui") or { ts: "source" }. One spec: returns its module; an
 // array: an array of their modules, in one bundle (so they share the js/ modules).
 // imports: modules imported first for their side effects (BOOT_IMPORTS: what core/js.cpp loads at
-// startup). plugins: extra esbuild plugins. Each call is a fresh bundle, so a fresh plugin module.
+// startup). plugins: extra esbuild plugins. user: the specs are as in a plugin of the user's own, which gets more of some
+// modules ("@webpack/common": core/user_plugins.h for_plugins()). Each call is a fresh bundle, so a fresh plugin module.
 // Plugin code is compiled as tools/build_plugins.mjs compiles it: everything but Cinder's js/
 // modules (the plugins, the { ts } sources a test passes in, the npm libraries a plugin bundles)
 // gets tools/plugin_syntax.mjs's lowering (async/await as .then, so code after an await keeps its
@@ -42,9 +43,9 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
-import { BOOT_IMPORTS, NATIVE_HELPERS, NATIVE_NAMES, R } from "../tools/core_facts.mjs";
+import { BOOT_IMPORTS, FOR_PLUGINS, NATIVE_HELPERS, NATIVE_NAMES, R } from "../tools/core_facts.mjs";
 
-export { BOOT_IMPORTS, NATIVE_HELPERS, NATIVE_NAMES, R };
+export { BOOT_IMPORTS, FOR_PLUGINS, NATIVE_HELPERS, NATIVE_NAMES, R };
 
 const errors = [];   // unexpected error lines (the first 50: a benchmark loop can log many)
 let errorCount = 0;
@@ -133,7 +134,7 @@ function pluginLowering(transform, isPlugin) {
     };
 }
 
-export async function bundle(specs, { imports = [], plugins = [] } = {}) {
+export async function bundle(specs, { imports = [], plugins = [], user = false } = {}) {
     const { build, transform } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-test-"));
     try {
@@ -158,7 +159,12 @@ export async function bundle(specs, { imports = [], plugins = [] } = {}) {
             entryPoints: [entry], bundle: true, format: "esm", outfile: out, platform: P.platform, mainFields: P.mainFields,
             ...JSX, alias, resolveExtensions: [".tsx", ".ts", ".jsx", ".js"], logLevel: "error",
             nodePaths: [path.join(R, "tools", "node_modules")],
-            plugins: [...plugins.map(wrap), lowering, {   // js/cinder/version.js is written by tools/embed_js.py at build time
+            plugins: [...plugins.map(wrap), lowering, {
+                name: "cinder-for-plugins",
+                setup(b) {
+                    if (user) b.onResolve({ filter: /^@/ }, a => FOR_PLUGINS[a.path] && !a.importer.startsWith(jsDir) ? { path: path.join(R, "js", `${FOR_PLUGINS[a.path]}.js`) } : undefined);
+                },
+            }, {   // js/cinder/version.js is written by tools/embed_js.py at build time
                 name: "cinder-version",
                 setup(b) {
                     b.onResolve({ filter: /^cinder\/version$/ }, () => ({ path: "version", namespace: "cinder-test" }));

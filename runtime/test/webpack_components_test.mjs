@@ -9,7 +9,7 @@ const C = bootCinder({
     imageMarker: (src, w, h, radius) => `${src} ${w}x${h} ${radius}`,
     modalOpen: key => { if (windows) opened.push(key); return windows; }, modalClose: key => C.modalClosed(key),
 }, { allowErrors: /ui click/ });
-const [common, { renderAll, addSlotRenderer, removeSlotRenderer }, headings, { hasModalOpen }, { ConfirmModal: OurConfirmModal }] = await bundle(["@webpack/common", "cinder/ui", "@components/Heading", "@utils/modal", "@components/ConfirmModal"]);
+const [common, { renderAll, addSlotRenderer, removeSlotRenderer }, headings, { hasModalOpen }, { ConfirmModal: OurConfirmModal }] = await bundle(["@webpack/common", "cinder/ui", "@components/Heading", "@utils/modal", "@components/ConfirmModal"], { user: true });
 const { Alerts, Avatar, Clickable, ConfirmModal, MaskedLink, ScrollerAuto, ScrollerNone, ScrollerThin } = common;
 const h = C.h;
 
