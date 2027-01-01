@@ -1032,7 +1032,7 @@ def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
     stock = os.path.join(e.src_dir, "Discord.exe")
     for _ in range(2):
         e.run()
-        e.confirm(0xC0000409)
+        e.confirm([0xC0000409, None, 0xC0000409])    # (the first one of each is only opened again; None: open after SETTLE_SECS)
     assert len(e.boxes) == 1 and "closed 2 times" in e.boxes[0]
     assert e.started[-1] == stock                                 # started right away
     assert e.state_now().get("stock_started")
@@ -1043,6 +1043,70 @@ def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
     assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
     e.run("--retry")
     assert e.started[-1] == os.path.join(e.build, "Discord.exe") and e.state_now()["crashes"] == {}
+
+
+def _counts(e):
+    return [c["count"] for c in e.state_now()["crashes"].values()]
+
+
+def test_discord_that_closes_right_after_its_start_is_opened_once_more(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    exe = os.path.join(e.build, "Discord.exe")
+    e.run()
+    with mock.patch.object(cinder.log, "warning") as said:
+        assert e.confirm([0xC0000409, None]) is None
+    assert e.started == [exe] * 2 and e.boxes == [] and _counts(e) == []
+    assert any("once more" in str(c) for c in said.call_args_list)
+    e.run()
+    assert e.confirm([-1073740791, None, 0xC0000409, None]) == 0xC0000409     # the second time counts, and nothing opens it then
+    assert e.started == [exe] * 4 and e.boxes == [] and _counts(e) == [1]
+
+
+def test_opening_it_once_more_leaves_the_count_as_it_is(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.confirm(0xC0000005)
+    e.run()
+    e.confirm([0xC0000409, None, 0xC000013A])      # opened again, and that one was ended from outside
+    assert _counts(e) == [1] and e.boxes == []
+
+
+def test_only_that_way_of_closing_opens_discord_again(tmp_path):
+    for i, (rc, late, counts) in enumerate(((0xC0000005, 0, [1]), (101, 0, [1]), (0xC0000409, 20, [1]),
+                                            (0, 0, []), (1, 0, []), (0xFFFFFFFF, 0, []))):      # (0: closed by the user)
+        os.mkdir(tmp_path / str(i))
+        e = Env(tmp_path / str(i))
+        _built(e)
+        e.run()
+        e.last.began -= late
+        assert e.confirm([rc, None]) == rc
+        assert len(e.started) == 1 and _counts(e) == counts, rc
+
+
+def test_no_second_discord_while_another_of_the_same_build_is_open(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    with mock.patch.object(cinder, "discord_procs", lambda a: {7: os.path.join(e.build, "Discord.exe")}):
+        e.confirm([0xC0000409, None])
+    assert len(e.started) == 1 and _counts(e) == [1]
+
+
+def test_the_discord_opened_once_more_gets_the_link(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.last.discord_args, seen = ["discord://-/channels/1/2"], []
+    real = cinder._open_discord
+
+    def opening(a, exe, *more):
+        seen.append((a.link_sent, list(a.discord_args), exe))
+        return real(a, exe, *more)
+    with mock.patch.object(cinder, "_open_discord", opening):
+        e.confirm([0xC0000409, None])
+    assert seen == [(False, ["discord://-/channels/1/2"], os.path.join(e.build, "Discord.exe"))]
 
 
 def test_crash_fallback_no_tries_cinder_again(tmp_path):
@@ -1475,7 +1539,7 @@ def test_no_to_an_old_crash_question_leaves_the_other_launchers_marker(tmp_path)
     e = Env(tmp_path)
     _built(e)
     e.run()
-    e.confirm(0xC0000409)
+    e.confirm(0xC0000005)
     with mock.patch.object(cinder, "STATE_PATH", e.state):     # crashed twice, and that start ended before it asked
         cinder.update_state(lambda st: [c.__setitem__("count", 2) for c in st["crashes"].values()])
     n, running, marker = len(e.started), {}, {"at": "x", "pid": 4711}

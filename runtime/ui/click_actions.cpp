@@ -125,6 +125,7 @@ std::mutex g_pane_mu;
 uint8_t g_pane[0x20];
 bool g_have_pane = false;
 PaneList g_panes;   // the panes whose channel is known (Linux), under g_pane_mu
+RowPanes g_row_panes;   // the pane of each message drawn (Windows), under g_pane_mu
 
 // ---- guarded memory access (no C++ objects in SEH_TRY functions)
 uint64_t read_u64(const uint8_t* p) {
@@ -199,22 +200,33 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
         uint64_t mid = strtoull(cid.c_str(), nullptr, 10);
         if (!mid) { vp_log("clicks: %s without a message id ignored", cmd.c_str()); continue; }
         if (!any_row && mid != id) { vp_log("clicks: %s for another message ignored", cmd.c_str()); continue; }
-        if (!have || !valid_handle(pane)) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
+        uint8_t own[0x20];   // the message's own chat: with a thread beside its channel, the row drawn last can be the other one's
+        bool known;
+        {
+            std::lock_guard<std::mutex> lk(g_pane_mu);
+            known = g_row_panes.find(mid, own);
+        }
+        const auto run = [&](uint8_t* f) {
+            return run_in_pane(known && valid_handle(own) ? own : nullptr, have && valid_handle(pane) ? pane : nullptr,
+                               [&](const uint8_t* p) { return run_cmd_guarded((cmd_t)f, p, &app, &mid, window); },
+                               [&] { std::lock_guard<std::mutex> lk(g_pane_mu); g_row_panes.forget(mid); });
+        };
         uintptr_t rc;
         if (cmd == "edit") {
-            rc = run_cmd_guarded((cmd_t)g_fn[S_EDIT], pane, &app, &mid, window);
+            rc = run(g_fn[S_EDIT]);
         } else if (cmd == "reply") {
             // Phoenix reads Shift to decide the mention: Shift held = no mention.
             bool mention = json_bool(c, "mention", true);
             uint8_t* shift = g_shift_off ? (uint8_t*)window + g_shift_off : nullptr;
             int was = shift ? swap_shift(shift, mention ? 0 : 1) : -1;
             if (shift && was < 0) vp_log("clicks: the window's Shift byte is not where it is expected, the reply uses your own Shift key");
-            rc = run_cmd_guarded((cmd_t)g_fn[S_REPLY], pane, &app, &mid, window);
+            rc = run(g_fn[S_REPLY]);
             // Also after a fault, or Phoenix goes on thinking that Shift is held (or isn't).
             if (was >= 0) swap_shift(shift, (uint8_t)was);
         } else {
             continue;
         }
+        if (rc == kNoPane) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
         vp_log("clicks: %s message %llu -> %s", cmd.c_str(), (unsigned long long)mid,
                rc == 0 ? "ok" : rc == (uintptr_t)-2 ? "FAULT, message clicks off" : "pane gone");
     }
@@ -470,7 +482,11 @@ void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3
     if (!listen && !tint) return r;
     long off = scan_type(a2, 0x1000);
     uint8_t h[0x20];
-    if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) note_pane(h, "row frame");
+    if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) {
+        note_pane(h, "row frame");
+        std::lock_guard<std::mutex> lk(g_pane_mu);
+        g_row_panes.note(id, h);
+    }
     static std::atomic<int> rows{0};
     if (rows.fetch_add(1) < 5) vp_log("clicks: row %llu rendered, pane type id at a2%+ld", (unsigned long long)id, off);
     if (!wrap_guarded(sret, id, listen, tint)) {

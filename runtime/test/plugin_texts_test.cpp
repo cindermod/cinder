@@ -165,7 +165,7 @@ int64_t cinder_field_opt(const char* name, int64_t absent) {
 int64_t cinder_field(const char* name, int64_t base) { return cinder_field_opt(name, base); }
 uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }   // ui/themes.cpp
 void ui_inject_add_hover(uint8_t*, uint64_t) {}
-bool click_actions_hovered(uint64_t) { return false; }
+bool ui_inject_hovered(uint64_t) { return false; }
 void modal_redraw_watch_field(const void*) {}
 namespace plat {   // for the notification log, which is read at the start
 void start_thread(size_t, std::function<void()>) {}

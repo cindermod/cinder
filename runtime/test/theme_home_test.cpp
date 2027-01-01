@@ -89,12 +89,14 @@ int main() {
     CHECK(p.b[0] == 16 && p.b[1] == 40 && p.b[2] == 40 && p.b[3] == 40 && p.radius == 12);
     CHECK(p.bgra[0] == 0 && p.bgra[2] == 255 && p.bgra[3] == 255);
     CHECK(draw(26, 50, 20, "icons/Clyde.svg", Short));
+    // The same when Discord gives the SVG's bytes along with the path
+    CHECK(draw(26, 50, 20, "icons/Clyde.svg", Static, "<svg/>") && draw(26, 50, 20, "icons/Clyde.svg", Short, "<svg/>"));
 
     // Everything else stays Discord's own
     CHECK(!draw(26, 50, 20, "icons/Compass.svg"));
     CHECK(!draw(300, 50, 20));                                                         // the same icon in a chat
     CHECK(!draw(2, 50, 20) && !draw(56, 50, 20) && !draw(0, 50, 72) && !draw(33, 50, 6));
-    CHECK(!draw(26, 50, 20, "icons/Clyde.svg", Static, "<svg/>"));                     // one that Cinder draws
+    CHECK(!draw(26, 50, 20, "icons/Compass.svg", Static, "<svg/>") && !draw(300, 50, 20, "icons/Clyde.svg", Static, "<svg/>"));
     CHECK(!draw(26, 50, 20, "icons/Clyde.svg", Shared));                               // one that has to be freed
     CHECK(!draw(26, 50, 20, ""));
     CHECK(!*theme_home_note());
@@ -168,6 +170,7 @@ int main() {
     theme_home_set(nullptr);
     theme_home_set(red);
     CHECK(g_hooks == 1 && draw(26, 50, 20) && !draw(300, 50, 20) && !*theme_home_note());
+    CHECK(draw(26, 50, 20, "icons/Clyde.svg", Static, "<svg/>") && !draw(300, 50, 20, "icons/Clyde.svg", Static, "<svg/>"));
 
     // A Discord where pictures can't be drawn: a note, and no hook
     g_hooked = false, g_pictures = false, g_hooks = 0;

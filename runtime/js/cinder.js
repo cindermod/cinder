@@ -2266,10 +2266,12 @@
         const login = reserved ? menuLogin() : undefined;
         const held = reserved && N.changesHeld?.();
         const add = added.map(it => {
-            // The click comes back with the id Phoenix kept, so the action is kept under that one.
+            // The click comes back with this id, so the action is kept under it. Phoenix gets the item's own id (shown): the
+            // menu is built again while it is open, and when an id in it has changed, Phoenix places it again, elsewhere.
             const transient = it.freshMessageAction === true;
-            let id = cutId(String(it.id));
+            let id = cutId(String(it.id)), shown;
             if (transient) {
+                shown = id;
                 do { id = "c-action-" + (++nextMessageAction).toString(36); } while (reserved.has(id));
             }
             const key = `${pluginName}\0${id}`;
@@ -2281,7 +2283,7 @@
             if (transient && held) it = { ...it, disabled: true };
             setAction(key, it, pluginName, transient ? login : undefined);
             const icon = iconName(it.icon);
-            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
+            return { id, shown, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
         return { hide, add };
     }
@@ -2715,6 +2717,14 @@
     }
 
     function httpBody(key, path, status, text, asked, requestId) {
+        if (key !== PAGE_KEY) return httpAnswer(key, path, status, text, asked, requestId, null);
+        takeCut();
+        const page = atPage = { path, status, text, asked, job: null, sent: "", running: false, steps: 0, generation: globalThis.__cinder.accountGeneration?.() };
+        const out = httpAnswer(key, path, status, text, asked, requestId, page);
+        atPage = null;
+        return out;
+    }
+    function httpAnswer(key, path, status, text, asked, requestId, page) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
@@ -2749,7 +2759,8 @@
             if (o) { const s = failSafe({ key, first: text }, o, DOWN); if (s !== null) return s; }
         }
         // snap: the body after the last handler that finished, as sent; first: the same before any.
-        const first = json ? JSON.stringify(body) : text;
+        // (an answer: as it came, see commit())
+        const first = json && !res ? JSON.stringify(body) : text;
         // guarded: the protecting plugins on for it (MessageEvents' guard: its listeners' plugins);
         // doneBy: who finished on it, in which start.
         const guarded = new Set();
@@ -2758,7 +2769,7 @@
             // (the guard says whose listeners are due for this body: none when it leaves it alone)
             for (const o of (typeof f[1]?.cinderGuards === "function" && f[1].cinderGuards(json ? body : null)) || []) guarded.add(o);
         }
-        const job = { key, fns, info, sendGeneration, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
+        const job = { key, res, clean: res && json ? body : null, shared: false, canon: null, done: 0, until: Infinity, fns, info, sendGeneration, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
             guardsLeft: null, guarded, doneBy: new Map(), i: 0, resumed: false, wait: null, over: false };
         // For a handler that works on after it returned (MessageEvents): true once the host has its
         // answer (the time ran out), so it starts nothing more.
@@ -2777,6 +2788,7 @@
         // Every handler gets this one info: what it says can't be changed by one for the next (a path
         // MessageEvents and AnonymiseFileNames read the channel from, the callbacks above).
         for (const k of Object.keys(info)) Object.defineProperty(info, k, { value: info[k], writable: false, enumerable: true, configurable: false });
+        if (page) page.job = job;
         const out = runHttp(job);
         noteGuarded();
         if (out === LATER || queued) return later(job, out);
@@ -2792,15 +2804,41 @@
     // Handler job.i finished with r on its copy work: it counts (its plugin is still on).
     function commit(job, r, work) {
         const v = r !== undefined ? r : work;
-        const t = serial(job, v);
         const f = job.fns[job.i];
         if (f?.[3]) job.doneBy.set(f[3], f[4]);
         idle(job);
+        if (job.res && job.json) {
+            if (f[1].cinderReads === true) { job.done = job.i + 1; return; }
+            if (r === undefined && saysChanges(f)) { job.clean = work; job.shared = true; job.done = job.i + 1; return; }
+            let t = JSON.stringify(v);
+            // Discord writes the same JSON in another way than JSON.stringify does (é as \u00e9): what nobody changed goes on as it came.
+            job.canon ??= JSON.stringify(JSON.parse(job.first));
+            if (t === job.canon) t = job.first;
+            if (t !== job.snap) { job.clean = null; job.snap = t; job.changed = t !== job.first; }
+            job.done = job.i + 1;
+            return;
+        }
+        const t = serial(job, v);
         if (t === job.snap) return;
         job.body = v; job.snap = t; job.changed = t !== job.first;
     }
     // Its own copy of the body for the next handler: what it changes counts only once it finished.
-    const copyFor = job => job.json ? JSON.parse(job.snap) : job.body;
+    // A page of messages is 100 KB and more, and eight plugins may look at it: a copy for each, made text again after each,
+    // took most of the 150 ms that an answer has (core/js_lock.h). So for an answer, Cinder's own plugins share one copy
+    // (job.clean) as long as they change nothing. They return what they changed (test/page_test.mjs checks each), so the next
+    // one gets a new copy after a change, and after one that failed, as it may have changed half. The user's own plugins
+    // and the shared modules, which may keep or change what they get without a word, still have a copy each.
+    const saysChanges = f => f[0] !== "interceptor" && !fromUser.has(f[3]);
+    function copyFor(job) {
+        if (!job.json) return job.body;
+        if (!job.res) return JSON.parse(job.snap);
+        const mine = saysChanges(job.fns[job.i]);
+        if (!mine && (job.shared || job.fns.some((f, i) => i > job.i && saysChanges(f)))) return JSON.parse(job.snap);
+        const work = job.clean ?? JSON.parse(job.snap);
+        job.clean = null;   // (commit() gives it back)
+        job.shared = mine;
+        return work;
+    }
     // A plugin switched off while its handler (or, inside MessageEvents, its listener: job.running)
     // was at work. One rule however that handler ends, finished or failed: it is left out (the
     // user's choice), its changes are dropped, it neither cancels nor counts as a protection that
@@ -2835,7 +2873,7 @@
 
     // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
     function runHttp(job) {
-        for (; job.i < job.fns.length; job.i++) {
+        for (; job.i < job.fns.length && job.i < job.until; job.i++) {
             if (job.over) return sofar(job);
             holdFallback(job);
             const f = job.fns[job.i];
@@ -2854,7 +2892,10 @@
             }
             if (isThenable(r)) {
                 if (hostHas("wait")) {
+                    const page = atPage;   // (while it waits, another page may come)
+                    atPage = null;
                     const got = settleHere(r, `${who} http ${job.key}`, o);
+                    atPage = page;
                     // switched off while it worked: left out however it ended; on again: once more
                     if (switchedOff(f)) { idle(job); if (again(job)) job.i--; continue; }
                     if (!got.done || got.failed) {
@@ -2880,7 +2921,7 @@
             const step = httpStep(job, who, r, work);
             if (step !== undefined) return step;
         }
-        if (job.over) return sofar(job);
+        if (job.over || job.i < job.fns.length) return sofar(job);
         // each one owed: stops it (a host that can stop it), else logged, once
         for (let o; (o = owed(job));) {
             const s = failSafe(job, o, "was switched off and on while it was sent");
@@ -2984,11 +3025,107 @@
         try { N.httpGuarded(t); } catch (e) { report("httpGuarded", e); }
     }
     function holdFallback(job) {
-        if (!job.guardedRoute || hostFull() || !realFn("httpFallback")) return;
+        if (!(job.guardedRoute || job.res) || hostFull() || !realFn("httpFallback")) return;
         const left = job.fns.slice(job.i).some(f => !(f[3] && !startOf(f[3])) && due(f)) || !!owed(job);
         // (while due, on the body as it came: what a protecting handler did is still unchecked)
         const t = left ? dueFallback(job.key, job.first) : sofar(job);
         if (t !== job.fb) { job.fb = t; fallback(t); }
+    }
+
+    // ---- a page of messages whose call was cut off ------------------------------------------------
+    // Discord then has the page with what the handlers made of it that had finished (holdFallback), and doesn't ask for it
+    // again: without the rest, messages would stay as they came until Discord is restarted, and the stores wouldn't know
+    // them. So the core calls httpRest until it is through: one handler in each call, with the time limit of a request for it
+    // alone. Then the messages that came out different are changed on screen.
+    const PAGE_KEY = "res:GET /channels/:id/messages";
+    const PAGE_SHOW_MS = 400;      // Discord has put the page in by then
+    const MAX_CUT_PAGES = 10;
+    let atPage = null;             // the page whose handlers run now; still there afterwards: cut off
+    const cutPages = [];
+    // True: a page was cut off. The handler at work then may only have been the last of many: it gets a second try, with the
+    // whole limit for itself, and is the slow one when it is cut off again.
+    function takeCut() {
+        const page = atPage;
+        atPage = null;
+        if (!page) return false;
+        const job = page.job;
+        if (job) {
+            page.sent = job.fb ?? "";
+            job.clean = null;
+            if (job.done > job.i) job.i = job.done;
+        }
+        if (cutPages.length >= MAX_CUT_PAGES) cutPages.shift();
+        cutPages.push(page);
+        return true;
+    }
+    function leaveOut(job) {
+        console.warn(`[${job.fns[job.i][0]}] http ${job.key}: took too long; left out`);
+        job.i++;
+        job.clean = null;
+    }
+    function restOfPage() {
+        takeCut();
+        const page = cutPages[0];
+        if (!page) return "";
+        // (never for ever, whatever fails; and never for another account)
+        if (++page.steps > 100 || page.generation !== globalThis.__cinder.accountGeneration?.()) cutPages.shift();
+        else if (!page.job) {   // cut off before the first handler: all of them now
+            if (page.running) cutPages.shift();
+            else {
+                page.running = true;
+                const { path, status, text, asked } = page;
+                httpAnswer(PAGE_KEY, path, status, text, asked, undefined, { set job(job) { job.until = 0; page.job = job; } });
+                page.running = false;
+                if (!page.job) cutPages.shift();   // (nobody listens any more)
+            }
+        } else {
+            const job = page.job;
+            job.over = false;
+            if (page.running) { if (job.done > job.i) job.i = job.done; else leaveOut(job); }   // (the last call was cut off in it)
+            page.running = true;
+            const at = job.i;
+            job.until = at + 1;
+            if (at < job.fns.length) runHttp(job);
+            if (job.i <= at) job.i = at + 1;
+            page.running = false;
+            if (job.i >= job.fns.length) {
+                cutPages.shift();
+                job.over = true;
+                showRest(page, page.sent || page.text, sofar(job) || page.text);
+            }
+        }
+        return cutPages.length ? "more" : "";
+    }
+    // The messages of the page that Discord has: it gets no more than it asked for (core/http.cpp).
+    function shownOf(page, list) {
+        const number = (path, name) => Number(new RegExp(`[?&]${name}=(\\d+)`).exec(path ?? "")?.[1] ?? 0);
+        const asked = page.asked || page.path, limit = number(asked, "limit");
+        if (!limit || limit >= number(page.path, "limit")) return list;
+        return number(asked, "after") ? list.slice(-limit) : list.slice(0, limit);
+    }
+    function showRest(page, before, after) {
+        globalThis.__cinder.uiSchedule?.(true);   // what plugins draw under messages: the stores have them now
+        if (before === after || !realFn("inject")) return;
+        addTimer(() => {
+            const C = globalThis.__cinder;
+            if (page.generation !== C.accountGeneration?.() || C.accountCertain?.() === false) return;
+            const had = JSON.parse(before), now = JSON.parse(after);
+            if (!Array.isArray(had) || !Array.isArray(now)) return;
+            const left = new Map(now.map(m => [m?.id, m]));
+            // To Discord alone: to the plugins and the stores nothing happened to these messages (one that is taken out
+            // wasn't deleted).
+            const tell = (t, d) => N.inject(JSON.stringify({ t, op: 0, d }));
+            for (const m of shownOf(page, had)) {
+                if (!m?.id || !m.channel_id) continue;
+                const to = left.get(m.id);
+                if (!to) { tell("MESSAGE_DELETE", { id: m.id, channel_id: m.channel_id, guild_id: m.guild_id }); continue; }
+                if (JSON.stringify(m) === JSON.stringify(to)) continue;
+                const kept = C.findMessage?.(m.id);   // edited or deleted meanwhile: that is newer
+                if (kept && (kept.deleted || (kept.edited_timestamp ?? null) !== (to.edited_timestamp ?? null))) continue;
+                delete to.reactions;   // (as in Discord's own updates)
+                tell("MESSAGE_UPDATE", to);
+            }
+        }, PAGE_SHOW_MS, false, [], null);
     }
 
     // A promise waited for inside the request (the desktop core): its jobs, network callbacks and
@@ -3515,6 +3652,8 @@
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
+        // The page of messages whose call was cut off: what is left of it, a part in each call. "more": call again.
+        httpRest: () => restOfPage(),
         http(key, path, status, text, asked, requestId) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
@@ -3916,7 +4055,7 @@
         afterInterrupt() {
             const slow = cutHandler = owner;   // the finally that puts it back didn't run
             owner = null;
-            wentWrong(slow, "It took too long, so Cinder stopped it.");
+            if (!takeCut()) wentWrong(slow, "It took too long, so Cinder stopped it.");
             waitDepth = 0;
             globalThis.__cinder.currentPlugin = undefined;
             // (a name leaves busy only once its restart is set: cut off in here, the next call finds it)

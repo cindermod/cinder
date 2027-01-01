@@ -56,7 +56,7 @@ const KNOWN = {
         'str_of(st, "latest", "?").c_str()'],
     "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date", "cinder_release()",   // (cinder_release: Discord's version number)
         // why: utf8_install()'s off() is only called with fixed string literals
-        // what: the literals that session_hooks() calls its step() with ("settings", "message log", ...)
+        // what: the literals that start_step() is called with, in session_hooks() as step() ("settings", "message log", ...)
         // kept: a line that another vp_log() call made (each is looked at here) before the log was open
         "why", "what", "kept"],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
@@ -73,6 +73,7 @@ const KNOWN = {
     "ui/role_colors.cpp": ["sym"],
     // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
     "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
+    "ui/login_first.cpp": ["why"],   // one of the fixed texts there
     "ui/theme_pages.cpp": ["on.c_str()"],   // the pages' fixed names, each on or off
     "ui/theme_home.cpp": ['all.empty() ? "nothing that Cinder saw" : all.c_str()'],   // names of Discord's own icons ("icons/...")
     "ui/theme_sounds.cpp": ["symbol"],   // the two functions' names in the map
@@ -179,6 +180,7 @@ for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     check(`${f}: only the time and the cleaned line are written`, [[...s.matchAll(/log_q\(\)\.add\((.*)\);/g)].map(m => m[1]), [...s.matchAll(/cinder_log_put\((.*)\);/g)].map(m => m[1]), /f(?:printf|write|puts?|putc)\((?!stdout|stderr)[^;]*g_log/.test(s)],
         [["at, strlen(at), line, len"], ["g_log_fd, text, n"], false]);
 }
+ok("on Linux the user's own home folder goes first", /#ifdef __linux__\n +for \(const char\* home : g_log_home\) len = cinder_log_clean_home\(line, len, home\);\n#endif\n +len = cinder_log_clean\(line, len, /.test(source("core/vpcore.cpp")));
 // A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
 for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(cinder_wide(dir.native())"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {
     const s = source(f);

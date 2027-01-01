@@ -12,6 +12,7 @@
 #include "core/wpath.h"
 #include "core/app_access.h"
 #include "core/asset_overrides.h"
+#include "ui/login_first.h"
 #include "ui/theme_boost.h"
 #include "ui/theme_home.h"
 #include "ui/theme_icons.h"
@@ -23,6 +24,8 @@
 #include <intrin.h>
 #else
 #include <dlfcn.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -77,6 +80,9 @@ static LogQueue<>& log_q() { static LogQueue<>& q = *new LogQueue<>; return q; }
 static void log_write(const char* text, size_t n) { cinder_log_put(g_log_fd, text, n); }
 
 static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
+#ifdef __linux__
+static char g_log_home[2][PATH_MAX];   // the user's home folder, as it is written and where it is. (No objects: see log_q)
+#endif
 
 // Something else is where cindercore.log should be (core/log_file.h): the log viewer says so.
 static bool g_log_refused = false;
@@ -109,6 +115,12 @@ static void log_start() {
 // first one, which goes on writing.
 static void open_log(const std::wstring& dir, CinderLogUse use) {
     if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
+#ifdef __linux__
+    if (const char* home = getenv("HOME"); home && strlen(home) < PATH_MAX) {
+        if (!realpath(home, g_log_home[0])) g_log_home[0][0] = 0;
+        strcpy(g_log_home[1], home);
+    }
+#endif
     std::vector<std::string> refused;
     g_log = cinder_log_open(wpath(dir), "cindercore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
@@ -153,7 +165,11 @@ void vp_log(const char* fmt, ...) {
     static char line[16384];   // not on the stack: a crash is logged with what is left of it
     va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
     if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
-    size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
+    size_t len = (size_t)n < sizeof line ? (size_t)n : sizeof line - 1;
+#ifdef __linux__
+    for (const char* home : g_log_home) len = cinder_log_clean_home(line, len, home);
+#endif
+    len = cinder_log_clean(line, len, g_log_ids);
     SYSTEMTIME t; GetLocalTime(&t);
     char at[16];
     snprintf(at, sizeof at, "%02d:%02d:%02d.%03d ", t.wHour % 24, t.wMinute % 60, t.wSecond % 100, t.wMilliseconds % 1000);
@@ -564,6 +580,32 @@ static void gateway_hooks(uint8_t* exe) {
            (unsigned long long)(plat::now_ms() - g_started_ms), (unsigned long long)(plat::now_ms() - t1));
 }
 
+// A part of the start that fails doesn't keep the others from being done.
+template <class F> static void start_step(const char* what, F&& run) {
+    try { run(); }
+    catch (const std::exception& e) { vp_log("start: %s: %s", what, cinder_error_kind(e).c_str()); }   // (never what(): it can have a path)
+    catch (...) { vp_log("start: %s: failed", what); }
+}
+
+#ifndef __APPLE__
+// What has to be in before Phoenix draws its first frame. Every system's early start calls this (early_hooks, session_hooks),
+// and vp_main does when that didn't come to it: what is put in here is in on all of them. The themes are read later: until
+// then these pass everything on as it is, but for the login picture. Once. Returns how many went in.
+static int first_frame_hooks() {
+    static bool done = false;
+    if (done) return 0;
+    done = true;
+    int in = 0;
+    cinder_hooks_begin("first frame");
+    start_step("connecting screen", [] { loading_quotes_install(); });
+    start_step("pictures", [] { asset_overrides_install(); });   // before Phoenix draws its icons
+    start_step("login picture", [] { login_first_load(); });     // the themes' own, kept from the last start
+    start_step("tray icon", [] { theme_icons_early(); });        // before Phoenix makes it
+    start_step("first frame", [&] { in = cinder_hooks_apply(); });
+    return in;
+}
+#endif
+
 // Set when early_hooks (Windows) already loaded the map / started MinHook.
 [[maybe_unused]] static bool g_map_loaded = false;
 static bool g_mh_ready = false;
@@ -594,11 +636,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
            (unsigned long long)(plat::now_ms() - t0), (unsigned long long)(plat::now_ms() - g_started_ms));
 #if !defined(_M_ARM64)   // x64 hooks (see vp_main)
     gateway_hooks(exe);
-    cinder_hooks_begin("first frame");
-    loading_quotes_install();
-    asset_overrides_install();   // before the first frame draws Phoenix's icons
-    theme_icons_early();         // before Phoenix makes its tray icon
-    cinder_hooks_apply();
+    first_frame_hooks();
 #endif
 }
 #endif
@@ -659,11 +697,7 @@ static void session_hooks(const std::filesystem::path& dir) {
     const uint64_t t0 = plat::now_ms();
     // One that fails (no thread to be had for the settings' backup) doesn't keep the others from being done: vp_main doesn't
     // do them again, and hooks mustn't go in without the list of those that are off.
-    auto step = [](const char* what, auto&& run) {
-        try { run(); }
-        catch (const std::exception& e) { vp_log("start: %s: %s", what, cinder_error_kind(e).c_str()); }   // (never what(): it can have a path)
-        catch (...) { vp_log("start: %s: failed", what); }
-    };
+    auto step = [](const char* what, auto&& run) { start_step(what, run); };
     cinder_js_expect();
     step("settings", [&] { cinder_settings_init(dir / "settings.json"); });
     step("message log", [&] { msglog_open(dir / "msglog.jsonl"); });
@@ -684,6 +718,9 @@ static void session_hooks(const std::filesystem::path& dir) {
     if (in && out == 2) vp_log("hooks: Discord's session is hooked before %s, in %llu ms", g_start_late ? "it goes on" : "its main() runs", (unsigned long long)(t1 - t0));
     else vp_log("hooks: Discord's session is NOT hooked as it should be (what it gets: %s, what it sends: %s; %llu ms): the lines above say why",
                 in ? "yes" : "no", out == 2 ? "yes" : "no", (unsigned long long)(t1 - t0));
+    // After those, in a batch of their own: whatever happens here, the session is hooked.
+    const int first = first_frame_hooks();
+    vp_log("hooks: %d for Discord's first frame in, %llu ms more", first, (unsigned long long)(plat::now_ms() - t1));
 }
 #endif
 
@@ -824,11 +861,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
         const std::filesystem::path& dir = linux_data_dir();
 #ifndef __APPLE__
         // The gateway hooks and Discord's requests first, as on Windows: what Discord sends (a login that isn't seen isn't
-        // filtered) and what it receives (session_hooks has both in already), then the rest. Every plugin is compiled
+        // filtered) and what it receives, and what the first frame needs (session_hooks has them in already), then the rest. Every plugin is compiled
         // below, and a READY that came before the hook would be lost to them until the next session.
         if (hooks_allowed()) {
             gateway_hooks(exe);
-            asset_overrides_install();   // before the login page draws its picture
+            first_frame_hooks();
         }
 #endif
 #endif
@@ -882,6 +919,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     return 0;
 #endif
     gateway_hooks(exe);   // first (normally in already: above, and in early_hooks on Windows)
+#ifndef __APPLE__
+    first_frame_hooks();  // (the same)
+#endif
     // Everything else in one batch (core/hook_batch.h), written before the plugins start.
     const uint64_t t_rest = plat::now_ms();
     cinder_hooks_begin("Cinder");

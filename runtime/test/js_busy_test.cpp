@@ -12,6 +12,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include "core/features.h"
+#include "core/gateway_events.h"
 #include "core/js.h"
 #include "core/settings.h"
 
@@ -100,7 +101,24 @@ export default definePlugin({ name: "Tail", description: "d", authors: [], enabl
 export default definePlugin({ name: "Guard", description: "d", authors: [], enabledByDefault: true, protects: "names",
     httpResponse: { "GET /busy/forever": d => ({ ...d, name: "Al\0ice", path: "\\u0000" }) } });
 )";
-    std::ofstream(dir / "settings.json") << R"({"plugins": {"Busy": {"enabled": true}, "Stuck": {"enabled": true}, "Guard": {"enabled": true}, "Tail": {"enabled": true}}})";
+    // (three that look at a page of messages, in this order; the second never ends, for some pages only the first time)
+    std::ofstream(dir / "userplugins" / "PageA.js") << R"(import definePlugin from "@utils/types";
+export default definePlugin({ name: "PageA", description: "d", authors: [], enabledByDefault: true,
+    httpResponse: { "GET /channels/:id/messages": list => { list[0].content += " a"; return list; } } });
+)";
+    std::ofstream(dir / "userplugins" / "PageB.js") << R"(import definePlugin from "@utils/types";
+let tries = 0;
+export default definePlugin({ name: "PageB", description: "d", authors: [], enabledByDefault: true,
+    httpResponse: { "GET /channels/:id/messages": list => { if (list[0].content !== "once a" || !tries++) for (;;); list[0].content += " b"; return list; } } });
+)";
+    std::ofstream(dir / "userplugins" / "PageC.js") << R"(import definePlugin from "@utils/types";
+const seen = [];
+export default definePlugin({ name: "PageC", description: "d", authors: [], enabledByDefault: true,
+    httpResponse: { "GET /channels/:id/messages": list => { seen.push(list[0].content); } },
+    gateway: { MESSAGE_DELETE: d => { seen.push("deleted " + d.id); } },
+    httpRequest: { "PUT /busy/seen": d => ({ ...d, seen }) } });
+)";
+    std::ofstream(dir / "settings.json") << R"({"plugins": {"PageA": {"enabled": true}, "PageB": {"enabled": true}, "PageC": {"enabled": true}, "Busy": {"enabled": true}, "Stuck": {"enabled": true}, "Guard": {"enabled": true}, "Tail": {"enabled": true}}})";
     cinder_settings_init(dir / "settings.json");
     if (!cinder_js_init(dir / "userplugins")) { std::printf("FAIL  JavaScript didn't start\n"); return 1; }
     for (const char* f : {"http.request", "http.response", "gateway.rewrite", "gateway.send"}) cinder_feature_try(f, [] { return true; });
@@ -120,6 +138,32 @@ export default definePlugin({ name: "Guard", description: "d", authors: [], enab
     check(w.text.empty() && w.ms >= 140 && w.ms < 5000, "a request handler that never ends is cut off");
     w = run(0, [] { return cinder_js_http("res:GET /busy/forever", "/busy/forever", 200, R"({"a":1})", ""); });
     check(w.text == R"({"a":1,"name":"Alice","path":"\\u0000"})", "an answer from Discord then goes on as a protecting plugin left it, without its NUL");
+    // A page of messages: what had finished counts, and the rest follows on the JS thread, the slow one with a second try.
+    auto page = [](const char* content) {
+        return run(0, [&] { return cinder_js_http("res:GET /channels/:id/messages", "/channels/1/messages?limit=50", 200,
+                                                  std::string(R"([{"id":"1","channel_id":"1","content":")") + content + R"("}])", ""); });
+    };
+    auto seen = [](const char* what) {
+        for (int i = 0; i < 100; i++) {
+            if (request("/busy/seen", 0).text.find(what) != std::string::npos) return true;
+            usleep(50000);
+        }
+        return false;
+    };
+    w = page("once");
+    check(w.text.find("\"once a\"") != std::string::npos && w.ms < 5000, "a page that is cut off keeps what the plugins before had finished");
+    check(seen("\"once a b\""), "... the others follow, and the one it was cut off in gets a second try");
+    w = page("always");
+    check(w.text.find("\"always a\"") != std::string::npos && seen("\"once a b\",\"always a\""), "... one that is too slow again is left out, the next one still has its turn");
+    // What changes on screen afterwards is told to Discord alone: a message that a plugin took out wasn't deleted.
+    auto gone = [](const char* frame, bool ours) {
+        cinder_gateway_set_injecting(ours);
+        cinder_gateway_frame((const uint8_t*)frame, std::string(frame).size());
+        cinder_gateway_set_injecting(false);
+    };
+    gone(R"({"t":"MESSAGE_DELETE","op":0,"d":{"id":"8","channel_id":"1"}})", true);
+    gone(R"({"t":"MESSAGE_DELETE","s":9,"op":0,"d":{"id":"9","channel_id":"1"}})", false);
+    check(seen("deleted 9") && !seen("deleted 8"), "a deletion from Discord comes to the plugins, one that Cinder tells Discord doesn't");
     w = event("BUSY_FOREVER", 0);
     check(w.text.empty() && w.ms >= 90 && w.ms < 5000, "and an event handler");
     w = request("/busy/work", 600);

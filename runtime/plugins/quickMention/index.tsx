@@ -23,7 +23,7 @@ import { messagePopoverWorks } from "@api/MessagePopover";
 import { Devs } from "@utils/constants";
 import { insertTextIntoChatInputBox } from "@utils/discord";
 import definePlugin from "@utils/types";
-import { accountCertain, currentLogin, shownChannelId } from "cinder/stores";
+import { accountCertain, channelsOnScreen, currentLogin } from "cinder/stores";
 import { ChannelStore, Menu, PermissionStore } from "@webpack/common";
 
 function Icon({ height = 24, width = 24, className = "icon" }: { height?: number | string; width?: number | string; className?: string; }) {
@@ -39,12 +39,13 @@ function canMention(message: any) {
     return !!channel && (!channel.guild_id || PermissionStore.canSendMessages(channel));
 }
 
-// Puts the author in the message box, if that is still the one of the message's channel and login.
+// Puts the author in the message box of the message's channel (a thread beside it has its own), if that is still open, and
+// the login is the same.
 function mention(message: any) {
     const login = currentLogin();
     return () => {
-        if (login !== currentLogin() || shownChannelId() !== message.channel_id || !canMention(message)) return;
-        insertTextIntoChatInputBox(`<@${message.author.id}> `);
+        if (login !== currentLogin() || !channelsOnScreen().includes(message.channel_id) || !canMention(message)) return;
+        insertTextIntoChatInputBox(`<@${message.author.id}> `, message.channel_id);
     };
 }
 

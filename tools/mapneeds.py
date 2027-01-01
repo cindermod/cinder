@@ -196,6 +196,7 @@ NICE = {
         "the version line stands lower or has another colour",
     "text_align_x": "icons in text that isn't left-aligned",
     "paint_image #render_image_shift": "pictures in plugins' windows, cards and pages, and in text",
+    "asset_embedded_get": "a theme's background on the login page, and plugins' pictures in place of Discord's own",
     "#text_paint_app": "nothing: the runtime has another way",
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",

@@ -103,6 +103,10 @@ int main() {
                                          R"({"plugin":"Alice","id":"kept"}])");
         return items.size() == 1 && items[0].id == "kept";
     });
+    check("the id for Phoenix is the item's own, also when its click has another", [] {
+        auto items = menu_json_nav_items(R"([{"plugin":"Alice","id":"c-action-7","shown":"copy"},{"plugin":"Alice","id":"b"},{"plugin":"Alice","id":"c","shown":5}])");
+        return items.size() == 3 && items[0].id == "c-action-7" && items[0].shown == "copy" && items[1].shown == "b" && items[2].shown == "c";
+    });
     check("text that isn't an array gives no items", [] {
         return menu_json_nav_items("{\"plugin\":\"Alice\",\"id\":\"a\"}").empty() && menu_json_nav_items("").empty() &&
                menu_json_nav_items("[{").empty();

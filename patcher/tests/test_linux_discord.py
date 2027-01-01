@@ -1116,7 +1116,11 @@ def test_an_app_that_can_not_be_moved_keeps_its_warnings():
             assert h.start() == 0
         assert h.here() == OLD and h.state["state"] == LD.READY
         h.now += 3 * DAY
-        h.look()
+        said = len(h.said)
+        h.look()                                                    # (at a start: the swap comes right after it)
+        assert len(h.said) == said
+        with mock.patch.object(LD, "in_use", lambda *a: True):      # the old one was opened
+            h.look()
         assert h.said[-1][0] == "A new Discord is ready" and h.said[-1][2] is True
 
 
@@ -1146,6 +1150,19 @@ def test_two_looks_at_once():
         assert h.look() == 0 and h.server.asked == []
 
 
+def test_what_it_needs_and_what_is_free_are_never_the_same_number():
+    size = 425_000_000                                              # (four times that: 1.7 GB)
+    for free, said in ((1_660_000_000, "it needs 1.7 GB, and 40 MB of that is missing"), (1_699_999_000, "and 1 MB of that is missing"),
+                       (900_000_000, "it needs 1.7 GB, 0.9 GB is free")):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(shutil, "disk_usage", return_value=shutil._ntuple_diskusage(2 * free, free, free)):
+            try:
+                LD.need_room(os.path.join(t, "x"), size)
+            except LD.NoRoom as e:
+                assert str(e).endswith(said), e
+            else:
+                raise AssertionError(free)
+
+
 # ---------------------------------------------------------------- the new one on trial
 
 def swapped(h):
@@ -1166,6 +1183,34 @@ def test_a_new_discord_that_crashes_gives_way_to_the_old_one():
         n = len(h.server.asked)
         h.look()
         assert [p for p, _ in h.server.asked[n:]] == ["/latest"] and h.beside() == []       # not that one again
+
+
+def test_the_first_crash_of_a_new_discord_says_what_comes_next():
+    for left, after in ((2, "Cinder puts the old one back."), (-1, "Cinder tries it with your plugins and themes off.")):
+        with home(mode="auto", left=left) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            swapped(h)
+            said = []
+            for rc in (0, 143, 139):                                # a link handed over, ended from outside: no crash
+                assert linux.exited(h.root, "k", rc, 2, lambda *a: said.append(a)) == 0 and bool(said) == (rc == 139), (rc, said)
+            assert said == [("The new Discord closed right after its start", "Open Discord again. If that happens once more, " + after)]
+            linux.exited(h.root, "k", 139, 2, lambda *a: said.append(a))
+            assert "The new Discord closed right after its start" not in [title for title, _ in said[1:]], said
+    for left, after in ((2, "Cinder puts the old one back."), (-1, "--update in a terminal to look for another one.")):
+        with home(mode="auto", left=left) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            swapped(h)                                              # it ends with an error, as without a library that it needs
+            said = []
+            assert linux.exited(h.root, "k", 127, 2, lambda *a: said.append(a)) == 0
+            assert len(said) == 1 and said[0][0] == "The new Discord closed right after its start" and said[0][1].endswith(after), said
+            for rc in (0, 142, 143):                                # said once
+                linux.exited(h.root, "k", rc, 2, lambda *a: said.append(a))
+            assert len(said) == 1, said
+    # with a new Cinder too there is one notification, not two
+    with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        said = []
+        linux.save_state(h.root, {"trial": {"key": "k", "version": "1.1.0", "build": "1.1.0+a", "from": "1.0.0+a"}})
+        linux.exited(h.root, "k", 139, 2, lambda *a: said.append(a))
+        assert [title for title, _ in said] == ["Discord closed right after Cinder's update"], said
 
 
 def test_a_quit_that_hung_is_no_crash_of_the_new_one():
@@ -1457,6 +1502,27 @@ def test_one_that_crashes_is_replaced_by_a_tested_one_also_an_older_one():
         assert h.state["state"] == LD.TRIAL and h.here() == "2.0.150"
 
 
+def test_when_none_opens_nothing_says_that_discord_started():
+    """The third crash has plugins off. What comes next is a start without Cinder, and the shell launcher says how that went."""
+    with crashing(crashes=2) as h:
+        said, slept = [], []
+        say = lambda *a: said.append(a)  # noqa: E731
+        assert linux.exited(h.root, "k", 139, 2, say, safe=True) == linux.EXIT_STOCK and said == []
+        assert linux.read_stock(h.root) and not os.path.exists(os.path.join(h.root, "runtime", "told"))
+        assert LD.no_better(h.root, linux, 143, say) is False and said == []            # (a logout)
+        assert LD.no_better(h.root, linux, 139, say) is True
+        title, body = said.pop()
+        assert title == "This Discord doesn't work" and NEW in body and "also without Cinder. Cinder looks for another one" in body, body
+        h.server.offer(NEWER, fresh(NEWER))
+        with mock.patch.object(LD, "LET_START", 60), mock.patch.object(LD.time, "sleep", slept.append):
+            h.look()                                                # no Discord runs that a download could slow down
+        assert slept == [] and h.state["state"] == LD.READY
+        h.mode("off")
+        assert LD.no_better(h.root, linux, 139, say) is False and "--update in a terminal" in said.pop()[1]
+    with home(mode="auto") as h:                                    # one that nothing is known about
+        assert LD.no_better(h.root, linux, 139, lambda *a: said.append(a)) is False and said == []
+
+
 def test_plugins_may_be_at_fault_after_two_crashes():
     with crashing(crashes=2) as h:
         assert "crashed" not in h.state and not due(h)
@@ -1737,7 +1803,8 @@ def test_one_that_crashes_and_was_never_on_trial_gives_way_too():
     """The first Discord of an install, say: nothing could go back in for it, and `cinder --update` found nothing to do."""
     with home(mode="auto", left=10) as h, mock.patch.object(LD.time, "time", lambda: NOW):
         assert [linux.exited(h.root, "k", 139, 2, safe=s) for s in (False, False)] == [0, linux.EXIT_SAFE] and "crashed" not in h.state
-        assert linux.exited(h.root, "k", 139, 2, safe=True) == linux.EXIT_STOCK
+        said = []                                                    # (nor does it say that Discord started: the launcher sees that)
+        assert linux.exited(h.root, "k", 139, 2, lambda *a: said.append(a), safe=True) == linux.EXIT_STOCK and said == []
         assert h.state["crashed"] == OLD and due(h) and "closes right after its start" in said_by(linux.status, h.root)
         h.server.offer(NEW, fresh(NEW))
         h.look()
@@ -1908,6 +1975,57 @@ def test_tell_falls_back_to_a_window():
                 f.write(f"#!/bin/sh\nexit {rc}\n")
             with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}):
                 assert LD.ask("Title", "Body", "Download") is answer, rc
+
+
+def test_a_window_goes_when_what_it_says_is_over():
+    """Stand-ins that stay open like the real windows, by the arguments that tell() gives them."""
+    def opened(t, count):
+        end, found = time.monotonic() + 20, []
+        while time.monotonic() < end:
+            found = [n for n in os.listdir(t) if n.startswith("up.") and os.path.isdir("/proc/" + n[3:])]
+            if len(found) == count:
+                break
+            time.sleep(0.05)
+        return len(found)
+    for program_name in ("zenity", "kdialog"):
+        with home(mode="auto", left=-1) as h, tempfile.TemporaryDirectory() as t:
+            with open(os.path.join(t, program_name), "w") as f:
+                f.write(f"#!{sys.executable}\nimport os, time\nopen(os.path.join({t!r}, 'up.%d' % os.getpid()), 'w').close()\ntime.sleep(60)\n")
+            os.chmod(os.path.join(t, program_name), 0o755)
+            os.symlink(shutil.which("cat") or "/bin/cat", os.path.join(t, "cat"))   # (what unpacks the package here)
+            real, started = subprocess.Popen, []
+
+            def popen(*a, **kw):
+                started.append(real(*a, **kw))
+                return started[-1]
+
+            def left_open(count):   # (their parent is this test: it has to look at those that ended)
+                for p in started:
+                    p.poll()
+                return opened(t, count) == count
+            try:
+                with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}), mock.patch.object(LD.subprocess, "Popen", popen):
+                    LD.tell("A new Discord is ready", "Quit Discord.", True)
+                    LD.tell("No room for a new Discord", "It needs more.")
+                    assert opened(t, 2) == 2
+                    LD.tell("A new Discord is ready", "Quit Discord.", True)    # again: one window, not two
+                    time.sleep(0.5)
+                    assert left_open(2)
+                    h.server.offer(NEW, fresh(NEW))
+                    with mock.patch.object(LD, "in_use", lambda *a: False):
+                        h.look()
+                        assert h.start() == linux.EXIT_RELAUNCH
+                    time.sleep(0.5)
+                    assert left_open(1)                                         # what is about something else stays
+                    LD.tell("This Discord no longer connects", "Yours ended.", True)
+                    assert opened(t, 2) == 2
+                    linux.close_discords_windows()                              # (an uninstall, and an install)
+                    time.sleep(0.5)
+                    assert left_open(1)
+            finally:
+                for p in started:
+                    p.kill()
+                    p.wait()
 
 
 def test_a_notification_that_hangs_holds_nothing_up():

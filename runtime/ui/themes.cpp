@@ -393,6 +393,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             *media = theme_assets::load(j, read, info.notes);
             info.icons = media->icon_count();
             info.home = media->icons[theme_assets::HOME] != nullptr;
+            info.taskbar = media->icons[theme_assets::TASKBAR] || media->icons[theme_assets::BADGE];
             info.tray = std::any_of(media->icons.begin() + theme_assets::TRAY, media->icons.end(), [](const auto& p) { return p != nullptr; });
             info.sounds = media->sound_count();
             media->boost = theme_lottie::load(j, read, info.notes);
@@ -715,6 +716,7 @@ void tell_media() {
 
 void (*g_on_pages)(const theme_pages::Pages&) = nullptr;   // g_mu
 theme_pages::Pages g_pages_now{};                          // of the themes that are on (g_mu)
+LoginFrom g_login_from;                                    // which of them the login page is from (g_mu)
 void tell_pages() {
     static std::mutex one;                                 // one call at a time, each with the newest (taken before g_mu)
     std::lock_guard<std::mutex> only(one);
@@ -726,6 +728,7 @@ void tell_pages() {
 }
 
 // Enabled themes in the order they were turned on; later ones win.
+bool g_read = false;     // the themes folder was read (g_mu)
 void choose_locked() {
     std::lock_guard<std::mutex> lk(g_mu);
     const std::vector<std::string> on = enabled_list();   // (under g_mu: Reload Themes must not end with an older list than a switch)
@@ -738,11 +741,13 @@ void choose_locked() {
     }
     for (auto& over : g_file_over) over.clear();
     g_pages_now = {};
+    g_login_from = {on, "", "", g_read};
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
             if (f.info.file == name && !cinder_safe_start()) {   // (listed as on, but not drawn)
                 for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
                 for (size_t i = 0; i < theme_pages::PAGES; i++) if (f.c.pages[i].any()) g_pages_now[i] = f.c.pages[i];
+                if (const auto& login = f.c.pages[theme_pages::LOGIN]; login.any()) g_login_from = {on, name, login.picture ? login.picture->path : "", g_read};
             }
     compose();
     g_media = {};
@@ -767,6 +772,7 @@ void load_all() {
         ++revision;
         for (auto& f : files) f.info.revision = revision;
         g_files = std::move(files);
+        g_read = true;
     }
     choose();
 }
@@ -1008,6 +1014,11 @@ bool themes_init(uint8_t* /*exe*/) {
 }
 
 bool themes_ready() { return g_ready; }
+
+LoginFrom themes_login_from() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_login_from;
+}
 
 void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why) {
     if (why.empty()) {

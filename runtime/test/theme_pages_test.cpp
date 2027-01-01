@@ -4,9 +4,29 @@
 #include "core/asset_overrides.cpp"
 #include "ui/theme_pages.cpp"
 #include "ui/page_picture.cpp"
+// The picture for the next start has a test of its own (test/login_first_test.cpp).
+static bool g_themes_read = true, g_login_kept = false;
+LoginFrom themes_login_from() { return {{}, "", "", g_themes_read}; }
+static theme_pages::PageSize g_kept_size{0, 0, 0};
+static std::atomic<int> g_kept_for_next{0};
+void login_first_size(int& w, int& h, int& top) { w = g_kept_size.w, h = g_kept_size.h, top = g_kept_size.top; }
+bool login_first_save(const LoginFrom&, const std::string&) { g_kept_for_next++; return std::exchange(g_login_kept, false); }
+static float g_window[2] = {0, 0};
+static uint64_t g_clock = 1000;
+namespace plat { uint64_t now_ms() { return g_clock; } }
+bool native_page_window_size(const void*, float& w, float& h) { w = g_window[0], h = g_window[1]; return w > 0; }
 #include <condition_variable>
 
-void vp_log(const char*, ...) {}
+#include <cstdarg>
+static std::string g_log;
+static std::mutex g_log_mu;      // (pictures are read on a thread)
+void vp_log(const char* f, ...) {
+    char b[400];
+    va_list a;
+    va_start(a, f), vsnprintf(b, sizeof b, f, a), va_end(a);
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    g_log = b;
+}
 bool cinder_plugin_enabled(const char*, bool) { return true; }
 static bool g_in_map = true, g_settings_in_map = false, g_chat_in_map = false, g_friends_in_map = false, g_quad_in_map = false;
 uint8_t* cinder_symbol_opt(const char* name) {
@@ -36,7 +56,10 @@ static Style g_styles[2];
 static Node g_root{{1, 1}, {}, &g_styles[0]}, g_page{{1, 1}, {}, &g_styles[1]};
 static uint32_t g_low = 0x202024ff, g_drawn = 0, g_moved = 0;      // g_moved: a Discord with its background elsewhere
 static int g_shown = -1;
-static const void* g_hooked[6];
+static const void *g_hooked[6], *g_hooked_image;
+static void* __fastcall own_image_paint(void* window, const float* area, const float* image, const float*, void* arc, size_t frame, uint8_t grey) {
+    return window == (void*)9 && area == image && arc == (void*)8 && frame == 7 && grey == 1 ? (void*)66 : nullptr;
+}
 int settings_entry_shown() { return g_shown; }
 void native_hsla(uint8_t* p, uint32_t rgba) { const float v[4] = {(rgba >> 24) / 255.f, (rgba >> 16 & 255) / 255.f, (rgba >> 8 & 255) / 255.f, 1}; memcpy(p, v, 16); }
 static uint32_t g_was = 0, g_lower = 0x1a1a1eff, *g_lent = nullptr;
@@ -157,6 +180,7 @@ bool cinder_hook(const char* name, void* detour, void** orig) {
     else if (!strcmp(name, "friends_page")) g_hooked[3] = detour, *orig = (void*)&own_area<1>;
     else if (!strcmp(name, "chat_column_background")) g_hooked[4] = detour, *orig = (void*)&own_div_background;
     else if (!strcmp(name, "paint_quad")) g_hooked[5] = detour, *orig = (void*)&own_quad;
+    else if (!strcmp(name, "paint_image")) g_hooked_image = detour, *orig = (void*)&own_image_paint;
     else *orig = (void*)&own;
     return true;
 }
@@ -276,7 +300,7 @@ int main(int argc, char** argv) {
     CHECK(out[LOGIN].picture && !out[SETTINGS].picture);
     CHECK(login_picture(out[LOGIN]).find("fill=\"#000000\"") != std::string::npos);
     CHECK(pictures(R"x({"login":{"background":"linear-gradient(90deg, #ff7a3d, #5a2a7a)","image":"assets/b.gif","fit":"contain","focus":"0% 0%","dim":0.25}})x", 1).empty());
-    const std::string photo = login_picture(out[LOGIN]);
+    const std::string photo = login_picture(out[LOGIN], {1440, 900});
     const std::string embedded = "<image x=\"0\" y=\"0\" width=\"14400\" height=\"8100\" preserveAspectRatio=\"none\" href=\"data:image/gif;base64,R0lGODlhgAJoAQ==\"/>"
                                  "<rect width=\"14400\" height=\"9000\" fill=\"url(#g)\" opacity=\"0.25\"/></svg>";
     CHECK(photo.ends_with(embedded));
@@ -295,7 +319,7 @@ int main(int argc, char** argv) {
     CHECK(login_picture({}).empty());
     CHECK(parse("#1d1426", p) && login_picture(p).find("fill=\"#1d1426\"") != std::string::npos);
     auto line = [&](int angle) {
-        const std::string s = login_picture({0xff7a3dff, 0x5a2a7aff, angle});
+        const std::string s = login_picture({0xff7a3dff, 0x5a2a7aff, angle}, {1440, 900});
         CHECK(s.find("stop-color=\"#ff7a3d\"") < s.find("stop-color=\"#5a2a7a\"") && s.ends_with("</svg>"));
         return s.substr(s.find("x1="), s.find("><stop") - s.find("x1="));
     };
@@ -304,17 +328,47 @@ int main(int argc, char** argv) {
     CHECK(line(180) == "x1=\"7200\" y1=\"0\" x2=\"7200\" y2=\"9000\"");
     CHECK(line(135) == "x1=\"1350\" y1=\"-1350\" x2=\"13050\" y2=\"10350\"");
 
+    // It has the shape of the page that it is stretched over, and what is round in a picture stays so.
+    PageSize size;
+    CHECK(login_size(1280, 800, 32, size) && size.w == 1280 && size.h == 768 && !login_size(899, 800, 32, size) && !login_size(1280, 449, 32, size) && !login_size(NAN, 800, 32, size) && size.w == 1280);
+    CHECK(login_size(1280, 752, 80, size) && size.h == 672 && !login_size(1280, 752, -1, size) && !login_size(1280, 752, 201, size));
+    {
+        // Discord's login picture goes from side to side and to the bottom edge; nothing else is taken for it.
+        auto top = [](float x, float y, float w, float h) { const float area[4] = {x, y, w, h}; return login_top(area, 1280, 752); };
+        CHECK(top(0, 32, 1280, 720) == 32 && top(0, 80, 1280, 672) == 80 && top(0, 79.6f, 1280, 672.4f) == 80);
+        CHECK(top(72, 32, 1208, 720) == -1 && top(0, 80, 1280, 600) == -1 && top(0, 300, 1280, 452) == -1 && top(0, 32, NAN, 720) == -1);
+    }
+    {
+        Paint with{0x102030ff};
+        Picture square;
+        square.file = std::make_shared<const std::string>("x"), square.w = square.h = 500, square.kind = Picture::PNG;
+        with.picture = std::make_shared<const Picture>(square);
+        for (const PageSize page : {PageSize{1280, 768}, PageSize{1920, 1008}, PageSize{940, 420, 80}, PageSize{900, 1400}})
+            for (const Paint& one : {Paint{0x102030ff}, Paint{0xff7a3dff, 0x5a2a7aff, 135}, with}) {
+                const std::string s = login_picture(one, page), wide = std::to_string(page.w), high = std::to_string(page.h);
+                CHECK(s.find(" width=\"" + wide + "\" height=\"" + high + "\" data-top=\"" + std::to_string(page.top) + "\" viewBox=\"0 0 " + wide) != std::string::npos);
+                PageSize was;
+                CHECK(login_size(s, was) && was.w == page.w && was.h == page.h && was.top == page.top);
+            }
+        CHECK(login_picture(with, {1920, 1008}).find("<image x=\"0\" y=\"-456\" width=\"1920\" height=\"1920\"") != std::string::npos);
+        for (const char* odd : {"", "<svg>", "<svg width=\"1280\">", "<svg width=\"1\" height=\"1\">", "<svg width=\"-1280\" height=\"768\">", "<svg width=\"99999999\" height=\"768\">"}) CHECK(!login_size(odd, size));
+    }
+
     // In Discord: nothing changes until a theme says so, and its own picture is back when the theme is off.
     g_can = 0, g_can_pictures = false;
     g_in_map = false;
     g_orig = &own;
     asset_overrides_install();
     install();
-    CHECK(g_can == 0 && asset(kLoginPicture) == "Discord's");
+    CHECK(g_can == 0 && g_log.find("login page's background is off: asset_embedded_get isn't in this build's map") != std::string::npos);
+    CHECK(asset(kLoginPicture) == "Discord's");
     g_in_map = true;
+    install();              // the function is there, the hook isn't: the log doesn't blame the map
+    CHECK(g_can == 0 && g_log.find("login page's background is off: Cinder's hook") != std::string::npos);
     asset_overrides_install();
     install();
-    CHECK(g_can == 1 << LOGIN && asset(kLoginPicture) == "Discord's");
+    CHECK(g_can == 1 << LOGIN && g_log.find("login on, ") != std::string::npos);
+    CHECK(asset(kLoginPicture) == "Discord's");
     Pages on{};
     on[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
     g_tell(on);
@@ -325,6 +379,14 @@ int main(int argc, char** argv) {
     on[LOGIN] = {0x102030ff};
     g_tell(on);
     CHECK(asset(kLoginPicture).find("#102030") != std::string::npos);
+    g_tell({});
+    CHECK(asset(kLoginPicture) == "Discord's");
+    // A picture kept from the last start stays until the themes are read, and goes then if none of them has one.
+    CHECK(asset_overrides_theme(kLoginPicture, "<svg kept/>"));
+    g_login_kept = true, g_themes_read = false;
+    install();
+    CHECK(asset(kLoginPicture) == "<svg kept/>");
+    g_themes_read = true;
     g_tell({});
     CHECK(asset(kLoginPicture) == "Discord's");
 
@@ -444,7 +506,20 @@ int main(int argc, char** argv) {
     CHECK(paint(g_area[0] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");          // not behind the other area
     CHECK(paint(g_area[1] + 0x150, 0, 100) == "colour 10,20 0x100 a1.00 b1; ");
     CHECK(area(3) == 0x1a1a1eff && paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture 10,45 100x50 in 100x100 r0; ");    // Discord's own colour
-    CHECK(draw(q, -1) == 0xd6664cff && paint(background, 200, 100) == "gradient 10,20 200x100 a1.00 b1; picture 10,20 200x100 in 200x100 r8; gradient 10,20 200x100 a0.50 b0; ");
+    CHECK(draw(q, -1) == 0xd6664cff && paint(background, 600, 300) == "gradient 10,20 600x300 a1.00 b1; picture 10,20 600x300 in 600x300 r8; gradient 10,20 600x300 a0.50 b0; ");
+    // The bar over the page has one plain colour: no second picture, and no gradient that starts anew.
+    CHECK(draw(q, -1) == 0xd6664cff && paint(background, 945, 49) == "colour 10,20 945x49 a1.00 b1; " && paint(background, 340, 98) == "colour 10,20 340x98 a1.00 b1; ");
+    {
+        const Pages kept = q;
+        q[SETTINGS].picture = nullptr;
+        g_tell(q);
+        CHECK(draw(q, -1) == 0xd6664cff && paint(background, 945, 49) == "colour 10,20 945x49 a1.00 b1; " && paint(background, 945, 669) == "gradient 10,20 945x669 a1.00 b1; ");
+        q = kept;
+        q[SETTINGS] = {}, q[SETTINGS].picture = kept[SETTINGS].picture;
+        CHECK(draw(q, -1) == 0x202024ff && paint(background, 945, 49) == "colour 10,20 945x49 a1.00 b1; ");
+        q = kept;
+        g_tell(q);
+    }
     server_open(false);
     CHECK(area(2) == 0x1a1a1eff && paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");          // direct messages have none
     server_open(true);
@@ -459,6 +534,7 @@ int main(int argc, char** argv) {
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");
     // One that no theme needs any more is given back, one that is still needed isn't.
+    for (int i = 0; i < 400 && g_freed < 1; i++) Sleep(5);       // (as below: the thread that read it may still have it)
     CHECK(g_freed == 1);                    // ("one", when the theme went off)
     for (int i = 0; i < 20; i++) {
         q[CHANNEL].picture = picture("more" + std::to_string(i), 0);
@@ -498,6 +574,65 @@ int main(int argc, char** argv) {
     CHECK(wait_done(23));
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; ");
+
+    // The login picture follows the window: after it rested for two looks, once.
+    {
+        Pages l{};
+        l[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
+        g_tell(l);
+        auto look = [&](float w, float h) {
+            alignas(8) uint8_t quad[0x8c] = {};
+            g_window[0] = w, g_window[1] = h, g_clock += 1001;
+            *(uint32_t*)quad = 7;
+            ((unsigned long long (__fastcall*)(void*, uint8_t*, unsigned long long, unsigned long long))g_hooked[5])((void*)9, quad, 5, 6);
+        };
+        auto is = [&](PageSize page) {
+            for (int i = 0; i < 400 && asset(kLoginPicture) != login_picture(l[LOGIN], page); i++) Sleep(5);
+            return asset(kLoginPicture) == login_picture(l[LOGIN], page);
+        };
+        CHECK(is({}));
+        int before_look = g_kept_for_next;
+        look(1280, 800), look(1280, 800), look(1290, 800), look(1290, 800);
+        look(1920, 1040);                         // somebody drags its edge
+        look(1900, 1030), look(300, 200), look(0, 0);
+        Sleep(50);
+        CHECK(g_kept_for_next == before_look && is({}));
+        look(1920, 1040), look(1920, 1040);
+        CHECK(is({1920, 1008}) && g_kept_for_next == before_look + 1);
+        look(1920, 1040), look(1920, 1040);
+        Sleep(50);
+        CHECK(g_kept_for_next == before_look + 1);
+        // A strip over the page takes some of its height. Discord paints its picture below it, and from then on Cinder knows.
+        auto paints = [&](float x, float y, float w, float h) {
+            const float at[4] = {x, y, w, h};
+            CHECK(((void* (__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t))g_hooked_image)((void*)9, at, at, at, (void*)8, 7, 1) == (void*)66);
+        };
+        look(1280, 752), look(1280, 752);
+        CHECK(is({1280, 720}) && g_kept_for_next == before_look + 2);
+        paints(0, 80, 1280, 672), paints(100, 80, 1000, 672), paints(0, 0, 40, 40);
+        CHECK(g_kept_for_next == before_look + 2);
+        look(1280, 752), look(1280, 752), look(1280, 752);
+        CHECK(is({1280, 672, 80}));
+        Sleep(50);
+        CHECK(g_kept_for_next == before_look + 3);
+        paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
+        CHECK(is({1280, 720}));
+        look(1920, 1040), look(1920, 1040);
+        CHECK(is({1920, 1008}));
+        // What else wants to see the pictures gets them all, and calls Discord's own.
+        static void* (__fastcall* own_image)(void*, const float*, const float*, const float*, void*, size_t, uint8_t) = nullptr;
+        static int too = 0;
+        CHECK(also_at_paint_image((void*)+[](void* a, const float* b, const float* c, const float* d, void* e, size_t f, uint8_t g) -> void* { too++; return own_image(a, b, c, d, e, f, g); }, (void**)&own_image));
+        paints(0, 0, 40, 40);
+        CHECK(too == 1);
+        g_tell({});
+        CHECK(asset(kLoginPicture) == "Discord's");
+        look(1280, 800), look(1280, 800);      // without a login picture nobody looks
+        Sleep(50);
+        g_tell(l);
+        CHECK(is({1920, 1008}));
+        g_tell({});
+    }
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

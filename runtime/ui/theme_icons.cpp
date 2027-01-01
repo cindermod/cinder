@@ -363,10 +363,6 @@ void theme_icons_early() {
 
 void theme_icons_install() { themes_on_media(&media_changed); }
 
-const char* theme_icons_note(bool, bool tray) { return tray && !g_tray_ok ? "the tray icon can't be changed on this version of Discord" : ""; }
+const char* theme_icons_note(bool, bool tray, bool) { return tray && !g_tray_ok ? "the tray icon can't be changed on this version of Discord" : ""; }
 
-#else
-void theme_icons_early() {}
-void theme_icons_install() {}
-const char* theme_icons_note(bool any, bool) { return any ? "icons are only changed on Windows for now" : ""; }
-#endif
+#endif   // (Linux: platform/linux/theme_tray.cpp)

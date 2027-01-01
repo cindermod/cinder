@@ -34,7 +34,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     })
 }
 
-pub fn fields(s: &Scan) -> R<Fields> { Ok(vec![("voice_sound_bytes".into(), sounds(s)?.bytes)]) }
+pub fn fields(s: &Scan) -> R<Fields> { super::extra(s, "voice_sound_bytes", |s| Ok(sounds(s)?.bytes)) }
 
 struct Sounds { play: u64, ring: u64, bytes: i64 }
 
