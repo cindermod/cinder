@@ -789,10 +789,33 @@ int main() {
         check("another plugin in a folder of that name: as any other", t.asks(key) && !t.stub(key).is_null() && t.l.is_own("Ours") && says(t).empty() && t.l.questions()[0]["replaces"].empty());
 
         json bent = json::parse(t.record.empty() ? R"({"plugins":{}})" : t.record);
-        for (const char* odd : {R"({"files": 5})", R"({"files": {"a": 5}})", R"({"base": ["a"]})", R"({"ours": "yes"})"}) {
-            bent["plugins"] = {{key, json::parse(odd)}};
-            check("an odd entry is a damaged one", parse(bent.dump()).plugins.empty());
-        }
+        bent["plugins"] = {{key, {{"ours", "yes"}}}};
+        check("an odd entry is a damaged one", parse(bent.dump()).plugins.empty());
+
+        // Somebody changed the record by hand, or it is damaged: checksums that are none count as not there.
+        for (const char* odd : {"5", "null", "true", "\"x\"", "[\"a\"]", "{\"ours/preview.tsx\": 5}", "{\"ours/preview.tsx\": null, \"b\": {}}"})
+            for (const char* field : {"base", "files"}) {
+                t = machine({{"/u/ours/preview.tsx", "mine"}}); t.start(); t.say(key, true); t.end(); t.start(); t.end();
+                json r = json::parse(t.record);
+                r["plugins"][key][field] = json::parse(odd);
+                t.record = r.dump();
+                t.cinders["ours"].files["preview.tsx"] = "newer";
+                t.start();
+                const bool base = !strcmp(field, "base");
+                check("odd checksums in the record: Discord starts, and the rest of the entry counts", base ? t.asks(key) && !t.ran(key) && t.l.is_own("Ours") : t.ran(key) && !t.asks(key));
+                t.say(key, true); t.end(); t.start();
+                check("... and they are written again", t.ran(key) && json::parse(t.record)["plugins"][key][field].is_object());
+            }
+
+        // Cinder takes over exactly what the user changed.
+        t = machine({{"/u/ours/preview.tsx", "mine"}}); t.start(); t.say(key, true); t.end(); t.start(); t.end();
+        t.cinders["ours"].files["preview.tsx"] = "mine"; t.start();
+        check("an update has the user's change: Cinder's again, still on, without a word", !t.ran(key) && t.l.is_own("Ours") && t.now["Ours"] && t.l.questions().empty() && t.l.updated.empty() && says(t).empty());
+        t.end(); t.cinders["ours"].files["preview.tsx"] = "something else"; t.start();
+        check("... and when a later one differs, the user's is used as allowed, with the notice", t.ran(key) && t.l.questions().empty() && t.l.updated.size() == 1);
+        t = machine({{"/u/ours/preview.tsx", "mine"}, {"/u/ours/util.ts", "my util"}}); t.start(); t.say(key, true); t.end(); t.start(); t.end();
+        t.cinders["ours"].files["preview.tsx"] = "mine"; t.start();
+        check("it has one of two changes: the other stays in use, also without a word", t.ran(key) && t.ran_with["util.ts"] == "my util" && t.l.questions().empty() && t.l.updated.empty());
     }
 
     {

@@ -583,8 +583,6 @@ inline bool valid_about(const nlohmann::json& a) {
 inline bool valid_entry(const nlohmann::json& e) {
     if (!e.is_object() || (e.contains("sha256") && !e["sha256"].is_string())) return false;
     for (const char* k : {"allowed", "fresh", "turnOn", "big", "quiet", "ours"}) if (e.contains(k) && !e[k].is_boolean()) return false;
-    for (const char* k : {"files", "base"})
-        if (e.contains(k) && (!e[k].is_object() || !std::all_of(e[k].begin(), e[k].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
     if (e.contains("live") && !e["live"].is_number()) return false;
     if (e.contains("link") && !e["link"].is_string()) return false;
     for (const char* k : {"replaces", "keepOff"})
@@ -597,12 +595,19 @@ inline bool valid_entry(const nlohmann::json& e) {
     return !e.contains("about") || (e["about"].is_array() && std::all_of(e["about"].begin(), e["about"].end(), valid_about));
 }
 
+// "files" and "base" are checksums by name. Anything else in their place counts as not there: the answer itself is for "sha256".
+inline void drop_odd_sums(nlohmann::json& e) {
+    if (!e.is_object()) return;
+    for (const char* k : {"files", "base"})
+        if (e.contains(k) && (!e[k].is_object() || !std::all_of(e[k].begin(), e[k].end(), [](const nlohmann::json& x) { return x.is_string(); }))) e.erase(k);
+}
+
 // A damaged entry is left out: its file is asked about again.
 inline Record parse(const std::string& text) {
     Record r;
     nlohmann::json j = json_file(text);
     if (!j.is_object() || !j.contains("plugins") || !j["plugins"].is_object()) return r;
-    for (auto& [key, e] : j["plugins"].items()) if (valid_entry(e)) r.plugins[key] = std::move(e);
+    for (auto& [key, e] : j["plugins"].items()) if (drop_odd_sums(e); valid_entry(e)) r.plugins[key] = std::move(e);
     return r;
 }
 
@@ -1799,6 +1804,13 @@ private:
         }
         return out;
     }
+    // Cinder's file is the same as the user's by now, so nothing of the user's stands in its way.
+    static bool took_over(const Plugin& p, const Ours& ours, const std::pair<const std::string, std::string>& file) {
+        return p.ours == &ours && std::any_of(p.files.begin(), p.files.end(), [&](const auto& f) {
+            const std::string mine = path_in(p, f.first);
+            return !p.filled.count(mine) && stands_in_for(ours, mine) == file.first && same_text(f.second, file.second);
+        });
+    }
     // An update of Cinder's changed something that the user's stands in for: said once, and the user's stays in use.
     void look_for_update(const Item& u) {
         if (!u.replacing) return;
@@ -1813,7 +1825,8 @@ private:
             if (const Ours* ours = host.ours ? host.ours(name) : nullptr)
                 for (const auto& [file, sha] : e["base"].items()) if (file.compare(0, ours->folder.size() + 1, ours->folder + "/") == 0) {
                     const auto it = ours->files.find(file.substr(ours->folder.size() + 1));
-                    changed = changed || it == ours->files.end() || sha256(it->second) != sha.get_ref<const std::string&>();
+                    if (it != ours->files.end() && took_over(u.files, *ours, *it)) continue;
+                    changed = changed || it == ours->files.end() || nlohmann::json(sha256(it->second)) != sha;
                 }
         }
         if (changed && !on) return;   // (said at the start after it was switched on)
