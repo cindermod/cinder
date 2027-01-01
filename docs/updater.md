@@ -785,7 +785,7 @@ applied while Discord with Cinder is open.
 ## What a signature proves
 
 That whoever holds Cinder's private release key signed exactly this manifest. The manifest has the SHA-256 of
-every file, so nobody who only controls the download server or the way to it can change a file unnoticed. This
+every file that the installers and updates use, so nobody who only controls the download server or the way to it can change a file unnoticed. This
 protects:
 
 - the updates of an installed Cinder: the launcher (and `linux.py`) already has the public key;
