@@ -416,7 +416,7 @@ bool message_author_name_install() {
     if (!exe || !g_dealloc) return false;
     uint8_t* target = cinder_symbol_opt("header_author_name");
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
-    g_color_on = cinder_build_compared();   // where argument 4 was compared
+    g_color_on = cinder_name_color_compared();   // where argument 4 was compared
     if (g_color_on && !reads_name_color(target)) {   // looked at before the hook changes its first bytes
         g_color_on = false;
         vp_log("header: the author name producer reads its colour in another way, plugin author colours off");

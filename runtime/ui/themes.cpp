@@ -28,6 +28,7 @@
 #include "core/utf8_text.h"
 #include "ui/native_page.h"
 #include "ui/theme_assets.h"
+#include "ui/theme_pages.h"
 #include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
@@ -83,7 +84,10 @@ std::atomic<int> g_start{S_LOOK};
 
 // What every colour theme file of the folder says, as it was read at the start or by Reload Themes. Turning a theme on or
 // off happens on Discord's UI thread, which must not wait for the disk.
-struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
+struct Compiled {
+    std::vector<std::pair<int, uint32_t>> over[kBases];
+    theme_pages::Pages pages{};   // pages with a background of their own, the same for every base
+};
 struct ThemeFile { ThemeInfo info; Compiled c; theme_assets::Media media; };
 std::vector<ThemeFile> g_files;
 
@@ -384,7 +388,6 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             info.notes.push_back("theme.json needs a name");
             return;
         }
-        if (j.contains("pages")) info.notes.push_back("page backgrounds are not supported yet");
         if (read && media) {
             *media = theme_assets::load(j, read, info.notes);
             if (media->icons[theme_assets::HOME]) {
@@ -396,6 +399,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             if (media->sound_count()) info.notes.push_back("sounds are not supported yet");
         }
     }
+    if (j.contains("pages")) info.colours += theme_pages::load(j["pages"], c.pages, info.notes);
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
     if (j.contains("description") && j["description"].is_string()) info.description = j["description"];
@@ -548,11 +552,48 @@ std::vector<std::string> enabled_list() {
     return out;
 }
 
-// g_over from plugins' colours (their dark ones for dark, midnight and darker, their light ones for
-// light) and the enabled theme files after them, so a theme file wins (g_mu held).
+// The large backgrounds of Discord's pages, each with the ones whose colour it takes when the themes that are on leave it
+// out, the nearest first. In "midnight" they are all black and in "darker" nearly so: one that a theme forgot is a dark hole
+// next to its colours, as the page beside the settings menu was.
+struct Backdrop { const char* name; const char* like[4]; };
+const Backdrop kBackdrops[] = {
+    {"app-frame-background", {"background-base-lowest", "background-base-lower", "background-base-low", "chat-background"}},
+    {"background-base-lowest", {"background-base-lower", "app-frame-background", "background-base-low", "chat-background"}},
+    {"background-base-lower", {"chat-background", "background-base-low", "background-base-lowest", "app-frame-background"}},
+    {"background-base-low", {"background-base-lower", "chat-background", "background-base-lowest", "app-frame-background"}},
+    {"chat-background", {"background-base-lower", "background-base-low", "background-base-lowest", "app-frame-background"}},
+};
+
+// The colours for the large backgrounds that `set` (the theme files' colours for one base) has none for. Nothing when it has
+// fewer than two of them: a theme that changes one place only means that place. One that can be seen through isn't copied.
+std::vector<std::pair<int, uint32_t>> forgotten(const std::vector<std::pair<int, uint32_t>>& set) {
+    std::map<std::string, uint32_t> has;
+    for (const Backdrop& b : kBackdrops) {
+        auto at = g_token_idx.find(b.name);
+        if (at == g_token_idx.end()) continue;
+        for (auto& [idx, rgba] : set) if (idx == at->second) has[b.name] = rgba;   // the last one counts
+    }
+    std::vector<std::pair<int, uint32_t>> out;
+    if (has.size() < 2) return out;
+    for (const Backdrop& b : kBackdrops) {
+        auto at = g_token_idx.find(b.name);
+        if (at == g_token_idx.end() || has.count(b.name)) continue;
+        for (const char* like : b.like) {
+            auto from = has.find(like);
+            if (from == has.end() || (from->second & 0xff) != 0xff) continue;
+            out.emplace_back(at->second, from->second);
+            break;
+        }
+    }
+    return out;
+}
+
+// g_over from what the enabled theme files forgot, plugins' colours (their dark ones for dark, midnight and darker, their light
+// ones for light) and the theme files' own after them: a theme file wins, and what it forgot only counts where nobody says
+// anything (g_mu held).
 void compose() {
     for (int b = 0; b < kBases; b++) {
-        g_over[b].clear();
+        g_over[b] = forgotten(g_file_over[b]);
         for (auto& [plugin, over] : g_plugin_over) g_over[b].insert(g_over[b].end(), over[b == 1].begin(), over[b == 1].end());
         g_over[b].insert(g_over[b].end(), g_file_over[b].begin(), g_file_over[b].end());
     }
@@ -661,6 +702,18 @@ void tell_media() {
     if (fn) fn(m);
 }
 
+void (*g_on_pages)(const theme_pages::Pages&) = nullptr;   // g_mu
+theme_pages::Pages g_pages_now{};                          // of the themes that are on (g_mu)
+void tell_pages() {
+    static std::mutex one;                                 // one call at a time, each with the newest (taken before g_mu)
+    std::lock_guard<std::mutex> only(one);
+    std::unique_lock<std::mutex> lk(g_mu);
+    const auto now = g_pages_now;
+    const auto fn = g_on_pages;
+    lk.unlock();
+    if (fn) fn(now);
+}
+
 // Enabled themes in the order they were turned on; later ones win.
 void choose_locked() {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -671,17 +724,21 @@ void choose_locked() {
         g_themes.back().enabled = std::find(on.begin(), on.end(), f.info.file) != on.end();
     }
     for (auto& over : g_file_over) over.clear();
+    g_pages_now = {};
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
-            if (f.info.file == name && !cinder_safe_start())   // (listed as on, but not drawn)
+            if (f.info.file == name && !cinder_safe_start()) {   // (listed as on, but not drawn)
                 for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
+                for (size_t i = 0; i < theme_pages::PAGES; i++) if (f.c.pages[i].set()) g_pages_now[i] = f.c.pages[i];
+            }
     compose();
     g_media = {};
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
             if (f.info.file == name && !cinder_safe_start()) g_media.add(f.media);
 }
-void choose() { choose_locked(); tell_media(); }
+void tell() { tell_media(); tell_pages(); }
+void choose() { choose_locked(); tell(); }
 
 void load_all() {
     static std::mutex one;   // (Reload Themes clicked twice)
@@ -911,6 +968,11 @@ bool themes_ready() { return g_ready; }
 void themes_on_media(void (*fn)(const theme_assets::Media&)) {
     { std::lock_guard<std::mutex> lk(g_mu); g_on_media = fn; }
     tell_media();
+}
+
+void themes_on_pages(void (*fn)(const theme_pages::Pages&)) {
+    { std::lock_guard<std::mutex> lk(g_mu); g_on_pages = fn; }
+    tell_pages();
 }
 
 // Guarded read of one token of the current theme's table (no C++ objects here: C2712 on Windows).

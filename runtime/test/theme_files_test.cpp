@@ -232,6 +232,75 @@ int main() {
         CHECK(got == bases);
     }
 
+    // Pages with a background of their own: for each page the theme that was turned on last, and nothing in safe mode or when off.
+    {
+        static theme_pages::Pages now;
+        themes_on_pages([](const theme_pages::Pages& p) {
+            CHECK(g_mu.try_lock());     // nothing of this file is held
+            g_mu.unlock();
+            now = p;
+        });
+        theme_pages::g_can = theme_pages::kDone;
+        ThemeFile a, b;
+        for (auto [t, colour] : {std::pair{&a, "#102030"}, std::pair{&b, "#405060"}}) {
+            load_json(std::string(R"({"name":"One","pages":{"login":{"background":")") + colour + "\"}}}", t->info, t->c, true);
+            CHECK(t->info.colours == 1 && t->info.notes.empty());
+            t->info.file = colour;
+        }
+        const auto files = g_files;
+        const auto enabled = g_enabled;
+        g_enabled = nlohmann::json::array();
+        g_files = {a, b};
+        g_ready = true;
+        themes_set_enabled("#405060", true);
+        CHECK(now[theme_pages::LOGIN].from == 0x405060ff);
+        themes_set_enabled("#102030", true);
+        CHECK(now[theme_pages::LOGIN].from == 0x102030ff);
+        g_safe_mode = SafeMode::Asked;
+        choose();
+        CHECK(!now[theme_pages::LOGIN].set());
+        g_safe_mode = SafeMode::Off;
+        themes_set_enabled("#102030", false);
+        CHECK(now[theme_pages::LOGIN].from == 0x405060ff);
+        themes_set_enabled("#405060", false);
+        CHECK(!now[theme_pages::LOGIN].set());
+        theme_pages::g_can = 0;
+        g_files = files;
+        g_enabled = enabled;
+        g_on_pages = nullptr;
+    }
+
+    // The large backgrounds a theme forgot get the colour of the nearest one it has; what somebody set stays as it is.
+    g_tokens = {"app-frame-background", "background-base-low", "background-base-lower", "background-base-lowest", "chat-background", "text-default"};
+    g_token_idx.clear();
+    for (size_t i = 0; i < g_tokens.size(); i++) g_token_idx[g_tokens[i]] = (int)i;
+    g_plugin_over.clear();
+    // What a table that is all 1 has for each of them with these theme files' colours in it (0 in `mine`: not set).
+    auto shown = [&](int base, std::vector<uint32_t> mine) {
+        for (auto& over : g_file_over) over.clear();
+        for (size_t i = 0; i < mine.size(); i++) if (mine[i]) g_file_over[base].emplace_back((int)i, mine[i]);
+        compose();
+        std::vector<uint32_t> t(g_tokens.size(), 1);
+        for (auto& [i, rgba] : g_over[base]) t[(size_t)i] = rgba;
+        return t;
+    };
+    using Row = std::vector<uint32_t>;
+    constexpr uint32_t A = 0x0a0a0aff, B = 0x0b0b0bff, C = 0x0c0c0cff, D = 0x0d0d0dff, E = 0x0e0e0eff, T = 0xeeeeeeff;
+    for (int base = 0; base < kBases; base++) {
+        CHECK((shown(base, {A, 0, C, D, E, T}) == Row{A, C, C, D, E, T}));    // the page beside the settings menu
+        CHECK((shown(base, {A, B, C, D, E, T}) == Row{A, B, C, D, E, T}));    // nothing forgotten
+        CHECK((shown(base, {0, 0, 0, D, E, 0}) == Row{D, E, E, D, E, 1}));    // the nearest, and the text stays Discord's
+        CHECK((shown(base, {0, 0, 0, 0, E, T}) == Row{1, 1, 1, 1, E, T}));    // one place only: it means that place
+        CHECK((shown(base, {0, 0, 0, 0, 0, T}) == Row{1, 1, 1, 1, 1, T}));
+        CHECK((shown(base, {A, 0, 0x0c0c0c80, 0, 0, 0}) == Row{A, A, 0x0c0c0c80, A, A, 1}));   // one to see through isn't copied
+        for (int other = 0; other < kBases; other++) if (other != base) CHECK(g_over[other].empty());
+    }
+    g_plugin_over["a"][0] = {{1, B}};
+    CHECK((shown(0, {A, 0, C, D, E, T}) == Row{A, B, C, D, E, T}));           // a plugin's colour goes before a filled one
+    g_plugin_over.clear();
+    g_token_idx.erase("background-base-low");                                 // a build without one of them
+    CHECK((shown(0, {A, 0, 0, D, 0, 0}) == Row{A, 1, D, D, D, 1}));
+
     fs::remove_all(root);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

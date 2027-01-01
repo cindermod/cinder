@@ -25,6 +25,12 @@ check("room above and below them", boxes(JSON.parse(slots.get("serverlist-above"
 check("the friends only", /\["0 online"\]/.test(await drawn(2)), true);
 check("the servers only", /\["0 servers"\]/.test(await drawn(1)), true);
 
+// The list is 72 px wide. Discord's 12 px capitals take up to 7.4 px each, so 11 of them would go on in a second line.
+const lines = () => boxes(JSON.parse(slots.get("serverlist-above"))).filter(b => b.t === "text");
+const fits = () => lines().every(l => l.st.nowrap === 1 && l.st.clip === 1 && l.s.trim().length * 7.4 * l.st.size / 12 <= 72);
+await drawn(3);
+check("a short count: Vencord's size, one line", [lines().map(l => l.st.size), fits()], [[12, 12], true]);
+
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
 const request = (guild_id, user_id = "1", status = "PENDING") => ({ guild_id, user_id, status });
 const update = d => flux("GUILD_JOIN_REQUEST_UPDATE", d);
@@ -91,6 +97,8 @@ ready("1", [request("17")]);
 ready("1");
 check("a new login without a list does not inherit old requests", ids(), []);
 update(request("19"));
+ready("1", Array.from({ length: 200 }, (_, i) => request(String(1000 + i))));
+check("200 servers: smaller, still one line", [/"200 servers"/.test(await drawn(3)), fits(), lines().every(l => l.st.size >= 9)], [true, true, true]);
 ready("2", [request("20"), request("21", "2")]);
 check("a different account", ids(), ["21"]);
 C.http("req:POST /auth/logout", "/auth/logout", 0, "{}");

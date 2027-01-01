@@ -344,7 +344,8 @@ def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, 
     monkeypatch.setattr(S, "ROOT", r.root)
     monkeypatch.setattr(S.sign, "__defaults__", (lambda: key_text(r.seed),))
     assert S.main(["look", str(r.folder)]) == 0
-    code = capsys.readouterr().out.split()[-1]
+    looked = capsys.readouterr().out
+    code = looked.split()[-1]
     asked = []
     monkeypatch.setattr(S, "online_manifest", lambda where: asked.append(where))
     assert S.main(["sign", str(r.folder), "--tested", "0" * 64]) == 1
@@ -353,11 +354,22 @@ def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, 
     out = capsys.readouterr()
     assert out.out.startswith("There is no release at https://cinder.inimi.dev/dl yet")     # (said, not only passed over)
     assert out.out.splitlines()[-1].startswith("ALL GOOD: signed") and not out.err
+    # both say which release it is, and each file that the signature is for
+    m = json.loads((r.folder / "manifest.json").read_bytes())
+    for said in (looked, out.out):
+        assert f"Cinder 1.0.0, build 1.0.0+abc, for {', '.join(m['systems'])}, released {m['released']}\n" in said
+        assert all(f"  {make_manifest.sha256_file(r.folder / f['url'])}  {f['url']} (" in said for f in m["files"])
     # what stands in for a release there has files for two systems, so it is no Linux release
     assert asked == ["https://cinder.inimi.dev/dl"] and out.out.endswith(" It belongs at https://cinder.inimi.dev/dl.\n")
     assert not any(line in out.out for line in key_text(r.seed).splitlines())
     assert S.main(["check", str(r.folder), "--tested", code]) == 0
     assert capsys.readouterr().out.startswith("ALL GOOD: ")
+
+
+def test_what_is_said_of_a_release_is_all_shown():
+    """A character that moves the cursor is written out, so that no line can cover another one."""
+    m = {"version": "1.0.0", "build": "1.0.0\x1b[2K", "systems": ["linux"], "released": "now\r", "files": []}
+    assert S.about({"manifest.json": json.dumps(m).encode()}) == r"Cinder 1.0.0, build 1.0.0\x1b[2K, for linux, released now\r"
 
 
 def test_a_reserved_field_that_is_not_empty_is_refused():

@@ -17,6 +17,10 @@
 // emoji_query's callers truncate its Vec with; filter.h). 2.0.101321's callers never truncate, so
 // that drop is not found there and the plugin stays off on that build.
 //
+// On 2.0.102335 the search (emoji_search_scoped, 0x13f67aad) takes what to search for in place of the channel's id:
+// (0, channel id) from emoji_query, or (1, server id) from a caller that is not the autocomplete and is left alone. So the
+// channel is its 4th argument and the limit its 11th.
+//
 // "currentServer" keeps the custom emoji of the server of the channel the search runs in: its 3rd
 // argument is that channel's id (Phoenix looks it up in its channel map and works out the
 // channel's emoji / reaction permissions from it). index.ts sends each server's emoji and
@@ -50,6 +54,10 @@ using u64 = uint64_t;
 using fn_t = u64(__fastcall*)(ARGS12);
 using drop_t = void(__fastcall*)(uint8_t* first, size_t count);
 fn_t g_orig = nullptr;
+#define ARGS13 ARGS12, u64 a13
+#define PASS13 PASS12, a13
+using scoped_t = u64(__fastcall*)(ARGS13);
+scoped_t g_scoped_orig = nullptr;
 drop_t g_drop = nullptr;
 
 constexpr size_t kStride = 0x130;
@@ -154,6 +162,20 @@ u64 __fastcall search_hook(ARGS12) {
     return r;
 }
 
+// a3: 0 for a channel, whose id is a4 (1: a server). a11: the row limit.
+u64 __fastcall scoped_hook(ARGS13) {
+    if ((a3 & 1) || !cinder_plugin_enabled("NoServerEmojis", false)) return g_scoped_orig(PASS13);
+    Shown shown;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        shown = shown_locked();
+    }
+    if (shown == Shown::All) return g_scoped_orig(PASS13);
+    u64 r = g_scoped_orig(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, 0, a12, a13);
+    filter((RVec*)a1, shown, a4, (size_t)a11);
+    return r;
+}
+
 u64 parse_id(const nlohmann::json& id) {
     return id.is_string() ? std::strtoull(id.get<std::string>().c_str(), nullptr, 10) : 0;
 }
@@ -193,13 +215,16 @@ void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
     uint8_t* search = cinder_symbol_opt("emoji_search");
+    const bool scoped = !search;
+    if (scoped) search = cinder_symbol_opt("emoji_search_scoped");
     uint8_t* drop = cinder_symbol_opt("emoji_rows_drop");
     if (!search || !drop) {
         vp_log("NoServerEmojis: emoji autocomplete %s not found on this build, off", search ? "row drop" : "search");
         return;
     }
     g_drop = (drop_t)drop;
-    MH_STATUS st = MH_CreateHook(search, (void*)&search_hook, (void**)&g_orig);
+    MH_STATUS st = scoped ? MH_CreateHook(search, (void*)&scoped_hook, (void**)&g_scoped_orig)
+                          : MH_CreateHook(search, (void*)&search_hook, (void**)&g_orig);
     if (st == MH_OK) st = cinder_enable_hook(search);
     vp_log("NoServerEmojis: hook @ +%#llx (rows dropped by +%#llx): %s", (unsigned long long)(search - exe),
            (unsigned long long)(drop - exe), MH_StatusToString(st));
@@ -210,7 +235,7 @@ void start() {
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Portable: the search's out Vec and row limit, the rows' kind / id (shape-checked as
 // FavoriteEmojiFirst reads them) and Phoenix's own row drop, all from the map. Compared on
-// 2.0.101652 and 2.0.101989.
+// 2.0.101652 and 2.0.101989, and the scoped search on 2.0.102335 (Windows x64, in the files).
 static NativePatch reg{"NoServerEmojis", start, true};
 // Cinder's own state (the ids JS sends), so it runs on every build.
 static NativeHelper h{"NoServerEmojis", "setGuilds", set_guilds, true};

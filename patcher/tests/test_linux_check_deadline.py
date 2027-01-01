@@ -24,7 +24,7 @@ if [ "$1" = "$PATCHER/buildinfo.py" ]; then exec "$PYTHON" "$@"; fi
 [ "$1" = "$PATCHER/linux.py" ] && [ "$2" = --scan-only ] || exit 0
 echo scan >>"$T/log"
 [ "$(cat "$T/result")" = ok ] || exit 1
-: >"$T/data/runtime/libcinder.so"
+: >"$T/data/runtime/libcinder.so"; echo "{}" >"$T/data/runtime/vp-symbols.json"
 printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/phoenix/discord")" "$(stat -Lc '%s %Y %i' "$T/libcinder.so")" >"$T/data/runtime/stamp"
 """
 DISCORD = """#!/bin/sh
