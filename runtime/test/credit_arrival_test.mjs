@@ -50,6 +50,17 @@ answer({ id, username: "fresh" });
 await settle();
 check("only the confirmed answer appears", [show(), scheduled], ["fresh", 1]);
 
+const cards = () => [...provider().keys()];
+const both = ["credit:0:avatar", "credit:0:name"];
+check("older desktop without capability information", cards(), both);
+C.host = { full: () => false, has: feature => feature !== "image.paint" };
+check("a desktop without pictures still prepares the name", cards(), ["credit:0:name"]);
+C.host = { full: () => false, has: () => true };
+check("pictures becoming available reuse the lookup", [cards(), calls], [both, 2]);
+C.host = { full: () => true, has: () => false };
+check("a host that draws its own pictures keeps the avatar", cards(), both);
+delete C.host;
+
 generation++;
 show();
 refuse({ status: 403 });

@@ -84,22 +84,36 @@ export function findOption(args, name, fallbackValue) {
 
 // "name:value" tokens (value may be quoted) -> { name: rawValue }.
 const TOKEN = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
-function tokenize(rest) {
-    const out = {};
+function tokenize(rest, opts) {
+    const raw = Object.create(null);
+    const flag = opts.find(o => o.type === ApplicationCommandOptionType.BOOLEAN);
+    // A missing switch can toggle SilentTyping or make a tag public. Reject bad input
+    // instead of treating a misspelled, empty or repeated option as the default.
+    const usage = flag && `Check the options. Use ${flag.name}:true or ${flag.name}:false`;
     const re = new RegExp(TOKEN);
     let m;
-    while ((m = re.exec(rest))) out[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3];
-    return out;
+    while ((m = re.exec(rest))) {
+        if (flag && (m[1] in raw || !opts.some(o => o.name === m[1]))) throw usage;
+        raw[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3];
+    }
+    // An attachment can also be requested as a bare "image" or "image:".
+    const words = new Set(rest.replace(new RegExp(TOKEN), " ").split(/\s+/).filter(Boolean));
+    if (flag) for (const word of words) {
+        if (!opts.some(o => o.type === ApplicationCommandOptionType.ATTACHMENT && (word === o.name || word === o.name + ":")))
+            throw usage;
+    }
+    return { raw, words };
 }
-// The words outside "name:value" tokens ("image" and "image:" for an ATTACHMENT option).
-const bareWords = rest => new Set(rest.replace(new RegExp(TOKEN), " ").split(/\s+/).filter(Boolean));
 
 function convert(opt, raw) {
     const T = ApplicationCommandOptionType;
     switch (opt.type) {
         case T.INTEGER: { const n = parseInt(raw, 10); if (Number.isNaN(n)) throw `${opt.name} must be a whole number`; return n; }
         case T.NUMBER: { const n = Number(raw); if (Number.isNaN(n)) throw `${opt.name} must be a number`; return n; }
-        case T.BOOLEAN: return /^(true|yes|1|on)$/i.test(raw);
+        case T.BOOLEAN:
+            if (/^(true|yes|1|on)$/i.test(raw)) return true;
+            if (/^(false|no|0|off)$/i.test(raw)) return false;
+            throw `${opt.name} must be true or false`;
         case T.USER: case T.CHANNEL: case T.ROLE: case T.MENTIONABLE: {
             const id = /(\d{15,22})/.exec(raw)?.[1];
             if (!id) throw `${opt.name} must be a mention or an id`;
@@ -127,8 +141,7 @@ export function parseArgs(cmd, rest) {
         if (!text && opts[0].required) throw `${opts[0].name} is required`;
         return text ? [{ name: opts[0].name, type: T.STRING, value: text, focused: undefined }] : [];
     }
-    const raw = tokenize(rest);
-    const words = bareWords(rest);
+    const { raw, words } = tokenize(rest, opts);
     const args = [];
     for (const opt of opts) {
         // Named, it is asked for when the command runs (askForFiles): its value is set then.
@@ -228,7 +241,7 @@ C.runCommand = (text, channelId) => {
         commands.get(command.name) === entry;
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
-    const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
+    const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null, isCurrent: current };
     C.runAs(entry.owner, () => Promise.resolve().then(async () => {
         if (!current()) return;
         const args = parseArgs(command, rest);

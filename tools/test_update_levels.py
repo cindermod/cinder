@@ -171,7 +171,8 @@ def test_interaction_checks_match_plugin_directories_and_shared_dispatchers():
     assert not focused("runtime/plugins/unitConverterExtra/index.tsx")
     assert set(units) < set(focused("runtime/js/@api/ContextMenu.js"))
     sends = focused("runtime/js/@api/MessageEvents.js")
-    assert sends == focused("runtime/plugins/silentMessageToggle/index.tsx")
+    assert "runtime/test/chat_buttons_test.mjs" not in sends
+    assert sorted(sends + ["runtime/test/chat_buttons_test.mjs"]) == focused("runtime/plugins/silentMessageToggle/index.tsx")
     assert "runtime/test/desktopcancel_test.mjs" in sends
     assert "runtime/test/later_test.mjs" in sends
     assert "runtime/test/pindms_test.mjs" not in sends
@@ -191,3 +192,117 @@ def test_combined_interactions_keep_the_baseline_and_each_test_once():
     for plugin in plugins:
         assert levels.interaction_checks({plugin})
         assert set(levels.interaction_checks({plugin})) <= set(selected)
+
+
+def test_user_plugin_release_checks_follow_the_changed_feature():
+    def focused(*paths):
+        return set(levels.plan(paths)["test_files"]["L2"]) - set(levels.TEST_FILES["L2"])
+
+    lifetime = focused("runtime/js/cinder/userplugins.js")
+    assert {"runtime/test/userplugins_test.mjs", "runtime/test/user_modules_test.sh",
+            "runtime/test/watch_folder_test.cmd", "runtime/test/user_plugins_test.sh"} <= lifetime
+    imports = focused("runtime/core/user_zips.h")
+    assert {"runtime/test/dev_files_test.cmd", "runtime/test/user_zips_test.sh"} <= imports
+    assert focused("runtime/core/user_remove.h") == lifetime | imports
+    editor = focused("runtime/types/user/newPlugin.tsx")
+    assert {"runtime/test/plugin_types_test.mjs", "runtime/test/new_plugin_test.mjs"} <= editor
+    assert editor == focused("runtime/types/@api/Settings.d.ts") == focused("runtime/tools/new-plugin.mjs")
+    native = focused("runtime/core/native_plugins.cpp")
+    assert {"runtime/test/native_plugins_test.cmd", "runtime/test/user_native_test.sh",
+            "runtime/test/broken_test.sh"} <= native
+    assert native.isdisjoint(lifetime | imports | editor)
+    assert focused("runtime/core/plugin_notes.h") == lifetime
+    assert focused("runtime/core/plugin_start_notes.h") == native | lifetime
+    assert focused("runtime/core/plugin_data.h") == lifetime | (imports & editor)
+    assert focused("runtime/core/starter_click.h") == imports & editor
+    for name in ("run_tool.h", "run_tool.cpp", "broken.h", "broken.cpp"):
+        assert focused("runtime/core/" + name) == native
+    assert "runtime/test/native_plugins_test.cmd" in focused("runtime/core/zip_read.cpp")
+    assert "runtime/test/broken_test.sh" in focused("runtime/core/platform_win.cpp")
+    for path in ["runtime/js/@components/CodeBlock.js", "runtime/ui/settings_ui.cpp"]:
+        assert focused(path) == {"runtime/test/userplugins_test.mjs"}
+    stores = focused("runtime/js/cinder/stores.js")
+    assert "runtime/test/userplugins_test.mjs" in stores
+    assert stores.isdisjoint(native | imports | editor)
+    assert not focused("runtime/core/user_plugins_extra.h", "runtime/types-old/user/file.d.ts")
+    combined = focused("runtime/core/dev_files.h")
+    assert combined == lifetime | imports | editor | native == focused("runtime/core/user_folder.h")
+    assert all((levels.ROOT / path).is_file() for path in combined)
+
+
+def test_user_plugin_checks_are_additive_and_only_list_tests():
+    paths = ["runtime/core/user_plugins.h", "runtime/core/user_remove.h", "runtime/types/user/tsconfig.json",
+             "runtime/core/native_plugins.cpp", "runtime/js/cinder/stores.js", "launcher/updater.py"]
+    plan = levels.plan(paths)
+    assert plan == levels.plan(reversed(paths + paths))
+    assert plan["level"] == "L3" and "L3" in plan["test_files"]
+    selected = plan["test_files"]["L2"]
+    assert selected[:len(levels.TEST_FILES["L2"])] == list(levels.TEST_FILES["L2"])
+    assert len(selected) == len(set(selected))
+    assert set(levels.user_plugin_checks(set(paths))) <= set(selected)
+    assert "runtime/test/session_stores_test.mjs" in selected
+    assert levels.plan(["runtime/test/userplugins_test.mjs", "website/test_site.py"])["test_files"] == {}
+
+
+def test_windows_shortcut_checks_do_not_require_a_runtime_change():
+    for path in ["launcher/shortcut.py", "launcher/cinder.py", "launcher/updater.py"]:
+        plan = levels.plan([path])
+        assert list(plan["test_files"]) == ["L3"]
+        selected = plan["test_files"]["L3"]
+        assert {"launcher/tests/test_shortcuts.py", "launcher/tests/test_icon_after_update.py"} <= set(selected)
+        assert ("launcher/tests/test_sign_in_entry.py" in selected) == (path == "launcher/cinder.py")
+    assert levels.plan(["launcher/cinder_mac.py"])["test_files"]["L3"] == list(levels.TEST_FILES["L3"])
+
+
+def test_installer_checks_do_not_request_a_client_rebuild():
+    for path in ("installer/installer.cpp", "installer/manifest.xml",
+                 "CinderInstaller-windows-x86_64.exe", "CinderInstaller-windows-aarch64.exe"):
+        plan = levels.plan([path])
+        assert plan["level"] is None and not plan["changes"]
+        assert plan["windows_client"] == "keep published client build"
+        assert list(plan["test_files"]) == ["Windows installer"]
+        assert {"launcher/tests/test_installer_swap.py", "launcher/tests/test_uninstall_last.py",
+                "launcher/tests/test_uninstall_lists.py", "installer/tests/phoenix_test.cmd"} <= set(plan["test_files"]["Windows installer"])
+
+
+def test_windows_script_and_installer_keep_startup_and_rollback_cases():
+    script = "install/install.ps1"
+    files = levels.plan([script])["test_files"]
+    assert list(files) == ["L3"]
+    expected = {"install/tests/test_discord_startup.ps1", "install/tests/test_restore_shortcuts.ps1",
+                "install/tests/test_entry_points_last.ps1", "install/tests/test_swap_recovery.ps1",
+                "launcher/tests/test_app_swap.py", "launcher/tests/test_uninstall_lists.py"}
+    assert expected <= set(files["L3"])
+    paths = [script, "installer/installer.cpp", "launcher/cinder.py", "launcher/shortcut.py",
+             "launcher/updater.py", "runtime/plugins/updater/index.tsx", "runtime/core/updater_native.cpp"]
+    plan = levels.plan(paths)
+    assert plan == levels.plan(reversed(paths + paths))
+    assert plan["level"] == "L3" and plan["windows_client"] == "review new client build"
+    selected = [name for group in plan["test_files"].values() for name in group]
+    for path in paths:
+        for group in levels.plan([path])["test_files"].values():
+            assert set(group) <= set(selected)
+    for name in expected | {"launcher/tests/test_shortcuts.py", "runtime/test/updater_toast_test.mjs"}:
+        assert selected.count(name) == 1
+    assert all((levels.ROOT / name).is_file() for name in selected)
+
+
+def test_updater_advice_follows_the_plugin_and_its_native_input():
+    for path in ("runtime/plugins/updater/index.tsx", "runtime/plugins/updater/helper.ts", "runtime/core/updater_native.cpp"):
+        plan = levels.plan([path])
+        assert plan["level"] == "L2" and list(plan["test_files"]) == ["L2"]
+        assert {"runtime/test/updater_test.mjs", "runtime/test/updater_toast_test.mjs"} <= set(plan["test_files"]["L2"])
+    assert levels.plan(["runtime/plugins/updaterExtra/index.ts"])["test_files"]["L2"] == list(levels.TEST_FILES["L2"])
+    assert levels.plan(["launcher/tests/test_shortcuts.py", "install/tests/test_discord_startup.ps1",
+                        "installer/tests/phoenix_test.cmd", "runtime/test/updater_toast_test.mjs"])["test_files"] == {}
+
+
+def test_chat_button_checks_follow_the_shared_renderer():
+    case = "runtime/test/chat_buttons_test.mjs"
+    assert (levels.ROOT / case).is_file()
+    for path in ["runtime/js/@api/ChatButtons.js", "runtime/js/cinder/ui.js", "runtime/ui/ui_inject.cpp",
+                 "runtime/js/@api/Settings.js", "runtime/js/@webpack/common.js",
+                 "runtime/plugins/translate/index.tsx", "runtime/plugins/silentMessageToggle/helpers.ts"]:
+        assert case in levels.plan([path])["test_files"]["L2"]
+    for path in ["runtime/plugins/unitConverter/index.tsx", "runtime/plugins/translateMore/index.tsx"]:
+        assert case not in levels.plan([path])["test_files"]["L2"]

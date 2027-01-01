@@ -10,6 +10,7 @@
 // state.guildId or state.channelId), custom emoji, timestamps and masked links read as Discord
 // shows them. Parser has Vencord's whole surface: every parse* (an array of nodes), the *ToAST ones
 // (text nodes) and the rule tables (rules that never match: a port reads them without throwing).
+import { graphemePrefix } from "cinder/graphemes";
 import { ChannelStore, GuildStore, UserStore } from "cinder/stores";
 
 const C = globalThis.__cinder;
@@ -18,7 +19,7 @@ const roleOf = (guildId, id) => GuildStore.getRole?.(guildId, id) ?? GuildStore.
 
 const pad = n => String(n).padStart(2, "0");
 const time = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-// Discord's <t:unix:style>: t, T, d, D, f (the default), F, R.
+// Discord's <t:unix:style>: t, T, d, D, f (the default), F, s, S, R.
 export function formatTimestamp(seconds, style = "f", now = Date.now()) {
     const d = new Date(seconds * 1000);
     if (isNaN(d)) return String(seconds);
@@ -26,6 +27,8 @@ export function formatTimestamp(seconds, style = "f", now = Date.now()) {
         case "t": return time(d);
         case "T": return `${time(d)}:${pad(d.getSeconds())}`;
         case "d": return d.toLocaleDateString();
+        case "s": return `${d.toLocaleDateString()} ${time(d)}`;
+        case "S": return `${d.toLocaleDateString()} ${time(d)}:${pad(d.getSeconds())}`;
         case "D": return d.toDateString().slice(4);
         case "F": return `${d.toDateString()} ${time(d)}`;
         case "R": {
@@ -61,7 +64,7 @@ const TOKEN = new RegExp([
     /<#(\d+)>/.source,                                   // 8 channel
     /<\/([\w -]+):\d+>/.source,                          // 9 slash command
     /<a?(:\w+:)\d+>/.source,                             // 10 custom emoji
-    /<t:(-?\d+)(?::([tTdDfFR]))?>/.source,               // 11, 12 timestamp
+    /<t:(-?\d+)(?::([tTdDfFRsS]))?>/.source,               // 11, 12 timestamp
     /@(?:everyone|here)\b/.source,                       // @everyone / @here
 ].join("|"), "g");
 function tokens(text, state, kept) {
@@ -148,18 +151,25 @@ function spoilerEnd(text, from) {
 // The first `max` characters. A spoiler that doesn't fit becomes ||spoiler||: cut in the middle it would
 // have no end any more, and its beginning would be shown.
 export function cutText(text, max) {
+    let prefix;
     for (let i = 0; i < Math.min(max, text.length);) {
         const skip = skipAt(text, i);
         if (skip >= 0) { i = skip; continue; }
         if (!text.startsWith("||", i)) { i++; continue; }
         const e = spoilerEnd(text, i + 2);
         if (e < 0) break;
-        if (e + 2 > max) return text.slice(0, i) + "||spoiler||";
+        // A combining mark after the closing bars can pull the last bar past the cut too.
+        if (e + 2 > max || e + 2 > (prefix ??= graphemePrefix(text, max)).length) return text.slice(0, i) + "||spoiler||";
         i = e + 2;
     }
-    return text.slice(0, max);
+    return prefix ?? graphemePrefix(text, max);
 }
-function hideSpoilers(text) {
+// Discord marks an attachment by its flag or by the start of its file name.
+export function isSpoilerAttachment(file) {
+    return ((file?.flags ?? 0) & (1 << 3)) !== 0 || String(file?.filename ?? "").startsWith("SPOILER_");
+}
+
+export function hideSpoilers(text, replacement = "||spoiler||") {
     if (!text.includes("||")) return text;
     let out = "";
     for (let i = 0; i < text.length;) {
@@ -174,13 +184,30 @@ function hideSpoilers(text) {
             if (e < 0) { out += text.slice(i); break; }   // no closer outside code: nothing after opens one
             // Every spoiler, one-line ones too: its words are hidden anyway, and handed on as typed a
             // || in its code or escapes would end it early in inlineText.
-            out += "||spoiler||";
+            out += typeof replacement === "function" ? replacement() : replacement;
             i = e + 2;
             continue;
         }
         out += text[i++];
     }
     return out;
+}
+
+// Compare the URL Discord put on the embed with the one that was typed.
+// A second, visible copy of the same address still gets its own preview.
+export function spoilerLinkTest(text) {
+    const visible = hideSpoilers(text, " ");
+    if (text === visible) return () => false;
+    const href = url => {
+        try { return new URL(url).href; } catch { return url; }
+    };
+    const normalize = s => s.replace(/https?:\/\/[^\s<>|)]+/gi, href);
+    const all = normalize(text), open = normalize(visible);
+    return url => {
+        if (!url) return false;
+        const key = href(url);
+        return (text.includes(url) || all.includes(key)) && !visible.includes(url) && !open.includes(key);
+    };
 }
 
 // Vencord's Parser.parse(content, inline?, state?): an array of nodes (one element: the blocks in a

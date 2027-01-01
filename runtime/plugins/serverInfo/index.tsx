@@ -17,8 +17,15 @@
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { GuildStore, Menu } from "@webpack/common";
+import { accountCertain, GuildAvailabilityStore } from "cinder/stores";
 
 import { openGuildInfoModal } from "./GuildInfoModal";
+
+function currentGuild(id: string) {
+    if (!accountCertain() || GuildAvailabilityStore.isUnavailable(id)) return;
+    const guild = GuildStore.getGuild(id);
+    return typeof guild?.name === "string" && guild.name ? guild : undefined;
+}
 
 export default definePlugin({
     name: "ServerInfo",
@@ -32,13 +39,17 @@ export default definePlugin({
 
     contextMenus: {
         "guild-context"(children, { guild }) {
-            if (!guild?.id) return;
+            const id = guild?.id;
+            if (!id || !currentGuild(id)) return;
             children.push(
                 <Menu.MenuItem
                     id="vc-server-info"
                     label="Server Info"
                     icon="CircleInformation"
-                    action={() => openGuildInfoModal(GuildStore.getGuild(guild.id) ?? guild)}
+                    freshNavAction action={() => {
+                        const current = currentGuild(id);
+                        if (current) openGuildInfoModal(current);
+                    }}
                 />
             );
         },

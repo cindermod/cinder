@@ -22,8 +22,8 @@ function cdnURL({ path, id, hash, size, canAnimate = false, canWebP = true }) {
 }
 
 export const IconUtils = {
-    getUserAvatarURL(user, canAnimate = false, size = 128) {
-        return cdnURL({ path: "avatars", id: user.id, hash: user.avatar, size, canAnimate }) ?? IconUtils.getDefaultAvatarURL(user.id, user.discriminator);
+    getUserAvatarURL(user, canAnimate = false, size = 128, canWebP = true) {
+        return cdnURL({ path: "avatars", id: user.id, hash: user.avatar, size, canAnimate, canWebP }) ?? IconUtils.getDefaultAvatarURL(user.id, user.discriminator);
     },
     getDefaultAvatarURL(id, discriminator) {
         const discrim = parseInt(discriminator ?? "", 10) || 0;

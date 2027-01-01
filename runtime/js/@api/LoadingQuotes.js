@@ -21,24 +21,39 @@
 // up to 1000 bytes each and 1000 in all.
 const N = globalThis.__native;
 
-const sources = new Map();   // id -> { quotes, discord }
+const C = globalThis.__cinder;
+// Keep earlier providers of an id until the file that supplied them goes
+// away. A new copy can fail after setting its quotes, before start().
+const sources = new Map();
+const keyOf = (source, id) => JSON.stringify([source, id]);
+
+function drop(source, id) {
+    let changed = false;
+    for (const [key, entry] of sources) {
+        if (id !== undefined && entry.id !== id) continue;
+        if (C.registeredBy(entry.source, source)) { sources.delete(key); changed = true; }
+    }
+    if (changed) push();
+}
+C.removed.add(name => drop(name));
 
 function push() {
     const all = {};
-    for (const [id, s] of sources) all[id] = s;
+    for (const { id, value } of sources.values()) all[id] = value;
     return !!N.loadingQuotes?.(JSON.stringify(all));
 }
 
 export function setLoadingQuotes(id, quotes, { discord = false } = {}) {
     if (typeof id !== "string" || !id) throw new TypeError("setLoadingQuotes: id must be a non-empty string");
     const list = (Array.isArray(quotes) ? quotes : []).filter(q => typeof q === "string" && q.length > 0);
-    sources.set(id, { quotes: list, discord: !!discord });
+    const source = C.registrationSource(), key = keyOf(source, id);
+    sources.delete(key);   // last provider wins
+    sources.set(key, { source, id, value: { quotes: list, discord: !!discord } });
     return push();
 }
 
 export function removeLoadingQuotes(id) {
-    if (!sources.delete(id)) return;
-    push();
+    if (typeof id === "string") drop(C.registrationSource(), id);
 }
 
 export function loadingQuotesSupported() {

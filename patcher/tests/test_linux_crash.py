@@ -90,7 +90,7 @@ def test_two_crashes_turn_plugins_off_and_a_third_turns_cinder_off():
         assert linux.exited(h.root, KEY, 134, 5, tell, safe=True) == linux.EXIT_STOCK
         key, why = linux.read_stock(h.root)
         assert key == KEY and "closed 3 times right after starting with Cinder, also with plugins off" in why, why
-        assert len(calls) == 2 and f"To try now: right-click its icon in the app menu, or run {linux.cinder_command()} --retry" in calls[1][1], calls
+        assert len(calls) == 2 and f"To try now: run {linux.cinder_command()} --retry (or right-click its icon" in calls[1][1], calls
         # the launcher says it once: told is fresh, so its next start does not notify again
         assert os.path.isfile(os.path.join(h.root, "runtime", "told"))
 
@@ -682,7 +682,7 @@ def test_shell_a_discord_that_does_not_open_without_cinder_either():
         with open(cli, "w") as f:
             f.write(f'import sys\nopen({calls!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")\nsys.exit({linux.EXIT_LOOK} if "--exited-without" in sys.argv else 0)\n')
         with open(os.path.join(t, "bin", "notify-send"), "w") as f:
-            f.write(f"#!/bin/sh\necho \"$3\" >>'{said}'\n")
+            f.write(f"#!/bin/sh\necho \"$5\" >>'{said}'\n")
         os.chmod(os.path.join(t, "bin", "notify-send"), 0o755)
         s.env["PATH"] = f"{t}/bin:{s.env['PATH']}"
         linux.write_launcher({"launcher": s.launcher, "python": sys.executable, "cli": cli, "phoenix": os.path.join(t, "discord"),
@@ -898,6 +898,57 @@ def test_shell_a_logout_tells_discord_once():
                     time.sleep(0.1)
                 p.wait(timeout=20)
             assert open(signals).read().split() == ["up", *want, "saved"] and p.returncode == 0, (everybody, sent, open(signals).read())
+
+
+ROUNDS = """
+note() { echo /dev/null; }
+say() { :; }
+check_due() { false; }
+stand_in() { n=$((round %% 50 * 20)); while [ $n -gt 0 ]; do n=$((n - 1)); done; }   # a Discord that ends at once, or a little later
+bin=stand_in data=$T lib='' pre='' safe='' round=0
+while [ $round -lt 400 ]; do
+%s
+   round=$((round + 1))
+done
+echo "all $round"
+"""
+
+
+def test_shell_a_discord_that_ends_at_once_leaves_nothing_behind():
+    """The part of the launcher from Discord's start to its end, many times, in each sh it can run in. The helper in the background is
+    told to end while it still starts, and has to end with its sleep of half an hour."""
+    if sys.platform != "linux" or not shutil.which("sh"):
+        raise unittest.SkipTest("the shell launcher runs on Linux")
+    left = {}
+    for name in filter(shutil.which, ("sh", "dash", "bash", "busybox")):
+        with tempfile.TemporaryDirectory() as t:
+            text = open(shell_home(t).launcher).read()
+            part = text[text.rindex("t0=$(date +%s)"):text.index("# linux.py counts it")]
+            helpers = "".join(name + text.split(name, 1)[1].split("\n}", 1)[0] + "\n}\n" for name in ("pass_signals() {", "wait_for_discord() {"))
+            assert "kill $look" in part
+            with open(os.path.join(t, "rounds"), "w") as f:
+                f.write(helpers + ROUNDS % part)
+            # (Started as sh, which is what bash and busybox go by. And in a group of its own.)
+            p = subprocess.Popen(["sh", f.name], executable=shutil.which(name), env={"T": t, "HOME": t, "PATH": "/usr/bin:/bin"}, text=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+            try:
+                assert p.communicate(timeout=60)[0] == "all 400\n", name
+                deadline = time.time() + 10
+                while (rest := in_group(p.pid)) and time.time() < deadline:
+                    time.sleep(0.05)
+                if rest:
+                    left[name] = len(rest), sorted(set(rest))
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(p.pid, signal.SIGKILL)
+    assert not left, left
+
+
+def in_group(pgid):
+    """What still runs in this process group."""
+    out = subprocess.run(["ps", "-eo", "pgid=,stat=,args="], capture_output=True, text=True).stdout
+    rows = [line.split(None, 2) for line in out.splitlines()]
+    return [row[2] for row in rows if row[0] == str(pgid) and not row[1].startswith("Z")]
 
 
 def test_shell_a_stock_marker_for_another_stamp_is_ignored():

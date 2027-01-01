@@ -145,11 +145,13 @@ function About() {
             {hasEnglishVoices && (
                 <>
                     <Heading className={Margins.top20 + " " + Margins.bottom8}>Play Example Sounds</Heading>
-                    {types.map(t => (
-                        <Button key={t} onClick={() => playSample(t)}>
-                            {wordsToTitle([t])}
-                        </Button>
-                    ))}
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        {types.map(t => (
+                            <Button key={t} onClick={() => playSample(t)}>
+                                {wordsToTitle([t])}
+                            </Button>
+                        ))}
+                    </div>
                 </>
             )}
             {errorComponent}
@@ -257,11 +259,14 @@ function clean(str: string) {
 }
 
 function formatText(str: string, user: string, channel: string, displayName: string, nickname: string) {
-    return str
-        .replaceAll("{{USER}}", clean(user) || (user ? "Someone" : ""))
-        .replaceAll("{{CHANNEL}}", clean(channel) || "channel")
-        .replaceAll("{{DISPLAY_NAME}}", clean(displayName) || (displayName ? "Someone" : ""))
-        .replaceAll("{{NICKNAME}}", clean(nickname) || (nickname ? "Someone" : ""));
+    // Names may look like placeholders. Only read placeholders from the template.
+    const values: Record<string, string> = {
+        USER: clean(user) || (user ? "Someone" : ""),
+        CHANNEL: clean(channel) || "channel",
+        DISPLAY_NAME: clean(displayName) || (displayName ? "Someone" : ""),
+        NICKNAME: clean(nickname) || (nickname ? "Someone" : ""),
+    };
+    return str.replace(/\{\{(USER|CHANNEL|DISPLAY_NAME|NICKNAME)\}\}/g, (_, field) => values[field]);
 }
 
 // For every user, channelId and oldChannelId will differ when moving channel.

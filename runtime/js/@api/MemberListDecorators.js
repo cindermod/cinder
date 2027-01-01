@@ -4,11 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Vencord: src/api/MemberListDecorators.tsx. On Phoenix a decorator is shown after the name in a
-// server member list row: strings, numbers, the text inside returned elements and <svg> icons (no
-// tooltips; the text takes the name's colour). A plugin can also define
-// renderMemberListDecorator(props) in definePlugin. Phoenix's DM list has no slot yet, so
-// onlyIn "dms" decorators are kept but not shown.
+// See Vencord's src/api/MemberListDecorators.tsx. On supported builds, decorators appear
+// after names in server member lists and DM rows. Pass "guilds" or "dms" to limit the list.
+// A plugin can also define renderMemberListDecorator(props) in definePlugin. The row
+// passes props.type as "guild" or "dm".
 const C = globalThis.__cinder;
 
 export const decoratorsFactories = C.memberListDecorators;

@@ -19,3 +19,40 @@ constexpr PagePart page_part(std::string_view name) {
     if (starts("switch_") || starts("button_") || name == "child_button") return PagePart::kWidgets;
     return PagePart::kPages;
 }
+
+// Sidebar entries that Phoenix already offers stay direct shortcuts. On the Cinder page,
+// reach the same content even on a build that has room for only two sidebar entries.
+enum class CinderTab : unsigned { General, Plugins, Themes, Development };
+struct CinderTabLayout {
+    bool themes;
+    bool inline_themes;
+    bool development;
+
+    constexpr bool show_tabs(int sidebar) const {
+        return sidebar == 0 && ((themes && inline_themes) || development);
+    }
+
+    constexpr bool visible(CinderTab tab) const {
+        return tab == CinderTab::General || tab == CinderTab::Plugins ||
+               (tab == CinderTab::Themes && themes) || (tab == CinderTab::Development && development);
+    }
+};
+
+struct CinderTabs {
+    CinderTab selected = CinderTab::General;
+    int host = -1;
+
+    bool select(CinderTab tab, CinderTabLayout layout) {
+        if (!layout.show_tabs(host) || !layout.visible(tab)) return false;
+        selected = tab;
+        return true;
+    }
+
+    CinderTab page(int sidebar, CinderTabLayout layout) {
+        host = sidebar;
+        if (!layout.show_tabs(sidebar) || !layout.visible(selected)) selected = CinderTab::General;
+        if (sidebar == 1) return CinderTab::Plugins;
+        if (sidebar == 2 && layout.themes && !layout.inline_themes) return CinderTab::Themes;
+        return selected;
+    }
+};

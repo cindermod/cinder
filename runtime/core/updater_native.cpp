@@ -13,6 +13,7 @@
 // the natives say {supported: false} and do nothing.
 #include "core/updater_native.h"
 #include "core/file_writer.h"
+#include "core/js.h"
 #include "core/json_get.h"
 #include "core/log.h"
 #include "core/platform.h"
@@ -85,7 +86,8 @@ fs::path home() { return plat::data_dir(); }
 
 // launcher.json's "updates", as launcher/updater.py takes it (mode_now, on Linux the one in patcher/linux_update.py). chosen:
 // whether there is one. A value nobody knows, or a file that is there but can't be read, is never more automatic than "notify".
-std::string update_mode(bool* chosen = nullptr) {
+std::string update_mode(bool* chosen = nullptr, bool* handles_links = nullptr) {
+    if (handles_links) *handles_links = false;
     if (chosen) *chosen = true;
     fs::path h = home();
     std::string text;
@@ -100,6 +102,8 @@ std::string update_mode(bool* chosen = nullptr) {
         cfg = json::parse(text, nullptr, false, true);
         if (!cfg.is_object()) return "notify";
     }
+    // Stable Replace registers Discord links. Keep the actual command private.
+    if (handles_links) *handles_links = !str_of(cfg, "url_handler").empty();
     if (cfg.contains("updates")) {
         std::string m = str_of(cfg, "updates");
         return m == "auto" || m == "off" ? m : "notify";
@@ -244,13 +248,14 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         }
 #endif
         fs::path h = home();
-        bool chosen = false;
-        std::string mode = update_mode(&chosen);
+        bool chosen = false, handles_links = false;
+        std::string mode = update_mode(&chosen, &handles_links);
         bool requested = path_exists(h.empty() ? h : h / "update-request.json");
         json j = {
             {"supported", kSupported},
 #ifdef _WIN32
             {"platform", "windows"},
+            {"handlesLinks", handles_links},
 #elif defined(__linux__)
             {"platform", "linux"},
 #else
@@ -357,6 +362,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
                off ? ", updates off" : "");
         return JS_FALSE;
     }
+    cinder_js_last_jobs();
     vp_log("updater ui: closing Discord so the launcher installs Cinder %s and starts it again",
            str_of(st, "latest", "?").c_str());
     cinder_settings_flush();
@@ -382,6 +388,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
                can_start ? "" : ", no launcher to start Discord again", shown ? "" : ", not the release that was shown");
         return JS_FALSE;
     }
+    cinder_js_last_jobs();   // (before the helper starts: one of them may ask for the restart too)
     json c = linux_conf();
     std::string py = str_of(c, "python"), cli = str_of(c, "cli"), data = h.string();
     std::string pid = std::to_string(getpid());
@@ -436,6 +443,7 @@ JSValue cinder_n_discord_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) 
     std::string ready = str_of(end, "ready");
     bool watcher = watcher_running(), doomed = watcher && g_watcher_in_our_job && job_kills_on_close();
     if (!installed() || !waits || ready.empty() || !watcher || doomed) return JS_FALSE;   // (asked again every 2 seconds)
+    cinder_js_last_jobs();
     vp_log("updater ui: closing Discord so the launcher opens the newer one");
     cinder_settings_flush();
     cinder_files_flush();

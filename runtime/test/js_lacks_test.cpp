@@ -20,8 +20,9 @@
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; std::printf("line %d: %s\n", __LINE__, #c); } } while (0)
 
-static const PluginDef* plugin(const char* name) {
-    for (const PluginDef& p : cinder_plugins()) if (!strcmp(p.name, name)) return &p;
+static PluginList::Record plugin(const char* name) {
+    const auto all = cinder_plugins();
+    for (size_t i = 0; i < all.size(); i++) if (!strcmp(all[i].name, name)) return all.pin(i);
     return nullptr;
 }
 
@@ -69,13 +70,15 @@ int main(int argc, char** argv) {
     cinder_js_start();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-    const PluginDef *pins = plugin("PinDMs"), *reply = plugin("QuickReply"), *info = plugin("ServerInfo"), *translate = plugin("Translate");
-    CHECK(pins && reply && info && translate);
+    const auto pins = plugin("PinDMs"), reply = plugin("QuickReply"), info = plugin("ServerInfo"), translate = plugin("Translate"),
+               urls = plugin("CopyUserURLs");
+    CHECK(pins && reply && info && translate && urls);
     if (g_fail) return 1;
     CHECK(pins->off && !strcmp(pins->off, "Does nothing on this version of Discord: Cinder can't find what it changes there. It starts by itself once this works"));
     CHECK(reply->off && !strcmp(reply->off, "Does nothing on Linux yet. Missing: keyboard shortcuts. It starts by itself once this works") && !reply->part && !reply->note);
     CHECK(!info->off && info->part && info->note && strstr(info->note, "Not available on Linux yet: pictures in what Cinder shows"));
-    CHECK(!translate->off && !translate->part && !translate->note);
+    CHECK(!translate->off && translate->part && translate->note && strstr(translate->note, "Not available on Linux yet: buttons in the bar over a message"));
+    CHECK(!urls->off && !urls->part && !urls->note);   // nothing is missing
     // off whatever the switch says, and the switch stays as the user left it
     CHECK(cinder_plugin_blocked("PinDMs") && !cinder_plugin_enabled("PinDMs", false) && cinder_setting_bool("PinDMs", "enabled", false));
     CHECK(!cinder_plugin_blocked("ServerInfo") && !cinder_plugin_blocked("Translate") && cinder_plugin_enabled("Translate", false));
@@ -84,7 +87,8 @@ int main(int argc, char** argv) {
     std::map<std::string, nlohmann::json> said;
     for (const auto& p : h["plugins"]) said[p["name"]] = p;
     CHECK(said["QuickReply"]["on"] == true && said["QuickReply"]["off"] == reply->off && !said["QuickReply"].contains("lacks"));
-    CHECK(said["ServerInfo"]["on"] == false && said["ServerInfo"]["lacks"] == info->note && !said.count("Translate"));
+    CHECK(said["ServerInfo"]["on"] == false && said["ServerInfo"]["lacks"] == info->note && !said.count("CopyUserURLs"));
+    CHECK(said["Translate"]["on"] == true && said["Translate"]["lacks"] == translate->note && !said["Translate"].contains("off"));
     CHECK(h["features"]["hook.PinDMs"]["why"] == "not found: dm_sort_key" && h["features"]["keys"]["state"] == "no");
 
     std::printf("%d/%d checks passed (the plugins started in %.1f ms)\n", g_checks - g_fail, g_checks, ms);

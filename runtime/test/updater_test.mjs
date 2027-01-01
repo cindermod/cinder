@@ -153,7 +153,7 @@ check("staged, linux: says when it installs there", U.tell(mk({ state: "staged",
     "Cinder 0.5.0 is ready. You don’t need to do anything: it installs the next time Discord starts.");
 check("... where to read what is new, and by itself only when it is", [U.tell(mk({ state: "staged", latest: "0.5.0", notes: "- one" }, lx), {}), U.tell(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify", ...lx }), {})]
     .map(x => [x.notice.text, x.notice.quiet]), [["Cinder 0.5.0 is ready. You don’t need to do anything: it installs the next time Discord starts. What’s new: Plugins → Updater.", true],
-    ["Cinder 0.5.0 is ready. Click Restart now to install it.", false]]);
+    ["Cinder 0.5.0 is ready to install.", false]]);
 const again = (state, mode = "notify") => !!U.tell(mk({ state: "staged", latest: "0.5.0", ...state }, { mode }), { notice: "staged|0.5.0" }).notice;
 check("staged, not agreed to: only once", again({}), false);
 check("staged and agreed to, linux: only once", !!U.tell(mk({ state: "staged", latest: "0.5.0", wanted: true }, lx), { notice: "staged|0.5.0" }).notice, false);
@@ -246,7 +246,7 @@ C.settingsExpanded("Updater", false);
 
 // round 2: wording of the ready notice, no endless spinner, the notification click
 const noticeText = i => U.tell(i, {}).notice?.text;
-check("ready notice, notify without a request: Restart to install", noticeText(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Cinder 0.5.0 is ready. Click Restart now to install it.");
+check("ready notice, notify without a request: Restart to install", noticeText(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Cinder 0.5.0 is ready to install.");
 check("ready notice, auto: installs on close", noticeText(mk({ state: "staged", latest: "0.5.0" })), "Cinder 0.5.0 is ready. You don’t need to do anything: it installs when you close Discord.");
 const t0 = 1_800_000_000_000;
 check("a request just made: checking", view0(mk({ state: "idle" }, { requested: true, requestedSince: t0 }), t0 + 30_000), ["Checking for updates...", null, true]);
@@ -282,6 +282,18 @@ check("staged notice: carries its release", U.tell(mk({ state: "staged", latest:
 calls.length = 0;
 U.notificationClick("restart", true);
 check("notification click, ready, pages: only says where", calls, []);
+{
+    // Without the notice bar: the notification says what a click on it does, not what the bar's button would do.
+    const { noticeShow, notify } = globalThis.__native, said = [];
+    globalThis.__native.noticeShow = () => false;
+    globalThis.__native.notify = (title, body) => said.push(body);
+    U.stopSoon();
+    const told = (version, state, extra) => { U.tellNow(mk({ state, latest: version }, { mode: "notify", ...extra })); return said.at(-1); };
+    check("the notification says what its click does", [told("0.5.1", "staged"), told("0.5.2", "staged", { pagesReady: false }), told("0.5.3", "staged", { pagesReady: false, ...lx }), told("0.5.4", "available")],
+        ["Cinder 0.5.1 is ready to install. (click: See how to install it now)", "Cinder 0.5.2 is ready to install. (click: Install when you close Discord)",
+            "Cinder 0.5.3 is ready to install. (click: Install the next time Discord starts)", "Cinder 0.5.4 is available. (click: Update now)"]);
+    Object.assign(globalThis.__native, { noticeShow, notify });
+}
 
 // Updates off by hand while an older notice still offers Restart now: refused here, Discord stays.
 info = mk({ state: "staged", latest: "0.5.0" }, { mode: "off" });
@@ -436,8 +448,8 @@ requestOk = true;
         said.push(bodies.splice(0).join(" | "));
     }
     const itself = when => `You don’t need to do anything: it installs ${when}.`;
-    check("as a notification: what a click does", said, [`Cinder 0.9.11 is ready. ${itself("when you close Discord")} (click: how to install it now)`, `Cinder 0.9.12 is ready. ${itself("the next time Discord starts")}`,
-        "Cinder 0.9.13 is ready. (click: how to install it now)", "Cinder 0.9.14 is ready. (click: install it the next time Discord starts)", "Cinder 0.9.15 is available. (click: Update now)"]);
+    check("as a notification: what a click does", said, [`Cinder 0.9.11 is ready. ${itself("when you close Discord")} (click: See how to install it now)`, `Cinder 0.9.12 is ready. ${itself("the next time Discord starts")}`,
+        "Cinder 0.9.13 is ready to install. (click: See how to install it now)", "Cinder 0.9.14 is ready to install. (click: Install the next time Discord starts)", "Cinder 0.9.15 is available. (click: Update now)"]);
     calls.length = toasts.length = 0;
     info = mk({ state: "staged", latest: "0.9.11", latest_build: "0.9.11" }, { pagesReady: true });
     C.notificationClick(ids[0]);

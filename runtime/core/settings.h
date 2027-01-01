@@ -61,6 +61,8 @@ inline bool cinder_setting_set_number(const char* plugin, const char* key, doubl
 
 // Recovery notice with the path to the original settings, or empty when no action is needed.
 std::string cinder_settings_warning();
+// Whether saving is paused, so that changes stay in memory only: the notice above says why then. (Writes that fail: core/unsaved.h.)
+bool cinder_settings_paused();
 // Both directions use the same versioned Cinder backup format. Vencord imports are separate.
 bool cinder_settings_export(nlohmann::json& out);
 bool cinder_settings_export_to(const std::filesystem::path& file);

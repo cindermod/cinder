@@ -43,9 +43,12 @@ void vp_log(const char* fmt, ...) {
 static std::mutex g_mu;
 static std::string g_told;
 bool toast_available() { return true; }
+bool modal_any_open() { return false; }
 void toast_show(const std::string& t, int kind) { std::lock_guard<std::mutex> lk(g_mu); g_told = t + (kind == 2 ? "" : " (not a failure)"); }
 void cinder_notify(const std::string&, const std::string&, std::function<void()>) __attribute__((weak));   // (toasts are there)
 void cinder_notify(const std::string&, const std::string&, std::function<void()>) {}
+void cinder_notify_too(const std::string&, const std::string&) __attribute__((weak));
+void cinder_notify_too(const std::string&, const std::string&) {}
 static std::string told() { std::lock_guard<std::mutex> lk(g_mu); return std::exchange(g_told, ""); }
 namespace plat {
 void start_thread(size_t, std::function<void()> fn) { std::thread(std::move(fn)).detach(); }
@@ -139,6 +142,20 @@ int main(int argc, char** argv) {
         return bad ? 1 : 0;
     }
     unsetenv("WAYLAND_DISPLAY");
+    {   // a link to a channel: this Discord's, never a regular one's beside it
+        const std::string url = "discord://-/channels/1/2", launcher = g_dir + "/a launcher";
+        unsetenv("CINDER_LAUNCHER");
+        check("a discord:// link without Cinder's launcher: xdg-open", os_open(url, why) && given() == "1 " + url + "\n");
+        setenv("CINDER_LAUNCHER", (g_dir + "/gone").c_str(), 1);
+        check("... and with one that isn't there any more", os_open(url, why) && given() == "1 " + url + "\n");
+        setenv("CINDER_LAUNCHER", launcher.c_str(), 1);
+        check("with it: the launcher gets the link, xdg-open doesn't", os_open(url, why) && given() == "launcher 1 " + url + "\n");
+        check("... and only discord:// links", os_open("https://example.com", why) && given() == "1 https://example.com\n");
+        setenv("FAKE_EXIT", "4", 1);
+        check("a launcher that fails is told, and no other Discord opens", !os_open(url, why) && given() == "launcher 1 " + url + "\n" && why == "Cinder's launcher failed (4)");
+        unsetenv("FAKE_EXIT");
+        unsetenv("CINDER_LAUNCHER");
+    }
     // As ui/native_page.cpp and ui/themes.cpp build them.
     const std::wstring base = L"/media/a disk/.local/share/cinder";
     struct { std::wstring path; const char* want; } buttons[] = {

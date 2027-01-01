@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { R, bootCinder, bundle, check, done, tempDir } from "./harness.mjs";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
 
@@ -60,6 +61,25 @@ const withLib = async () => (await build({ ...pluginBuildOptions(R, path.join(ow
 check("Cinder's build: a library from npm", (await withLib()).includes("beside the plugin"), false);
 fs.writeFileSync(path.join(own, "gifenc.js"), 'export const GIFEncoder = "beside the plugin";');
 check("Cinder's build: a library's file beside the plugin goes first", (await withLib()).includes("beside the plugin"), true);
+
+// The entry can destructure a native.ts helper before its definePlugin call.
+fs.writeFileSync(path.join(own, "native.ts"), 'export function read(_event: unknown) { return 7; }');
+fs.writeFileSync(path.join(own, "index.ts"), `
+const definePlugin = __cinder.definePlugin;
+const { read } = VencordNative.pluginHelpers.Early;
+globalThis.earlyResult = read();
+export default definePlugin({ name: "Early", authors: [], description: "" });
+`);
+const side = path.join(own, "early.mjs");
+fs.writeFileSync(side, await withLib());
+await import(pathToFileURL(side).href);
+check("a built-in helper works before the plugin is defined", await globalThis.earlyResult, 7);
+delete globalThis.earlyResult;
+const held = globalThis.VencordNative.pluginHelpers.Early.read;
+let failed = false;
+try { C.ourNative("Early", { read: () => 10 }, () => { throw new Error("failed load"); }); }
+catch { failed = true; }
+check("a failed entry restores the previous helper", [failed, await held()], [true, 7]);
 
 C.sync();
 await new Promise(r => setImmediate(r));

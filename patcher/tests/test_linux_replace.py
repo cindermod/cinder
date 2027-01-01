@@ -559,6 +559,32 @@ find_phoenix; echo "found=$phx copy=$phx_copy owned=$phx_owned."; phoenix_leftov
             assert ours or tree(app) == before, (place, how)
 
 
+def test_install_sh_killed_at_any_point_knows_the_discord_it_put_there():
+    """Right before or after any rename. Once the new app is there, an uninstall finds it in the record, and the folder's mark."""
+    killed = {"before": '[ $n != $at ] || { kill -9 $$; exit; }; command mv "$@"', "after": 'command mv "$@"; [ $n != $at ] || { kill -9 $$; exit; }'}
+    for when, move in killed.items():
+        seen = []
+        while not seen or seen[-1][0]:
+            with made_up_home() as home:
+                target, data = os.path.join(home, "opt", "Discord"), os.path.join(home, "data")
+                r = sh(home, f"""at={len(seen) + 1} n=0 state_dir=$HOME/data conf=$HOME/data/install.conf
+mv() {{ n=$(($(cat "$HOME/n" 2>/dev/null) + 1)); echo $n >"$HOME/n"; {move}; }}
+{SWAP}""", target)
+                there = os.path.exists(os.path.join(target, ".cinder-phoenix"))
+                seen.append((r.returncode, there))
+                if there:
+                    assert tree(data) == {"install.conf": f"phoenix_owned={target}\n", ".cinder-folder": ""}, (when, seen, r)
+        assert len(seen) > 2 and seen[-1] == (0, True) and ((-9, True) in seen) == (when == "after"), (when, seen)
+
+
+def test_install_sh_that_can_not_put_the_new_app_in_names_none():
+    with made_up_home() as home:
+        r = sh(home, f"""state_dir=$HOME/data conf=$HOME/data/install.conf
+mv() {{ [ "$2" != "$target" ] && command mv "$@"; }}
+{SWAP}""", os.path.join(home, "opt", "Discord"))
+        assert r.returncode and "could not move the new app" in r.stdout and tree(os.path.join(home, "data"))["install.conf"] == "phoenix_owned=\n", r
+
+
 def test_install_sh_stopped_while_unpacking_leaves_the_users_copy():
     """Ctrl-C while a new app is unpacked, with the app itself gone and a copy of it at <folder>.old."""
     for finished in (False, True):   # (finished: an older installer, killed between its two renames)

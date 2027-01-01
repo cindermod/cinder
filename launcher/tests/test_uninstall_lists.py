@@ -612,10 +612,17 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     assert gone(pending, purge=True) and not gone(pending)
     for other in (pending + ".mine", pending.replace("0123", "abc"), pending.replace("0123", "ABCD"), "notes.tmp"):
         assert not gone(other, purge=True)
-    not_written = {"linux.json", "install.sh", "blocked.json"}   # Linux's, and one that is only read
+    # Visual Studio owns the version file beside vcvars64.bat. We read it only to locate cl.exe.
+    version_file = "Microsoft.VCToolsVersion.default.txt"
+    assert 'const auto build = tool.parent_path();' in sources[dev]
+    assert f'const auto file = build / "{version_file}";' in sources[dev] and 'std::ifstream(file) >> version' in sources[dev]
+    assert src.count(f'"{version_file}"') == 1 and not gone(version_file, purge=True)
+    not_written = {"linux.json", "install.sh", "blocked.json", version_file}
     assert not_written <= runtime - puts
     names |= runtime - not_written | {n + ".tmp" for n in puts}   # keep covering older versions
-    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix"]   # files of the user's, and Discord's copy
+    # The updater also reads the original shortcut backups. Leave any that could not be restored.
+    assert "takeover" in named - written and not gone("takeover")
+    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix", "takeover"]
 
 
 def test_what_cinder_says_about_the_end_of_a_discord_goes_with_and_without_the_data():

@@ -26,7 +26,7 @@
 // Cinder: the provider selector in the picker (only in the plugin's settings). The /tenor command
 // is in command.tsx.
 
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, migratePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
@@ -63,7 +63,7 @@ let cachedCategories: { session: object; locale: string; data: TrendingCategorie
 const settings = definePluginSettings({
     provider: {
         type: OptionType.SELECT,
-        description: "The provider to use, in the GIF picker and for /tenor",
+        description: "Provider for the GIF picker. The /tenor command uses Giphy when selected and Tenor otherwise.",
         options: [
             { label: "Tenor", value: "tenor", default: true },
             { label: "Giphy", value: "giphy" },
@@ -172,6 +172,7 @@ function handle(body: any, req: { route: string, path: string, method: string; }
     return asked.then(told, () => { logger.warn("provider request failed"); return undefined; });
 }
 
+migratePluginSettings("GifProviderSwitcher", "TenorGifSearch");
 export default definePlugin({
     name: "GifProviderSwitcher",
     description: "Allows you to use Tenor or Giphy GIF search instead of Klipy",

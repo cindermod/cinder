@@ -11,8 +11,10 @@ namespace userplugins {
 
 class Zip {
 public:
+    enum class Kind { Plugin, Theme };
+    // A theme has a root theme.json and no code. Nothing is extracted to disk.
     // Opens it: finds the plugin inside. max_bytes: how much may come out of it in all, over every read().
-    Zip(std::string bytes, size_t max_bytes);
+    Zip(std::string bytes, size_t max_bytes, Kind kind = Kind::Plugin);
     // Why it can't be used, in a sentence, or "". A file that is damaged is only noticed when it is read.
     const std::string& problem() const { return problem_; }
     // "index.tsx" (or .ts, .jsx, .js), lying at the top of the plugin.
@@ -25,7 +27,7 @@ public:
 
 private:
     struct Entry { uint32_t crc, packed, size, at; uint16_t method, flags; };
-    std::string open();
+    std::string open(Kind kind);
     std::string unpack(const std::string& name, const Entry& e, std::string& out);
     std::string bytes_, problem_, index_, root_;
     size_t left_;

@@ -247,14 +247,15 @@ def test_control_characters_in_a_folders_name(monkeypatch, notices):
 
 def test_a_notifications_text(monkeypatch):
     """Many desktops read it as markup."""
-    said = []
+    said, icons = [], []
     monkeypatch.setattr(shutil, "which", lambda name: name)
-    monkeypatch.setattr(subprocess, "call", lambda args, **k: said.append(args[-1]) or 0)
+    monkeypatch.setattr(subprocess, "call", lambda args, **k: said.append(args[-1]) or icons.append(args[args.index("-i") + 1]) or 0)
     notify = runpy.run_path(linux.__file__)["notify"]      # (other test files silence linux.notify for the whole run)
     notify("Title", linux.found_text("/opt/a <b>b</b> & c", {}, "cinder"))
     linux_discord.tell("Title", "a <b>b</b> & c")
     assert said == ["Found one in /opt/a &lt;b&gt;b&lt;/b&gt; &amp; c. To use it: cinder --phoenix '/opt/a &lt;b&gt;b&lt;/b&gt; &amp; c'",
                     "a &lt;b&gt;b&lt;/b&gt; &amp; c"]
+    assert icons == [linux.linux_desktop.NAME] * 2
 
 
 def test_a_build_of_discords_package_is_in_its_folder(notices):

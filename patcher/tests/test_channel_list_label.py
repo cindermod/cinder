@@ -21,8 +21,9 @@ def row(key_len, target, base="rsi", at=0):
             "lock inc qword ptr [r8]", "jle 0x100", "mov r9, qword ptr [rbp + 0x270]", "mov rdx, r15", f"call {target:#x}", "nop "]
 
 
-def make(monkeypatch, channel, category, others=(), stack_args=4):
-    code = {CHANNEL: channel, CATEGORY: category, **{TEXT_ROW + 0x100 * i: c for i, c in enumerate(others)}}
+def make(monkeypatch, channel, category, others=(), stack_args=4, voice=()):
+    """category: None on a build without the key. voice: the voice row, as the strings in it say."""
+    code = {CHANNEL: channel, **({CATEGORY: category} if category else {}), **{TEXT_ROW + 0x100 * i: c for i, c in enumerate(others)}}
 
     def ins(line):
         lock = line.startswith("lock ")
@@ -42,6 +43,7 @@ def make(monkeypatch, channel, category, others=(), stack_args=4):
         def disasm(self, beg, end):
             return [ins(x) for x in code[beg]]
     monkeypatch.setattr(P, "_stack_args", lambda img, f: stack_args)
+    monkeypatch.setattr(P, "_sidebar_rows", lambda img: set(voice))
     return Img()
 
 
@@ -49,6 +51,17 @@ def test_found_by_both_callers(monkeypatch):
     # 2.0.101989 keeps the channel's id behind a register and the category's in the frame; text rows use the key elsewhere
     img = make(monkeypatch, row(7, LABEL), row(8, LABEL, "rbp", 0x158), [row(7, OTHER), ["lea rcx, [rip + 0x100]", "ret "]])
     assert P.sym_channel_list_label(img) == LABEL
+
+
+def test_no_category_key(monkeypatch):
+    """2.0.102307: the voice row's call alone counts, and only when nothing else has such a call."""
+    assert P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, voice=[CHANNEL])) == LABEL
+    for voice, others in (([], []), ([OTHER], []), ([CHANNEL], [row(7, OTHER)])):
+        with pytest.raises(P.Refused, match="0 functions"):
+            P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, others, voice=voice))
+    # with the key, the voice row alone is not enough
+    with pytest.raises(P.Refused, match="0 functions"):
+        P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), row(8, OTHER), voice=[CHANNEL]))
 
 
 @pytest.mark.parametrize("change", [

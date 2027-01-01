@@ -73,6 +73,7 @@ GROUPS = [
         ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wlm", ""),
+        ("message_menu_collect_direct", "w", ""),         # 2.0.102307: in its place where the builder gets ctx, not &ctx
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),
@@ -85,7 +86,7 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
-        ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
+        ("settings_page_has_view", "wl", ""),          # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
         ("settings_page_subnav", "wl", ""),            # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
@@ -122,6 +123,10 @@ GROUPS = [
         ("ui_select_option_new", "wm", ""),
         ("ui_select_option_new_str", "l", ""),
         ("ui_field_state_new", "wlm", ""),
+        ("ui_field_state_new_multi", "w", ""),         # a text setting of several lines; without it one line
+        ("ui_text_area_new", "w", ""),                 # its box; the four are used together or not at all
+        ("ui_text_area_placeholder", "w", ""),
+        ("ui_child_text_area", "w", ""),
         ("ui_field_state_text", "wlm", ""),
         ("ui_text_input_new", "wlm", ""),
         ("ui_text_input_placeholder", "wlm", ""),
@@ -131,7 +136,7 @@ GROUPS = [
         ("ui_field_set_value_vtable", "m", ""),
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
-        ("ui_app_notify", "lm", ""),
+        ("ui_app_notify", "wlm", ""),
         ("scroll_handle_new", "wl", ""),
     ]),
     ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
@@ -166,6 +171,13 @@ GROUPS = [
         ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
         ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
         ("ui_site_typing", "wlm", ""),
+        ("ui_site_channel_toolbar", "w", ""),
+        ("member_list_child_call", "w", ""),          # a call site: plugin elements above the member list
+        ("member_list_child", "w", ""),               # what it calls
+        ("user_panels_child_node_call", "w", ""),     # canary 2.0.102318: the same two places, made of nodes
+        ("user_panels_child_node", "w", ""),
+        ("member_list_child_node_call", "w", ""),
+        ("member_list_child_node", "w", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
         ("ui_site_chatbar_sticker", "wlm", ""),
@@ -175,8 +187,9 @@ GROUPS = [
         ("ui_site_settings_footer", "wlm", ""),
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
-        ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
-        ("rail_remeasure", "l", ""),
+        ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
+        ("rail_render_direct", "w", ""),               # 2.0.102307: in its place where it returns what it made
+        ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -202,6 +215,9 @@ GROUPS = [
     ("Opened spoilers (ui/spoilers.cpp)", [
         ("spoiler_is_open", "w", ""),
     ]),
+    ("Message hover bar: plugins' buttons over a message (ui/message_popover.cpp)", [
+        ("hover_bar_quick", "w", ""),                  # its field: hover_bar_quick_id
+    ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
         ("ui_node_new_node", "wm", ""),
@@ -210,11 +226,15 @@ GROUPS = [
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
+        ("header_time_build_21", "w", ""),             # 2.0.102307: in its place, with one more argument
         ("header_author_name", "wm", ""),
+        ("member_list_view", "w", ""),                 # which view shows the member list, to draw it anew
+        ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew
         ("member_row_a", "wm", ""),
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
         ("dm_row_render", "wm", ""),
+        ("dm_row_render_view", "w", ""),             # 2.0.102307: in its place, with the row and the DM in one
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
@@ -232,6 +252,8 @@ GROUPS = [
         ("voice_user_row", "wm", ""),
         ("voice_name_leaf", "wm", ""),
         ("role_text_color", "wm", ""),
+        ("voice_name_leaf_in_place", "w", ""),       # 2.0.102307: these two change the element in its place
+        ("role_text_color_in_place", "w", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wm", ""),
@@ -303,6 +325,7 @@ GROUPS = [
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
         ("gif_picker_chat_pick", "w", ""),             # gifPaste
         ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_new_cx6", "w", ""),                  # 2.0.102307: in its place, where cx is argument 6
         ("gif_tab_view_store", "w", ""),               # an instruction, not a function
         ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
@@ -315,6 +338,7 @@ GROUPS = [
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
+        ("reply_quote_b", "w", ""),                    # 2.0.102307: a second copy of it
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms
@@ -323,7 +347,11 @@ GROUPS = [
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("forum_default_layout", "w", ""),             # overrideForumDefaults
         ("forum_default_sort", "w", ""),
+        ("quick_reactions_list", "w", ""),             # moreQuickReactions
+        ("quick_reactions_take", "w", ""),
+        ("quick_reactions_ret", "w", ""),              # a return address, not a function
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
+        ("typing_dots_anim_r9", "w", ""),              # 2.0.102307: in its place, with its spec in r9 instead of rdx
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
@@ -341,11 +369,14 @@ GROUPS = [
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
         ("pending_friends_row", "w", ""),              # noPendingCount
         ("pending_home_total", "w", ""),
-        ("message_requests_count", "w", ""),           # called, not hooked
+        ("message_requests_count", "w", ""),
+        ("message_requests_badge_ret", "w", ""),       # a return address, not a function
         ("tray_icon_load", "w", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
+        ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
+        ("idle_state_set", "w", ""),                   # customIdle (remain in idle)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),

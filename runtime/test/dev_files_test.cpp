@@ -5,10 +5,14 @@
 #include "core/user_remove.h"
 #include "core/plugin_data.h"
 #include "core/user_add.h"
+#include "core/user_folder.h"
 #include "core/user_link.h"
 #include <cstdarg>
 #include <cstdio>
 #include <random>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 using namespace dev_files;
 void vp_log(const char*, ...) {}
@@ -62,8 +66,13 @@ int main() {
     std::vector<File> files{{"@api/A.d.ts", "a"}, {"react.d.ts", "r"}, {"cinder/ui.d.ts", "u"}};
 
     written = 0;
-    check("an update: nothing is made that isn't there", write_all(cinder, files, config, save, true) && written == 0 && !fs::exists(types));
-    check("the folder is opened: all is written", write_all(cinder, files, config, save, false) && at(types / "@api" / "A.d.ts") == "a" && at(types / "cinder" / "ui.d.ts") == "u");
+    // The switch and the settings reload can report the same change.
+    EditorMode mode;
+    check("no setup while off", !mode.prepare(false) && written == 0 && !fs::exists(types));
+    check("one setup on enable", mode.prepare(true) && !mode.prepare(true));
+    check("disabling leaves the files alone", !mode.prepare(false));
+    check("a later enable can retry", mode.prepare(true));
+    check("turning on Development mode writes editor files", write_all(cinder, files, config, save, false) && at(types / "@api" / "A.d.ts") == "a" && at(types / "cinder" / "ui.d.ts") == "u");
     check("... beside the plugins, with a tsconfig.json that Cinder knows again", at(plugins / "tsconfig.json") == sign(config) && still_ours(at(plugins / "tsconfig.json")));
     const std::string own = at(plugins / "own" / "tsconfig.json");
     check("a plugin's folder has its own, a folder deeper", still_ours(own) && own.find("\"../../plugin-types/@api/*\"") != std::string::npos && own.find("\"../plugin-types") == std::string::npos);
@@ -76,6 +85,37 @@ int main() {
     }
     written = 0;
     check("again: nothing to write", write_all(cinder, files, config, save, false) && written == 0);
+    {
+        const auto first = dir / "existing-types";
+        const auto supplied = first / "plugin-types";
+        fs::create_directories(supplied, ec);
+        save(supplied / "react.d.ts", "my declarations");
+        check("first enable leaves an author's same-name definition alone",
+              write_all(first, files, config, save, false) && at(supplied / "react.d.ts") == "my declarations");
+        const auto names = json_file(at(supplied / "files.json"));
+        check("author definitions stay out of the inventory", names.size() == 2 &&
+              std::find(names.begin(), names.end(), "react.d.ts") == names.end());
+        auto changed = files;
+        changed[0].text = "new";
+        changed[1].text = "changed";
+        check("later refresh updates only Cinder's definitions", write_all(first, changed, config, save, true) &&
+              at(supplied / "react.d.ts") == "my declarations" && at(supplied / "@api" / "A.d.ts") == "new");
+        check("another enable still leaves the owner's file alone", write_all(first, files, config, save, false) &&
+              at(supplied / "react.d.ts") == "my declarations");
+    }
+    {
+        const auto first = dir / "enabled-before-update";
+        const auto root = first / "userplugins" / "tsconfig.json";
+        check("already enabled without prior setup: root config and types", write_all(first, files, config, save, true) &&
+              at(root) == sign(config) && at(first / "plugin-types" / "react.d.ts") == "r");
+        const auto older = dir / "created-plugin-first";
+        fs::create_directory(older, ec);
+        check("existing definitions without a root config", supply_types(older, files, save) &&
+              write_all(older, files, config, save, true) && at(older / "userplugins" / "tsconfig.json") == sign(config));
+        save(root, "{\"compilerOptions\":{}}");
+        check("an author's root config survives re-enabling", write_all(first, files, config, save, false) &&
+              at(root) == "{\"compilerOptions\":{}}");
+    }
 
     save(plugins / "tsconfig.json", at(plugins / "tsconfig.json") + " ");
     fs::remove(plugins / "own" / "tsconfig.json", ec);
@@ -87,7 +127,7 @@ int main() {
     check("... those of a module that is gone go, and only those", !fs::exists(types / "cinder" / "ui.d.ts") && at(types / "extra.d.ts") == "mine" && at(dir / "outside.d.ts") == "mine");
     check("... a tsconfig.json that the user changed stays", at(plugins / "tsconfig.json") == sign(config) + " ");
     check("... one that the user deleted doesn't come back", !fs::exists(plugins / "own" / "tsconfig.json"));
-    check("... until the folder is opened the next time", write_all(cinder, files, newer, save, false) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(newer)));
+    check("... until Development mode is turned on again", write_all(cinder, files, newer, save, false) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(newer)));
     check("... and one that Cinder wrote is renewed", write_all(cinder, files, config, save, true) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(config)));
     save(plugins / "own" / "tsconfig.json", "// Written by Cinder (0123456789abcdef). If you change this file, Cinder leaves it alone.\n{}");
     check("a line that only looks like Cinder's: the user's", !still_ours(at(plugins / "own" / "tsconfig.json")) && !still_ours("") && !still_ours("{}\n"));
@@ -132,6 +172,50 @@ int main() {
     fs::create_directories(nested / "src", ec);
     save(nested / "src" / "Helpers.CXX", "a");
     check("editor setup finds nested C++ with uppercase extensions", has_cpp(nested));
+    {
+        const auto first = dir / "AddedLater";
+        const auto project = first / "userplugins" / "Example";
+        const auto configFile = project / ".vscode" / "c_cpp_properties.json";
+        fs::create_directories(project, ec);
+        save(project / "index.ts", "x");
+        const std::vector<File> headers{{"native/core/plugins.h", "// h"}, {"native/json.hpp", "// j"}};
+        check("no native files yet", supply_cpp(first, headers, save, {}) && !fs::exists(configFile));
+        save(project / "native.cpp", "x");
+        const auto vc = first / "Example Tools" / "VC";
+#ifdef _WIN32
+        const auto tool = vc / "Auxiliary" / "Build" / "vcvars64.bat";
+        const auto exe = vc / "Tools" / "MSVC" / "14.1" / "bin" / "Hostx64" / "x64" / "cl.exe";
+        fs::create_directories(tool.parent_path(), ec);
+        save(tool.parent_path() / "Microsoft.VCToolsVersion.default.txt", "14.1\n");
+#else
+        const auto tool = vc / "bin" / "c++", exe = tool;
+#endif
+        check("no compiler path if the compiler cannot be found", editor_compiler(tool).empty());
+        fs::create_directories(exe.parent_path(), ec);
+        save(exe, "path only");
+        const auto compiler = editor_compiler(tool);
+        check("the editor gets the compiler path", compiler == exe);
+        check("adding native.cpp supplies missing headers and flags", supply_cpp(first, headers, save, compiler) &&
+              at(first / "plugin-types/native/core/plugins.h") == "// h" && at(first / "plugin-types/native/json.hpp") == "// j" &&
+              at(project / "compile_flags.txt").find("-std=c++20") != std::string::npos);
+        const auto file = exe.generic_u8string();
+        for (const auto& p : {project, project.parent_path()}) {
+            const auto body = json_file(at(p / ".vscode" / "c_cpp_properties.json"), true);
+            check("both workspaces point to the compiler", body.is_object() && body.contains("configurations") &&
+                  body.at("configurations").at(0).value("compilerPath", "") == std::string(file.begin(), file.end()));
+        }
+        written = 0;
+        check("renewing before the compiler check leaves the path in place",
+              put_cpp(project, "../../", save, true) && put_cpp(project.parent_path(), "../", save, true) &&
+              supply_cpp(first, headers, save, compiler) && written == 0);
+        save(configFile, "{}");
+        save(project / "compile_flags.txt", "-Wall");
+        save(first / "plugin-types/native/core/plugins.h", "// local");
+        written = 0;
+        check("another scan leaves the author's edits alone", supply_cpp(first, headers, save, compiler) &&
+              written == 0 && at(configFile) == "{}" && at(project / "compile_flags.txt") == "-Wall" &&
+              at(first / "plugin-types/native/core/plugins.h") == "// local");
+    }
     save(plugins / "own" / "native.cpp", "x");
     check("a plugin with C++: the editor finds Cinder's headers from both folders", write_all(cinder, with, config, save, false) &&
         at(plugins / "own" / ".vscode" / "c_cpp_properties.json").find("/../../plugin-types/native\"") != std::string::npos && still_ours(at(plugins / ".vscode" / "c_cpp_properties.json")) &&
@@ -193,10 +277,82 @@ int main() {
         if (!ec) check("a link goes, not what it leads to", move_away(me, "link") && !fs::exists(from / "link") && at(dir / "linked" / "index.js") == "l");
     }
 
+    // What is in the plugins folder, and what a link that leads nowhere does to the rest of it: nothing.
+    {
+        const fs::path in = dir / "Look";
+        auto look = [&] { userplugins::Folder f = userplugins::look_into(in, "/u"); std::sort(f.files.begin(), f.files.end()); return f; };
+        check("no folder: nothing, and that is all of it", look().listed && look().files.empty());
+        fs::create_directories(in / "Two", ec);
+        fs::create_directories(in / "notes", ec);
+        save(in / "one.tsx", "1"); save(in / "one.d.ts", "1"); save(in / "Two" / "index.ts", "2"); save(in / "three.zip", "3"); save(in / "notes" / "a.md", "4");
+        const std::vector<std::string> both = {"/u/Two/index.ts", "/u/one.tsx"};
+        check("plugins and zips", look().listed && look().files == both && look().zips == std::vector<std::string>{"three.zip"});
+        fs::create_symlink("nowhere", in / ".#one.tsx", ec);
+        if (!ec) fs::create_directory_symlink(dir / "gone", in / "Moved", ec);
+        if (!ec) {
+            check("a link that leads nowhere: the others are there all the same", look().listed && look().files == both);
+            fs::create_directory_symlink(in / "Two", in / "Linked", ec);
+            check("a link to a plugin is one", look().listed && look().files.size() == 3 && look().files[0] == "/u/Linked/index.ts");
+            fs::remove(in / "Linked", ec);
+            // (what "ln -s MyTool <plugins folder>" makes in the folder that MyTool is in)
+            fs::create_symlink("MyTool", in / "MyTool", ec);
+            fs::create_directory(in / "Round", ec);
+            fs::create_symlink("index.tsx", in / "Round" / "index.tsx", ec);
+            save(in / "Round" / "index.js", "r");
+            check("a link to itself: the same, also for an index file", look().listed && look().files == std::vector<std::string>{"/u/Round/index.js", "/u/Two/index.ts", "/u/one.tsx"});
+            fs::remove_all(in / "Round", ec);
+            fs::create_symlink("gone.zip", in / "far.zip", ec);
+            auto unseen = look().unseen;
+            std::sort(unseen.begin(), unseen.end());
+            const auto cards = look();
+            check("... only the one to itself has a card of its own, and the others when they are known", cards.shut.size() == 1 && cards.shut[0].name == "MyTool" && cards.shut[0].why.find("leads to itself") != std::string::npos &&
+                  cards.away.size() == 2 && std::any_of(cards.away.begin(), cards.away.end(), [](const auto& b) { return b.name == "far.zip" && b.folder == "far/"; }));
+            check("... and it is known which ones say nothing now", unseen == std::vector<std::string>{".#one.tsx", "Moved", "MyTool", "far", "far.zip"});
+            for (const char* n : {".#one.tsx", "Moved", "MyTool", "far.zip"}) fs::remove(in / n, ec);
+        }
+        ec.clear();
+#ifndef _WIN32
+        // (root may look into every folder)
+        if (geteuid() != 0) {
+            fs::create_directory(in / "Shut", ec);
+            save(in / "Shut" / "index.ts", "3");
+            fs::create_directory_symlink(in / "Shut" / "deep", in / "Into", ec);
+            fs::permissions(in / "Shut", fs::perms::none, ec);
+            auto f = look();
+            std::sort(f.unseen.begin(), f.unseen.end());
+            std::sort(f.shut.begin(), f.shut.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+            check("... with a card", f.shut.size() == 2 && f.shut[0].why.find("what this link leads to") != std::string::npos && f.shut[1].folder == "Shut/" && f.shut[1].why.find("look into this folder. Check its permissions") != std::string::npos);
+            check("a folder that nobody may look into, and a link to a place in it: the others are there all the same", f.listed && f.files == both && f.unseen == std::vector<std::string>{"Into", "Shut"});
+            fs::permissions(in / "Shut", fs::perms::owner_all, ec);
+        }
+#endif
+    }
+
     // "Add Plugin": into the folder, and nothing that was there is lost.
     {
         const fs::path me = dir / "Add", in = me / "userplugins", away = me / "userplugins-removed";
         auto add = [&](const char* name, const std::string& bytes) { return user_add::add(me, name, bytes, save); };
+        check("no file window: said why", user_add::not_opened("", "there is no file dialog, install xdg-desktop-portal, zenity or kdialog").text ==
+              "There is no file dialog, install xdg-desktop-portal, zenity or kdialog." && !user_add::not_opened("", "x").ok);
+#ifdef _WIN32
+        check("something can't be moved: Windows' own words", std::string(user_remove::stuck("Close it.")) == "Close it.");
+#else
+        check("something can't be moved: no program is to blame", std::string(user_remove::stuck("Close it.")).find("Check the permissions") == 0);
+#endif
+        check("a file that can't be opened", user_add::not_opened("a.tsx", "could not open the file").text == "The file couldn't be opened.");
+#ifndef _WIN32
+        // (root may write everywhere, so there the save works)
+        {
+            const fs::path shut = dir / "Shut";
+            fs::create_directories(shut / "userplugins", ec);
+            fs::create_directories(shut / "userplugins-removed", ec);
+            fs::permissions(shut / "userplugins", fs::perms::owner_read | fs::perms::owner_exec, ec);
+            const auto no = user_add::add(shut, "one.tsx", "1", save);
+            check("a folder that isn't writable: the permissions are named, no program is", no.ok || (no.text.find("permissions") != std::string::npos && no.text.find("programs") == std::string::npos));
+            check("... and nothing stays behind", no.ok || fs::is_empty(shut / "userplugins-removed", ec));
+            fs::permissions(shut / "userplugins", fs::perms::owner_all, ec);
+        }
+#endif
         auto files = [&](const fs::path& p) { int n = 0; std::error_code e; for (auto i = fs::directory_iterator(p, e); !e && i != fs::directory_iterator(); i.increment(e)) n++; return n; };
         const user_add::Added first = add("one.tsx", "1");
         check("a file is in the folder", first.ok && !first.replaced && first.text.empty() && at(in / "one.tsx") == "1" && files(away) == 0);

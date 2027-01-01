@@ -11,7 +11,8 @@ lib=$PWD/out/libcinder.so
 [ -f "$lib" ] || { echo "run the runtime build first ($lib is missing)" >&2; exit 2; }
 dir=$(mktemp -d "${TMPDIR:-/tmp}/cinder-first-events.XXXXXX")
 dir=$(cd "$dir" && pwd -P)   # CINDER_TARGET is compared with the program's real path
-trap 'rm -rf "${dir:?}"' EXIT
+holder=
+trap '[ -z "$holder" ] || kill "$holder" 2>/dev/null || true; rm -rf "${dir:?}"' EXIT
 trap 'exit 130' INT TERM
 fail=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
@@ -23,6 +24,8 @@ cat >"$dir/first.cpp" <<'CPP'
 #include <cstring>
 #include <link.h>
 #include <string>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 using Parse = void* (*)(void* out, const uint8_t* text, size_t len);
 extern "C" {
@@ -128,14 +131,18 @@ static void until(const char* log, const char* what) { for (int i = 0; i < 1200 
 int main(int argc, char** argv) {
     if (argc < 3) { write_map(); return 0; }
     const char* log = argv[2];
+    // Discord's own lock, before anything else (platform/linux/first.cpp).
+    if (flock(open((std::string(getenv("HOME")) + "/app.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600), LOCK_EX | LOCK_NB) != 0) return 3;
     printf("hooked in: %d %d %d\n", slot[0] != from_utf8, *(volatile const uint8_t*)buffer_frame_a == 0xe9, *(volatile const uint8_t*)buffer_frame_b == 0xe9);
     const std::string hello = R"({"t":null,"s":null,"op":10,"d":{"heartbeat_interval":41250}})";
     // It signs in, as Discord does with what it has cached.
     const std::string identify = R"({"op":2,"d":{"token":"x","properties":{},"presence":{"status":"online","activities":[]},)"
                                  R"("client_state":{"guild_versions":{"100000000000000009":"5"},"private_channels_version":"7","read_state_version":12}}})";
     uint64_t frame[8] = {(uint64_t)bytes_vtable, (uint64_t)identify.data(), identify.size()}, out[8];
-    ((void* (*)(void*, void*, void*, uint64_t*))(void*)buffer_frame_a)(out, out, out, frame);
-    printf("asked for everything: %d\n", std::string((const char*)frame[1], frame[2]).find("\"guild_versions\":{}") != std::string::npos);
+    if (!strcmp(argv[1], "ready") || !strcmp(argv[1], "alone")) {   // (the others' session is older; a sign-in waits until the plugins are loaded)
+        ((void* (*)(void*, void*, void*, uint64_t*))(void*)buffer_frame_a)(out, out, out, frame);
+        printf("asked for everything: %d\n", std::string((const char*)frame[1], frame[2]).find("\"guild_versions\":{}") != std::string::npos);
+    }
     uint64_t r[3];
     parse_a(r, (const uint8_t*)hello.data(), hello.size());
     if (!strcmp(argv[1], "alone")) {   // Cinder has no thread of its own, so nothing here waits for one
@@ -177,17 +184,18 @@ ${CXX:-g++} -O1 -std=c++20 -w -rdynamic -fPIE -pie $SAN_FLAGS "$dir/first.cpp" -
 mkdir "$dir/lib"
 ln -s "$lib" "$dir/lib/libcinder.so"   # (Cinder reads the map beside it)
 "$dir/first" >"$dir/lib/vp-symbols.json"
-# In place of one of Cinder's plugins (CINDER_JS_DIR): it writes down what it gets. Loading it takes a while.
+# In place of one of Cinder's plugins (CINDER_JS_DIR): it writes down what it gets. Loading it takes a while, and so does its
+# start: INITIAL_GUILD comes right after the sign-in, which waited for the loading, and is to find the start still running.
 mkdir -p "$dir/js/out/gen/plugins/viewRaw"
 cat >"$dir/js/out/gen/plugins/viewRaw/index.js" <<'JS'
 import definePlugin from "@utils/types";
 import { FluxDispatcher } from "@webpack/common";
-const until = Date.now() + 500;
-while (Date.now() < until);
+const work = () => { const until = Date.now() + 500; while (Date.now() < until); };
+work();
 const got = [];
 export default definePlugin({
     name: "FirstEvents", description: "Notes the first events", authors: [], required: true,
-    start() { FluxDispatcher.subscribe("ONLY_AT_START", () => { got.push("asked-for-at-start"); }); },
+    start() { work(); FluxDispatcher.subscribe("ONLY_AT_START", () => { got.push("asked-for-at-start"); }); },
     gateway: { READY: d => ({ ...d, changed: true, name: "Al\0ice", path: "\\u0000" }) },
     flux: {
         INITIAL_GUILD() { got.push("INITIAL_GUILD"); },
@@ -199,11 +207,16 @@ export default definePlugin({
 JS
 ulimit -c 0
 lib_dir=lib limit=
-run() {   # $1: ready, older, flood or alone, $2: a name for the run, $3: broken, when its files are, or pipes
+run() {   # $1: ready, older, flood or alone, $2: a name for the run, $3: broken, when its files are, pipes, or held: the last Discord still ends
     at=$dir/$2
     mkdir -m 700 "$at" "$at/data" "$at/home"   # (Cinder takes no folder that others can look into)
     if [ "${3:-}" = broken ]; then mkdir "$at/data/settings.json"; echo '{"broken' >"$at/data/blocked.json"; fi
     if [ "${3:-}" = pipes ]; then mkfifo "$at/data/settings.json" "$at/data/blocked.json"; fi   # (nobody ever writes into them)
+    if [ "${3:-}" = held ]; then
+        flock -F "$at/data/core.lock" sleep 5 &
+        holder=$!
+        while flock -n "$at/data/core.lock" true; do kill -0 "$holder" 2>/dev/null || { ok 1 "something holds the lock"; break; }; sleep 0.1; done
+    fi
     [ "$1" != alone ] || echo '{"plugins":{}}' >"$at/data/settings.json"   # (its backup is made on a thread)
     log=$at/data/cindercore.log
     r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
@@ -240,6 +253,12 @@ run ready "with files that can't be read" broken
 check_ready
 run ready "with files that nobody could read to the end" pipes
 check_ready
+run ready "opened again while the last one still ends" held
+check_ready
+wait "$holder"
+holder=
+in_log "start: the last Discord was still ending, waited " "the log says that it waited"
+in_log "session is hooked before it goes on" "and when the hooks went in"
 [ $fail = 0 ] || tail -n 30 "$log"
 
 run older older

@@ -26,12 +26,12 @@
  */
 
 import * as DataStore from "@api/DataStore";
-import { addGatewayInterceptor } from "@api/Gateway";
+import { addGatewayInterceptor, onlyChanged } from "@api/Gateway";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { accountGeneration, UserStore } from "cinder/stores";
+import { accountCertain, accountGeneration, currentLogin, UserStore } from "cinder/stores";
 
 import { capOutgoing, compareAt, Kept, MAX_SYNCED, restoreIncoming } from "./sync";
 
@@ -52,14 +52,16 @@ let runs = 0;   // start() reads the DataStore asynchronously: a stop() meanwhil
 // after 2 minutes is forgotten, but its answer could still come, for any account by then: from
 // then on no answer of that method is changed until Discord restarts (`lost`, logged once). The
 // same when the plugin is turned on during a session (also after off and on): requests made
-// before were not seen, so answers can't be paired. (READY and gateway updates carry no such doubt
-// and still put volumes back.)
-const inflight: { [method: string]: { gen: number; at: number; }[]; } = { GET: [], PATCH: [] };
+// before were not seen, so answers can't be paired. READY identifies its own account.
+// Unscoped updates can use the current account only while the login is confirmed.
+const inflight: { [method: string]: { gen: number | null; at: number; }[]; } = { GET: [], PATCH: [] };
 const mixed: { [method: string]: boolean; } = { GET: false, PATCH: false };
 const lost: { [method: string]: boolean; } = { GET: false, PATCH: false };
 const unpairedLogged = new Set<string>();
+// UserStore can still show the previous account after a new sign-in begins.
+const confirmedAccount = () => accountCertain() ? currentLogin()?.id : undefined;
 function sent(method: string) {
-    inflight[method].push({ gen: accountGeneration(), at: Date.now() });
+    inflight[method].push({ gen: accountCertain() ? accountGeneration() : null, at: Date.now() });
 }
 function answered(method: string) {
     const now = Date.now(), gen = accountGeneration();
@@ -74,7 +76,7 @@ function answered(method: string) {
         if (!unpairedLogged.has(method)) { unpairedLogged.add(method); logger.info(`${method} settings: an answer with no request seen, left as it is (logged once)`); }
         return false;
     }
-    if (list.some(r => r.gen !== gen)) mixed[method] = true;
+    if (!accountCertain() || list.some(r => r.gen !== gen)) mixed[method] = true;
     const ok = !mixed[method] && !lost[method];
     list.shift();   // one request answered (which one is not known: only the count matters)
     if (!list.length) mixed[method] = false;
@@ -86,7 +88,10 @@ function save() { if (records) DataStore.set(STORE_KEY, records); }
 // READY is big: only read while some account has a volume kept.
 function watchReady() {
     const any = records && Object.values(records).some(r => Object.keys(r).length);
-    if (any && !stopReady) stopReady = addGatewayInterceptor("READY", (d: any) => restore(d?.user_settings_proto, d?.user?.id, "all", "READY", v => ({ ...d, user_settings_proto: v })));
+    if (any && !stopReady) stopReady = addGatewayInterceptor("READY", (d: any) => restore(d?.user_settings_proto, d?.user?.id, "all", "READY", v => {
+        d.user_settings_proto = v;
+        return onlyChanged([["user_settings_proto"]]);
+    }));
     else if (!any && stopReady) { stopReady(); stopReady = null; }
 }
 
@@ -94,7 +99,7 @@ function cap(body: any, req: { path: string; }) {
     if (!/\/settings-proto\/1$/.test(req.path)) return;
     sent("PATCH");
     if (typeof body?.settings !== "string") return;
-    const account = UserStore.getCurrentUser()?.id;
+    const account = confirmedAccount();
     const r = capOutgoing(body.settings);
     if (!r.ok) {
         if (!warned) { warned = true; logger.warn("settings proto 1 did not parse; sent as it is (logged once)"); }
@@ -174,16 +179,16 @@ export default definePlugin({
     },
     httpResponse: {
         "GET /users/@me/settings-proto/:id"(body: any, req: any) {
-            if (/\/settings-proto\/1$/.test(req.path) && answered("GET")) return restore(body?.settings, UserStore.getCurrentUser()?.id, "none", "GET settings", v => ({ ...body, settings: v }));
+            if (/\/settings-proto\/1$/.test(req.path) && answered("GET")) return restore(body?.settings, confirmedAccount(), "none", "GET settings", v => ({ ...body, settings: v }));
         },
         "PATCH /users/@me/settings-proto/:id"(body: any, req: any) {
-            if (/\/settings-proto\/1$/.test(req.path) && answered("PATCH")) return restore(body?.settings, UserStore.getCurrentUser()?.id, "none", "PATCH settings", v => ({ ...body, settings: v }));
+            if (/\/settings-proto\/1$/.test(req.path) && answered("PATCH")) return restore(body?.settings, confirmedAccount(), "none", "PATCH settings", v => ({ ...body, settings: v }));
         },
     },
     gateway: {
         USER_SETTINGS_PROTO_UPDATE(d: any) {
             if (d?.settings?.type !== 1) return;
-            return restore(d.settings.proto, UserStore.getCurrentUser()?.id, d.partial ? "stale" : "all", "USER_SETTINGS_PROTO_UPDATE",
+            return restore(d.settings.proto, confirmedAccount(), d.partial ? "stale" : "all", "USER_SETTINGS_PROTO_UPDATE",
                 v => ({ ...d, settings: { ...d.settings, proto: v } }));
         },
     },

@@ -22,6 +22,9 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, GuildMemberStore, GuildRoleStore, GuildStore, Menu, PermissionsBits, RestAPI, UserStore } from "@webpack/common";
 
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, currentLogin, GuildAvailabilityStore } from "cinder/stores";
+
 import openRolesAndUsersPermissionsModal from "./components/RolesAndUsersPermissions";
 
 export const enum PermissionsSortOrder {
@@ -31,7 +34,7 @@ export const enum PermissionsSortOrder {
 
 export const settings = definePluginSettings({
     permissionsSortOrder: {
-        description: "The sort method used for defining which role grants an user a certain permission",
+        description: "Role order when viewing a member's permissions",
         type: OptionType.SELECT,
         options: [
             { label: "Highest Role", value: PermissionsSortOrder.HighestRole, default: true },
@@ -68,14 +71,16 @@ export function sortUserRoles(roles: any[]) {
 function sortPermissionOverwrites<T extends { id: string; type: number; }>(overwrites: T[], guildId: string) {
     const roles = GuildRoleStore.getRolesSnapshot(guildId);
     return overwrites.sort((a, b) => {
-        if (a.type !== PermissionOverwriteType.ROLE || b.type !== PermissionOverwriteType.ROLE) return 0;
+        // Comparing members as equal to every role can leave roles out of order.
+        if (a.type !== b.type) return a.type - b.type;
+        if (a.type !== PermissionOverwriteType.ROLE) return 0;
         return (roles[b.id]?.position ?? 0) - (roles[a.id]?.position ?? 0);
     });
 }
 
 async function getMember(guildId: string, userId: string) {
     const known = GuildMemberStore.getMember(guildId, userId);
-    if (known) return known;
+    if (Array.isArray(known?.roles)) return known;
     const { body } = await RestAPI.get({ url: `/users/${userId}/profile`, query: { guild_id: guildId } });
     return body?.guild_member && { ...body.guild_member, userId };
 }
@@ -86,19 +91,37 @@ const enum MenuItemParentType {
     Guild
 }
 
+let pending: { guildId: string; userId: string; } | undefined;
+let unsubscribe: (() => void) | undefined;
+
+function currentGuild(guildId: string) {
+    if (accountCertain() && !GuildAvailabilityStore.isUnavailable(guildId)) return GuildStore.getGuild(guildId);
+}
+
 async function viewPermissions(guildId: string, type: MenuItemParentType, id?: string) {
-    const guild = GuildStore.getGuild(guildId);
+    // A newer selection replaces the pending one even if its data is already cached.
+    pending = undefined;
+    let guild = currentGuild(guildId);
     if (!guild) return;
 
     let permissions: any[], header: string;
     if (type === MenuItemParentType.User) {
+        const login = currentLogin();
+        const lookup = pending = { guildId, userId: id! };
         let member: any, asked = true;
         try { member = await getMember(guildId, id!); } catch (e: any) { asked = e?.status === 404; }
+        if (pending !== lookup) return;
+        pending = undefined;
+        guild = currentGuild(guildId);
+        if (!guild || currentLogin() !== login) return;
+        // The store also has partial members. A nickname alone cannot replace profile roles.
+        const current = GuildMemberStore.getMember(guildId, id!);
+        if (Array.isArray(current?.roles)) member = current;
         if (!member) {
             showNotification({ title: "PermissionsViewer", body: asked ? "This user is not a member of this server" : "Couldn't ask Discord about this user, try again later" });
             return;
         }
-        permissions = getSortedRolesForMember(guildId, member)
+        permissions = sortUserRoles(getSortedRolesForMember(guildId, member))
             .map((role: any) => ({ type: PermissionOverwriteType.ROLE, ...role, permissions: big(role.permissions) }));
         if ((guild.ownerId ?? guild.owner_id) === id) {
             permissions.push({
@@ -107,7 +130,7 @@ async function viewPermissions(guildId: string, type: MenuItemParentType, id?: s
             });
         }
         const user = UserStore.getUser(id!);
-        header = member.nick ?? GuildMemberStore.getNick(guildId, id!) ?? user?.username ?? id!;
+        header = current?.nick ?? member.nick ?? GuildMemberStore.getNick(guildId, id!) ?? user?.username ?? id!;
     } else if (type === MenuItemParentType.Channel) {
         const channel = ChannelStore.getChannel(id!);
         if (!channel) return;
@@ -138,21 +161,38 @@ export default definePlugin({
     security: [],
     settings,
 
+    start() {
+        unsubscribe = onAccountsChange(() => { if (!accountCertain()) pending = undefined; });
+    },
+    stop() {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        pending = undefined;
+    },
+    flux: {
+        GUILD_DELETE({ guild }) {
+            if (pending?.guildId === guild.id) pending = undefined;
+        },
+        GUILD_MEMBER_REMOVE({ guildId, user }) {
+            if (pending && pending.guildId === guildId && pending.userId === user?.id) pending = undefined;
+        },
+    },
+
     contextMenus: {
         "user-context"(children, { user, guildId }) {
-            if (!user?.id || !guildId || !GuildStore.getGuild(guildId)) return;
+            if (!user?.id || !guildId || !currentGuild(guildId)) return;
             children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="ShieldUser"
-                action={() => viewPermissions(guildId, MenuItemParentType.User, user.id)} />);
+                freshNavAction action={() => viewPermissions(guildId, MenuItemParentType.User, user.id)} />);
         },
         "channel-context"(children, { channel, guild }) {
-            if (!channel?.id || !guild?.id) return;
+            if (!channel?.id || !guild?.id || !currentGuild(guild.id)) return;
             children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="ShieldLock"
-                action={() => viewPermissions(guild.id, MenuItemParentType.Channel, channel.id)} />);
+                freshNavAction action={() => viewPermissions(guild.id, MenuItemParentType.Channel, channel.id)} />);
         },
         "guild-context"(children, { guild }) {
-            if (!guild?.id) return;
+            if (!guild?.id || !currentGuild(guild.id)) return;
             children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="Shield"
-                action={() => viewPermissions(guild.id, MenuItemParentType.Guild)} />);
+                freshNavAction action={() => viewPermissions(guild.id, MenuItemParentType.Guild)} />);
         },
     },
 });

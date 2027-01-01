@@ -25,6 +25,9 @@
 #include <unistd.h>
 #endif
 #include "core/platform.h"
+#ifdef __linux__
+#include "platform/linux/first.h"
+#endif
 #include "core/data_dir.h"
 #include "core/notify.h"
 #include "core/health.h"
@@ -134,7 +137,22 @@ static void open_log(const std::wstring& dir, CinderLogUse use) {
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
+#ifdef __linux__
+// What the constructor of a Discord that may be the second one has to say, line after line, each with its NUL: it goes into
+// the log if this one gets Cinder after all (linux_start_late). Only Discord's first thread is there then.
+static char g_before_log[4096];   // (its last two bytes stay 0)
+static size_t g_before_log_len = 0;
+static bool g_keep_lines = false;
+#endif
+
 void vp_log(const char* fmt, ...) {
+#ifdef __linux__
+    if (!g_log && g_keep_lines && g_before_log_len < sizeof g_before_log - 2) {
+        const size_t room = sizeof g_before_log - 1 - g_before_log_len;
+        va_list ap; va_start(ap, fmt); const int n = vsnprintf(g_before_log + g_before_log_len, room, fmt, ap); va_end(ap);
+        if (n > 0) g_before_log_len += std::min((size_t)n + 1, room);
+    }
+#endif
     if (!g_log) return;
     std::lock_guard<std::mutex> lk(log_q().mu);
     static char line[16384];   // not on the stack: a crash is logged with what is left of it
@@ -615,6 +633,8 @@ static bool hooks_allowed() {
 // until the next session, and an IDENTIFY sent first asked for less. Only what the hooks need to be right is read before
 // them, all of it small (the settings, which plugins protect a presence; what is off for this Discord): a few
 // milliseconds, in the log. JS isn't there yet: READY waits for it, and other events are kept (core/js.cpp).
+// In a Discord that is opened again while the last one ends, this runs at the beginning of main() (linux_start_late below).
+static bool g_start_late = false;
 static void session_hooks(const std::filesystem::path& dir) {
     if (dir.empty()) return;
     const uint64_t t0 = plat::now_ms();
@@ -641,7 +661,7 @@ static void session_hooks(const std::filesystem::path& dir) {
     step("outgoing events", [&] { out = cinder_hooks_apply(); });
     const uint64_t t1 = plat::now_ms();
     cinder_gateway_hooks_in(t1);
-    if (in && out == 2) vp_log("hooks: Discord's session is hooked before its main() runs, in %llu ms", (unsigned long long)(t1 - t0));
+    if (in && out == 2) vp_log("hooks: Discord's session is hooked before %s, in %llu ms", g_start_late ? "it goes on" : "its main() runs", (unsigned long long)(t1 - t0));
     else vp_log("hooks: Discord's session is NOT hooked as it should be (what it gets: %s, what it sends: %s; %llu ms): the lines above say why",
                 in ? "yes" : "no", out == 2 ? "yes" : "no", (unsigned long long)(t1 - t0));
 }
@@ -689,7 +709,9 @@ static void record_features() {
 #endif
     cinder_feature_try("image.paint", inline_pictures_on);
     feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_gift"});
+    feature_is({"slot.channelToolbar"}, ui_inject_site_on("channel_toolbar"), {"ui_site_channel_toolbar"});
     feature_is({"slot.serverList"}, ui_inject_site_on("rail_item"), {"ui_site_rail_item"});
+    feature_is({"slot.memberList"}, ui_inject_site_on("member_list"), {"member_list_child_call"});
     feature_is({"slot.account"}, ui_inject_site_on("account_panel"), {"user_panels_child_call"});
     feature_is({"composer.text"}, ui_inject_can_write_draft(), {"ui_site_chatbar_gift", "entity_read_rich_text", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
     feature_is({"loading.quotes"}, loading_quotes_active(), {"loading_tip_text"});
@@ -883,6 +905,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Member list rows: MemberRowProps has the same fields (+0x220..+0x2a5: name +0x240, user
     // +0x270, is_owner +0x29e) in all three builders on both builds; they take 5-6 arguments.
     { extern bool member_row_install(); cinder_feature_try("text.memberRow", member_row_install); }
+    { extern bool member_row_colors_on(); cinder_feature_try("color.memberRow", member_row_colors_on); }
     // Voice name colours: the voice user row still takes 9 arguments with the user id at
     // *(a5 + 0x48), and its name leaf is still (out, in, env) styling a 0x88-byte Div.
     { extern bool role_colors_install(); cinder_feature_try("color.voice", role_colors_install); }
@@ -936,6 +959,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Message clicks: handlers and the row's message id found per build (patcher, fields); where
     // Phoenix inlines gpui's listener push, Cinder pushes with Phoenix's allocator.
     { extern bool click_actions_install(); cinder_feature_try({"message.click", "slot.message"}, click_actions_install); }
+#ifdef _WIN32
+    { extern void msglog_keep_own_install(); msglog_keep_own_install(); }   // plugins/messageLogger/native.cpp
+    { extern bool message_popover_install(); cinder_feature_try("slot.messagePopover", message_popover_install); }
+#endif
     // Modals: the hooks are confirmed in Phoenix's hook table and the lookup, options vtable and
     // FieldState backing entity are found per build (patcher); App's entity slots are checked by
     // shape before use and replaced by the handle Phoenix's own lookup resolves.
@@ -952,9 +979,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef __linux__
     { extern void open_channel_install(); open_channel_install(); }   // forums and pages without a chat, too
     { extern void a11y_text_install(); a11y_text_install(); }   // screen readers get texts without Cinder's marks
-    { extern void rail_heights_install(); rail_heights_install(); }   // room for plugins' parts in the server list
 #endif
 #if defined(_WIN32) || defined(__linux__)
+    { extern void rail_heights_install(); rail_heights_install(); }   // room for plugins' parts in the server list
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol
     // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp). Linux
     // is never the baseline, so there every item is read back before it is used.
@@ -989,7 +1016,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 
 // Cinder's start reads what people write: settings, themes, plugins. Whatever is in there, Discord goes on.
 static DWORD WINAPI vp_start(LPVOID self) {
-    cinder_no_throw("vpcore: the start", [&] { vp_main(self); });
+    if (!cinder_no_throw("vpcore: the start", [&] { vp_main(self); })) cinder_js_not_started();
     return 0;
 }
 
@@ -1029,7 +1056,7 @@ void cinder_linux_start_main() {
     g_start_main = false;
     g_started_ms = plat::now_ms();
     try { session_hooks(linux_data_dir()); }   // (an exception that leaves a constructor ends Discord before it began)
-    catch (...) { vp_log("hooks: Discord's session couldn't be hooked before its main(), Cinder's thread goes on with it"); }
+    catch (...) { vp_log("hooks: Discord's session couldn't be hooked at once, Cinder's thread goes on with it"); }
     HANDLE t = CreateThread(nullptr, 0, vp_start, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
     else {
@@ -1038,6 +1065,48 @@ void cinder_linux_start_main() {
     }
     // The log's thread too, for the same reason. After the other one: test/init_last_test.sh holds the first thread made.
     if (g_log) log_q().start();
+}
+
+// What only the Discord that stays gets. cinder_linux_start_main does the rest.
+static void linux_start() {
+    // (absent in an older map: a stopped panic of Phoenix's then leaves its memory behind)
+    if (uint8_t* fn = cinder_symbol_opt("rust_panic_cleanup")) cinder_panic_cleanup(fn, cinder_exe_base(), cinder_exe_end());
+    { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
+    g_start_main = true;
+}
+
+// Another Cinder held the lock when this Discord started, but Discord found itself to be the only one (platform/linux/first.cpp):
+// the other one is ending. It still writes its last changes, so this one waits until it is gone, usually less than half a
+// second. (Its last steps have 10 seconds at most, platform/linux/exit.cpp.) Or it is a Discord with a folder of its own
+// that uses the same Cinder: that one goes on, and this one stays without Cinder, as nothing here is made for two.
+static void linux_start_late() {
+    const std::filesystem::path& dir = linux_data_dir();
+    const uint64_t t0 = plat::now_ms();
+    CinderLock lock;
+    int unknown = 0;
+    while ((lock = cinder_take_lock(dir / "core.lock")) == CinderLock::others && plat::now_ms() - t0 < 12000) {
+        const CinderHolder holder = cinder_lock_holder((dir / "core.lock").c_str());
+        // Not known once: it may have ended between the two looks. Still not known while the lock stays taken: nobody waits
+        // for a program that may go on for hours.
+        unknown = holder == CinderHolder::unknown ? unknown + 1 : 0;
+        if (holder == CinderHolder::runs || unknown == 5) {
+            fprintf(stderr, "Discord runs without Cinder: another Discord has it\n");
+            return;
+        }
+        usleep(5000);
+    }
+    if (lock == CinderLock::others) {   // (no log: the other one has it)
+        const std::string why = "The last Discord hasn't ended yet. Quit Discord, wait a moment and open it again.";
+        fprintf(stderr, "Discord runs without Cinder: %s\n", why.c_str());
+        cinder_notify("Discord runs without Cinder", why, nullptr);
+        return;
+    }
+    open_log(cinder_wide(dir.native()), lock == CinderLock::mine ? CinderLogUse::alone : CinderLogUse::unknown);
+    vp_log("start: the last Discord was still ending, waited %llu ms for it", (unsigned long long)(plat::now_ms() - t0));
+    for (const char* kept = g_before_log; *kept; kept += strlen(kept) + 1) vp_log("%s", kept);
+    g_start_late = true;
+    linux_start();
+    cinder_linux_start_main();
 }
 
 // Preloaded into every process started from Phoenix's environment too (its crash handler,
@@ -1082,12 +1151,11 @@ __attribute__((constructor)) static void cinder_linux_init() {
         second = lock == CinderLock::others;
         if (!second) open_log(cinder_wide(dir.native()), lock == CinderLock::mine ? CinderLogUse::alone : CinderLogUse::unknown);
     }
+    g_keep_lines = second;
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
+    g_keep_lines = false;
     cinder_fault_handler_install();
-    if (second) return;
-    // (absent in an older map: a stopped panic of Phoenix's then leaves its memory behind)
-    if (uint8_t* fn = cinder_symbol_opt("rust_panic_cleanup")) cinder_panic_cleanup(fn, cinder_exe_base(), cinder_exe_end());
-    { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
-    g_start_main = true;
+    if (second) cinder_when_discord_is_first(linux_start_late);
+    else linux_start();
 }
 #endif
