@@ -1451,7 +1451,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
                 return False
             t["crashes"] = t.get("crashes", 0) + 1
             save(root, st)
-            old, patcher = aside(folder), lx.patcher_hash()
+            patcher = lx.patcher_hash()
             if t["crashes"] < lx.CRASH_LIMIT:
                 return False
             if not _way_back(lx, st, t, folder, patcher, now):
