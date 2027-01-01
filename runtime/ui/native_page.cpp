@@ -122,7 +122,7 @@ static bool takes_presses() { return true; }   // platform/mac/ui_inject_mac.cpp
 bool click_actions_takes_presses();                                               // ui/click_actions.cpp
 static bool takes_presses() { return click_actions_takes_presses(); }
 #endif
-bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
+bool ui_inject_hovered(uint64_t id);                                              // ui/ui_inject.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
 // without plugins in between.
@@ -1286,6 +1286,17 @@ BOOL CALLBACK tallest_zed(HWND h, LPARAM lp) {
     HWND* out = (HWND*)lp;
     if (GetClientRect(h, &r) && (!*out || (GetClientRect(*out, &best) && r.bottom > best.bottom))) *out = h;
     return TRUE;
+}
+// The largest window of Phoenix in logical pixels.
+bool client_size_win(float& w, float& h) {
+    HWND at = nullptr;
+    EnumWindows(tallest_zed, (LPARAM)&at);
+    RECT r;
+    if (!at || !GetClientRect(at, &r)) return false;
+    const UINT dpi = GetDpiForWindow(at);
+    w = (float)(r.right - r.left) * 96.0f / (float)(dpi ? dpi : 96);
+    h = (float)(r.bottom - r.top) * 96.0f / (float)(dpi ? dpi : 96);
+    return true;
 }
 float client_height_win() {
     HWND h = GetForegroundWindow();
@@ -3307,7 +3318,7 @@ void build_themes(DivBuf& root) {
                 if (there) info += (first ? "" : ", ") + std::string(what), first = false;
             for (const std::string& n : t.notes) info += ", " + n;
             if (const char* n = t.enabled ? theme_boost_note(t.peek, t.boost_row) : ""; *n) info += std::string(", ") + n;
-            if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
+            if (const char* n = theme_icons_note(t.icons > 0, t.tray, t.taskbar); *n) info += std::string(", ") + n;
             if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
             const char* no_sounds = t.sounds ? theme_sounds_note() : "";
             if (*no_sounds) info += std::string(", ") + no_sounds;
@@ -3463,6 +3474,18 @@ const void* find_set_value_vtable(uint8_t* exe) {
 #endif
 }
 }  // namespace
+
+bool native_page_window_size(const void* window, float& w, float& h) {
+#ifdef _WIN32
+    if (!kViewport) return client_size_win(w, h);
+#endif
+    if (!kViewport || !window) return false;
+    SEH_TRY {
+        memcpy(&w, (const uint8_t*)window + kViewport, 4);
+        memcpy(&h, (const uint8_t*)window + kViewport + 4, 4);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return true;
+}
 
 // Switch::label/description where the build inlined them into each caller (2.0.101652): the same
 // steps with the inner part's setter (ui_switch_inner_*), which the patcher checked works on the
@@ -4593,7 +4616,7 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
         if (hv) ui_inject_add_hover(out.b, id);
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
         // "hbg": the background while the mouse is over it (ui/hover_colors.h).
-        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id)) {
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && ui_inject_hovered(id)) {
             if (scroll) outer["bg"] = *h;
             else tree_style(out, nlohmann::json{{"bg", *h}});
         }

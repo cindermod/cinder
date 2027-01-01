@@ -79,3 +79,6 @@ bool native_page_hover(uint64_t id, bool on);
 // JSON), keeping the newest `limit`; the log as JSON, newest first.
 void cinder_notif_log_add(const std::string& json, int limit);
 std::string cinder_notif_log_json();
+// The size of a window of Discord in logical pixels, as it is drawn now: gpui's Window on Linux, on Windows always the largest one.
+// False when it isn't known. UI thread.
+bool native_page_window_size(const void* window, float& w, float& h);

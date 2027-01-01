@@ -1,14 +1,16 @@
 #pragma once
-// A theme's taskbar, badge and tray icons (ui/theme_assets.h reads them), on Windows, while Discord runs: nothing of
+// A theme's taskbar, badge and tray icons (ui/theme_assets.h reads them) on Windows, and the tray icons on Linux
+// (platform/linux/theme_tray.cpp; its desktops take the other two from Discord's menu entry), while Discord runs: nothing of
 // Discord's files, and no shortcut, is changed. Discord's own icons are kept, and come back when the theme goes off.
 #include <cstdint>
 
-// Before Discord makes its tray icon (vpcore.cpp, early_hooks): Windows' Shell_NotifyIconW, and the tray's state.
+// Before Discord makes its tray icon (vpcore.cpp, early_hooks): the tray's state, and on Windows Shell_NotifyIconW.
 void theme_icons_early();
 // After the themes folder was read: from here on the icons follow the themes that are on.
 void theme_icons_install();
-// What of a theme's icons can't be shown here, for its card on the Themes page, or "". tray: it has one for the tray.
-const char* theme_icons_note(bool any, bool tray);
+// What of a theme's icons can't be shown here, for its card on the Themes page, or "". tray: it has one for the tray;
+// taskbar: one for the taskbar or its badge.
+const char* theme_icons_note(bool any, bool tray, bool taskbar);
 
 #ifdef _WIN32
 #include <windows.h>

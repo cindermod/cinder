@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Makes an example theme with icons, sounds and a boost character ("Embers"): a folder, and the same as a .ctheme. Everything in it is made here.
+"""Makes an example theme with all that a theme can have ("Embers"): page backgrounds, colours, icons, sounds and a boost
+character. A folder, and the same as a .ctheme. Everything in it is made here. Its parts come in the order of docs/themes.md.
 
     python runtime/tools/example-theme.py OUT-FOLDER
 """
@@ -14,6 +15,15 @@ from pathlib import Path
 SIDE = 256
 
 
+def png_file(wide, high, kind, rows):
+    """A PNG from its rows of bytes, each with a 0 in front. kind: 2 for RGB, 6 for RGBA."""
+    def part(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, kind, 0, 0, 0))
+            + part(b"IDAT", zlib.compress(bytes(rows), 9)) + part(b"IEND", b""))
+
+
 def png(pixel):
     """A picture of SIDE x SIDE from pixel(x, y) -> (r, g, b, a), x and y from -1 to 1."""
     rows = bytearray()
@@ -21,12 +31,37 @@ def png(pixel):
         rows.append(0)
         for x in range(SIDE):
             rows += bytes(pixel((x + 0.5) * 2 / SIDE - 1, (y + 0.5) * 2 / SIDE - 1))
+    return png_file(SIDE, SIDE, 6, rows)
 
-    def part(kind, body):
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
-    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", SIDE, SIDE, 8, 6, 0, 0, 0))
-            + part(b"IDAT", zlib.compress(bytes(rows), 9)) + part(b"IEND", b""))
+def hills():
+    """An evening with a low sun behind three rows of hills, and sparks above them: 1280 x 720, for behind a page."""
+    wide, high = 1280, 720
+    sun_x, sun_y = 900, 430
+
+    def mix(a, b, k):
+        return tuple(round(p + (q - p) * k) for p, q in zip(a, b))
+
+    rows = []
+    for y in range(high):
+        k = min(1, y / 520)
+        row = bytearray(bytes(mix((38, 18, 34), (214, 92, 44), k * k)) * wide)
+        for size, color in ((110, (236, 128, 58)), (84, (255, 196, 96))):
+            if abs(y - sun_y) < size:
+                half = round(math.sqrt(size ** 2 - (y - sun_y) ** 2))
+                row[(sun_x - half) * 3:(sun_x + half) * 3] = bytes(color) * (2 * half)
+        rows.append(row)
+    for top, tall, step, color in ((440, 46, 210, (122, 44, 42)), (520, 60, 290, (74, 28, 36)), (610, 50, 380, (36, 16, 26))):
+        for x in range(wide):
+            edge = round(top + tall * math.sin(x / step * 2 + top) + tall / 3 * math.sin(x / step * 5))
+            for y in range(edge, high):
+                rows[y][x * 3:x * 3 + 3] = bytes(color)
+    for n in range(70):   # the same places every time
+        x, y, size = (n * 397 + 61) % 1260 + 8, (n * 251 + 37) % 400 + 8, 1 + n % 3
+        for dy in range(-size, size + 1):
+            half = size - abs(dy)
+            rows[y + dy][(x - half) * 3:(x + half + 1) * 3] = bytes((255, 214, 140)) * (2 * half + 1)
+    return png_file(wide, high, 2, b"".join(b"\0" + bytes(row) for row in rows))
 
 
 def flame(x, y):
@@ -151,6 +186,19 @@ def boost():
     return {"character": character, "particles": spark, "row": row}
 
 
+# One page for each kind of background. Left free for an animated GIF: "channel".
+PAGES = {
+    "login": {"background": "linear-gradient(160deg, #3a1a22, #c8401a)"},
+    "settings": {"background": "#24161b"},
+    "friends": {"background": "#24161b", "image": "assets/hills.png", "fit": "cover", "focus": "70% 60%", "dim": 0.45},
+}
+# For Discord's dark themes. Of the five large backgrounds only two are here: Cinder fills in the others.
+COLORS = {
+    "background-base-lowest": "#1a1012", "background-base-lower": "#21161a", "brand": "#c8401a",
+    "text-default": "#f3e6dc", "text-muted": "#b9a39a", "text-link": "#ffb347",
+}
+
+
 def files():
     warm, gold = (255, 196, 64), (226, 62, 24)
     made, animations = sounds(), boost()
@@ -161,10 +209,11 @@ def files():
         "tray-call": ember((180, 255, 150), (20, 150, 70)), "tray-speaking": ember((235, 255, 170), (110, 220, 60)),
         "tray-muted": ember((205, 205, 210), (105, 105, 115)), "tray-deafened": ember((255, 130, 130), (150, 20, 40)),
     }
-    theme = {"format": 1, "name": "Embers", "author": "Cinder", "description": "An example: icons for the Home button, the taskbar and the tray, sounds, and a flame on boost messages.",
+    theme = {"format": 1, "name": "Embers", "author": "Cinder", "description": "An example of all that a theme can have, for Discord's dark themes: backgrounds of pages, colours, icons, sounds, and a flame on boost messages.",
+             "pages": PAGES, "base": "dark", "colors": COLORS,
              "icons": {name: f"icons/{name}.png" for name in icons}, "sounds": {name: f"sounds/{name}.wav" for name in made},
              "boost": {name: f"art/{name}.json" for name in animations}}
-    return {"theme.json": json.dumps(theme, indent=2).encode() + b"\n", **{f"icons/{n}.png": data for n, data in icons.items()},
+    return {"theme.json": json.dumps(theme, indent=2).encode() + b"\n", "assets/hills.png": hills(), **{f"icons/{n}.png": data for n, data in icons.items()},
             **{f"sounds/{n}.wav": data for n, data in made.items()}, **{f"art/{n}.json": data for n, data in animations.items()}}
 
 

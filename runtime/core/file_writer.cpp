@@ -31,6 +31,7 @@ struct State {
     bool thread = false, exiting = false;
     unsigned flushes = 0;
 };
+const std::shared_ptr<const std::string>& gone() { static const auto* g = new std::shared_ptr<const std::string>(std::make_shared<const std::string>()); return *g; }   // the text of a file that is to be removed
 State& st() { static State* s = new State; return *s; }   // never freed: the thread outlives statics
 
 // Writes one file; lk holds mu, which is let go meanwhile, and nothing else is written.
@@ -38,7 +39,8 @@ void write_one(std::unique_lock<std::mutex>& lk, State& s, const std::filesystem
     const std::shared_ptr<const std::string> text = s.files[path].text;
     s.writing = true;
     lk.unlock();
-    const bool ok = plat::write_file_atomic(path, *text);
+    std::error_code ec;
+    const bool ok = text == gone() ? (std::filesystem::remove(path, ec), !ec) : plat::write_file_atomic(path, *text);
     lk.lock();
     s.writing = false;
     File& f = s.files[path];
@@ -109,10 +111,10 @@ void flush_at_exit() {
 }
 }  // namespace
 
-void cinder_file_put(const std::filesystem::path& path, std::string text) {
+static void put(const std::filesystem::path& path, std::shared_ptr<const std::string> text) {
     State& s = st();
     std::unique_lock<std::mutex> lk(s.mu);
-    s.files[path].text = std::make_shared<const std::string>(std::move(text));
+    s.files[path].text = std::move(text);
     if (!s.thread) {
         try {
             std::thread(writer).detach();
@@ -126,11 +128,14 @@ void cinder_file_put(const std::filesystem::path& path, std::string text) {
     s.cv.notify_all();
 }
 
+void cinder_file_put(const std::filesystem::path& path, std::string text) { put(path, std::make_shared<const std::string>(std::move(text))); }
+void cinder_file_remove(const std::filesystem::path& path) { put(path, gone()); }
+
 bool cinder_file_pending(const std::filesystem::path& path, std::string& text) {
     State& s = st();
     std::lock_guard<std::mutex> lk(s.mu);
     auto it = s.files.find(path);
-    if (it == s.files.end() || !it->second.text) return false;
+    if (it == s.files.end() || !it->second.text || it->second.text == gone()) return false;
     text = *it->second.text;
     return true;
 }

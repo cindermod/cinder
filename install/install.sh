@@ -309,7 +309,7 @@ put_log() {
 # The first line of every log says what isn't in it. One that Cinder wrote before that line was there is started
 # again, and one that begins like nothing Cinder ever wrote is somebody else's: it stays as it is (restart_old_logs in patcher/buildinfo.py). Only in a folder of the user's own; it may be a link to one.
 # Never in the folders inside it (ptb, canary): this script writes no log there, and a link could lead anywhere.
-log_note="Cinder's log (2). "
+log_note="Cinder's log (3). "
 # log_start FILE: "now" (begins with that line), "older" (as Cinder's logs did before), "empty" or "foreign".
 # As log_start in patcher/buildinfo.py, with the cases in runtime/test/log_starts.json.
 log_start() {
@@ -2778,12 +2778,16 @@ phoenix_leftovers() {
    done
 }
 
-# own_phoenix_record DIR: install.conf names the app that this run just put there, which is what makes it Cinder's own. A copy
-# that is named already and still there keeps its record until save_record. With .cinder-folder an uninstall knows that the
-# file is Cinder's. Nothing takes such an install.conf for an installed Cinder: it has no version.
+# own_phoenix_record DIR: install.conf names the app that this run puts there, which is what makes it Cinder's own. A copy
+# that is named already and still there keeps its record until save_record. With .cinder-folder (first: this run can be killed
+# at any point) an uninstall knows that the file is Cinder's. Nothing takes such an install.conf for an installed Cinder: it
+# has no version.
 own_phoenix_record() {
    if [ -n "$prev_owned" ] && [ -f "$prev_owned/.cinder-phoenix" ]; then return 0; fi
-   conf_set phoenix_owned "$1" && { cinders_proof "$state_dir" || : >"$state_dir/.cinder-folder"; }
+   folder_proof && conf_set phoenix_owned "$1"
+}
+folder_proof() {
+   (umask 077 && mkdir -p "$state_dir") && { cinders_proof "$state_dir" || (: >"$state_dir/.cinder-folder") 2>/dev/null; }
 }
 
 # part_record DIR: install.conf names the --dir that a package is downloaded next to, as an uninstall or a later install without
@@ -2792,7 +2796,7 @@ own_phoenix_record() {
 part_record() {
    if [ -n "$prev_part" ] && ! same_folder "$1" "$prev_part"; then remove_parts "$prev_part"; fi
    if same_folder "$1" "$owned_default" || same_folder "$1" "${prev_owned:-$owned_default}"; then return 0; fi
-   conf_set part_of "$1" && prev_part=$1 && { cinders_proof "$state_dir" || : >"$state_dir/.cinder-folder"; }
+   folder_proof && conf_set part_of "$1" && prev_part=$1
 }
 # parts_done: nobody needs a package any more, nor that record.
 parts_done() {
@@ -2825,6 +2829,13 @@ phoenix_need() {
    echo "$pd_kb"
 }
 
+# room_said NEED FREE (in KB): both, or, when they would read the same, what is missing.
+room_said() {
+   ro_need=$(human $(($1 * 1024))) ro_free=$(human $(($2 * 1024)))
+   if [ "$ro_need" != "$ro_free" ]; then printf 'it needs about %s, %s is free' "$ro_need" "$ro_free"
+   else printf 'it needs about %s, and %s of that is missing' "$ro_need" "$(human $((($1 - $2) * 1024)))"; fi
+}
+
 # phoenix_room: the filesystem the picked Phoenix goes to has room for the package and the app
 # unpacked from it, both there until the package is deleted. Linux; a dry run only warns, and leaves the package out when its
 # temporary folder has no room for it (dry_skip). Not checked when the size or the free space is unknown.
@@ -2844,7 +2855,7 @@ phoenix_room() {
    pr_need=$(phoenix_need)
    vlog "free space in $pr_d: $pr_free KB; Discord's app needs about $pr_need KB"
    [ "$pr_free" -ge "$pr_need" ] && return 0
-   pr_msg="not enough free space for Discord's app in $(tilde "$(phoenix_home)"): it needs about $(human $((pr_need * 1024))), $(human $((pr_free * 1024))) is free. Free some space, or pick another folder with --dir"
+   pr_msg="not enough free space for Discord's app in $(tilde "$(phoenix_home)"): $(room_said "$pr_need" "$pr_free"). Free some space, or pick another folder with --dir"
    if [ -n "$dry_run" ]; then warn "$pr_msg (a real run would stop here)"; return 0; fi
    die "$pr_msg"
 }
@@ -3217,19 +3228,21 @@ install_phoenix() {
          remove_tree "$un"; fail_step; return 1
       fi
       [ -z "$ip_back" ] || swap_note "$ip_back" "$un" || { ip_back=; echo "could not write down that the new Discord is tried first"; }
+      # (before the renames, and not only in save_record: this run can stop at any point, and from then on Discord is there)
+      own_phoenix_record "$target" || echo "could not write down that Cinder downloaded $target"
       # Each rename checked: a first one that fails (the folder is a mount point: busy) would make
       # the second move the new app into the old folder, and the old app would stay in use.
       if [ -e "$target" ] && ! mv "$target" "$ip_to"; then
          echo "could not move $target aside to put the new app in its place"
+         conf_set phoenix_owned "$prev_owned"
          remove_tree "$un"; fail_step; return 1
       fi
       if [ -e "$target" ] || ! mv "$un" "$target"; then
          echo "could not move the new app to $target"
+         conf_set phoenix_owned "$prev_owned"
          [ -e "$ip_to" ] && [ ! -e "$target" ] && mv "$ip_to" "$target"
          remove_tree "$un"; fail_step; return 1
       fi
-      # (now, and not only in save_record: this run can stop at any later step, and from now on Discord is there)
-      own_phoenix_record "$target" || echo "could not write down that Cinder downloaded $target"
       [ -L "$old" ] && rm -f "$old"   # (the target was a link: only the link goes)
       for ip in "$ip_to" "$old"; do
          [ "$ip" = "$old" ] && [ -n "$ip_back" ] || clear_old "$ip" || echo "the old app is still in $ip: it could not be deleted"
@@ -3368,7 +3381,7 @@ do_install() {
    if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! maybe_newer; }; then
       if discord_ended; then section "This Discord no longer connects"; else section "Up to date"; fi
       ut_what=
-      [ -z "$phx_owned" ] || { compat "$phx_version"; case $cp_status in ok | partial) ut_what=" and Phoenix $phx_version is a tested build" ;; *) ut_what=" with Phoenix $phx_version" ;; esac; }
+      [ -z "$phx_owned" ] || { compat "$phx_version"; case $cp_status in ok | partial) ut_what=" and Discord $phx_version is a tested build" ;; *) ut_what=" with Discord $phx_version" ;; esac; }
       say "  Cinder $release_build is installed$ut_what.$(discord_until)"
       return 0
    fi
@@ -4818,11 +4831,11 @@ is_data() {
       settings.json | settings.json.tmp | settings.json.damaged-${d10}[0-9][0-9][0-9]-[0-9] | settings.json.damaged-${d10}[0-9][0-9][0-9]-[1-9][0-9] | \
       settings.json.last-good.json | settings.json.last-good.json.tmp | datastore.json | datastore.json.tmp | datastore.json.bad-$d10 | \
       msglog.jsonl | msglog.jsonl.old | notification-log.json | notification-log.json.tmp | health.json | health.json.tmp | \
-      errors.json | user-plugins.json | user-plugins.json.tmp | user-plugins-running.json | \
+      login-picture.bin | login-picture.bin.tmp | errors.json | user-plugins.json | user-plugins.json.tmp | user-plugins-running.json | \
       import-vencord.json | import-vencord.imported.json | import-vencord.read.json | \
       cindercore.log | cindercore.log.1 | vpcore.log | vpcore.log.1 | launcher.log.1 | install.log | install.log.1 | \
       core.lock | cinder.lock | vp-symbols.json | dev-page | progress-detail.txt) return 0 ;;
-      settings.json.tmp.$d6 | datastore.json.tmp.$d6 | notification-log.json.tmp.$d6 | health.json.tmp.$d6 | user-plugins.json.tmp.$d6) return 0 ;;
+      settings.json.tmp.$d6 | datastore.json.tmp.$d6 | notification-log.json.tmp.$d6 | health.json.tmp.$d6 | user-plugins.json.tmp.$d6 | login-picture.bin.tmp.$d6) return 0 ;;
       cinder-settings-before-import-$d10*)
          id=${1#cinder-settings-before-import-??????????}
          case $id in -[1-9].json*) id=${id#-?} ;; -[1-9][0-9].json*) id=${id#-??} ;; esac

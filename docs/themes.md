@@ -17,6 +17,20 @@ Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it
 works inside: [themes-research.md](themes-research.md).
 
+## An example with everything
+
+`python runtime/tools/example-theme.py FOLDER` makes the theme **Embers**, as a folder and as `Embers.ctheme`. Everything in it is
+drawn or calculated by that program, so you can take any part of it as a start for your own theme. Its `theme.json` has this, in
+the order of the sections below:
+
+| In `theme.json` | What it shows |
+| --- | --- |
+| `pages` | `login` has a gradient, `settings` a colour and `friends` a picture with `fit`, `focus` and `dim` |
+| `base`, `colors` | six colours for Discord's dark themes. Only two of the five large backgrounds are in it: Cinder fills in the others |
+| `icons` | the Home button, the taskbar, the badge and all six pictures for the tray |
+| `sounds` | all ten sounds |
+| `boost` | a character, what flies around it, and the boost row |
+
 ## A page's own background
 
 `pages` in a theme.json (or a plain .json theme) gives one page a background of its own. It goes before the shared colours and
@@ -46,8 +60,10 @@ colour shows all the same. If more than one theme sets a page, the one you turne
 Where a page isn't possible in your version of Discord, the theme's card names it and the page keeps the shared colours. With one of
 Nitro's colour themes on, `channel`, `direct` and `friends` stay Discord's gradient.
 
-Discord keeps the login picture once it has drawn it. So if the login page was already on the screen, a theme that you turn on or
-off shows there after the next start of Discord. Cards and fields on the login page take the shared colours.
+Discord keeps the login picture once it has drawn it, and it draws it before Cinder has read your themes. So the login page shows a
+theme that you turn on, change or turn off from the next start of Discord. The picture is made in the shape that the
+login page had last, or Discord's window since then. Of it, 5:3 fits best in the window that Discord opens with (1280 x 768), and 16:9 or a little wider
+in one that fills the screen. Cards and fields on the login page take the shared colours.
 
 ### A picture behind a page
 
@@ -113,7 +129,8 @@ colours as a plain `Dusk.json` file.
 ## Icons in a theme
 
 A theme folder or a `.ctheme` can also have pictures for the Home button, for Discord's icon in the taskbar, its badge and its icon in the tray. It
-needs no colours: one picture is a theme, too. They work on Windows, for now.
+needs no colours: one picture is a theme, too. They work on Windows. On Linux
+the tray's work too, and the Home button's not yet. The taskbar icon and its badge can't be changed on Linux.
 
 ```json
 {
@@ -147,13 +164,15 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
 - Turning the theme off brings Discord's icons back at once. Icons only change while Discord runs: a shortcut, and a button
   that is pinned to the taskbar while Discord is closed, keep theirs. A badge that Discord showed before the first theme with
   one was turned on changes with the next unread message.
+- On Linux the tray changes at once on desktops that show Discord's icon through the session bus, such as KDE, and GNOME with
+  an extension for it. In an older X11 tray it changes the next time Discord's own icon does.
 - The Home button keeps its click, its colour under the mouse and its number of unread messages. Where your picture can be seen
   through, the button's own colour shows.
 - With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
 
 ## Sounds in a theme
 
-In the same way a theme can have sounds, alone or with colours and icons. They work on Windows, for now.
+In the same way a theme can have sounds, alone or with colours and icons. They work on Windows and Linux.
 
 ```json
 {
@@ -183,7 +202,7 @@ In the same way a theme can have sounds, alone or with colours and icons. They w
 ## A boost character in a theme
 
 A theme can replace the character that looks out of a boost message while the mouse is on its boost icon, what flies around it,
-and the animation behind the boost row of the channel list. They work on Windows with an Intel or AMD processor, for now.
+and the animation behind the boost row of the channel list. They work on Windows and Linux with an Intel or AMD processor.
 
 ```json
 {
@@ -208,7 +227,7 @@ One animation is enough: Cinder lets it come out of each corner of the message a
 | --- | --- |
 | `character` | the character, up to 160 pixels wide or high. Draw it for the corner at the bottom right; on the left it is mirrored, and at the top it hangs upside down, as Discord's does |
 | `top-left`, `top-right`, `bottom-left`, `bottom-right` | another file for this corner. It is shown as it is drawn |
-| `particles` | something small (30 pixels). Eight of them fly out from behind the character |
+| `particles` | something small (30 pixels). Eight of them fly out from behind the character, and fade before the edge of a square of 196 x 196 in that corner: that is all the room Discord gives the animation |
 | `row` | the boost row, 224 x 32. Discord repeats it every 10 seconds, so a length such as 2, 5 or 10 seconds has no jump |
 
 - The files are Lottie animations (`.json`), in the folder `art` of the theme, at most 1 MiB each and 3 MiB together. They have 16
@@ -222,6 +241,21 @@ One animation is enough: Cinder lets it come out of each corner of the message a
   animation, the plugin's is shown.
 - Turning the theme on or off counts from the next time the animation starts. Where the card says so, it takes a restart of Discord.
 - Only the looks change: what a click does stays Discord's.
+
+## Themes on macOS
+
+No part of a theme works on macOS yet, and Cinder has no Themes page there. Read from the code, not tried on a Mac:
+
+| Part | On macOS |
+| --- | --- |
+| Colours, and the ones a theme forgot | not built. The theme that is on is found in Discord, its colours aren't |
+| Backgrounds of pages, and pictures behind them | not built, no page is found. What draws a picture is found |
+| Login page | not built, the place where Discord reads its picture isn't found |
+| Home button | not built. What draws an icon is found |
+| Taskbar, badge and tray | not built |
+| Sounds | not built, no place is found |
+| Boost character and boost row | not built, no place is found |
+| `.ctheme` packages | the reader is built, nothing uses it for themes |
 
 ## Limits for icons and sounds
 

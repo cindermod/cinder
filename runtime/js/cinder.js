@@ -2266,10 +2266,12 @@
         const login = reserved ? menuLogin() : undefined;
         const held = reserved && N.changesHeld?.();
         const add = added.map(it => {
-            // The click comes back with the id Phoenix kept, so the action is kept under that one.
+            // The click comes back with this id, so the action is kept under it. Phoenix gets the item's own id (shown): the
+            // menu is built again while it is open, and when an id in it has changed, Phoenix places it again, elsewhere.
             const transient = it.freshMessageAction === true;
-            let id = cutId(String(it.id));
+            let id = cutId(String(it.id)), shown;
             if (transient) {
+                shown = id;
                 do { id = "c-action-" + (++nextMessageAction).toString(36); } while (reserved.has(id));
             }
             const key = `${pluginName}\0${id}`;
@@ -2281,7 +2283,7 @@
             if (transient && held) it = { ...it, disabled: true };
             setAction(key, it, pluginName, transient ? login : undefined);
             const icon = iconName(it.icon);
-            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
+            return { id, shown, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
         return { hide, add };
     }

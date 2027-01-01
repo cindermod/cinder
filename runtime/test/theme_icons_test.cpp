@@ -88,7 +88,7 @@ static HWND window(const wchar_t* cls, HICON icon = nullptr) {
 
 int main() {
     g_notify_orig = &fake_notify;
-    CHECK(*theme_icons_note(true, true) && !*theme_icons_note(true, false));
+    CHECK(*theme_icons_note(true, true, false) && !*theme_icons_note(true, false, true));
     // Discord's window has no icon of its own, only its class has one
     const Icon own = make_icon(*one(kOwn), 32), own_small = make_icon(*one(kOwn), 20), of_class = make_icon(*one(kClass), 32);
     HWND first = window(L"Zed::Window", of_class.h), other = window(L"Something else");

@@ -507,9 +507,12 @@ std::string peek(const Animation& character, const Animation* particles, int cor
     if (particles) {
         repeated(comps, *particles, "particle", 60, 60);
         constexpr int kCount = 8;
-        const double size = 30.0 / std::max(particles->w, particles->h) * 100;
+        constexpr double kAcross = 30, kRoom = kAcross * 0.7072;       // half of its diagonal, as it turns
+        const double size = kAcross / std::max(particles->w, particles->h) * 100;
         for (int i = 0; i < kCount; i++) {
-            const double turn = (i * 5 % kCount + 0.5) / kCount * 1.5707963267948966, far = 120 + 20 * (i % 3), from = 20 + i * 12;
+            const double turn = (i * 5 % kCount + 0.5) / kCount * 1.5707963267948966, from = 20 + i * 12;
+            // Not past the picture's edge: Discord cuts it off there.
+            const double far = std::min({120.0 + 20 * (i % 3), (kSide - half_w - kRoom) / std::cos(turn), (kSide - half_h - kRoom) / std::sin(turn)});
             auto to = [&](double d) {
                 const double x = kSide - half_w - std::cos(turn) * d, y = kSide - half_h - std::sin(turn) * d;
                 return json{plain(left ? kSide - x : x), plain(top ? kSide - y : y), 0};

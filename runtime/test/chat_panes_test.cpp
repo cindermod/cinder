@@ -49,7 +49,9 @@ int main() {
         // the thread is closed, which nothing says
         for (int i = 0; i < 3; i++) p.draw(&a, 10, &hi, now += 16);
         check("just after: not yet", p.panes[p.used].channel == 11);
-        check("a second later the channel is the one in use", p.draw(&a, 10, &hi, now += 1000).report && p.panes[p.used].channel == 10);
+        ChatPanes::Draw d = p.draw(&a, 10, &hi, now += 1000);
+        check("a second later a redraw is asked for, once", d.ask && !d.report && !p.draw(&a, 10, &hi, now += 16).ask);
+        check("no answer: the channel is the one in use", p.draw(&a, 10, &hi, now += 300).report && p.panes[p.used].channel == 10);
         check("... and the thread is forgotten", p.find(11) == -1);
         check("it was only still: drawn again it is known, and no news", !p.draw(&b, 11, &hi, now += 16).report && p.find(11) >= 0);
     }
@@ -63,7 +65,9 @@ int main() {
         check("back from Friends to the same channel: told again, once", p.draw(&a, 13, &none, now += 16).report && !p.draw(&a, 13, &none, now += 16).report);
         p.draw(&b, 14, &none, now += 16);
         p.title_changed();
-        check("back to a pane that was kept, at once", !p.draw(&a, 13, &none, now += 16).report && p.draw(&a, 13, &none, now += 16).report);
+        p.draw(&a, 13, &none, now += 16);
+        check("back to a pane that was kept: a redraw is asked for", p.draw(&a, 13, &none, now += 16).ask);
+        check("... and the other one isn't drawn", p.draw(&a, 13, &none, now += 300).report);
         p.draw(&b, 14, &none, now += 5000);
         p.draw(&b, 14, &none, now += 16);
         p.title_changed();
@@ -74,8 +78,30 @@ int main() {
         uint64_t now = 5000;
         p.draw(&a, 10, &none, now);
         for (int i = 0; i < 40; i++) p.draw((const char*)&c + i * 64, 100 + i, &none, now += 16);
+        const uint16_t last = p.panes[p.used].opened;
+        const int place = p.used;
+        p.draw(p.panes[place].key, 500, &none, now += 16);
+        check("another channel in a pane's place is another opening", !p.is(place, last) && p.is(place, (uint16_t)(last + 1)) && !p.is(-1, 0) && !p.is(4, 0));
+        p.draw(p.panes[place].key, 139, &none, now += 16);
         check("more panes than places: the newest is in use", p.panes[p.used].channel == 139 && p.find(10) == -1 && p.find(139) == p.used);
         check("no channel is none", p.find(0) == -1 && !p.use(-1, true) && !p.use(ChatPanes::kMax, true));
+    }
+    {
+        ChatPanes p;   // the channel is still, and the cursor blinks in the thread beside it, which isn't the one in use
+        uint64_t now = 5000;
+        p.draw(&a, 10, &none, now);
+        p.draw(&b, 11, &none, now += 16);
+        p.use(p.find(10), true);
+        int asks = 0, reports = 0;
+        for (int i = 0; i < 1200; i++) {   // ten minutes
+            ChatPanes::Draw d = p.draw(&b, 11, &none, now += 500);
+            asks += d.ask; reports += d.report;
+            if (d.ask) {   // the redraw draws both
+                reports += p.draw(&b, 11, &none, now += 16).report;
+                reports += p.draw(&a, 10, &none, now).report;
+            }
+        }
+        check("a still pane stays the one in use, and is asked for ever less often", reports == 0 && p.panes[p.used].channel == 10 && asks > 5 && asks < 20);
     }
     return bad != 0;
 }

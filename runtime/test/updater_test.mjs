@@ -435,6 +435,28 @@ requestOk = false;
 check("a notification's click says that it failed", [U.notificationClick("install", false), U.notificationClick("restart", true)], ["failed", "sent"]);
 requestOk = true;
 
+// Without the notice bar, as on the login page, it is a notification. A click on that restarts nothing, so it doesn't say so.
+{
+    const { noticeShow, notify } = globalThis.__native, bodies = [], ids = [];
+    globalThis.__native.noticeShow = () => false;
+    globalThis.__native.notify = (_, body, id) => { bodies.push(body); ids.push(id); };
+    const said = [];
+    let v = 0;
+    for (const [state, extra] of [["staged", {}], ["staged", { pagesReady: false, ...lx }], ["staged", { mode: "notify" }], ["staged", { mode: "notify", pagesReady: false, ...lx }], ["available", { mode: "notify" }]]) {
+        info = mk({ state, latest: `0.9.1${++v}`, latest_build: `0.9.1${v}` }, { pagesReady: true, ...extra });
+        U.tellNow(); await flush();
+        said.push(bodies.splice(0).join(" | "));
+    }
+    const itself = when => `You don’t need to do anything: it installs ${when}.`;
+    check("as a notification: what a click does", said, [`Cinder 0.9.11 is ready. ${itself("when you close Discord")} (click: See how to install it now)`, `Cinder 0.9.12 is ready. ${itself("the next time Discord starts")}`,
+        "Cinder 0.9.13 is ready to install. (click: See how to install it now)", "Cinder 0.9.14 is ready to install. (click: Install the next time Discord starts)", "Cinder 0.9.15 is available. (click: Update now)"]);
+    calls.length = toasts.length = 0;
+    info = mk({ state: "staged", latest: "0.9.11", latest_build: "0.9.11" }, { pagesReady: true });
+    C.notificationClick(ids[0]);
+    check("... and it does that", [calls, toasts], [[], ["To install it now: Cinder Settings → Plugins → Updater → Restart."]]);
+    Object.assign(globalThis.__native, { noticeShow, notify });
+}
+
 // Update now, and the download fails: the click took the notice away, so a toast says it.
 U.stopSoon();
 const realSet = globalThis.setInterval, realClear = globalThis.clearInterval;

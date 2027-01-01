@@ -97,7 +97,7 @@ def test_two_crashes_turn_plugins_off_and_a_third_turns_cinder_off():
 
 def test_a_full_disk_still_gets_the_start_that_follows_a_crash():
     """What is counted can't be written: the start after this one is the right one all the same."""
-    def full(*_):
+    def full(*_, **__):
         raise OSError(28, "No space left on device")
     with temp_root() as h:
         calls, tell = told()
@@ -112,7 +112,7 @@ def test_a_full_disk_still_gets_the_start_that_follows_a_crash():
 
 
 def test_a_first_crash_that_can_not_be_noted_counts_as_the_last_one():
-    def full(*_):
+    def full(*_, **__):
         raise OSError(28, "No space left on device")
     with temp_root() as h, mock.patch.object(linux, "save_state", full), mock.patch.object(linux, "write_stock", full):
         calls, tell = told()
@@ -423,7 +423,9 @@ def test_launcher_text():
                      "grep -q '\"trial\"' \"$data/launcher-state.json\" 2>/dev/null || rm -f \"$data/launcher-state.json\" ;;"), retry
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
     # A signal goes on to Discord from the first moment, and the helper in the background ends with it.
-    assert text.index("pid=$!") < text.index("trap 'kill -s TERM $pid") < text.index("look=$!") < text.index("kill $look")
+    start = text[text.index('   "$bin" "$@" &\npid=$!'):]
+    assert start.splitlines()[2] == "pass_signals" and start.index("look=$!") < start.index("wait_for_discord") < start.index("kill $look")
+    assert "trap 'kill -s TERM $pid 2>/dev/null' INT" in text[text.index("pass_signals() {"):].split("\n}")[0]
     # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
     exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
     assert [line.strip() for line in exited[1:3]] == ["told=$?", 'say "$said"']
@@ -459,7 +461,7 @@ if [ -n "${LD_PRELOAD:-}" ]; then
    case "$(cat "$T/mode" 2>/dev/null)" in
       segv) kill -s SEGV $$ ;;
       plugin) [ -n "${CINDER_SAFE_MODE:-}" ] || kill -s SEGV $$ ;;   # a plugin that crashes on start
-      exit3) exit 3 ;;
+      exit3 | stays) exit 3 ;;
       sleep) exec sleep 30 ;;   # (one process, as Discord is for the launcher: a signal ends all of it)
       quits) exec "$PY" -c '
 import os, signal, time
@@ -477,6 +479,7 @@ said.write("up\\n")
 time.sleep(30)' ;;
    esac
 fi
+case "$(cat "$T/mode" 2>/dev/null)" in never) kill -s SEGV $$ ;; stays) exec sleep 3 ;; esac   # whatever is loaded
 exit 0
 """
 
@@ -670,6 +673,48 @@ def test_shell_stock_leaves_the_way_back_to_the_launchers_own():
         assert open(calls).read().split() == ["--running", "--relink"]
         while any(n.startswith("say.") for n in os.listdir(os.path.join(s.root, "runtime"))) and time.time() < deadline:
             time.sleep(0.05)   # (it still tidies up, in the folder that is deleted next)
+
+
+def test_shell_a_discord_that_does_not_open_without_cinder_either():
+    """discord.json says that this Discord closes right after its start: "started without Cinder" only comes once it runs."""
+    with tempfile.TemporaryDirectory() as t, mock.patch.object(linux, "OPENS_SECS", 1):
+        s = shell_home(t)
+        os.mkdir(os.path.join(t, "bin"))
+        cli, calls, said = (os.path.join(t, n) for n in ("cli.py", "calls", "said"))
+        with open(cli, "w") as f:
+            f.write(f'import sys\nopen({calls!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")\nsys.exit({linux.EXIT_LOOK} if "--exited-without" in sys.argv else 0)\n')
+        with open(os.path.join(t, "bin", "notify-send"), "w") as f:
+            f.write(f"#!/bin/sh\necho \"$5\" >>'{said}'\n")
+        os.chmod(os.path.join(t, "bin", "notify-send"), 0o755)
+        s.env["PATH"] = f"{t}/bin:{s.env['PATH']}"
+        linux.write_launcher({"launcher": s.launcher, "python": sys.executable, "cli": cli, "phoenix": os.path.join(t, "discord"),
+                              "runtime": os.path.join(t, "libcinder.so"), "desktop_id": "none"}, s.root)
+        linux.write_stock(s.root, s.key, "Discord closed 3 times right after starting with Cinder", said=False)
+
+        def lines(path, wanted=None, secs=20.0):
+            found, end = [], time.time() + secs
+            while time.time() < end:
+                found = open(path).read().splitlines() if os.path.exists(path) else []
+                if wanted in found:
+                    break
+                time.sleep(0.05)
+            return found
+
+        def broken(yes):
+            with open(os.path.join(s.root, "discord.json"), "w") as f:
+                f.write('{"crashed": "2.0.200", "state": "trial"}' if yes else "{}")
+        broken(True)
+        for link in ("discord://a", "discord://b"):                 # each click: a look for another one begins at once
+            assert start(s, "never", link) == (128 + signal.SIGSEGV, [f"ran preload=none args={link}"])
+            assert [c for c in lines(calls, "--update-check") if c in ("--exited-without 139", "--update-check")] == ["--exited-without 139", "--update-check"]
+            os.remove(calls)
+        assert not os.path.exists(said)                             # (linux.py says that none opens)
+        for _ in range(2):                                          # it does open without Cinder: said, but not each time
+            assert start(s, "stays") == (0, ["ran preload=none args="]) and lines(said, "Discord started without Cinder") == ["Discord started without Cinder"]
+        assert "--exited-without" not in "".join(lines(calls, secs=0.2))
+        os.remove(os.path.join(s.root, "runtime", "told"))
+        broken(False)                                               # any other Discord: at once, and this script is out of the way
+        assert start(s, "never")[0] == -signal.SIGSEGV and len(lines(said, secs=0.2)) == 2
 
 
 def test_shell_stock_with_a_damaged_cinder():
@@ -882,10 +927,11 @@ def test_shell_a_discord_that_ends_at_once_leaves_nothing_behind():
     for name in filter(shutil.which, ("sh", "dash", "bash", "busybox")):
         with tempfile.TemporaryDirectory() as t:
             text = open(shell_home(t).launcher).read()
-            part = text[text.index("t0=$(date +%s)"):text.index("# linux.py counts it")]
+            part = text[text.rindex("t0=$(date +%s)"):text.index("# linux.py counts it")]
+            helpers = "".join(name + text.split(name, 1)[1].split("\n}", 1)[0] + "\n}\n" for name in ("pass_signals() {", "wait_for_discord() {"))
             assert "kill $look" in part
             with open(os.path.join(t, "rounds"), "w") as f:
-                f.write(ROUNDS % part)
+                f.write(helpers + ROUNDS % part)
             # (Started as sh, which is what bash and busybox go by. And in a group of its own.)
             p = subprocess.Popen(["sh", f.name], executable=shutil.which(name), env={"T": t, "HOME": t, "PATH": "/usr/bin:/bin"}, text=True,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)

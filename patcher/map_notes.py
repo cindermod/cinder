@@ -207,6 +207,7 @@ FEWER = "this build has fewer of these places, and Cinder uses every one it has"
 # cinder_symbols.LINUX_EXTRA_FIELDS: what a map without one says.
 EXTRAS = {"listeners_mouse_move": "Cinder can not see what the mouse is over, so hover effects from plugins and keybind commands are off",
           "render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank",
+          "voice_sound_bytes": "this Discord hands its sounds over in a way Cinder does not know yet, so a theme's own sounds stay off",
           "window_view_stack": "Cinder can not tell which part of a window is being drawn, so moving pictures in themes stand still"}
 MAX_REASON = 200
 

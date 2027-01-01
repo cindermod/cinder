@@ -30,6 +30,7 @@ static bool __fastcall hovered_stub(const void*, void*) { return t_hovered; }
 void test_clicks_on(bool on) {
     g_push = on ? &push_stub : nullptr;
     g_fn[S_HOVERED] = (uint8_t*)&hovered_stub;
+    g_mouse_move_list = kMouseDownList + 0x20;
 }
 #else
 #include "ui/ui_inject.cpp"
@@ -223,17 +224,67 @@ static void two_panes() {
     CHECK((g_told == Told{{ids[0], false}, {ids[1], false}}));   // each as it opens, and nothing in 1000 draws
     const int channel = g_panes.find(ids[0]), thread = g_panes.find(ids[1]);
     CHECK(channel >= 0 && thread >= 0 && channel != thread);
+    // The listeners that the bars really have: each bar's button with the same id 7, built in either order.
+    struct Bar { Pushed press, hover; } bars[2];
+    const auto build = [&](int i) {
+        g_pushed.clear();
+        const InChatPane in(g_panes.find(ids[i]), g_panes.panes[g_panes.find(ids[i])].opened);
+        add_press(out, 7);
+        ui_inject_add_hover(out, 7);
+        bars[i] = {g_pushed.at(0), g_pushed.at(1)};
+    };
+    const auto fire = [](const Pushed& p) { g_pushed = {p}; press(3); };   // (a right click: button 2 in JavaScript)
+    const auto move = [](const Pushed& p, bool over) {
+        alignas(8) uint8_t ev[0x20] = {}, app[0x1000] = {};
+        t_hovered = over;
+        using call_t = void(__fastcall*)(void*, uint8_t*, uint8_t, void*, void*, void*);
+        ((call_t)p.vtable[3])(p.data, ev, 0, nullptr, nullptr, app);
+        t_hovered = true;
+    };
+    for (const auto order : {std::array<int, 2>{0, 1}, std::array<int, 2>{1, 0}}) {
+        build(order[0]);
+        build(order[1]);
+        for (int i : {0, 1}) {
+            click_actions_hover_end();
+            g_told.clear();
+            move(bars[i].hover, true);
+            move(bars[1 - i].hover, false);
+            CHECK((g_told == Told{{ids[i], true}}) && g_clicks.back() == (std::pair<uint64_t, int>{7, 4}));
+            g_told.clear();
+            fire(bars[i].press);
+            CHECK((g_told == Told{{ids[i], false}}));
+            CHECK((g_clicks == std::vector<std::pair<uint64_t, int>>{{7, 2}}));
+            CHECK(g_pane_channel.load() == ids[i]);
+        }
+    }
+    // The other layers' handler is the same one, whichever was built last.
+    g_pushed.clear();
+    ui_inject_set("account-panel:context", "{}");
+    frame();
     g_told.clear();
-    g_clicks.clear();
-    for (int n = 0; n < 10; n++) { kHoverIn[channel](7, true); draw(0); draw(1); kHoverIn[channel](7, false); }
-    CHECK((g_told == Told{{ids[0], true}}));                     // pointed at a button of the channel's ten times
-    kPressIn[channel](7, 0, 1);
-    kPressIn[channel](7, 0, 1);
-    CHECK((g_told == Told{{ids[0], true}, {ids[0], false}}));    // a click counts for the open channel, once
+    fire(bars[0].press);
+    CHECK((g_told == Told{{ids[0], false}}) && g_clicks.size() == 1 && g_clicks[0].first == 7);
+    ui_inject_set("account-panel:context", "");
+    // The pane shows another channel, or another pane took its place, and the old button is clicked: nothing.
+    const uint64_t later = ids[1] + 5;
+    memcpy(panes[1] + 8, &later, 8);
+    draw(1);
+    g_told.clear();
+    fire(bars[1].press);
+    move(bars[1].hover, true);
+    CHECK(g_told.empty() && g_clicks.empty());
+    memcpy(panes[1] + 8, &ids[1], 8);
+    draw(1);
+    build(0);
+    g_told.clear();
+    fire(bars[0].press);
+    CHECK((g_told == Told{{ids[0], false}}));
+    fire(bars[0].press);
+    CHECK(g_told.size() == 1 && g_clicks.size() == 1);   // clicked again: the click, and no news
     ui_inject_channel_again();
     draw(1);
     draw(0);
-    CHECK(g_told.size() == 3 && g_told.back() == (std::pair<uint64_t, bool>{ids[0], false}));   // asked again: the one in use
+    CHECK(g_told.size() == 2 && g_told.back() == (std::pair<uint64_t, bool>{ids[0], false}));   // asked again: the one in use
     // A pass that gives no element, and one that does: a button built elsewhere afterwards is no pane's.
     for (const ChatFn stub : {(ChatFn)&no_button_stub, (ChatFn)&button_stub}) {
         g_chat_orig[0] = stub;

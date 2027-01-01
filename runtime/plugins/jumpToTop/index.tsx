@@ -14,7 +14,7 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { ChannelToolbarButton, channelToolbarWorks, HeaderBarButtonFactory } from "@api/HeaderBar";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { ChannelStore, MessageActions, RestAPI } from "@webpack/common";
+import { ChannelStore, MessageActions, RestAPI, SelectedChannelStore } from "@webpack/common";
 import { onAccountsChange } from "cinder/accounts";
 import { accountCertain, currentLogin, shownChannelId } from "cinder/stores";
 
@@ -36,16 +36,17 @@ function cancel() {
     request++;
 }
 
+// The header's button is for the open channel, the one in the message bar for the chat in use (a thread beside it).
 function current(id: string) {
     const channel = ChannelStore.getChannel(id);
-    return accountCertain() && shownChannelId() === id && !!channel && !channel.isForumPost?.();
+    return accountCertain() && [SelectedChannelStore.getChannelId(), shownChannelId()].includes(id) && !!channel && !channel.isForumPost?.();
 }
 
 export async function jumpToTop(channelId: string) {
     if (!current(channelId)) return;
-    const login = currentLogin(), mine = ++request;
+    const login = currentLogin(), mine = ++request, inUse = shownChannelId();
     const messageId = await firstMessageId(channelId);
-    if (mine !== request || login !== currentLogin() || !current(channelId)) return;
+    if (mine !== request || login !== currentLogin() || inUse !== shownChannelId() || !current(channelId)) return;
     MessageActions.jumpToMessage({
         channelId,
         messageId,

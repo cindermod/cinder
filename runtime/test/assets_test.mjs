@@ -64,9 +64,10 @@ const vp = fs.readFileSync(path.join(R, "core/vpcore.cpp"), "utf8");
 // What goes in before the first frame is in one function, and each system's early start calls it, as does vp_main when that
 // didn't come to it. A part that only one of them puts in is missing on the other system (test/first_events_test.sh runs it on Linux).
 const body = name => new RegExp(`\\nstatic [^\\n;]*\\b${name}\\([^\\n]*\\) \\{\\r?\\n([\\s\\S]*?)\\r?\\n\\}`).exec(vp)?.[1] ?? "";
-const first = ["loading_quotes_install", "asset_overrides_install", "theme_icons_early"];
-check("the hooks for the first frame are in one function", first.map(f => body("first_frame_hooks").includes(`${f}();`)), [true, true, true]);
-check("and put in nowhere else", first.map(f => vp.split(`${f}();`).length - 1), [1, 1, 1]);
+const first = ["loading_quotes_install", "asset_overrides_install", "login_first_load", "theme_icons_early"];
+check("the hooks for the first frame are in one function", first.map(f => body("first_frame_hooks").includes(`${f}();`)), [true, true, true, true]);
+check("and put in nowhere else", first.map(f => vp.split(`${f}();`).length - 1), [1, 1, 1, 1]);
+check("the login picture of the last start comes after the hook that shows it", body("first_frame_hooks").indexOf("asset_overrides_install();") < body("first_frame_hooks").indexOf("login_first_load();"), true);
 check("Windows' early start, Linux's and vp_main call it, each after the session's hooks",
     [["early_hooks", "gateway_hooks(exe);"], ["session_hooks", "cinder_gateway_hooks_in("], ["vp_main", "\n    gateway_hooks(exe);"]].map(([f, before]) => {
         const b = body(f), at = b.indexOf(before);

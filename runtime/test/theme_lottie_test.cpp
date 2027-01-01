@@ -267,6 +267,10 @@ static void themes() {
     CHECK(g_notes.empty() && all.row);
     CHECK(file(all.corner[0])["layers"][0]["ks"]["s"]["k"][0] == 160 && file(all.corner[2])["layers"][0]["ks"]["s"]["k"][0] == -160);
     for (const auto& c : all.corner) { sound(file(c)); CHECK(file(c)["layers"].size() == 9); }
+    // They end inside the picture, with every corner however they are turned: Discord cuts off what is beyond it.
+    const auto flat = boost({{"character", "art/row.json"}, {"particles", "art/a.json"}});
+    for (const auto* set : {&all, &flat}) for (const auto& c : set->corner) for (int i = 1; i <= 8; i++) for (const json& key : file(c)["layers"][i]["ks"]["p"]["k"])
+        for (int at : {0, 1}) CHECK(key["s"][at].get<double>() >= 21.2 && key["s"][at].get<double>() <= 196 - 21.2);
     const json r = file(all.row);
     sound(r);
     CHECK(r["w"] == 224 && r["h"] == 32 && r["fr"] == 30 && r["op"] == 376 && r["layers"][0]["ks"]["s"]["k"][0] == 50);
