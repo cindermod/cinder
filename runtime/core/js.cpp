@@ -741,14 +741,14 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     ui_inject_set(arg_str(ctx, argv[0]), arg_json_text(ctx, argv[1]));
     return JS_UNDEFINED;
 }
-// draftText(): the open message box's text (ui/ui_inject.cpp; Vencord's DraftStore).
-JSValue n_draft_text(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+// draftText(channel?): the open message box's text (ui/ui_inject.cpp; Vencord's DraftStore), with two open that channel's.
+JSValue n_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     static bool listening = false;
     if (!listening) {
         listening = true;
         ui_inject_set_draft_listener([](bool) { post([] { call_cinder("draftChanged", {}); }); });
     }
-    std::string t = ui_inject_draft();
+    std::string t = ui_inject_draft(argc > 0 ? strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10) : 0);
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
 // modalOpen(key): opens Cinder modal `key` (its tree is the slot "modal:<key>"); false when

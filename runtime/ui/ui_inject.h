@@ -27,7 +27,8 @@ const char* ui_inject_current_site();
 // hooked on this build.
 bool ui_inject_tip_host();
 // The open message box's text, as of the last time the chat bar was built ("" before that).
-std::string ui_inject_draft();
+std::string ui_inject_draft(uint64_t channel = 0);   // of the chat in use, or of the other one with this channel open
+bool ui_inject_chat_unsure();                        // a press was in one of two chats, and not certain in which
 // Adds text at the end of the open message box (applied on the UI thread at the next chat bar
 // build, within 2 s or not at all).
 bool ui_inject_can_write_draft();
