@@ -386,7 +386,7 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
 # The finders behind each map platform (cinder_symbols' letters).
 FINDERS = {"win": "w", "linux": "l", "osx": "m", "ios": "m", "android": "m"}
 # Fields that came after the symbol they belong to, by platform letter: {field: symbol}. Only a map that has the symbol needs one.
-LATER_FIELDS = {"l": {"render_image_shift": "paint_image"}}
+LATER_FIELDS = {"l": {"render_image_shift": "paint_image", "window_view_stack": "ui_app_notify"}}
 NOT_LOOKED_FOR = "the signed patch map was made before Cinder looked for it"
 
 

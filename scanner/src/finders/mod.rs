@@ -230,6 +230,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (gateway::fields, Some("gateway")),       // ws_message_tag
     (theme_media::fields, Some("theme_media")),   // voice_sound_bytes
+    (misc::view_stack, None),                 // window_view_stack
 ];
 
 pub struct Found {
