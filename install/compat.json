@@ -78,7 +78,7 @@
       "2.0.102349": {
         "status": "partial",
         "cinder": "1.2.0",
-        "note": "Canary. Tested in a VM on 2027-01-01: install, start, update, uninstall, the login page with a theme's picture, and behind the login. More is off than on Stable: six plugins, and a theme's own backgrounds for channels, direct messages and Friends. Discord stops this build on 15 January 2027.",
+        "note": "Canary. Tested in VMs on 2027-01-01: the login page with a theme's picture, and behind the login with a pretend account, not with a real one. More is off than on Stable: six plugins, and a theme's own backgrounds for channels, direct messages and Friends. Discord stops this build on 15 January 2027.",
         "release": "2.0.20270101151652.235"
       },
       "2.0.102204": {
@@ -95,7 +95,7 @@
       "2.0.102199": {
         "status": "partial",
         "cinder": "1.2.0",
-        "note": "PTB. Its program is the same file as Stable 2.0.102204's, so it carries the same release id, which stands there. Tested in a VM on 2027-01-01: install, start, update, uninstall, the login page with a theme's picture, and behind the login. Discord stops this build on 7 January 2027."
+        "note": "PTB. Its program is the same file as Stable 2.0.102204's, so it carries the same release id, which stands there. Tested in VMs on 2027-01-01: the login page with a theme's picture, and behind the login with a pretend account, not with a real one. Discord stops this build on 7 January 2027."
       },
       "2.0.102170": {
         "status": "partial",
