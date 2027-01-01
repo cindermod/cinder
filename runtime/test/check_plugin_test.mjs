@@ -59,9 +59,9 @@ for (const [name, specifier] of [["VencordImport", "@api/Themes"], ["NodeImport"
 
 // What the plugin needs that Cinder doesn't have (tools/plugin-report, test/plugin_report_test.mjs): read, also when it can't start.
 {
-    const needs = report(fixture("Missing", "patches: [{ find: 'a' }], start() {}", 'import "@api/Styles";'), 1).needs;
+    const needs = report(fixture("Missing", "patches: [{ find: 'a' }], start() {}", 'import "@api/Themes";'), 1).needs;
     check("the report for each desktop system", Object.fromEntries(Object.entries(needs).map(([id, r]) => [id, r.verdict])), { windows: "stops", linux: "stops", macos: "stops" });
-    check("... with what is missing", needs.linux.lines, [{ kind: "module", names: ["@api/Styles"], more: 0, stops: true }, { kind: "patches", names: [], more: 1, stops: false }]);
+    check("... with what is missing", needs.linux.lines, [{ kind: "module", names: ["@api/Themes"], more: 0, stops: true }, { kind: "patches", names: [], more: 1, stops: false }]);
     mkdirSync(join(cwd, "folder"));
     writeFileSync(join(cwd, "folder/index.tsx"), 'import definePlugin from "@utils/types"; import { a } from "./a"; export default definePlugin({ name: "F", description: "", authors: [], start() { a(); } });');
     writeFileSync(join(cwd, "folder/a.js"), 'export const a = () => { document.title = "a"; };');
