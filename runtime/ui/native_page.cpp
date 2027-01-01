@@ -122,7 +122,7 @@ static bool takes_presses() { return true; }   // platform/mac/ui_inject_mac.cpp
 bool click_actions_takes_presses();                                               // ui/click_actions.cpp
 static bool takes_presses() { return click_actions_takes_presses(); }
 #endif
-bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
+bool ui_inject_hovered(uint64_t id);                                              // ui/ui_inject.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
 // without plugins in between.
@@ -4593,7 +4593,7 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
         if (hv) ui_inject_add_hover(out.b, id);
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
         // "hbg": the background while the mouse is over it (ui/hover_colors.h).
-        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id)) {
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && ui_inject_hovered(id)) {
             if (scroll) outer["bg"] = *h;
             else tree_style(out, nlohmann::json{{"bg", *h}});
         }

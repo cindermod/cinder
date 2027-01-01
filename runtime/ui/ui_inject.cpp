@@ -39,6 +39,7 @@ bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*ha
 bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
 void click_actions_hover_end();
+bool click_actions_hovered(uint64_t id);
 static void redraw_slot(const std::string& name, bool from_event = false);
 
 namespace {
@@ -81,16 +82,36 @@ void on_press(uint64_t id, int button, uint64_t) {
 // pane somebody points at or clicks in is the one in use, before JavaScript hears of it.
 thread_local int t_chat_pane = -1;
 struct InChatPane {   // for as long as the pane's bar is built, and not a moment more
-    explicit InChatPane(int place) { t_chat_pane = place; }
+    InChatPane(int place, uint16_t opened);
     ~InChatPane() { t_chat_pane = -1; }
     InChatPane(const InChatPane&) = delete;
     InChatPane& operator=(const InChatPane&) = delete;
 };
-void use_pane(int place, bool click);
-template <int P> void on_press_in(uint64_t id, int button, uint64_t clicks) { use_pane(P, true); on_press(id, button, clicks); }
-constexpr void (*kPressIn[])(uint64_t, int, uint64_t) = {&on_press_in<0>, &on_press_in<1>, &on_press_in<2>, &on_press_in<3>};
-static_assert(sizeof kPressIn / sizeof kPressIn[0] == ChatPanes::kMax);
-void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, t_chat_pane < 0 ? &on_press : kPressIn[t_chat_pane]); }
+bool use_pane(int place, uint16_t opened, bool click);
+// There is one handler for all presses and one for hovering (ui/click_actions.cpp), so an element says itself whose it is:
+// its id has kPaneMark + the pane's place on top, then the number of that opening (ChatPanes::Pane::opened), then
+// JavaScript's id. A pane that was closed, or shows another channel, since the element was drawn: nothing happens.
+// (The settings pages' ids are marked 0xC1DE there, native_page.cpp.)
+constexpr uint64_t kPaneMark = 0x50;
+constexpr int kOpenedBit = 40;
+thread_local uint16_t t_chat_opened = 0;
+InChatPane::InChatPane(int place, uint16_t opened) { t_chat_pane = place; t_chat_opened = opened; }
+uint64_t pane_id(uint64_t id) {
+    return t_chat_pane < 0 || id >> kOpenedBit ? id : (kPaneMark + t_chat_pane) << 56 | (uint64_t)t_chat_opened << kOpenedBit | id;
+}
+struct OfPane { int place = -1; uint16_t opened = 0; };
+OfPane take_pane(uint64_t& id) {   // `id` is JavaScript's again
+    const uint64_t mark = id >> 56;
+    if (mark < kPaneMark || mark >= kPaneMark + ChatPanes::kMax) return {};
+    const OfPane of{(int)(mark - kPaneMark), (uint16_t)(id >> kOpenedBit)};
+    id &= (1ull << kOpenedBit) - 1;
+    return of;
+}
+void on_element_press(uint64_t id, int button, uint64_t clicks) {
+    if (const OfPane of = take_pane(id); of.place >= 0 && !use_pane(of.place, of.opened, true)) return;
+    on_press(id, button, clicks);
+}
+void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, pane_id(id), &on_element_press); }
 HoverColors g_hover_colors;   // under g_mu
 void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
     if (native_page_hover(id, on)) return;
@@ -102,11 +123,10 @@ void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (lea
     if (!in.empty()) redraw_slot(in, true);
     if (g_click) g_click(id, on ? 3 : 4);
 }
-template <int P> void on_hover_in(uint64_t id, bool on) {
-    if (on) use_pane(P, false);
+void on_element_hover(uint64_t id, bool on) {
+    if (const OfPane of = take_pane(id); of.place >= 0 && on && !use_pane(of.place, of.opened, false)) return;
     on_hover(id, on);
 }
-constexpr void (*kHoverIn[])(uint64_t, bool) = {&on_hover_in<0>, &on_hover_in<1>, &on_hover_in<2>, &on_hover_in<3>};
 
 bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizontal = false) {
     SEH_TRY {
@@ -206,7 +226,7 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
     if (kSites[I].context && !g_failed && native_page_ready() && slot(context_slot.c_str())) {
         // Before the slots, so the listener covers Phoenix's element only.
         static bool context_failed = false;   // once per site: not retried every frame
-        if (!context_failed && !click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_press)) {
+        if (!context_failed && !click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_element_press)) {
             context_failed = true;
             vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
         }
@@ -255,7 +275,7 @@ using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
 void* g_chat_hooked[kChatKindCount] = {};   // the builders whose hook is in, or queued
 thread_local bool t_chat_placed = false;   // this pass already has the slot
-thread_local int t_chat_pass = -1;   // the place (ChatPanes) of the pane this pass is for
+thread_local OfPane t_chat_pass;            // the pane this pass is for
 
 void chat_decorate(void* sret) {
     if (g_failed || !native_page_ready()) return;
@@ -553,29 +573,35 @@ void tell_channel(uint64_t id, bool again, bool pointed = false) {
 }
 
 // A pane with this channel is drawn: its place among the panes, and whether it is the one in use.
-ChatPanes::Draw note_pane(const void* pane, uint64_t channel, const std::string* text) {
+struct PaneDraw { int slot; uint16_t opened; bool in_use; };
+PaneDraw note_pane(const void* pane, uint64_t channel, const std::string* text) {
     ChatPanes::Draw d;
+    uint16_t opened;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         if (g_channel_again.exchange(false)) g_panes.title_changed();
         d = g_panes.draw(pane, channel, text, GetTickCount64());
+        opened = g_panes.panes[d.slot].opened;
     }
+    if (d.ask) native_page_request_redraw();
     if (d.report) tell_channel(channel, true);
-    return d;
+    return {d.slot, opened, d.in_use};
 }
 
-// Somebody points at the pane in this place, or clicks in it.
-void use_pane(int place, bool click) {
+// Somebody points at the pane in this place, or clicks in it. False: another one is there by now.
+bool use_pane(int place, uint16_t opened, bool click) {
     uint64_t channel;
     std::string text;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        if (!g_panes.use(place, click)) return;
+        if (!g_panes.is(place, opened)) return false;
+        if (!g_panes.use(place, click)) return true;
         channel = g_panes.panes[place].channel;
         text = g_panes.panes[place].text;
     }
     tell_channel(channel, true, !click);
     if (g_entity_read) note_draft(std::move(text));
+    return true;
 }
 
 template <int K>
@@ -587,11 +613,11 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         write_pending_replace(a1, s0, channel);
         std::string text;
         const bool known = read_box(a1, s0, &text);
-        t_chat_pass = -1;
+        t_chat_pass = {};
         bool in_use = true;
         if (channel) {
-            const ChatPanes::Draw d = note_pane(a1, channel, known ? &text : nullptr);
-            t_chat_pass = d.slot;
+            const PaneDraw d = note_pane(a1, channel, known ? &text : nullptr);
+            t_chat_pass = {d.slot, d.opened};
             in_use = d.in_use;
         }
         if (known && in_use) note_draft(std::move(text));
@@ -608,7 +634,7 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     bool some = sret && *(void**)sret != nullptr;
     if (some && !t_chat_placed) {
         t_chat_placed = true;
-        const InChatPane in(t_chat_pass);
+        const InChatPane in(t_chat_pass.place, t_chat_pass.opened);
         chat_decorate(sret);
     }
     return r;
@@ -841,7 +867,7 @@ void panel_context(void* host) {   // UI thread only
     }();
     static bool failed = false;   // not retried every frame
     if (failed || g_failed || site == kSiteCount || !native_page_ready() || !slot("account-panel:context")) return;
-    if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_press)) {
+    if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_element_press)) {
         failed = true;
         vp_log("ui: the account panel's right-click layer failed, its right-click menu is off");
         return;
@@ -1136,7 +1162,9 @@ int ui_inject_held_mods() {
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name.c_str()); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
-void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, id, t_chat_pane < 0 ? &on_hover : kHoverIn[t_chat_pane]); }
+void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, pane_id(id), &on_element_hover); }
+// Whether the element with this id is under the mouse, in the chat pane that is being built if there is one.
+bool ui_inject_hovered(uint64_t id) { return click_actions_hovered(pane_id(id)); }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
 // The listener is told the channel the next time the pane is drawn, also when it is the one it was told last.
