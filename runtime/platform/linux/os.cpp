@@ -6,6 +6,7 @@
 #include "core/fetch.h"
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/inotify.h>
@@ -13,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <strings.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cerrno>
@@ -155,6 +157,50 @@ std::string os_run(const char* const* argv, int* status) {
     waitpid(pid, &st, 0);
     if (status) *status = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     return out;
+}
+
+std::string os_run_for(const char* const* argv, int* status, int timeout_ms, size_t max) {
+    if (status) *status = -1;
+    int p[2];
+    if (pipe2(p, O_CLOEXEC) != 0) return "";
+    pid_t pid;
+    if (!spawn(argv, -1, p[1], &pid)) { close(p[0]); close(p[1]); return ""; }
+    close(p[1]);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto left = [&] { return (int)std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count()); };
+    std::string out;
+    char buf[4096];
+    bool whole = false;
+    while (out.size() <= max) {
+        pollfd f{p[0], POLLIN, 0};
+        const int r = poll(&f, 1, left());
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;   // (the time is up)
+        const ssize_t n = read(p[0], buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { whole = n == 0; break; }
+        out.append(buf, (size_t)n);
+    }
+    close(p[0]);
+    int st = whole ? wait_exit(pid, left()) : kStillRunning;
+    if (st == kStillRunning) {
+        int s;
+        kill(pid, SIGKILL);
+        waitpid(pid, &s, 0);
+        return "";
+    }
+    if (status) *status = st;
+    return out;
+}
+
+std::string os_support_report(const char* launcher) {
+    if (!launcher || !*launcher) return "";
+    const char* argv[] = {launcher, "--doctor", "--share", nullptr};
+    int status = -1;
+    std::string text = os_run_for(argv, &status, 30000, 16384);
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+    // Something else under that name: nothing of it is shown.
+    return status == 0 && text.starts_with("Cinder support report\n") ? text : "";
 }
 
 bool os_wayland() {

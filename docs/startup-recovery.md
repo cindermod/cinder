@@ -138,8 +138,12 @@ This is the same on both systems.
 | Which plugins can't work, and why | `health.json` | `cinder --status` |
 | A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
 
+From inside Discord: **Cinder Settings → Cinder → Get Help** leads to our Discord server and to the form for bugs. On Linux that window also
+shows the summary, to read and then to copy (from version 1.3.0 on). It is the same text as the command prints, and nothing is sent by itself.
+
 On Linux the summary also says if Discord starts with Cinder, and if not, why: crashes, a failed scan, a pause for this Discord, or that
 Cinder isn't ready for it. Of your system it names only the kind of processor, the distribution, the desktop, X11 or Wayland, and the glibc version.
+If Discord crashed, it says the kind of the last crash (`SIGSEGV`), if it was in Discord's code, in Cinder's or in another file, and how many starts ago (from version 1.3.0 on). The place and the calls stay in `cindercore.log`.
 
 The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 in a row)", on Windows "2 of 2",
 or "starting Discord ... without Cinder". It can't know who took a file away. If a log is missing or old, it usually couldn't be written: look at the disk and the folder's permissions first.

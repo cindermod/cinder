@@ -1,4 +1,5 @@
-"""Small, shareable support report. Never parse doctor text, logs or crash dumps.
+"""Small, shareable support report. Never parse doctor text or crash dumps. Of the logs only linux_report.py's last_crash
+looks into one, for the kind of the last crash, and it answers in the words below.
 
 Only the literals below and validated release identifiers may appear in output.
 Plugin choices stay private. The report never opens settings.json.
@@ -60,6 +61,8 @@ LINUX_FACTS = {
     "Starts with Cinder": _words("yes", "no (crashes)", "no (failed scan)", "no (paused for this Discord)", "no (files are missing)",
                                  "no (its data folder can't be used)", "no (not ready for this Discord yet)"),
     "Crashes in a row": "[0-9]{1,3}",
+    "Last crash": "none in the log|(?:SIGSEGV|SIGBUS|SIGILL|SIGFPE|SIGABRT|another signal) in (?:Discord|Cinder|another file|no known file)"
+                  "(?:, Cinder in the calls before it)?, (?:main|another) thread, (?:the last start|the start before|[0-9]{1,3} starts ago)",
     "Symbols": "(?:signed map|own scan)(?:, cached)?(?:, older than this Cinder)?",
     "This Discord ends": "never|it has ended|today|in a day|in [0-9]{1,3} days",
     "Session": "x11|wayland|other",

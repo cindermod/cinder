@@ -42,6 +42,7 @@ typedef unsigned long DWORD;
 #include <deque>
 #include <algorithm>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <ctime>
@@ -566,8 +567,9 @@ DWORD WINAPI backup_thread(LPVOID param) {
 // ------------------------------------------------------------------ Cinder tab: logs, credits, relaunch
 
 // Cinder's own modals (ui/modal.cpp keys; it prefixes them with "cinder:").
-enum ModalId : size_t { M_NOTIFS, M_LOGS, M_CREDIT };
-const char kNotifModal[] = "notification-log", kLogsModal[] = "cinder-logs", kCreditPrefix[] = "credit:";
+enum ModalId : size_t { M_NOTIFS, M_LOGS, M_CREDIT, M_HELP };
+enum HelpClick : size_t { H_OPEN, H_SERVER, H_ISSUE, H_COPY };   // K_MODAL's plugin field for M_HELP
+const char kNotifModal[] = "notification-log", kLogsModal[] = "cinder-logs", kCreditPrefix[] = "credit:", kHelpModal[] = "get-help";
 
 // The people behind Cinder, shown on the banner. Edit here: name, Discord user id, role, GitHub
 // login, website (nullptr: none).
@@ -805,6 +807,52 @@ std::vector<std::string> logv_snapshot() {
     return g_logv;
 }
 
+// ---- Get Help: where people can ask, and on Linux the report of "cinder --doctor --share", to read and then to copy. Its
+// words are the launcher's (patcher/support_report.py): what that leaves out can't come in here.
+const char kServerUrl[] = "https://discord.gg/qjFwxh7JRA";
+const char kIssueUrl[] = "https://github.com/cindermod/cinder/issues/new?template=bug.yml";
+std::atomic<const char*> g_help_copy{"Copy Report"};   // the button's label: what came of the last click
+#ifdef __linux__
+std::mutex g_help_mu;
+std::string g_help_report;
+enum class HelpReport { making, there, failed } g_help_state = HelpReport::failed;
+bool relaunch_possible();
+bool help_report_possible() { return relaunch_possible(); }   // the launcher that this Discord was started with is there
+// It takes about a second, so on a thread of its own. What was there from before isn't shown meanwhile.
+void help_load_soon() {
+    g_help_copy = "Copy Report";
+    {
+        std::lock_guard<std::mutex> lk(g_help_mu);
+        if (!help_report_possible() || g_help_state == HelpReport::making) return;
+        g_help_state = HelpReport::making;
+        g_help_report.clear();
+    }
+    plat::start_thread(256 << 10, [] {
+        std::string text = os_support_report(getenv("CINDER_LAUNCHER"));
+        vp_log("settings: the support report %s", text.empty() ? "could not be made" : "is there");
+        {
+            std::lock_guard<std::mutex> lk(g_help_mu);
+            g_help_state = text.empty() ? HelpReport::failed : HelpReport::there;
+            g_help_report = utf8_repair(text);
+        }
+        native_page_request_redraw();
+    });
+}
+void help_copy() {
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lk(g_help_mu);
+        text = g_help_report;
+    }
+    if (text.empty()) return;
+    plat::clipboard_copy(text + "\n", [](bool ok, std::string why) {
+        g_help_copy = ok ? "Copied" : "Couldn't Copy";
+        if (!ok) tell_user("Couldn't copy the report" + (why.empty() ? "" : ": " + why));
+        native_page_request_redraw();
+    });
+}
+#endif
+
 // ---- Relaunch Discord (Vencord's quick action): start Phoenix again the way Cinder started it, so
 // it comes back with Cinder, then end this process. Windows: the running Discord.exe is Cinder's
 // patched build, which loads cindercore.dll by itself; the new process waits (in vpcore's DllMain,
@@ -979,14 +1027,24 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     case K_RELAUNCH:
         relaunch_now();   // returns only when it failed
         return;
-    case K_MODAL:   // opt: ModalId; plugin: the credit for M_CREDIT
+    case K_MODAL:   // opt: ModalId; plugin: the credit for M_CREDIT, HelpClick for M_HELP
         if (opt_of(a) == M_CREDIT) { open_credit(plugin_of(a)); return; }
+        if (opt_of(a) == M_HELP) {
+            if (plugin_of(a) == H_SERVER) open_url_async(kServerUrl);
+            if (plugin_of(a) == H_ISSUE) open_url_async(kIssueUrl);
+#ifdef __linux__
+            if (plugin_of(a) == H_COPY) help_copy();
+            if (plugin_of(a) == H_OPEN) help_load_soon();
+#endif
+            if (plugin_of(a) == H_OPEN) modal_request_open(kHelpModal);
+            return;
+        }
         if (opt_of(a) == M_LOGS) logv_load_soon();
         modal_request_open(opt_of(a) == M_NOTIFS ? std::string(kNotifModal) : std::string(kLogsModal));
         return;
     case K_MODAL_CLOSE:
         modal_request_close(opt_of(a) == M_NOTIFS ? std::string(kNotifModal)
-                            : opt_of(a) == M_LOGS ? std::string(kLogsModal) : credit_key(plugin_of(a)));
+                            : opt_of(a) == M_LOGS ? std::string(kLogsModal) : opt_of(a) == M_HELP ? std::string(kHelpModal) : credit_key(plugin_of(a)));
         return;
     case K_NOTIF_DEL:
         notif_delete((uint32_t)plugin_of(a));
@@ -2712,6 +2770,44 @@ void logs_modal(DivBuf& root) {
     if (more) native_page_request_page_redraw();   // Linux builds again for it; Windows when the offset was seen to change
 }
 
+// Get Help: the two places to ask, and the report between them and the person's own words.
+void help_modal(DivBuf& root) {
+    std::vector<FooterButton> buttons = {{"cinder-help-server", "Discord Server", BV_SECONDARY, "LinkExternalSmall", action(K_MODAL, H_SERVER, M_HELP)},
+                                         {"cinder-help-issue", "Report a Bug", BV_SECONDARY, "LinkExternalSmall", action(K_MODAL, H_ISSUE, M_HELP)}};
+#ifdef __linux__
+    std::string report;
+    HelpReport state;
+    {
+        std::lock_guard<std::mutex> lk(g_help_mu);
+        report = g_help_report;
+        state = g_help_state;
+    }
+    const bool possible = help_report_possible();
+    if (possible && state == HelpReport::there) buttons.push_back({"cinder-help-copy", g_help_copy.load(), BV_PRIMARY, "Copy", action(K_MODAL, H_COPY, M_HELP)});
+#endif
+    cinder_modal(root, kHelpModal, "Get Help", action(K_MODAL_CLOSE, 0, M_HELP), 600, false, [&](DivBuf& b) {
+        add_label(b, "Do you have a question, or aren't you sure that it's a bug? Ask on our Discord server.", 14, 0, g_look.text);
+        add_label(b, "Is something broken? Report it on GitHub, and say what you did and what happened. That page is public, so leave out names and private messages.", 14, 0, g_look.text);
+#ifdef __linux__
+        if (!possible) return;
+        space(b, 4);
+        add_label(b, "Support report", 16, 600, g_look.text);
+        if (state == HelpReport::making) { add_label(b, "One moment...", 14, 0, g_look.muted); return; }
+        if (state == HelpReport::failed) {
+            add_label(b, "The report couldn't be made. Your bug report is useful without it too.", 14, 0, g_look.muted);
+            return;
+        }
+        add_label(b, "Put this into your bug report, it helps us find the problem. It has no names, messages, folders or accounts, and doesn't say which plugins you use. Nothing is sent by itself: copy it when you have read it.", 14, 0, g_look.muted);
+        DivBuf box;
+        stack(box, 2);
+        st_box(box, themes_token(g_app, "background-base-lower", 0x2b2d31ff), 8, 12, 16);
+        std::istringstream lines(report);
+        for (std::string line; std::getline(lines, line);) add_label(box, pooled(line), 12, 0, g_look.text);
+        add_div(b, box);
+#endif
+    }, buttons);
+}
+
 // What js/cinder/credits.js has for a credit: a picture or a name as Discord shows it, in a box of its own.
 // False: nothing (yet), box is as it was.
 bool credit_look(DivBuf& box, size_t i, const char* what) {
@@ -2854,6 +2950,7 @@ void build_cinder(DivBuf& root) {
         if (modal_ready()) qa.push_back({"cinder-add-link", "Add from a Link", "Link", action(K_ADD, 0, 1)});
 
         qa.push_back({"cinder-source", "View Source Code", "LinkExternalSmall", action(K_SOURCE)});
+        if (modal_ready()) qa.push_back({"cinder-help", "Get Help", "CircleQuestion", action(K_MODAL, H_OPEN, M_HELP)});
         quick_actions(sec, qa);
         add_div(root, sec);
     }
@@ -4112,14 +4209,15 @@ bool native_page_build(int page, void* out, void* window, void* cx) {
 
 namespace {
 bool build_modal(const std::string& key, void* out) {
-    bool notifs = key == kNotifModal, logs = key == kLogsModal;
+    bool notifs = key == kNotifModal, logs = key == kLogsModal, help = key == kHelpModal;
     size_t credit = kCreditCount;
     if (key.compare(0, sizeof kCreditPrefix - 1, kCreditPrefix) == 0) credit = (size_t)atoi(key.c_str() + sizeof kCreditPrefix - 1);
-    if (notifs || logs || credit < kCreditCount) {
+    if (notifs || logs || help || credit < kCreditCount) {
         read_look(g_app);
         DivBuf root;
         if (notifs) notif_modal(root);
         else if (logs) logs_modal(root);
+        else if (help) help_modal(root);
         else credit_modal(root, credit);
         fn<DivIntoAny>(F_DIV_INTO_ANY)(out, root.b);
         return true;
@@ -4293,7 +4391,7 @@ bool native_page_modal_scroll_stale() {
 void native_page_modal_closed(const std::string& key) {
     tree_scrolls_closed(key);
     if (key.starts_with(kCreditPrefix)) return;   // credits stay ready between visits
-    if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
+    if (key == kNotifModal || key == kLogsModal || key == kHelpModal) {   // reopens at the top (the logs then scroll to the end)
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
             it->second.live = false;
             scroll_to_top(it->second.h);

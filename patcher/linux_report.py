@@ -7,6 +7,7 @@ read, no program is started, and the 460 MB of Discord stay closed.
 """
 import os, re, time
 
+import buildinfo
 from support_report import DESKTOPS, DISTROS, read_record
 
 OS_RELEASE = ("/etc/os-release", "/usr/lib/os-release")
@@ -16,6 +17,7 @@ def facts(root, conf, lx):
     """{name: answer} for support_report.render. conf: linux.json; lx: linux.py. None where there is no answer."""
     found = {}
     for name, ask in (("Starts with Cinder", lambda: starts(root, conf, lx)), ("Crashes in a row", lambda: crashes(root, conf, lx)),
+                      ("Last crash", lambda: last_crash(root)),
                       ("Symbols", lambda: symbols(root, lx)), ("This Discord ends", lambda: ends(root, conf)),
                       ("Session", session), ("glibc", glibc), ("Distribution", distribution), ("Desktop", desktop)):
         try:
@@ -63,6 +65,48 @@ def crashes(root, conf, lx):
         return "unknown"
     entry = read_record(root, lx.STATE).get("crashes", {}).get(key)
     return str(entry["count"]) if entry else "0"
+
+
+# How the runtime writes a crash into its log (runtime/platform/linux/crash_trace.cpp), and how each start begins there.
+_CRASH = re.compile(r"[0-9:.]{12} crash\? (SIG[A-Z]{2,5}|a signal)(?: \([a-zA-Z ]{1,40}\))? at (\S.{0,80}?) (main|another) thread tid=[0-9]+(?: |$)")
+_CRASH_MORE = re.compile(r"[0-9:.]{12} crash\?   ")
+_START = re.compile(r"[0-9:.]{12} start: Cinder ")
+_CODE_IN = {"discord-phoenix": "Discord", "libcinder.so": "Cinder"}
+_LOG_END = 2_000_000
+
+
+def last_crash(root):
+    """The kind of the last crash in the runtime's log and whose code it was in, never the place, the address or another file's
+    name. The log stays the same over many starts; the part of it from before is cindercore.log.1. Only the first entry of a
+    start says what happened: after it, Discord's own handler ends Discord with the same signal once more, and that is written
+    down too, with Cinder's handler among the calls."""
+    starts, log, first = 0, False, None
+    for name in ("cindercore.log", "cindercore.log.1"):
+        try:
+            lines = buildinfo.read_log(root, name)[-_LOG_END:].split("\n")
+        except FileNotFoundError:
+            continue
+        log = True
+        for i in range(len(lines) - 1, -1, -1):
+            if _START.match(lines[i]):
+                if first:
+                    return first
+                starts += 1
+            m = _CRASH.match(lines[i])
+            if not m:
+                continue
+            module = m[2].rpartition("+0x")[0]
+            where = _CODE_IN.get(module, "another file" if module else "no known file")
+            calls = []
+            for line in lines[i + 1:i + 60]:
+                if not _CRASH_MORE.match(line):
+                    break
+                calls.append(line)
+            ours = where != "Cinder" and any("] libcinder.so+0x" in line for line in calls)
+            when = {0: "the last start", 1: "the start before"}.get(starts, f"{min(starts, 999)} starts ago")
+            signal = m[1] if m[1].startswith("SIG") else "another signal"
+            first = f"{signal} in {where}{', Cinder in the calls before it' if ours else ''}, {m[3]} thread, {when}"
+    return first or ("none in the log" if log else None)
 
 
 def symbols(root, lx):

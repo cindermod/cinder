@@ -255,6 +255,60 @@ def test_it_says_if_discord_starts_with_cinder_and_why_not(ready, monkeypatch, c
     assert (report["Starts with Cinder"], report["Crashes in a row"]) == ("unknown", "unknown")   # (never 0 for what it can't tell)
 
 
+def test_the_last_crash_is_only_its_kind(ready, monkeypatch, capsys):
+    """Whose code it was in and which signal, from the lines that runtime/platform/linux/crash_trace.cpp writes. Never the
+    place, an address, or the name of another file."""
+    source = (Path(__file__).resolve().parents[2] / "runtime/platform/linux/crash_trace.cpp").read_text(encoding="utf-8")
+    for words in ('put(" crash? ")', 'put(" at ")', '" main thread" : " another thread"', 'put(" tid=")', '"  stack["', 'put("] ")', '" (Discord stopped itself)"'):
+        assert words in source
+    log, older = ready[0] / "cindercore.log", ready[0] / "cindercore.log.1"
+    first = "Cinder's log. Ids are numbered in the order they come.\n"
+    start = "10:00:00.000 start: Cinder 1.1.0 (1a2b3c4d), 2026-12-27\n"
+
+    def said(text, before=None):
+        log.write_text(first + text, encoding="utf-8")
+        older.unlink(missing_ok=True)
+        if before is not None:
+            older.write_text(first + before, encoding="utf-8")
+        return share(monkeypatch, capsys).get("Last crash")
+
+    def crash(at, what="SIGSEGV", thread="main thread", more=""):
+        return f"10:00:01.234 crash? {what} at {at} {thread} tid=4242\n10:00:01.234 crash?   reading: 0x18\n{more}"
+    calls = "".join(f"10:00:01.234 crash?   stack[{i}] {m}\n" for i, m in enumerate(("discord-phoenix+0x1f00", "libcinder.so+0x99", "libc.so.6+0x1")))
+
+    assert "Last crash" not in share(monkeypatch, capsys)   # (no log)
+    assert said(start) == "none in the log"
+    assert said(start + crash("discord-phoenix+0x1f85f0b")) == "SIGSEGV in Discord, main thread, the last start"
+    assert said(start + crash("discord-phoenix+0x1f85f0b", more=calls) + start) == \
+        "SIGSEGV in Discord, Cinder in the calls before it, main thread, the start before"
+    assert said(start + crash("libcinder.so+0x10", "SIGABRT (Discord stopped itself)", "another thread", calls) + start * 3) == \
+        "SIGABRT in Cinder, another thread, 3 starts ago"
+    assert said(crash("libprivate-name.so.1+0x10", "SIGILL")) == "SIGILL in another file, main thread, the last start"
+    for place in ("0x0", "code in no file", "not readable", "?"):
+        assert said(crash(place, "SIGBUS")) == "SIGBUS in no known file, main thread, the last start"
+    # Discord's own handler ends it with the signal once more, with Cinder's handler among the calls: not what happened
+    again = crash("libc.so.6+0x134c4d", "SIGSEGV (Discord stopped itself)", more=calls)
+    assert said(start + crash("discord-phoenix+0x1", "SIGSEGV (sent by another program)") + again) == "SIGSEGV in Discord, main thread, the last start"
+    assert said(start + crash("discord-phoenix+0x1") + again * 2 + start) == "SIGSEGV in Discord, main thread, the start before"
+    # ... also when Discord did stop itself, which is the same signal twice
+    abort = crash("libc.so.6+0xa3d7d", "SIGABRT (Discord stopped itself)", "another thread")
+    abort_again = crash("libc.so.6+0x134c4d", "SIGABRT (Discord stopped itself)", "another thread", calls)
+    assert said(start + abort + abort_again + start) == "SIGABRT in another file, another thread, the start before"
+    assert said(abort_again, start + abort) == "SIGABRT in another file, another thread, the last start"   # (the log was cut between them)
+    assert said(start + crash("libcinder.so+0x1") + start + again) == \
+        "SIGSEGV in another file, Cinder in the calls before it, main thread, the last start"
+    # the newest one counts, also when it is in the older half of the log
+    assert said(crash("libcinder.so+0x1") + start + crash("discord-phoenix+0x1")) == "SIGSEGV in Discord, main thread, the last start"
+    assert said(start, start + crash("libcinder.so+0x1")) == "SIGSEGV in Cinder, main thread, the start before"
+    # what only looks like one
+    for line in ("10:00:01.234 [private] says crash? SIGSEGV at libcinder.so+0x1 main thread tid=1\n", "crash? SIGSEGV at x+0x1 main thread tid=1\n",
+                 "10:00:01.234 crash? SIGPRIVATE at x+0x1 main thread tid=1\n", "10:00:01.234 crash? SIGSEGV at " + "x" * 200 + "+0x1 main thread tid=1\n"):
+        assert said(line) == "none in the log"
+    log.unlink()
+    log.symlink_to(ready[1]["phoenix"])   # (nothing is read through a link)
+    assert share(monkeypatch, capsys)["Last crash"] == "unknown"
+
+
 def test_it_says_where_the_symbols_come_from(ready, monkeypatch, capsys):
     source = ready[0] / "runtime" / "patch-source.txt"
     assert "Symbols" not in share(monkeypatch, capsys)

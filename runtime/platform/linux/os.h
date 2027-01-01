@@ -40,3 +40,9 @@ bool os_open_path(const std::wstring& path, std::string& why);   // the runtime'
 int os_feed(const char* const* argv, const std::string& input, int timeout_ms);
 // Runs argv and returns its stdout (exit status in *status, -1 if it could not start).
 std::string os_run(const char* const* argv, int* status);
+// Same, for a program that may hang: after timeout_ms, or with more than max bytes, it is killed, *status is -1 and the
+// answer is "".
+std::string os_run_for(const char* const* argv, int* status, int timeout_ms, size_t max);
+// The report of "cinder --doctor --share" (patcher/support_report.py), made by the launcher as the user would: what it
+// leaves out is decided there and only there. "" when it can't be made. It takes a second or more: not for Discord's threads.
+std::string os_support_report(const char* launcher);
