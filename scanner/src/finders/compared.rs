@@ -64,7 +64,7 @@ fn spoiler_is_open(s: &Scan) -> R<u64> {
     }
     if keys != 5 { miss!("spoiler_is_open {f:#x}: {keys} callers, not the 5 that ask for spoilers") }
     let ask = one(asked, "spoiler_is_open: the message text's question")?;
-    let text = s.location_funcs_any("chat-timeline-view/src/text.rs");
+    let text = s.crate_location_funcs("discord-desktop-chat-timeline-view", "text.rs");
     if !s.lx_callers(ask).into_iter().filter_map(|c| s.lx_fn(c)).any(|g| text.contains(&g.0)) {
         miss!("spoiler_is_open: the message text does not ask {ask:#x}");
     }
