@@ -96,8 +96,7 @@ Milestones overlap; within each, items are in priority order.
   3. notices, the hover bar and menus that a plugin opens itself;
   4. the native-plugin pipeline (11 plugins).
 
-  Some Linux functions are inlined, so they need new hook points: `gateway_ws_next` (instant
-  inject) and `WrappedLine::paint`. Paint-time recolour also needs a
+  `WrappedLine::paint` is inlined on Linux, so it needs a new hook point. Paint-time recolour also needs a
   pre-hook stub on Linux.
 - **macOS**: first settle on one model: keep the twin files, or move the arm64 differences (sret thunks,
   pre-hooks) under the shared files, the way Linux moved Win32 under them. Then port what is off:
