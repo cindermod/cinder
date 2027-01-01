@@ -1042,6 +1042,30 @@
     const USER_SECURITY = "Not checked by Cinder. It can read your messages and act as you.";
     const USER_PRIVACY = "Doesn't say what it does with your data.";
     const NOTES = 5, NOTE_LENGTH = 140;
+    // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
+    // user's own plugin, so its page says that first, and also when it says nothing about privacy.
+    // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
+    // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
+    const notesIn = (p, field, first) => {
+        const out = first ? [first] : [];
+        let had;
+        try {
+            const list = p[field];
+            if (!Array.isArray(list)) return null;
+            had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
+            for (let i = 0; i < had && out.length < NOTES; i++) {
+                const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
+                if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/u.test(said)) continue;
+                out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
+            }
+        } catch { return null; }
+        return out.length || !had ? out : null;
+    };
+    const saysOf = p => {
+        const own = fromUser.has(p.name);
+        return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
+            security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
+    };
     let defining = null, usersOnly = false;
     let replaces = new Map();   // Cinder's own plugins that this file may replace: the user's answer named them (core/user_plugins.h)
     function definePlugin(p) {
@@ -2783,7 +2807,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, onByDefault, listenerOf,
+        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, onByDefault, saysOf, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
@@ -2854,30 +2878,6 @@
                 const name = `${p.name}.${key}`;
                 if (!oddTypes.has(name)) { oddTypes.add(name); console.warn(`[Cinder] plugin ${p.name}: its setting ${key} isn't shown, its type isn't one of OptionType`); }
                 return -1;
-            };
-            // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
-            // user's own plugin, so its page says that first, and also when it says nothing about privacy.
-            // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
-            // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
-            const notesIn = (p, field, first) => {
-                const out = first ? [first] : [];
-                let had;
-                try {
-                    const list = p[field];
-                    if (!Array.isArray(list)) return null;
-                    had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
-                    for (let i = 0; i < had && out.length < NOTES; i++) {
-                        const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
-                        if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/u.test(said)) continue;
-                        out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
-                    }
-                } catch { return null; }
-                return out.length || !had ? out : null;
-            };
-            const saysOf = p => {
-                const own = fromUser.has(p.name);
-                return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
-                    security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
             };
             // Vencord's webpack patches: a plugin made for Discord's web app can have them, and nothing here applies them.
             const patchesWeb = p => { try { return Array.isArray(p.patches) && p.patches.length > 0; } catch { return false; } };

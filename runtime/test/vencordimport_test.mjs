@@ -28,7 +28,7 @@ const C = bootCinder({
     noticeShow: (id, message) => { noticeIds.push(id); notices.push(message); return true; },
     rest: (...a) => { sent.push(a); return true; }, fetch: (...a) => { sent.push(a); return true; },
 });
-const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro"].map(n => `plugins/${n}`);
+const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro", "textReplace"].map(n => `plugins/${n}`);
 const [{ planImport, planRestore }] = await bundle(["cinder/vencordImport", ...real, { ts: `
     import { definePluginSettings } from "@api/Settings";
     import definePlugin, { OptionType } from "@utils/types";
@@ -44,7 +44,7 @@ const [{ planImport, planRestore }] = await bundle(["cinder/vencordImport", ...r
         list: { type: OptionType.CUSTOM, default: [] },
     });
     export const Alpha = definePlugin({ name: "Alpha", description: "d", authors: [], settings });
-    export const Beta = definePlugin({ name: "Beta", description: "d", authors: [] });
+    export const Beta = definePlugin({ name: "Beta", description: "d", authors: [], privacy: ["Asks example.com."], security: [{ text: "Changes what you send." }] });
     export const Gamma = definePlugin({ name: "Gamma", description: "d", authors: [] });
     export const Core = definePlugin({ name: "Core", description: "d", authors: [], required: true });
 ` }], { imports: BOOT_IMPORTS });
@@ -146,6 +146,21 @@ stored.set("Beta.enabled", "true");
 await new Promise(r => later(r, 30));
 check("settings changed while the copy was written: one copy, nothing imported unseen", [backups.length - once, sets], [1, []]);
 ok("... and it says so", page().includes("have changed since"), page());
+
+// ---- what to know before it ----------------------------------------------------------------------------------
+const rule = (find, replace, onlyIfIncludes = "") => ({ find, replace, onlyIfIncludes, id: find, name: "" });
+stored.delete("Beta.enabled");
+stored.set("TextReplace.stringRules", JSON.stringify([rule("old", "one")]));
+C.previewVencordImport(file({ Beta: { enabled: true }, TextReplace: { stringRules: [rule("old", "one"), rule("brb", "be right back"), rule("a", `${" ".repeat(700)}b`)], regexRules: [rule("/x+/g", "L".repeat(500), "cat"), rule("", "")] } }), "page");
+ok("new rules of TextReplace are shown, long ones cut", ['find "brb", replace with "be right back"', 'find "/x+/g", replace with "' + "L".repeat(300) + '...", only if the message has "cat"', 'find "a", replace with " ..."'].every(t => page().includes(t))
+    && !page().includes('find "old"') && !page().includes('find ""'), page());
+ok("and what a plugin that goes on says", page().includes("Beta: Changes what you send. Asks example.com."), page());
+stored.set("Cinder.privacyNotes", "false");
+C.previewVencordImport(file({ Beta: { enabled: true }, TextReplace: { stringRules: Array.from({ length: 52 }, (_, i) => rule(`w${i}`, "x")) } }), "page");
+ok("without privacy notes: security only", page().includes("Beta: Changes what you send.") && !page().includes("example.com"), page());
+ok("50 rules, then how many more", page().includes('find "w49"') && !page().includes('find "w50"') && page().includes("and 2 more rules"), page());
+stored.delete("Cinder.privacyNotes"); stored.delete("TextReplace.stringRules");
+await click("Cancel");
 
 // ---- a backup of Cinder's own ------------------------------------------------------------------------------
 const saved = new Map(stored), fresh = () => { stored.clear(); for (const [k, v] of [["Gamma.enabled", "true"], ["Alpha.name", '"mine"'], ["Alpha.size", "7"], ["Cinder.toasts", "true"]]) stored.set(k, v); };
