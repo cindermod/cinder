@@ -109,6 +109,7 @@ HOOKS = {
     "dm_row_render": ("ui/dm_row.cpp", "row_hook"), "dm_row_render_view": ("ui/dm_row.cpp", "view_hook"), "dm_order_update": ("plugins/pinDms/native.cpp", "update_hook"),
     "hover_bar_render": ("plugins/showAllMessageButtons/native.cpp", "render_hook"),
     "hover_bar_quick": ("ui/message_popover.cpp", "quick_hook"),
+    "voice_name_leaf_node": ("ui/role_colors.cpp", "leaf_node_hook"),
     "quick_reactions_list": ("plugins/moreQuickReactions/native.cpp", "list_hook"),
     "quick_reactions_take": ("plugins/moreQuickReactions/native.cpp", "take_hook"),
     "rtc_panel_text": ("plugins/callTimer/native.cpp", "panel_hook"), "rtc_status_label": ("plugins/callTimer/native.cpp", "label_hook"),

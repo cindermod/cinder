@@ -4770,21 +4770,133 @@ def _voice_names(img):
         if (speaks and load is not None and after is not None and calls[0] < load and ops[calls[0]][1].startswith("0x") and ops[after] == ops[calls[0]]
                 and not any(_reg64(o.split(", ")[0]) == "r8" for _, o in ops[load + 1:after])):
             found.add((b, int(ops[after][1], 16)))
+    if not found and (node := _voice_names_node(img, at)):
+        cache.update(node)
+        return cache
     leaf, text_color = _one(found, "voice_name_leaf: the function colouring a voice user's name")
-    row = _one(_callers(img, leaf), "voice_user_row: the caller of voice_name_leaf")
     # text_color(out, in, rgba): moves a whole Div (0x88 bytes) in and out again.
     b, e = img.func_of(text_color)
     ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)] if b == text_color else []
     if e - b > 0x100 or ("mov", "r8d, 0x88") not in ops or not any(m == "mov" and re.match(r"e\w\w, r8d$", o) for m, o in ops):
         raise PatchError(f"role_text_color: {text_color:#x} does not take (Div, Div, colour)")
+    cache.update(row=_voice_row(img, leaf), leaf=leaf, text_color=text_color)
+    return cache
+
+
+def _voice_row(img, leaf):
+    """The voice user's row, the one caller of the leaf, when role_colors.cpp's hook fits it."""
+    row = _one(_callers(img, leaf), "voice_user_row: the caller of voice_name_leaf")
     if not _reads_user_of_arg5(img, row):
         raise PatchError(f"voice_user_row: {row:#x} does not read a user's id where role_colors.cpp does")
     # role_colors.cpp passes on 12 arguments. A row with more would read the rest from Cinder's stack.
     args = _stack_args(img, row)
     if args is None or args > 12:
         raise PatchError(f"voice_user_row: {row:#x} takes {args or 'an unknown number of'} arguments, not up to 12")
-    cache.update(row=row, leaf=leaf, text_color=text_color)
-    return cache
+    return row
+
+
+def _voice_names_node(img, at):
+    """_voice_names on canary 2.0.102318, where the row is made of nodes: {"row", "leaf_node", "text_color_node"}, or None.
+      leaf(node, env) -> node            the same env: *(*env) says whether the user speaks
+      text_color(node, rgba) -> node     what it calls for both colours; it sets the field that text_color(Div) did
+    `at` is the offset of "channels-default" in the colour table. They have names of their own, as the older hooks
+    take a Div to fill in first."""
+    found = set()
+    for m in re.finditer(rb"\x8b[\x90-\x93\x95-\x97]" + re.escape(struct.pack("<I", at)), _text_bytes(img)):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if e - b > 0x100:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        calls = [k for k, (mn, _) in enumerate(ops) if mn == "call"]
+        k = next((k for k, o in enumerate(ops) if o == ("mov", "rax, qword ptr [rdx]")), None)
+        load = next((k for k, (mn, o) in enumerate(ops) if mn == "mov" and (r := re.fullmatch(r"edx, dword ptr \[\w+ \+ (\w+)\]", o))
+                     and int(r[1], 0) == at), None)
+        after = next((c for c in calls if c > load), None) if load is not None else None
+        speaks = k is not None and k < 12 and ops[k + 1] == ("cmp", "byte ptr [rax], 0") and ops[k + 2][0] == "je"
+        keeps = next((o.split(",")[0] for mn, o in ops[:12] if mn == "mov" and re.fullmatch(r"r\w+, rcx", o)), None)
+        if (speaks and keeps and after is not None and calls[0] < load and ops[calls[0]][1].startswith("0x") and ops[after] == ops[calls[0]]
+                and not any(_reg64(o.split(", ")[0]) == "rdx" for _, o in ops[load + 1:after])
+                and ("mov", f"rcx, {keeps}") in ops[k:calls[0]] and ("mov", f"rcx, {keeps}") in ops[load:after]):
+            found.add((b, int(ops[after][1], 16)))
+    if not found:
+        return None
+    leaf, text_color = _one(found, "voice_name_leaf_node: the function colouring a voice user's name")
+    b, e = img.func_of(text_color)
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)] if b == text_color else []
+    calls = [k for k, (m, o) in enumerate(ops) if m == "call" and o.startswith("0x")]
+    # its first call makes the colour of edx, its last one puts that in the node
+    sets = len(calls) == 2 and e - b <= 0x80 and not any(_reg64(o.split(", ")[0]) == "rdx" for _, o in ops[:calls[0]]) \
+        and _sets_text_color(img, int(ops[calls[1]][1], 16))
+    if not sets:
+        raise PatchError(f"role_text_color_node: {text_color:#x} does not take (node, colour)")
+    return {"row": _voice_row(img, leaf), "leaf_node": leaf, "text_color_node": text_color}
+
+
+def _sets_text_color(img, fn):
+    """Whether fn is (node, &colour) -> node and sets the field that text_color(Div) sets on the older builds:
+    1 at +0x88 of the style and the colour's 16 bytes at +0x8c."""
+    try:
+        b, e = img.func_of(fn)
+    except PatchError:
+        return False
+    if b != fn or e - b > 0x80:
+        return False
+    text = "; ".join(f"{x.mnemonic} {x.op_str}" for x in img.disasm(b, e))
+    return bool(re.search(r"mov (r\w+), rdx; .*call 0x\w+; (?:nop ?; )?mov dword ptr \[rax \+ 0x88\], 1; movups xmm0, xmmword ptr \[\1\]; "
+                          r"movups xmmword ptr \[rax \+ 0x8c\], xmm0; ", text)) and _returns_node(img, fn)
+
+
+def _returns_node(img, fn):
+    """Whether fn, a small function without a branch, gives back the node it got in rcx: the last rax is read from where
+    rcx, or a copy of it, was put in its frame."""
+    try:
+        b, e = img.func_of(fn)
+    except PatchError:
+        return False
+    if b != fn or e - b > 0x100:
+        return False
+    held, at = {"rcx"}, {}   # at: {register: the place in the frame it points to}
+    for x in img.disasm(b, e):
+        if x.mnemonic == "ret":
+            return "rax" in held
+        if x.mnemonic.startswith("j"):
+            return False
+        if x.mnemonic == "call":
+            held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+            continue
+        if x.mnemonic in ("cmp", "test", "push", "nop"):
+            continue
+        dst, _, src = x.op_str.partition(", ")
+        if (m := re.search(r"\[(\w+)\]$", dst)) and m[1] in at:
+            dst = dst[:m.start()] + at[m[1]]
+        if "[" not in dst:
+            at.pop(_reg64(dst), None)
+            if x.mnemonic == "lea" and src.startswith("[rbp "):
+                at[dst] = src
+        if x.mnemonic == "mov" and src in held:
+            held.add(dst)
+        else:
+            held.discard(dst if "[" in dst else _reg64(dst))
+    return False
+
+
+def _voice_name(img, which):
+    """One of _voice_names' functions; Absent when this build has the other form of them."""
+    names = _voice_names(img)
+    if which not in names:
+        raise Absent(f"voice names: no {which} on this build, it has {', '.join(sorted(names))}")
+    return names[which]
+
+
+def sym_voice_name_leaf_node(img):
+    return _voice_name(img, "leaf_node")
+
+
+def sym_role_text_color_node(img):
+    return _voice_name(img, "text_color_node")
 
 
 def _reads_user_of_arg5(img, fn):
@@ -9007,6 +9119,97 @@ def _member_list_child(img):
     return found[0]
 
 
+def _node_calls(img, fn, site):
+    """The calls of fn after `site` that get one node as their first argument: the node that the first call after site
+    returns, as each of these functions takes it and gives it back in rax. [(instruction, what rdx is then)]"""
+    held, rdx, out = None, "", []
+    for x in img.disasm(*img.func_of(fn)):
+        if x.address <= site:
+            continue
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic == "call":
+            if held is None or "rcx" in held:
+                if held:
+                    out.append((x, rdx))
+                held = {"rax"}
+            else:
+                held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+            rdx = ""
+            continue
+        if x.mnemonic in ("cmp", "test", "push", "nop") or x.mnemonic.startswith("j"):
+            continue
+        if "[" not in dst and _reg64(dst) == "rdx":
+            rdx = f"{x.mnemonic} {src}"
+        if held is None:
+            continue
+        if x.mnemonic == "mov" and src in held:
+            held.add(dst)
+        else:
+            held.discard(dst if "[" in dst else _reg64(dst))
+    return out
+
+
+def _user_panels_child_node(img):
+    """(call, child): sym_user_panels_child_call's place on canary 2.0.102318, where the panel is made of nodes: the host
+    (the node with the id "user-panels-host") gets "user-panels-card" as its first child through
+    child(node, &card) -> node. A name of its own: the older code there takes three arguments."""
+    what = "user_panels_child_node_call"
+    fs = funcs_referencing(img, "user-panels-host") & funcs_referencing(img, "user-panels-card")
+    if len(fs) != 1:
+        raise PatchError(f"{what}: {len(fs)} functions name both user-panels-host and user-panels-card")
+    b, e = fs.pop()
+    hs, cs = (sorted(r for s in img.strings(t) for r in img.refs(s) if b <= r < e) for t in ("user-panels-host", "user-panels-card"))
+    cs = [c for c in cs if hs and c > hs[0]]
+    if len(hs) != 1 or len(cs) != 1:
+        raise PatchError(f"{what}: host ids at {[hex(x) for x in hs]}, card ids after it at {[hex(x) for x in cs]}")
+    card = _named_element(img, b, cs[0])
+    found = [(x, rdx) for x, rdx in _node_calls(img, b, hs[0]) if x.address > cs[0]][:1]
+    if not card or not found or found[0][1] != f"lea {card}":
+        raise PatchError(f"{what}: the host does not get the card next")
+    return _node_child_call(img, found[0][0], what)
+
+
+def _named_element(img, fn, site):
+    """Where the element is that gets the id taken at site: `lea rdx, id; lea rcx, [element]; mov r8d, len; call`."""
+    place = None
+    for x in img.disasm(site, img.func_of(fn)[1])[:10]:
+        if x.mnemonic == "call":
+            return place
+        if x.op_str.startswith("rcx, "):
+            place = x.op_str[5:] if x.mnemonic == "lea" else None
+    return None
+
+
+def _node_child_call(img, x, what):
+    if x.size != 5 or not x.op_str.startswith("0x") or img.data[img.rva_to_off(x.address)] != 0xe8:
+        raise PatchError(f"{what}: the call at {x.address:#x} is not a call rel32")
+    child = int(x.op_str, 16)
+    if not _returns_node(img, child) or _stack_args(img, child) != 4:
+        raise PatchError(f"{what}: {child:#x} is not child(node, child) -> node")
+    return x.address, child
+
+
+def _member_list_child_node(img):
+    """(call, child): _member_list_child's place on canary 2.0.102318, where the panel is made of nodes: "member-list-aside"
+    gets the optional heading and the optional "member-list-referral", and then the list, through child(node, list node)
+    -> node. The list is the first child after those two that is a node itself."""
+    what = "member_list_child_node_call"
+    fs = funcs_referencing(img, "member-list-heading") & funcs_referencing(img, "member-list-aside")
+    if len(fs) != 1:
+        raise PatchError(f"{what}: {len(fs)} functions name both member-list-heading and member-list-aside")
+    b, e = fs.pop()
+    asides, heads, refer = (sorted(r for s in img.strings(t) for r in img.refs(s) if b <= r < e)
+                            for t in ("member-list-aside", "member-list-heading", "member-list-referral"))
+    aside = max((a for a in asides if heads and a < heads[0]), default=None)
+    if aside is None or len(refer) != 1 or refer[0] < heads[-1]:
+        raise PatchError(f"{what}: no panel with a heading and then a referral")
+    after = [(x, rdx) for x, rdx in _node_calls(img, b, aside) if x.address > refer[0]]
+    referral = _named_element(img, b, refer[0])
+    if len(after) < 2 or not referral or after[0][1] != f"lea {referral}" or not after[1][1].startswith("mov r"):
+        raise PatchError(f"{what}: the panel does not get the referral and then the list")
+    return _node_child_call(img, after[1][0], what)
+
+
 def _adds_a_child(img, fn):
     """Whether fn is child(out, &parent, &child): `mov rdx, r8` is what its first call gets, and no branch comes before."""
     try:
@@ -9984,9 +10187,9 @@ NATIVE_FALLBACKS = {
     "channel_list_item": sym_channel_list_item,
     "channel_list_label": sym_channel_list_label,
     "menu_emoji_build": sym_menu_emoji_build,
-    "voice_name_leaf": lambda img: _voice_names(img)["leaf"],
+    "voice_name_leaf": lambda img: _voice_name(img, "leaf"),
     "voice_user_row": lambda img: _voice_names(img)["row"],
-    "role_text_color": lambda img: _voice_names(img)["text_color"],
+    "role_text_color": lambda img: _voice_name(img, "text_color"),
     "member_row_a": lambda img: _member_rows(img)["a"],
     "member_row_b": lambda img: _member_rows(img)["b"],
     "member_row_c": lambda img: _member_rows(img)["c"],
@@ -10708,6 +10911,12 @@ SYMBOLS.append(("user_panels_child_call", sym_user_panels_child_call, "discord.e
 # Above the member list (memberlist-above, ui/ui_inject.cpp): a call site, and the function it calls.
 SYMBOLS.append(("member_list_child_call", sym_member_list_child_call, "discord.exe"))
 SYMBOLS.append(("member_list_child", sym_member_list_child, "discord.exe"))
+SYMBOLS.append(("user_panels_child_node_call", lambda img: _user_panels_child_node(img)[0], "discord.exe"))
+SYMBOLS.append(("user_panels_child_node", lambda img: _user_panels_child_node(img)[1], "discord.exe"))
+SYMBOLS.append(("member_list_child_node_call", lambda img: _member_list_child_node(img)[0], "discord.exe"))
+SYMBOLS.append(("member_list_child_node", lambda img: _member_list_child_node(img)[1], "discord.exe"))
+SYMBOLS.append(("voice_name_leaf_node", sym_voice_name_leaf_node, "discord.exe"))
+SYMBOLS.append(("role_text_color_node", sym_role_text_color_node, "discord.exe"))
 # BetterGifPicker: GifPicker::new (hooked) and the favourites tile's view store (the runtime reads
 # the view's offset from it).
 SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
@@ -13463,7 +13672,7 @@ def _takes_at_most(name, n):
 
 # {symbol: how many arguments its hook passes on}, for hooks whose finders don't count them themselves
 HOOK_ARGS = {
-    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_row_render_view": 4, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
+    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_row_render_view": 4, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4, "voice_name_leaf_node": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
     "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through

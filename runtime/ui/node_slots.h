@@ -1,5 +1,6 @@
 // Cinder's elements inside what Phoenix builds with its node API (Rc node handles; docs/ui-inject-research.md), where no
-// GPUI element is returned that could be wrapped: the slot "<prefix><message id>" as one more child of a node.
+// GPUI element is returned that could be wrapped: the slot "<prefix><message id>" as one more child of a node. A slot there
+// is only one of has its whole name as the prefix, and the id 0.
 #pragma once
 #include <atomic>
 #include <cstdint>

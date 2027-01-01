@@ -429,6 +429,23 @@ some finders go by have other names or are gone. Not everything is found yet.
   `builders.rs`. It is the function with "Mark As Read" that the list builder calls back; the menu's builder still names the file.
   The short menu of a DM (`dm_menu.rs`) is inside the menu's builder now and hands its list to the same collector.
 
+## What changes on Windows in canary 2.0.102318
+
+Two more views are made of nodes (`f(node, ..) -> node`, docs/ui-inject-research.md) instead of Divs that a function fills in, and some
+names and files that finders go by are gone.
+
+- **Names in voice channels.** `voice_name_leaf` is `(node, env) -> node` and text_color `(node, rgba) -> node`, with the same env and
+  the same row. The older hook takes the first argument for a Div to fill in, so this form is `voice_name_leaf_node` and
+  `role_text_color_node`.
+- **Above the account panel and the member list.** The first card and the list go in through `child(node, child) -> node`. These calls are
+  `user_panels_child_node_call` and `member_list_child_node_call`, and what they call has the name without `_call`. The slot goes in as
+  a keyed element before, as above a message. The account panel's right-click layer needs a Div and is off there.
+- **Channel list.** The keys `cat-name`, `ch-chat-ix` and `ch-inv-ix` are gone. The label is found by `ch-name` alone and has to read the name
+  as before; the row's builder by `ch-chat-focus` and `sidebar-channel`.
+- **Quick reactions.** The selector is called without a closure. In the hover bar's step the message's id goes through two registers.
+- **Secret ringtone.** The same roll with a third set of bytes, which the runtime has to know (`kRolls`).
+- **Pins and forums.** The pins' jump is in `nav/pins/pin_view.rs`. The forum defaults are reached from `sort_menu.rs`.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron

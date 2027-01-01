@@ -210,6 +210,8 @@ NICE = {
     "rich_text_glyph_runs": "on Linux, icons in the middle of formatted text",
     "ui_site_account_panel": "the place above the account panel on older versions",
     "user_panels_child_call": "the place above the account panel",
+    "member_list_child_node_call member_list_child_node": "the place above the member list on newer versions",
+    "user_panels_child_node_call user_panels_child_node": "the place above the account panel on newer versions",
     "entity_read_rich_text rich_text_set_text entity_handle_clone entity_weak_drop #pane_composer": "plugins that read or write the message box",
     "click_hitbox_is_hovered click_row_render #app_propagate #listeners_mouse_down #listeners_mouse_move #row_message_id":
         "clicks on plugins' parts and on messages",

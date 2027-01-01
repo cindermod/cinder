@@ -174,6 +174,10 @@ GROUPS = [
         ("ui_site_channel_toolbar", "w", ""),
         ("member_list_child_call", "w", ""),          # a call site: plugin elements above the member list
         ("member_list_child", "w", ""),               # what it calls
+        ("user_panels_child_node_call", "w", ""),     # canary 2.0.102318: the same two places, made of nodes
+        ("user_panels_child_node", "w", ""),
+        ("member_list_child_node_call", "w", ""),
+        ("member_list_child_node", "w", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
         ("ui_site_chatbar_sticker", "wlm", ""),
@@ -248,6 +252,8 @@ GROUPS = [
         ("voice_user_row", "wm", ""),
         ("voice_name_leaf", "wm", ""),
         ("role_text_color", "wm", ""),
+        ("voice_name_leaf_node", "w", ""),           # canary 2.0.102318: these two, for a node
+        ("role_text_color_node", "w", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wm", ""),

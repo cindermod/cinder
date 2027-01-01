@@ -33,6 +33,22 @@ def build():
     }
 
 
+def node_leaf(to=TEXT_COLOR, load="mov edx, dword ptr [rax + 4]"):
+    return ["push rdi", "mov rsi, rdx", "mov rdi, rcx", "mov rax, qword ptr [rdx]", "cmp byte ptr [rax], 0", "je 0x30030",
+            "mov edx, dword ptr [rax]", "mov rcx, rdi", f"call {to:#x}", "jmp 0x30060", f"call {OTHER:#x}", load, "mov rcx, rdi",
+            f"call {to:#x}", f"call {OTHER:#x}", "ret"]
+
+
+def node_build():
+    """Canary 2.0.102318: the leaf and text_color take a node and give it back."""
+    return {**build(), LEAF: (0xaa, node_leaf()),
+            TEXT_COLOR: (0x40, ["push rbp", "mov rsi, rcx", "lea rcx, [rbp - 0x20]", f"call {OTHER:#x}", "nop ", "lea rdx, [rbp - 0x20]",
+                                "mov rcx, rsi", f"call {BG:#x}", "nop ", "ret"]),
+            BG: (0x45, ["push rbp", "mov rsi, rdx", "lea rax, [rbp - 8]", "mov qword ptr [rax], rcx", "mov rcx, rax", f"call {OTHER:#x}", "nop ",
+                        "mov dword ptr [rax + 0x88], 1", "movups xmm0, xmmword ptr [rsi]", "movups xmmword ptr [rax + 0x8c], xmm0",
+                        "mov rax, qword ptr [rbp - 8]", "add rsp, 0x38", "pop rsi", "ret"])}
+
+
 class Image:
     text_rva = 0
 
@@ -44,6 +60,8 @@ class Image:
             for k, line in enumerate(code):
                 if line.startswith("mov r8d, dword ptr [rax + "):
                     text[f + 0x40 + 8 * k:f + 0x47 + 8 * k] = b"\x44\x8b\x80" + struct.pack("<I", int(line.split("+ ")[1][:-1], 0))
+                elif line.startswith("mov edx, dword ptr [rax + "):
+                    text[f + k:f + 6 + k] = b"\x8b\x90" + struct.pack("<I", int(line.split("+ ")[1][:-1], 0))
         self._text_bytes = bytes(text)
 
     def func_of(self, rva):
@@ -81,7 +99,7 @@ def refused(why, funcs, **kw):
     raise AssertionError(f"not refused: {got}")
 
 
-def changed(f, old, new):
+def changed(f, old, new, build=build):
     funcs = build()
     code = "\n".join(funcs[f][1])
     assert old in code, old
@@ -123,6 +141,38 @@ def test_other_calls_before_the_colour():
     refused("expected 1, found 0", changed(LEAF, LOAD, f"{LOAD}\ncall {OTHER:#x}"))      # a call between the colour and its use
     refused("expected 1, found 0", changed(LEAF, LOAD, f"{LOAD}\nmov r8d, ecx"))         # another colour in the end
     refused("expected 1, found 0", changed(LEAF, "je 0x30030", f"je 0x30030\ncall {OTHER:#x}"))
+
+
+def test_made_of_nodes():
+    assert names(node_build()) == {"row": ROW, "leaf_node": LEAF, "text_color_node": TEXT_COLOR}
+    img = Image(node_build(), COLOURS)
+    img._voice_names = {"row": ROW, "leaf_node": LEAF, "text_color_node": TEXT_COLOR}
+    assert P.sym_voice_name_leaf_node(img) == LEAF and P.sym_role_text_color_node(img) == TEXT_COLOR
+    for name in ("voice_name_leaf", "role_text_color"):      # the older hooks take a Div to fill in
+        try:
+            P.NATIVE_FALLBACKS[name](img)
+        except P.Absent as e:
+            assert "no " in str(e)
+        else:
+            raise AssertionError(name)
+    assert P.NATIVE_FALLBACKS["voice_user_row"](img) == ROW
+
+
+def test_another_node_shape_is_refused():
+    def other(f, old, new):
+        return changed(f, old, new, node_build)
+    none = "voice_name_leaf: the function colouring a voice user's name: expected 1, found 0"
+    refused(none, other(LEAF, "cmp byte ptr [rax], 0", "test rax, rax"))
+    refused(none, other(LEAF, "[rax + 4]", "[rax + 8]"))
+    refused(none, other(LEAF, "mov rdi, rcx", "mov rdi, r8"))
+    refused(none, other(LEAF, "[rax + 4]", f"[rax + 4]\ncall {OTHER:#x}"))
+    refused(none, other(LEAF, "[rax + 4]", "[rax + 4]\nmov edx, ecx"))
+    taken = "does not take (node, colour)"
+    refused(taken, other(TEXT_COLOR, "lea rcx, [rbp - 0x20]", "mov edx, r8d"))
+    refused(taken, other(BG, "[rax + 0x88]", "[rax + 0x78]"))
+    refused(taken, other(BG, "[rsi]", "[rdi]"))
+    refused(taken, other(BG, "mov rax, qword ptr [rbp - 8]", "mov rax, qword ptr [rbp - 0x10]"))      # it gives something else back
+    refused("does not read a user's id", other(ROW, "[rax + 0x48]", "[rax + 0x50]"))
 
 
 def test_a_theme_without_the_colour():
