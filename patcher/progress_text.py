@@ -218,6 +218,7 @@ DESCRIPTIONS = {
     "dm_list_keys": "the DM list's row keys",
     "dm_list_heights": "the DM list's row heights",
     "paint_svg": "the icon painter",
+    "paint_svg_inner": "the icon painter",
     "paint_line": "the code that draws a text line",
     "text_align_x": "the text alignment",
     "paint_image": "the image painter",
