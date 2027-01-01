@@ -43,6 +43,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/hook_batch.h"
+#include "ui/theme_icons.h"
 
 namespace {
 
@@ -59,12 +60,11 @@ SetOverlayIconFn g_overlay_orig = nullptr;
 void* g_overlay_fn = nullptr;
 std::atomic<bool> g_logged_taskbar{false}, g_logged_tray{false};
 
+// What isn't hidden goes on to the theme that is on, which can have a badge of its own (ui/theme_icons.h).
 HRESULT STDMETHODCALLTYPE overlay_hook(ITaskbarList3* self, HWND hwnd, HICON icon, LPCWSTR description) {
-    if (icon && cinder_plugin_enabled(kPlugin, false)) {
-        if (!g_logged_taskbar.exchange(true)) vp_log("NoSystemBadge: the taskbar badge was left out (logged once)");
-        return g_overlay_orig(self, hwnd, nullptr, nullptr);
-    }
-    return g_overlay_orig(self, hwnd, icon, description);
+    const bool hidden = icon && cinder_plugin_enabled(kPlugin, false);
+    if (hidden && !g_logged_taskbar.exchange(true)) vp_log("NoSystemBadge: the taskbar badge was left out (logged once)");
+    return theme_icons_overlay(self, hwnd, icon, description, hidden, g_overlay_orig);
 }
 
 // Hooks SetOverlayIcon from `tb`. The method's DLL is pinned (COM never unloads the code the hook
@@ -137,13 +137,17 @@ void run_taskbar(bool clear, DWORD wait_ms) {
 // (core/prehook.cpp: it pushes rcx, rdx, r8, r9 below the return address).
 void* g_tray_tramp = nullptr;
 void __cdecl on_tray_load(uintptr_t, uintptr_t, uintptr_t rdx, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
-    if ((rdx & 0xff) != 1 || !cinder_plugin_enabled(kPlugin, false)) return;
+    const bool plain = (rdx & 0xff) == 1 && cinder_plugin_enabled(kPlugin, false);
+    theme_icons_tray_state(plain ? 0 : (int)(rdx & 0xff));   // (a theme's icon for the state that is shown)
+    if (!plain) return;
     uintptr_t* saved = (uintptr_t*)(entry_rsp - 0x10);
     *saved &= ~(uintptr_t)0xff;
     if (!g_logged_tray.exchange(true)) vp_log("NoSystemBadge: the tray's unread icon was drawn as the plain one (logged once)");
 }
 
+bool g_tray_in = false;
 void hook_tray() {
+    if (g_tray_in) return;
     uint8_t* exe = cinder_exe_base();
     uint8_t* fn = cinder_symbol_opt("tray_icon_load");
     if (!exe || !fn) { vp_log("NoSystemBadge: tray icon loader not found on this build, the tray's unread icon stays"); return; }
@@ -151,6 +155,7 @@ void hook_tray() {
     if (!stub) { vp_log("NoSystemBadge: no pre-hook stub, the tray's unread icon stays"); return; }
     MH_STATUS st = MH_CreateHook(fn, stub, &g_tray_tramp);
     if (st == MH_OK) st = cinder_enable_hook(fn);
+    g_tray_in = st == MH_OK;
     vp_log("NoSystemBadge: tray icon loader pre-hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 
@@ -169,6 +174,10 @@ nlohmann::json clear_overlay(const nlohmann::json&) {
 }
 
 }  // namespace
+
+// For a theme's icons (ui/theme_icons.cpp): the same two hooks, the tray's before Discord makes its tray icon.
+bool tray_state_hook() { hook_tray(); return g_tray_in; }
+void taskbar_overlay_hook() { run_taskbar(false, 0); }
 
 // Portable: the taskbar hook uses no Phoenix offsets (the shell's own method), and the tray hook
 // only the loader from the map, whose use of the state register the patcher checks on each build

@@ -14,7 +14,7 @@
 // undone. A listener that returns { cancel: true } stops the message: the listeners after it aren't
 // asked, and it isn't sent. Where the host can stop a request
 // (__cinder.host.full()) it stops it; the desktop core can't, so there js/cinder.js refuses it: the
-// body becomes "{}", which Discord turns down, so Phoenix shows the message as failed and nothing of
+// body becomes "{}" (on Windows no request is made then, elsewhere Discord turns it down), so Phoenix shows the message as failed and nothing of
 // it leaves (C.protectFailed, httpStep). At Enter the desktop core keeps it in the box (preSend).
 // A listener that fails or runs out of time only loses its own changes: what the listeners before it
 // changed stays (on a phone, the body after each finished listener is handed to js/cinder.js

@@ -27,6 +27,7 @@
 #include "core/symbols.h"
 #include "core/utf8_text.h"
 #include "ui/native_page.h"
+#include "ui/theme_assets.h"
 #include "ui/theme_pages.h"
 #include "ui/theme_table.h"
 #include "ui/themes.h"
@@ -87,7 +88,7 @@ struct Compiled {
     std::vector<std::pair<int, uint32_t>> over[kBases];
     theme_pages::Pages pages{};   // pages with a background of their own, the same for every base
 };
-struct ThemeFile { ThemeInfo info; Compiled c; };
+struct ThemeFile { ThemeInfo info; Compiled c; theme_assets::Media media; };
 std::vector<ThemeFile> g_files;
 
 // Every colour table we have written: its base and the values it had before.
@@ -372,7 +373,8 @@ int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
 
 // Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
 // or a single theme object with "colors". A theme without a base applies to all dark bases.
-void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packaged = false) {
+// read, media: for the pictures and sounds of a packaged theme (ui/theme_assets.h).
+void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packaged = false, const theme_assets::Read& read = nullptr, theme_assets::Media* media = nullptr) {
     nlohmann::json j = json_file(text, true);
     if (j.is_discarded() || !j.is_object()) { info.notes.push_back("not valid JSON"); return; }
     if (packaged) {
@@ -386,8 +388,16 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             info.notes.push_back("theme.json needs a name");
             return;
         }
-        if (j.contains("icons") || j.contains("sounds"))
-            info.notes.push_back("icons and sounds are not supported yet");
+        if (read && media) {
+            *media = theme_assets::load(j, read, info.notes);
+            if (media->icons[theme_assets::HOME]) {
+                media->icons[theme_assets::HOME] = nullptr;
+                info.notes.push_back("the home icon is not supported yet");
+            }
+            info.icons = media->icon_count();
+            info.tray = std::any_of(media->icons.begin() + theme_assets::TRAY, media->icons.end(), [](const auto& p) { return p != nullptr; });
+            if (media->sound_count()) info.notes.push_back("sounds are not supported yet");
+        }
     }
     if (j.contains("pages")) info.colours += theme_pages::load(j["pages"], c.pages, info.notes);
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
@@ -555,7 +565,8 @@ const Backdrop kBackdrops[] = {
 };
 
 // The colours for the large backgrounds that `set` (the theme files' colours for one base) has none for. Nothing when it has
-// fewer than two of them: a theme that changes one place only means that place. One that can be seen through isn't copied.
+// fewer than two of them: a theme that changes one place only means that place. But chat-background alone means the chat, which
+// Discord draws with background-base-lower (docs/themes-research.md, 7). One that can be seen through isn't copied.
 std::vector<std::pair<int, uint32_t>> forgotten(const std::vector<std::pair<int, uint32_t>>& set) {
     std::map<std::string, uint32_t> has;
     for (const Backdrop& b : kBackdrops) {
@@ -564,7 +575,12 @@ std::vector<std::pair<int, uint32_t>> forgotten(const std::vector<std::pair<int,
         for (auto& [idx, rgba] : set) if (idx == at->second) has[b.name] = rgba;   // the last one counts
     }
     std::vector<std::pair<int, uint32_t>> out;
-    if (has.size() < 2) return out;
+    if (has.size() < 2) {
+        const auto chat = has.find("chat-background");
+        const auto drawn = g_token_idx.find("background-base-lower");
+        if (chat != has.end() && drawn != g_token_idx.end() && (chat->second & 0xff) == 0xff) out.emplace_back(drawn->second, chat->second);
+        return out;
+    }
     for (const Backdrop& b : kBackdrops) {
         auto at = g_token_idx.find(b.name);
         if (at == g_token_idx.end() || has.count(b.name)) continue;
@@ -590,6 +606,7 @@ void compose() {
 }
 
 constexpr uintmax_t kMaxThemeBytes = 4 << 20;
+std::string without_bom(std::string s) { return s.size() >= 3 && (uint8_t)s[0] == 0xef ? s.substr(3) : s; }
 
 // A folder theme has one fixed manifest. Ignore links, nested folders and unrelated files.
 bool theme_entry(const std::filesystem::path& path, std::filesystem::file_type type) {
@@ -600,6 +617,13 @@ bool theme_entry(const std::filesystem::path& path, std::filesystem::file_type t
     if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
 #endif
     return true;
+}
+
+// A file that a packaged theme names, from its zip or its folder.
+theme_assets::Read reader(userplugins::Zip* zip, const std::filesystem::path& folder) {
+    return [zip, folder](const std::string& path, size_t max, std::string& out) -> std::string {
+        return zip ? zip->read_one(path, max, out) : theme_assets::read_in_folder(folder, path, max, out);
+    };
 }
 
 // Reads one file of the themes folder. Whatever is in it, the other themes go on: this runs where Cinder starts.
@@ -626,9 +650,13 @@ bool read_theme(const std::wstring& path, const std::string& ext, ThemeFile& t) 
     if (ext == "ctheme") {
         userplugins::Zip zip(std::move(text), kMaxThemeBytes, userplugins::Zip::Kind::Theme);
         if (!zip.read("theme.json", text)) { t.info.notes.push_back(zip.problem()); return true; }
+        load_json(without_bom(std::move(text)), t.info, t.c, true, reader(&zip, {}), &t.media);
+        return true;
     }
-    if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
-    if (ext == "css") load_css(text, t.info, t.c); else load_json(text, t.info, t.c, ext == "ctheme" || ext == "folder");
+    text = without_bom(std::move(text));
+    if (ext == "css") load_css(text, t.info, t.c);
+    else if (ext == "folder") load_json(text, t.info, t.c, true, reader(nullptr, p.parent_path()), &t.media);
+    else load_json(text, t.info, t.c);
     return true;
 }
 
@@ -668,6 +696,18 @@ std::vector<ThemeFile> read_files() {
     return files;
 }
 
+void (*g_on_media)(const theme_assets::Media&) = nullptr;   // g_mu
+theme_assets::Media g_media;                                // of the themes that are on (g_mu)
+std::mutex g_media_mu;                                      // one listener's call at a time, each with the newest (taken before g_mu)
+void tell_media() {
+    std::lock_guard<std::mutex> one(g_media_mu);
+    std::unique_lock<std::mutex> lk(g_mu);
+    const theme_assets::Media m = g_media;
+    const auto fn = g_on_media;
+    lk.unlock();
+    if (fn) fn(m);
+}
+
 void (*g_on_pages)(const theme_pages::Pages&) = nullptr;   // g_mu
 theme_pages::Pages g_pages_now{};                          // of the themes that are on (g_mu)
 void tell_pages() {
@@ -698,8 +738,13 @@ void choose_locked() {
                 for (size_t i = 0; i < theme_pages::PAGES; i++) if (f.c.pages[i].set()) g_pages_now[i] = f.c.pages[i];
             }
     compose();
+    g_media = {};
+    for (const std::string& name : on)
+        for (const ThemeFile& f : g_files)
+            if (f.info.file == name && !cinder_safe_start()) g_media.add(f.media);
 }
-void choose() { choose_locked(); tell_pages(); }
+void tell() { tell_media(); tell_pages(); }
+void choose() { choose_locked(); tell(); }
 
 void load_all() {
     static std::mutex one;   // (Reload Themes clicked twice)
@@ -930,6 +975,11 @@ bool themes_init(uint8_t* /*exe*/) {
 }
 
 bool themes_ready() { return g_ready; }
+
+void themes_on_media(void (*fn)(const theme_assets::Media&)) {
+    { std::lock_guard<std::mutex> lk(g_mu); g_on_media = fn; }
+    tell_media();
+}
 
 void themes_on_pages(void (*fn)(const theme_pages::Pages&)) {
     { std::lock_guard<std::mutex> lk(g_mu); g_on_pages = fn; }
