@@ -318,6 +318,7 @@ case "$*" in
 esac
 """ % (os.path.join(h.home, "ran"), linux.EXIT_FOUND), 0o755)
         write(os.path.join(h.root, "runtime", "libcinder.so"), ELF)
+        write(os.path.join(h.root, "runtime", "vp-symbols.json"), "{}")
         os.chmod(h.root, 0o700)
         launcher = installed(h, os.path.join(h.home, "gone", "bin", "discord-phoenix"), python=py, cli="cli")
         ran, _, r = start(h, launcher)
