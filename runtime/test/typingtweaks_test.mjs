@@ -4,18 +4,18 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
-let images = false, realMarks = false;
+let editing = true, images = false, realMarks = false;
 // The shape of a real mark (core/inline_icons.cpp, in_text; its length is checked in typing_runs_test.cpp).
 const realMark = id => "\u2007" + (String.fromCodePoint(0xE0100 + +id.slice(-2)) + "\u200c").repeat(17) + "\u2003";
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true, 
+    now: () => 1000, pluginEnabled: name => name !== "EditUsers" || editing, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     imageMarker: (src, w, h, r, inText) => {
         const id = images && inText && src.match(/avatars\/(\w+)/)?.[1];
         return !id ? "" : realMarks ? realMark(id) : `[${id}]`;
     },
 });
-const { default: Plugin } = await bundle("plugins/typingTweaks");
+const [{ default: Plugin }] = await bundle(["plugins/typingTweaks", "plugins/editUsers/index.tsx"]);
 C.sync();
 
 const gateway = (type, d) => {
@@ -114,4 +114,20 @@ check("role colour with avatar", Plugin.userColor("typing", { name: avatar + "u2
 check("incomplete avatar left alone", Plugin.userColor("typing", { name: avatar.slice(0, -1) + "u2" }), undefined);
 // It colours names, but no role headers, so Cinder asks about none (rolecolors_test.mjs has the rest).
 check("no role headers", C.userColorTexts(), '{"headers":[]}');
+
+// A color picked for somebody in EditUsers, by Vencord's rule: a role's color stays unless that is ticked.
+const one = name => Plugin.userColor("typing", { name });
+check("nothing edited: no color without a role's", one("u3"), undefined);
+stored.set("EditUsers.users", JSON.stringify({ 2: { usernameColor: "00ff00" }, 3: { usernameColor: "ff8800" } }));
+check("edited: for who has no role color", [one("u2"), one("u3"), one("u4")], ["#abcdef", "#ff8800", undefined]);
+stored.set("EditUsers.users", JSON.stringify({ 2: { usernameColor: "00ff00", flags: 64 } }));
+check("... over the role's when ticked", one("u2"), "#00ff00");
+check("... also among several", JSON.stringify(Plugin.typingSeveralNames(Plugin.typingSeveralText())?.map(n => n.color)), '["#00ff00",null]');
+gateway("CHANNEL_CREATE", { id: "dm1", type: 3, recipients: users.slice(0, 4) });
+C.setSelected("dm1", "");
+for (const id of ["2", "3"]) gateway("TYPING_START", { channel_id: "dm1", user_id: id, timestamp: 1 });
+check("in a group DM", [one("u2"), one("u3")], ["#00ff00", undefined]);
+C.setSelected("c1", "g1");
+editing = false; C.sync();
+check("EditUsers off: the role's", one("u2"), "#abcdef");
 done();

@@ -70,6 +70,7 @@ export default definePlugin({
     userColor(kind: string, { userId, colored }: { userId?: string; colored?: boolean; }) {
         if (kind === "author" || kind === "memberList") return getNameColor(userId, colored);
     },
+    getNameColor,   // for RoleColorEverywhere and TypingTweaks, as on Vencord
     // Nothing else painted is asked about.
     roleHeaderNames: () => [],
 
