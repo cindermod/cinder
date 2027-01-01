@@ -4809,7 +4809,9 @@ def sym_channel_list_label(img):
     channel's and a category's name. Each caller fills the id {u8 5, u64 at +8, the key as a static SmolStr at
     +0x10} and takes a reference on the name for the call:
         mov byte [K + 0x10], 0x18; lea r, "ch-name"; mov [K + 0x18], r; mov [K + 0x20], 7; mov [K + 8], id;
-        mov byte [K], 5; mov r8, name; lock inc [r8]; jle abort; mov r9, len; ...; call label"""
+        mov byte [K], 5; mov r8, name; lock inc [r8]; jle abort; mov r9, len; ...; call label
+    Canary 2.0.102318 has no "cat-name" any more. There it is the one function that gets a channel's name, and it has
+    to take the text out of the ArcInner first: lea rdx, [r8 + 0x10]; ..; mov r8, r9; call."""
     def called(key):
         out = set()
         for at in img.strings(key):
@@ -4822,13 +4824,31 @@ def sym_channel_list_label(img):
                 if f is not None:
                     out.add(f)
         return out
-    hits = called("ch-name") & called("cat-name")
-    if len(hits) != 1:
-        raise Refused(f"channel_list_label: {len(hits)} functions get both a channel's and a category's name")
+    hits = called("ch-name")
+    if img.strings("cat-name"):
+        hits &= called("cat-name")
+        if len(hits) != 1:
+            raise Refused(f"channel_list_label: {len(hits)} functions get both a channel's and a category's name")
+    elif len(hits) != 1:
+        raise Refused(f"channel_list_label: {len(hits)} functions get a channel's name")
+    elif not _reads_name(img, next(iter(hits))):
+        raise Refused("channel_list_label: the function that gets a channel's name does not read it as known")
     f = hits.pop()
     if _stack_args(img, f) != 4:
         raise Refused(f"channel_list_label: {f:#x} does not take 4 arguments")
     return f
+
+
+def _reads_name(img, fn):
+    """Whether fn gives its first call the text in the ArcInner that r8 points to, with r9 as its length."""
+    run = []
+    for x in img.disasm(*img.func_of(fn)):
+        if x.mnemonic == "call":
+            break
+        run.append(f"{x.mnemonic} {x.op_str}")
+    at = [next((k for k, t in enumerate(run) if t.startswith(("mov " + reg, "lea " + reg))), None) for reg in ("rdx,", "r8,", "r9,")]
+    return at[2] is None and None not in at[:2] and at[0] < at[1] and run[at[0]] == "lea rdx, [r8 + 0x10]" and run[at[1]] == "mov r8, r9" \
+        and sum(t.startswith(("mov rdx,", "lea rdx,", "mov r8,", "lea r8,")) for t in run) == 2
 
 
 def _label_call(img, site, end, key_len):
@@ -8098,14 +8118,16 @@ def _spoiler_is_open(img):
 def _channel_list_click(img):
     """VoiceChatDoubleClick (ui/channel_click.cpp): what Phoenix runs for a click on a channel in a
     server's channel list, click(window, app, row, event), 0x3c14e66 on 2.0.101989. The row's builder
-    (the function naming its "ch-chat-ix" and "ch-inv-ix" buttons) gives its captures, 0x30 bytes
+    (the function naming its "ch-chat-ix" and "ch-inv-ix" buttons; on canary 2.0.102318, which has no such names,
+    its "ch-chat-focus" button and "sidebar-channel" row) gives its captures, 0x30 bytes
     with the channel's id at +0x20, to a helper that boxes them with a vtable {drop, 0x30, 8, call_once,
     call, call}; `call` only reorders its arguments and jumps to the click. The click has to open
     channels (its closures reach nav_core.rs), and the ClickEvent's layout (+0x2e == 2: not the
     mouse, else the count at +0x08) is checked at the upload button's listener, which reads both."""
     import struct
     what = "channel_list_click"
-    builder = _one({b for b, _ in funcs_referencing(img, "ch-chat-ix")} & {b for b, _ in funcs_referencing(img, "ch-inv-ix")},
+    names = ("ch-chat-ix", "ch-inv-ix") if img.strings("ch-chat-ix") else ("ch-chat-focus", "sidebar-channel")
+    builder = _one({b for b, _ in funcs_referencing(img, names[0])} & {b for b, _ in funcs_referencing(img, names[1])},
                    f"{what}: the channel row's builder")
     rd = img.secs[".rdata"]
     lo, hi = rd.VirtualAddress, rd.VirtualAddress + rd.Misc_VirtualSize

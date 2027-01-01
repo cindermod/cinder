@@ -21,8 +21,12 @@ def row(key_len, target, base="rsi", at=0):
             "lock inc qword ptr [r8]", "jle 0x100", "mov r9, qword ptr [rbp + 0x270]", "mov rdx, r15", f"call {target:#x}", "nop "]
 
 
-def make(monkeypatch, channel, category, others=(), stack_args=4):
-    code = {CHANNEL: channel, CATEGORY: category, **{TEXT_ROW + 0x100 * i: c for i, c in enumerate(others)}}
+READS = ["push rbp", "mov rbx, r9", "mov rax, qword ptr [rdx + 0x20]", "lea rdx, [r8 + 0x10]", "lea rcx, [rbp + 0x280]",
+         "mov r8, r9", "call 0x9000", "mov rdx, rax", "ret "]
+
+
+def make(monkeypatch, channel, category, others=(), stack_args=4, label=READS):
+    code = {CHANNEL: channel, LABEL: label, **({CATEGORY: category} if category else {}), **{TEXT_ROW + 0x100 * i: c for i, c in enumerate(others)}}
 
     def ins(line):
         lock = line.startswith("lock ")
@@ -31,10 +35,10 @@ def make(monkeypatch, channel, category, others=(), stack_args=4):
 
     class Img:
         def strings(self, key):
-            return {"ch-name": [1], "cat-name": [2]}[key]
+            return {"ch-name": [1], "cat-name": [2] if category else []}[key]
 
         def refs(self, at):
-            return [f for f in code if (f == CATEGORY) == (at == 2)]
+            return [f for f in code if f != LABEL and (f == CATEGORY) == (at == 2)]
 
         def func_of(self, site):
             return site & ~0xFFF, (site & ~0xFFF) + 0x1000
@@ -74,3 +78,25 @@ def test_different_functions_refused(monkeypatch):
 def test_other_arguments_refused(monkeypatch, n):
     with pytest.raises(P.Refused, match="does not take 4"):
         P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), row(8, LABEL), stack_args=n))
+
+
+def test_without_a_category_name(monkeypatch):
+    # canary 2.0.102318: nothing has the key "cat-name"
+    img = make(monkeypatch, row(7, LABEL), None)
+    assert P.sym_channel_list_label(img) == LABEL
+    with pytest.raises(P.Refused, match="2 functions"):
+        P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, [row(7, OTHER)]))
+    with pytest.raises(P.Refused, match="0 functions"):
+        P.sym_channel_list_label(make(monkeypatch, ["ret "], None))
+
+
+@pytest.mark.parametrize("old, new", [
+    ("lea rdx, [r8 + 0x10]", "lea rdx, [r8 + 0x18]"),
+    ("lea rdx, [r8 + 0x10]", "mov rdx, r8"),
+    ("mov r8, r9", "mov r8, rbx"),
+    ("mov rbx, r9", "mov r9, rbx"),
+    ("lea rcx, [rbp + 0x280]", "mov r8, rax"),
+])
+def test_a_name_read_another_way_is_refused(monkeypatch, old, new):
+    with pytest.raises(P.Refused, match="as known"):
+        P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, label=[new if x == old else x for x in READS]))
