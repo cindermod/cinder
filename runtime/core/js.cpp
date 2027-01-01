@@ -2487,6 +2487,7 @@ bool loading_quotes_active() { return false; }
 // core/asset_overrides.cpp is not in the macOS build either (no asset_embedded_get there yet).
 AssetOverride::AssetOverride(const char*, const char*, const char*) {}
 bool asset_overrides_set(const std::string&) { return false; }
+bool asset_overrides_theme(const std::string&, const std::string&) { return false; }
 bool asset_overrides_active() { return false; }
 #endif
 
