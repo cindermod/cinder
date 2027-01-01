@@ -2052,12 +2052,14 @@
                 const at = sink.indexOf(tip, sink.iconStart);
                 if (at >= 0) sink.splice(at, 1);
             }
-            return marker;
+            // The time's text is so small that an icon as wide as one of its letters has neither its size nor a gap: another half one.
+            return wideIcons && marker.endsWith("\u2009") ? marker + "\u2002" : marker;
         }
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
         return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
     }
+    let wideIcons = false;   // in a message's device icons
     let spoken = "";   // the label that iconOf last gave instead of an icon
 
     // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
@@ -3862,7 +3864,8 @@
                     if (key === "platform-indicator" && o === "PlatformIndicators" && hostPlatform() === "windows") {
                         // Keep the timestamp fallback until the host has handled a mouse move.
                         tips.iconStart = hoverReady === "1" ? tips.length : -1;
-                        try { add(key, fn, o); } finally { tips.iconStart = undefined; }
+                        wideIcons = true;
+                        try { add(key, fn, o); } finally { tips.iconStart = undefined; wideIcons = false; }
                     } else add(key, fn, o);
                 }
                 for (const p of plugins) if (can(p, "renderMessageDecoration")) add(p.name, q => p.renderMessageDecoration(q), p.name);

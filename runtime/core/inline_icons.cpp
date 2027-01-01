@@ -124,6 +124,9 @@ int selector_at(const uint8_t* v, size_t n) {
 // kind, *tip the tooltip text's slot (-1: none). An image marker followed by an EM SPACE is an
 // image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as icons are,
 // instead of drawing at its own size. *room: the trailing space is there (the marker is wider).
+// An icon in the small text of a message's time has an EN SPACE after that one (js/cinder.js messageDecoration): wide_marker.
+constexpr char kEnSpace[] = "\xE2\x80\x82";
+bool wide_marker(const uint8_t* t, size_t i, size_t len) { return memcmp(t + i + len - 3, kEnSpace, 3) == 0; }
 int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit, int* tip, bool* room, uint32_t* generation) {
     if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
     *img = t[i + 2] == 0x87;
@@ -140,7 +143,11 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
     *tip = *img ? -1 : selector_at(t + e, n - e);
     if (*tip >= 0) e += 4;
     *fit = *room = false;
-    if (e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x89) { e += 3; *room = true; }
+    if (e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x89) {
+        e += 3;
+        *room = true;
+        if (!*img && e + 3 <= n && memcmp(t + e, kEnSpace, 3) == 0) e += 3;
+    }
     else if (*img && e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x83) { e += 3; *room = *fit = true; }
     *len = e - i;
     return slot;
@@ -148,6 +155,7 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
 
 struct Draw { float b[4]; int slot; float hsla[4]; bool img; int tip; uint32_t generation; };
 constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size against the marker's room
+constexpr float kWideOverLine = 1.4f;   // ... of a wide one: higher than the small text, as Vencord's 20 px beside a 12 px time
 
 // Images (Vencord's <img>): fetched from their URL, decoded with WIC and handed to gpui's
 // Window::paint_image as an Arc<RenderImage> that Cinder owns (its strong count never reaches 0).
@@ -343,7 +351,7 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
         Slot* s = g_slots[slot];
         // Slightly wider than the marker's room and up to the line's height, as Vencord's icons
         // are bigger than the text around them (message headers: the time's small font).
-        float size = (std::min)(adv * kIconOverAdv, lh * kIconOverLine);
+        float size = (std::min)(adv * kIconOverAdv, lh * (wide_marker(t, i, mlen) ? kWideOverLine : kIconOverLine));
         if (s->size > 0) size = (std::min)(size, s->size * ui_scale());
         if (size < 4) { i += mlen - 1; continue; }
         Draw& d = out[got];
