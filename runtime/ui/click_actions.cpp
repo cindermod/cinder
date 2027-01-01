@@ -37,7 +37,9 @@
 #include "ui/key_settle.h"
 #include "ui/native_page.h"
 #include "ui/pane_list.h"
+#include "ui/tooltip.h"
 #include "ui/ui_inject.h"
+#include "ui/ui_scale.h"
 
 #include "core/log.h"
 #include "core/log_clean.h"
@@ -315,6 +317,33 @@ std::atomic<int> g_move_logs{0};
 int hovered_guarded(const void* hitbox, void* window) {
     SEH_TRY { return ((hovered_t)g_fn[S_HOVERED])(hitbox, window) ? 1 : 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
+#ifdef __linux__
+// Where the element that was hovered last is in what cuts it off (gpui's Hitbox: its bounds at +8, then those of the content
+// mask it was drawn under, a window's scrolled part): from the mask's left, its width, to the mask's right, as lengths in a plugin's style
+// (at Discord's zoom of 100%, ui/ui_scale.h).
+std::mutex g_room_mu;
+struct { uint64_t id; float room[3]; } g_room = {};   // under g_room_mu
+bool read_room(const uint8_t* ev, const uint8_t* hitbox, float pos[2], float b[8]) {
+    SEH_TRY {
+        memcpy(pos, ev + kEvPosition, 2 * sizeof(float));
+        memcpy(b, hitbox + 8, 8 * sizeof(float));
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+void note_room(uint64_t id, const uint8_t* ev, const uint8_t* hitbox) {
+    float pos[2], b[8];
+    if (!read_room(ev, hitbox, pos, b)) return;
+    const float* mask = b + 4;
+    // Only if they are what they should be: the mouse is in both.
+    for (const float* r : {(const float*)b, mask})
+        for (int i = 0; i < 2; i++) if (!(r[i + 2] > 0 && r[i + 2] < 1e5f && pos[i] >= r[i] - 1 && pos[i] <= r[i] + r[i + 2] + 1)) return;
+    const float zoom = ui_scale();
+    std::lock_guard<std::mutex> lk(g_room_mu);
+    g_room = {id, {(b[0] - mask[0]) / zoom, b[2] / zoom, (mask[0] + mask[2] - b[0] - b[2]) / zoom}};
+}
+#endif
 void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     uint64_t id = (uint64_t)(uintptr_t)data;
     if (!g_ui_hover || phase != kPhaseBubble) return;
@@ -327,6 +356,9 @@ void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, vo
     if (it != g_hovered.end() && it->second == (h == 1)) return;
     if (g_hovered.size() > 4096) g_hovered.clear();
     g_hovered[id] = h == 1;
+#ifdef __linux__
+    if (h == 1) note_room(id, ev, (const uint8_t*)hitbox);
+#endif
     g_ui_hover(id, h == 1);
 }
 const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_move, (void*)&ui_move, (void*)&ui_move};
@@ -781,6 +813,16 @@ bool click_actions_hovered(uint64_t id) {
 // Any thread: nothing is hovered any more, until the next mouse move.
 void click_actions_hover_end() { g_hover_ended = true; }
 
+#ifdef __linux__
+// Any thread: what note_room kept for this element. False: another one was hovered since, or it isn't known.
+bool click_actions_hover_room(uint64_t id, float room[3]) {
+    std::lock_guard<std::mutex> lk(g_room_mu);
+    if (!id || g_room.id != id) return false;
+    memcpy(room, g_room.room, sizeof g_room.room);
+    return true;
+}
+#endif
+
 // A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {
     if (!g_push || !g_fn[S_HOVERED] || !g_mouse_move_list) return false;
@@ -823,6 +865,39 @@ bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, con
         return false;
     }
 }
+
+#ifdef __linux__
+// The rest of what tooltips need to know on Linux, where there is no message hook: listeners as the one
+// above for clicks, their release, the wheel and the mouse leaving the window. Which it is, is the data.
+namespace {
+void (*g_tip_input)(TipInput what, void* app) = nullptr;
+void tip_input(void* data, uint8_t*, uint8_t phase, void*, void*, void* app) {
+    if (g_tip_input && phase == kPhaseCapture) g_tip_input((TipInput)((uintptr_t)data - 1), app);
+}
+const void* const kTipInputVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&tip_input, (void*)&tip_input, (void*)&tip_input};
+}  // namespace
+
+// Right after click_actions_add_move, on the same Div. False: a list is unknown on this build.
+bool click_actions_add_input(uint8_t* div, void (*handler)(TipInput what, void* app)) {
+    static const struct { TipInput what; int64_t list; } kLists[] = {
+        {TipInput::Press, (int64_t)g_mouse_down_list},
+        {TipInput::Release, cinder_field_opt("listeners_mouse_up", kNoField)},
+        {TipInput::Wheel, cinder_field_opt("listeners_scroll", kNoField)},
+        {TipInput::Leave, cinder_field_opt("listeners_mouse_exit", kNoField)},
+    };
+    if (!g_push || !div) return false;
+    for (const auto& l : kLists) if (l.list <= 0 || l.list >= 0x1000) return false;
+    g_tip_input = handler;
+    SEH_TRY {
+        uint8_t* inter = *(uint8_t**)(div + 8);
+        if (!inter) return false;
+        for (const auto& l : kLists) g_push(inter + l.list, (void*)((uintptr_t)l.what + 1), kTipInputVtable);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+#endif
 
 // The window position of the last press on a plugin element (false before the first).
 bool click_actions_last_press(float* x, float* y) {

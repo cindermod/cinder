@@ -759,7 +759,7 @@ def test_startcheck_says_what_is_off(tmp_path, capsys):
 SOON = ("own requests off", "hooks: batch ", "start: Cinder ")
 
 
-EXTRA = {"win": {"hooks", "plugincode", "gateway", "emojimenu", "voicerows", "pictures"}, "linux": {"gateway", "wake", "parts", "pictures", "opens"}}   # features only startcheck.py knows
+EXTRA = {"win": {"hooks", "plugincode", "gateway", "emojimenu", "voicerows", "pictures"}, "linux": {"gateway", "wake", "parts", "pictures", "opens", "layers"}}   # features only startcheck.py knows
 
 
 def test_startcheck_knows_the_runtimes_lines():

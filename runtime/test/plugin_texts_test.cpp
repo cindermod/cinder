@@ -77,7 +77,7 @@ static void rust_dealloc(void* p, size_t size, size_t) {   // core/smolstr.cpp's
 
 // ---- the elements: the offsets of 2.0.101989
 constexpr size_t kInter = 0x4f8, kStyleBox = 0x448, kElementId = 0x3c8, kLabel = 0xe8, kRole = 0x4f1, kHolder = 0x1d8;
-struct Element { Str text{0xff, {}, nullptr, 0}, label{0xff, {}, nullptr, 0}; int role = 0xff; std::vector<Element*> kids; };
+struct Element { uint64_t layer = 0; Str text{0xff, {}, nullptr, 0}, label{0xff, {}, nullptr, 0}; int role = 0xff; std::vector<Element*> kids; };
 struct Div { void* rc; uint8_t* inter; uint8_t pad[0x30]; std::vector<Element*>* kids; uint8_t rest[0x40]; };
 static_assert(sizeof(Div) == 0x88 && offsetof(Div, kids) == 0x40);
 struct Any { Element* e; uint64_t rest[3]; };
@@ -117,6 +117,9 @@ static void* child_str(void* out, Div* self, Str* s) {
     e->text = *s;   // moved: the caller's is not dropped any more
     return with(out, self, e);
 }
+struct Deferred { Any child; uint64_t priority; };
+static_assert(sizeof(Deferred) == 0x28);
+static void* deferred_into_any(Any* out, Deferred* self) { self->child.e->layer = self->priority; *out = self->child; return out; }
 static void drop(Element* e) {
     for (Element* k : e->kids) drop(k);
     drop(e->text);
@@ -149,7 +152,7 @@ uint8_t* cinder_symbol_opt(const char* name) {
         {"ui_field_state_new", (void*)&field_state_new}, {"ui_entity_map_get", (void*)&entity_map_get},
         {"ui_field_state_text", (void*)&field_state_text}, {"ui_text_input_new", (void*)&text_input_new},
         {"ui_text_input_placeholder", (void*)&text_input_placeholder}, {"ui_child_text_input", (void*)&child_text_input},
-        {"rust_dealloc", (void*)&rust_dealloc}};
+        {"ui_deferred_into_any", (void*)&deferred_into_any}, {"rust_dealloc", (void*)&rust_dealloc}};
     if (!strcmp(name, "smol_str_new")) return g_old ? nullptr : (uint8_t*)&smol_str_new;
     auto it = f.find(name);
     return it == f.end() ? nullptr : (uint8_t*)it->second;
@@ -202,6 +205,29 @@ static std::vector<string> draw(const string& json) {   // what the frame shows,
     drop(any.e);
     for (const Str& s : g_lines) out.push_back(read(s));
     end_frame();
+    return out;
+}
+static void layers_of(const Element* e, std::vector<uint64_t>& out) {
+    if (e->layer) out.push_back(e->layer);
+    for (const Element* k : e->kids) layers_of(k, out);
+}
+// The layers gpui gets for a tree: in a plugin's window, or in a place of Discord's own (native_tree_wrap).
+static std::vector<uint64_t> layers(const string& json, bool window) {
+    const string key = "Alice:window";
+    std::vector<uint64_t> out;
+    Any any{};
+    if (window) {
+        native_tree_set_window(&key);
+        build(json, &any);
+        native_tree_set_window(nullptr);
+    } else {
+        Div theirs;
+        div_new(&theirs, nullptr);
+        div_into_any(&any, &theirs);
+        native_tree_wrap(&any, nlohmann::json::parse(json), true, [](uint8_t*, uint64_t) {});
+    }
+    layers_of(any.e, out);
+    drop(any.e);
     return out;
 }
 static string text(const string& s) { return "{\"t\":\"text\",\"s\":\"" + s + "\"}"; }
@@ -263,6 +289,15 @@ int main(int argc, char** argv) {
     check("... an empty one isn't set", draw(box(text("x"), clicked(1, ""))) == V{"x"} && g_said.empty());
     end_frame();
     check("two frames later they are gone", g_live == 0);
+
+    using L = std::vector<uint64_t>;
+    const string z1 = ",\"st\":{\"layer\":1}", z1000 = ",\"st\":{\"layer\":1000}";
+    const string tip = box(text("under it") + "," + box(text("a tip"), z1000));
+    check("a layer in a place of Discord's own is gpui's deferred", layers(tip, false) == L{1000});
+    check("... also when all of it is one", layers(box(text("a card"), z1), false) == L{1});
+    check("in a window, which is one, it is drawn in its place", layers(tip, true).empty());
+    check("... and so is one inside another layer", layers(box(tip, z1), false) == L{1} && layers(box(box(tip, z1) + "," + tip), false) == L{1, 1000});
+    check("after a window the next place has its layers again", layers(tip, false) == L{1000});
 
     // A line that stays in Phoenix's cache (a part of the window that isn't drawn again) while others come and go
     Any kept{};

@@ -33,6 +33,8 @@ Put them in `style`. There are no CSS classes, except [Margins](#components-marg
 - **Size and position:** `width`, `height`, `maxHeight`, `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `overflow`.
 - **Look:** `color`, `background`, `borderRadius`, `fontSize`, `fontWeight`, `textAlign`, `textTransform`.
 
+An element with `zIndex` lies over what is around it. On Linux, inside a window or another element with `zIndex`, it covers only what comes before it. Under a message it is drawn in the chat, but not where Discord shows the message in a popout, such as the pinned messages.
+
 Write a colour as `#rrggbb` or `rgb()`, or use one of Discord's variables such as `var(--text-muted)`.
 
 ### Clicks

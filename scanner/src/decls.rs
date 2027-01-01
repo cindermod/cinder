@@ -79,6 +79,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("ui_child_switch", 7, false),
     ("ui_div_into_any", 7, false),
     ("ui_select_into_any", 7, false),
+    ("ui_deferred_into_any", 7, false),
     ("ui_switch_new", 7, false),
     ("ui_switch_inner_label", 7, false),
     ("ui_switch_inner_description", 7, false),

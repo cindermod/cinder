@@ -6,7 +6,7 @@
 // by the server list's Home button (a small fixed marker, the button left in the flow), a listener holding no Cinder state, a redraw only when the hovered icon
 // changes and at most every 50 ms, a bubble only once the icon has been drawn again and gone when a
 // later full redraw misses it, tooltip icon slots capped, off (logged, no toast) when what it reads
-// is not where expected, a no-op off Windows.
+// is not where expected, a no-op on macOS. On Linux test/tooltip_native_test.cpp runs the native side.
 // Run: node runtime/test/tooltip_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
@@ -154,12 +154,12 @@ check("the listener holds no Cinder state (constant data)", /g_push\(inter \+ g_
 check("no periodic redraw while one shows", [/kVerifyMs/.test(cpp), /Never redraws to check\./.test(cpp)], [false, true]);
 check("a shown bubble whose icon its redraw did not draw goes", /t - g_asked_at >= kSettleMs && g_target\.seen < g_asked_at/.test(cpp), true);
 // M2: one redraw per show and per hide; a sweep costs nothing; leave + enter share one.
-check("the first show waits for the mouse to rest", [/kDwellMs = 250/.test(cpp), /g_state = State::WAIT;\s*g_dwell_timer = SetTimer/.test(cpp)], [true, true]);
+check("the first show waits for the mouse to rest", [/kDwellMs = 250/.test(cpp), /g_state = State::WAIT;\s*g_dwell_timer = start_timer\(kDwellMs, &dwell_timer\)/.test(cpp)], [true, true]);
 check("leaving an unshown target redraws nothing; leaving a shown one redraws a little later",
     /if \(!hit\) return was_shown \? Redraw::LATER : Redraw::NONE;/.test(cpp), true);
 check("a redraw already waiting covers the next", [/if \(!g_refresh_timer\) \{\s*ULONGLONG wait = std::max<ULONGLONG>\(delay/.test(cpp), /refresh\(app, r == Redraw::NOW \? 0 : kLeaveMs\)/.test(cpp)], [true, true]);
 check("drawn after the last input: shown with its first redraw, else checked first",
-    [/g_state = g_target\.seen > g_dirty_at \? State::SHOWN : State::CHECK;/.test(cpp), /m == WM_LBUTTONUP/.test(cpp)], [true, true]);
+    [/g_state = g_target\.seen > std::max\(g_dirty_at, g_changed_at\) \? State::SHOWN : State::CHECK;/.test(cpp), /m == WM_LBUTTONUP/.test(cpp)], [true, true]);
 // integ19 live (2.0.101989): app_refresh_windows does not paint the DM rows again, so a check never
 // saw its icon and the regions expired after every redraw.
 check("a redraw that drew no icon expires nothing and hides nothing",
@@ -205,6 +205,10 @@ check("checks what it reads, then turns off with a log line only",
     [/std::fabs\(hb\[3\] - g_host_h\) <= 0\.5f/.test(cpp), /hovered != 1 \|\| inside\(hb, pos, 1\)/.test(cpp), /turn_off\("the hitbox or the mouse position/.test(cpp), /toast/.test(cpp.replace(/^\/\/.*$/gm, ""))],
     [true, true, true, false]);
 check("hidden on wheels and when Phoenix is not in front or the mouse left it", [/WM_MOUSEWHEEL/.test(cpp), /g_regions\.clear\(\);\s*if \(g_target_set\) hide = drop_target\(\);/.test(cpp), /HWND h = GetForegroundWindow\(\);/.test(cpp) && /PtInRect\(&r, p\)/.test(cpp)], [true, true, true]);
-check("a no-op off Windows", /#else\nvoid cinder_tooltip_region\(const float\*, const std::string&, const void\*, void\*\) \{\}\nbool tooltip_host\(void\*\) \{ return false; \}\nvoid tooltip_host_skipped\(\) \{\}\nvoid tooltip_note_menu\(\) \{\}\n#endif/.test(cpp.replace(/\r/g, "")), true);
+// Linux: no message hook and no thread timers. The frame hook runs the timers, and looks at one number while there are none.
+check("Linux: the timers run from the frame hook, before the redraws",
+    [/if \(!g_timers_on\.load\(std::memory_order_relaxed\)\) return;/.test(cpp),
+     /tooltip_tick\(\);[^\n]*\n\s*if \(RedrawFrame f = g_redraw\.next\(\)/.test(fs.readFileSync(path.join(R, "ui/modal.cpp"), "utf8"))], [true, true]);
+check("a no-op on macOS", /#else\nvoid cinder_tooltip_region\(const float\*, const std::string&, const void\*, void\*\) \{\}\nbool tooltip_host\(void\*\) \{ return false; \}\nvoid tooltip_host_skipped\(\) \{\}\nvoid tooltip_note_menu\(\) \{\}\n#endif/.test(cpp.replace(/\r/g, "")), true);
 
 done();

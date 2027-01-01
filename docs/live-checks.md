@@ -530,3 +530,24 @@ Linux. Everything here is checked against a pretend Discord only.
    elsewhere and an item close it. Ten times in a row, also with a menu of Discord's open just before.
 3. Right after a start, before opening anything else: it opens too.
 4. The same with a plugin of your own that calls `openContextMenu` from an element in the server list.
+
+**Layers (zIndex)**
+1. A plugin of your own with an element in the server list, wider than the list, with `zIndex`: it is drawn over the
+   channel list, not cut off by its parent, and clicks on it go to it. (SpotifyControls uses it too, but its place above
+   the account panel isn't there on Linux yet.)
+2. Scroll the list under it and open one of Discord's windows: the window is on top.
+3. TextReplace's settings, the mouse on a rule's label: its tooltip shows over the window, whole (a long one in lines), and goes with the
+   mouse. An image with a tooltip at the right edge of a window (a badge of ReviewDB): the same.
+
+**Tooltips of icons in text**
+
+Needs icons in the member list or in DM rows (PlatformIndicators).
+1. Rest the mouse on an icon: after a quarter of a second its text shows above it, over everything, centred. The log
+   says "tooltips: on".
+2. Straight to the icon beside it: the text changes at once. Off the icon: it goes.
+3. Move over many icons without stopping: nothing shows, and Discord stays smooth.
+4. Each of these hides a shown one: the wheel, a click, a letter typed, the mouse leaving the window (also straight to another
+   program's window on top), a right-click menu.
+5. UserVoiceShow, somebody in a voice channel with a long name: the text stays inside the window at its right edge.
+6. Leave the mouse on an icon for a minute with `CINDER_DIAG=1`: no more whole-window redraws than without.
+7. On X11 and on Wayland, and with a scaled display: the text sits over the icon, not beside it.

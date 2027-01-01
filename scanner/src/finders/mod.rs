@@ -14,6 +14,7 @@ pub mod gate;
 pub mod gateway;
 pub mod imagelink;
 pub mod jump;
+pub mod layers;
 pub mod links;
 pub mod masked;
 pub mod menus;
@@ -38,6 +39,7 @@ pub mod tasks;
 pub mod text;
 pub mod theme_media;
 pub mod themes;
+pub mod tips;
 pub mod toast;
 pub mod trust;
 pub mod typing_dots;
@@ -234,6 +236,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("app_badge_sum", "badge", badge::symbol),
     ("experiment_eval_bool", "experiments", experiments::symbol),
     ("user_profile_open", "opens", opens::symbol),
+    ("ui_deferred_into_any", "native", layers::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -404,7 +407,7 @@ const INDEXES: &[(&str, fn(&Scan))] = &[
 pub const MAX_DEFAULT_THREADS: usize = 16;
 
 /// The most threads a scan may be given (--threads, $CINDER_SCAN_THREADS). More only add idle
-/// workers and memory: a full scan has 24 finder chains, 4 index jobs and 6 native parts, and a
+/// workers and memory: a full scan has 25 finder chains, 4 index jobs and 6 native parts, and a
 /// sweep splits into 64 pieces at most.
 pub const MAX_THREADS: usize = 256;
 
@@ -642,11 +645,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_178() {
+    fn symbols_are_unique_and_179() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 178);
+        assert_eq!(n.len(), 179);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 178);
+        assert_eq!(n.len(), 179);
     }
 }

@@ -696,6 +696,10 @@
     "user_profile_open": {
       "rva": 336019785,
       "head": "415741564154534883ec684989d64889"
+    },
+    "ui_deferred_into_any": {
+      "rva": 355029072,
+      "head": "554156534883ec704989f64889fbff15"
     }
   },
   "fields": {
@@ -733,6 +737,10 @@
     "listeners_mouse_down": 408,
     "app_propagate": 1520,
     "listeners_mouse_move": 480,
+    "listeners_mouse_up": 432,
+    "listeners_mouse_exit": 504,
+    "listeners_scroll": 552,
+    "window_key_input": 17394,
     "request_frame_force": 17,
     "text_run_size": 48,
     "rest_future_size": 7952,

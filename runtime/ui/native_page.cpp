@@ -1315,18 +1315,22 @@ float client_height_win() {
     return (v >= 200 && v <= 20000) ? v : 0;
 }
 #endif
-// The window's height in logical pixels, or 0 when unknown or implausible.
+// The window's size in logical pixels; false when unknown or implausible.
+bool viewport(const void* window, float* w, float* h) {
+    if (!kViewport || !window) return false;
+    SEH_TRY {
+        memcpy(w, (const uint8_t*)window + kViewport, 4);
+        memcpy(h, (const uint8_t*)window + kViewport + 4, 4);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return *w >= 200 && *w <= 20000 && *h >= 200 && *h <= 20000;
+}
+// Its height, or 0.
 float viewport_height(const void* window) {
 #ifdef _WIN32
     if (!kViewport) return client_height_win();
 #endif
-    if (!kViewport || !window) return 0;
     float w = 0, h = 0;
-    SEH_TRY {
-        memcpy(&w, (const uint8_t*)window + kViewport, 4);
-        memcpy(&h, (const uint8_t*)window + kViewport + 4, 4);
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
-    return (w >= 200 && w <= 20000 && h >= 200 && h <= 20000) ? h : 0;
+    return viewport(window, &w, &h) ? h : 0;
 }
 
 void put_len(uint8_t* p, uint32_t tag, float v) { memcpy(p, &tag, 4); memcpy(p + 4, &v, 4); }
@@ -1382,11 +1386,32 @@ void add_div(DivBuf& parent, DivBuf& child) {
     memcpy(parent.b, t.b, kDiv);
 }
 
+bool has_layer(const nlohmann::json& st) {
+    auto it = st.find("layer");
+    return it != st.end() && it->is_number();
+}
+#ifdef __linux__
+// What is built now is inside a deferred element already: Phoenix's windows are ones themselves. gpui leaves out a
+// deferred element made while it draws another (seen on 2.0.102204: a tooltip in a plugin's window stayed away), so a
+// layer in there is drawn in its place, over what comes before it. Every root sets it (native_tree_build, ...).
+bool g_in_layer = false;
+#else
+constexpr bool g_in_layer = false;
+#endif
+struct InLayer {   // what its elements are in; a fault may leave it set, the next root sets it anew
+#ifdef __linux__
+    const bool was = g_in_layer;
+    explicit InLayer(bool in) { g_in_layer = in; }
+    ~InLayer() { g_in_layer = was; }
+#else
+    explicit InLayer(bool) {}
+#endif
+};
 // A child with "layer" (CSS zIndex) goes in as gpui's deferred(child).with_priority(layer): laid
 // out in place, painted after everything else (over Phoenix's own elements drawn later).
 void add_layered(DivBuf& parent, DivBuf& child, const nlohmann::json& st) {
     auto it = st.find("layer");
-    if (it == st.end() || !it->is_number() || !g_fn[F_DEFERRED_ANY]) { add_div(parent, child); return; }
+    if (g_in_layer || !has_layer(st) || !g_fn[F_DEFERRED_ANY]) { add_div(parent, child); return; }
     AnyBuf any;
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any.b, child.b);
     alignas(16) uint8_t deferred[0x28];
@@ -2878,6 +2903,7 @@ void add_slot(DivBuf& root, const std::string& slot) {
     auto tree = ui_inject_slot(slot);
     if (!tree || !tree->is_object()) return;
     native_tree_set_context(g_app, g_window);
+    InLayer in(true);   // these pages are in windows of Phoenix's
     DivBuf d;
     build_tree(d, *tree, 0, &ui_inject_add_press);
     native_tree_set_context(nullptr, nullptr);
@@ -4075,6 +4101,10 @@ bool native_tree_large_text() {
 }
 
 bool native_page_layers() { return g_ready && g_fn[F_DEFERRED_ANY] != nullptr; }
+float native_page_window_width(const void* window) {
+    float w = 0, h = 0;
+    return viewport(window, &w, &h) ? w : 0;
+}
 
 // Phoenix's global allocator (memory Phoenix frees with its own dealloc). nullptr if not ready.
 void* native_alloc(size_t align, size_t size) {
@@ -4233,7 +4263,9 @@ static bool scroll_unused(const uint8_t* h) {
     return *(const int64_t*)h == 1 && *(const int64_t*)(h + 0x10) == 0 && off && off[0] == 1 && off[2] == 0;
 }
 
+static bool g_tree_in_window = false;   // the next native_tree_build's
 void native_tree_set_window(const std::string* key) {
+    g_tree_in_window = key != nullptr;
     g_tree_window_scrolls = key && kScrollHandle && g_scroll_new ? &g_tree_scrolls[*key] : nullptr;
     if (g_tree_window_scrolls) g_tree_window_scrolls->build++;
 }
@@ -4591,9 +4623,13 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
                 tree_input(out, c);
             } else {
                 DivBuf cd;
-                if (c.value("t", std::string()) == "look") tree_look(cd, c, depth + 1, click);
-                else build_tree(cd, c, depth + 1, click);
-                add_layered(out, cd, c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty);
+                const nlohmann::json& cst = c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty;
+                {
+                    InLayer in(g_in_layer || has_layer(cst));
+                    if (c.value("t", std::string()) == "look") tree_look(cd, c, depth + 1, click);
+                    else build_tree(cd, c, depth + 1, click);
+                }
+                add_layered(out, cd, cst);
             }
         }
     }
@@ -4801,6 +4837,7 @@ void native_tree_set_input_listener(void (*fn)(const std::string& id, const std:
 
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {
     if (!g_ready || !any_out || !node.is_object()) return false;
+    InLayer in(g_tree_in_window);
     DivBuf d;
     build_tree(d, node, 0, click);
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
@@ -4830,9 +4867,13 @@ bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*
     } else {
         column(d, 0);
     }
-    build_tree(ours, node, 0, click);
     static const nlohmann::json kNone = nlohmann::json::object();
     const nlohmann::json& st = node.contains("st") && node["st"].is_object() ? node["st"] : kNone;
+    InLayer slot(false);
+    {
+        InLayer in(has_layer(st));
+        build_tree(ours, node, 0, click);
+    }
     if (!after) add_layered(d, ours, st);
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     memcpy(d.b, t.b, kDiv);

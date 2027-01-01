@@ -44,6 +44,8 @@ bool native_page_ready() { return false; }
 void native_tree_set_context(void*, void*) {}
 bool native_empty_element(void*) { return false; }
 bool native_tree_build(const nlohmann::json&, void*, void (*)(uint8_t*, uint64_t)) { return false; }
+void tooltip_tick() {}
+bool tooltip_waits() { return false; }
 static int g_first_frames = 0;
 void themes_first_frame(void*) { g_first_frames++; }
 void themes_look(void*) {}
@@ -67,6 +69,7 @@ int main() {
     int ran = 0, late = 0;
     auto fn = [&](const void* ws, void* a, void* w) { ran += ws && a == app && w == &window; };
 
+    check(!modal_window_closed(), "before the first window none was closed");
     check(!modal_run_ui_or(fn, [&] { late++; }), "without the frame hook nothing is taken");
     g_frame_hooked = true;
     check(modal_run_ui_or(fn, [&] { late++; }) && modal_run_ui(fn), "a request before the first window waits");
@@ -84,8 +87,10 @@ int main() {
     check(modal_run_ui_or(fn, [&] { late++; }), "a request with a window");
     idle(60);
     check(ran == 1 && late == 1, "runs soon, though Phoenix draws nothing");
+    check(!modal_window_closed(), "and its window is open");
 
     slot.count = 0;                                     // the window was closed, Discord lives on in the tray
+    check(modal_window_closed() && modal_window_closed(), "a closed window is noticed, and stays closed");
     check(modal_run_ui_or(fn, [&] { late++; }), "a request without a window");
     idle(2400);
     check(ran == 1 && late == 2, "doesn't run with the closed one, and is told");

@@ -119,6 +119,10 @@ FIELDS = {
     "ui_redraw_token": "window RcBox: offset of the token the redraw handler compares first",
     "listeners_mouse_down": "gpui Window: offset of the mouse-down listener Vec",
     "listeners_mouse_move": "gpui Window: offset of the mouse-move listener Vec",
+    "listeners_mouse_up": "gpui Interactivity: offset of the mouse-up listener Vec",
+    "listeners_mouse_exit": "gpui Interactivity: offset of the listener Vec for the mouse leaving the window",
+    "listeners_scroll": "gpui Interactivity: offset of the scroll wheel listener Vec",
+    "window_key_input": "gpui Window: offset of the byte that is 1 while the last input was a key",
     "app_propagate": "gpui App: offset of the propagate-event byte",
     "window_modifiers": "gpui Window: offset of the keyboard modifiers (Shift is bit 0x10)",
     "window_content_masks": "gpui Window: offset of the content mask stack's pointer (its length is 8 after it)",
@@ -210,6 +214,10 @@ GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as
 FEWER = "this build has fewer of these places, and Cinder uses every one it has"
 # cinder_symbols.LINUX_EXTRA_FIELDS: what a map without one says.
 EXTRAS = {"listeners_mouse_move": "Cinder can not see what the mouse is over, so hover effects from plugins and keybind commands are off",
+          "listeners_mouse_up": "the tooltips of plugins' icons in the lists stay away: Cinder can not see a mouse button's release",
+          "listeners_mouse_exit": "the tooltips of plugins' icons in the lists stay away: Cinder can not see the mouse leave the window",
+          "listeners_scroll": "the tooltips of plugins' icons in the lists stay away: Cinder can not see the wheel",
+          "window_key_input": "the tooltips of plugins' icons in the lists stay away: Cinder can not see that a key was pressed",
           "render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank",
           "window_mouse": "Cinder can not tell where the mouse is in a window, so oneko's cat stays away",
           "voice_sound_bytes": "this Discord hands its sounds over in a way Cinder does not know yet, so a theme's own sounds stay off",

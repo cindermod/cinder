@@ -157,11 +157,27 @@ export const useStateFromStores = (stores, getState) => getState();
 // it by a margin: the bubble overflows the layer, so it floats over what is around without moving
 // or widening anything. "left" / "right" are drawn
 // as "top".
-const TIP_H = 32, TIP_GAP = 8;
+const TIP_H = 32, TIP_GAP = 8, TIP_EDGE = 4;
+// Where a window cuts off what is drawn in it (cinder/ui.js hoverRoom: what is hovered there, [from the window's left, its
+// width, to the window's right]), the bubble stays inside: null while it fits over the middle, else moved to the edge and, where the
+// text is longer than the window is wide, in lines. A text is taken for a little wider than it is (as ui/tooltip.cpp does).
+function tipPlace(text, room) {
+    if (!room || (typeof text !== "string" && typeof text !== "number")) return null;
+    let width = 24;
+    for (const c of String(text)) width += c.codePointAt(0) >= 0x2000 ? 15 : 8;
+    const [left, own, right] = room, middle = left + own / 2, all = left + own + right;
+    const most = all - 2 * TIP_EDGE;
+    if (most < 80) return null;
+    if (width > most) return { justifyContent: "flex-start", marginLeft: TIP_EDGE - middle, width: most };
+    if (middle - width / 2 < TIP_EDGE) return { justifyContent: "flex-start", marginLeft: TIP_EDGE - middle };
+    if (middle + width / 2 > all - TIP_EDGE) return { justifyContent: "flex-end", marginRight: middle - all + TIP_EDGE };
+    return null;
+}
 export function Tooltip({ children, text, position = "top", shouldShow = true, forceOpen = false, spacing = TIP_GAP }) {
     const [shown, setShown] = C.useState(false);
+    const [room, setRoom] = C.useState(null);
     const tipProps = {
-        onMouseEnter: () => setShown(true),
+        onMouseEnter: e => { setRoom(e?.room ?? null); setShown(true); },
         onMouseLeave: () => setShown(false),
         onClick: () => setShown(false),
         onContextMenu: () => setShown(false),
@@ -184,20 +200,30 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         child = { ...child, props: { ...child.props, "data-cinder-tip": tipProps["data-cinder-tip"] } };
     if (!(shown || forceOpen) || !shouldShow || text == null || text === "" || text === false) return child;
     const below = position === "bottom";
+    const { justifyContent = "center", width, ...edge } = tipPlace(text, room) ?? {};
     // As Discord's own tooltip: a one pixel edge (a box around the box: there are no borders).
     const bubble = C.h("div", {
         style: {
-            background: "var(--border-normal, #111214)", borderRadius: 4, padding: 1, height: TIP_H,
-            ...(below ? { marginTop: spacing } : { marginTop: -(TIP_H + spacing) }),
+            background: "var(--border-normal, #111214)", borderRadius: 4, padding: 1, ...edge, ...(width ? { width } : { height: TIP_H }),
+            ...(below ? { marginTop: spacing } : width ? { marginBottom: spacing } : { marginTop: -(TIP_H + spacing) }),
         },
     }, C.h("div", {
         style: {
             background: "var(--background-surface-high, #111214)", color: "var(--text-default, #dbdee1)", fontSize: 14, fontWeight: 500, borderRadius: 3,
-            padding: "6px 11px", height: TIP_H - 2,
+            padding: "6px 11px", ...(width ? { display: "flex", flexDirection: "column" } : { height: TIP_H - 2 }),
         },
     }, text));
-    const layer = C.h("div", { style: { display: "flex", justifyContent: "center", height: 0, width: 0, zIndex: 1000 } }, bubble);
-    return C.h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center" } }, below ? [child, layer] : [layer, child]);
+    // (A row centres what is in it from top to bottom: without alignItems, half the bubble's height off. One in lines is as
+    // high as they need, so over the element it stands on its lower edge.)
+    const layer = C.h("div", { style: { display: "flex", justifyContent, alignItems: width && !below ? "flex-end" : "flex-start", height: 0, width: 0, zIndex: 1000 } }, bubble);
+    // The column is as wide as the child: across all of a wider parent it would move the child to the middle. A child that was as
+    // wide as its parent (a label, next to its text) keeps the width it had, where that is known (and half a pixel: widths come rounded, and a
+    // text that lacks a hair goes into a second line).
+    const own = child?.props?.style?.width, full = own === "100%";
+    const sized = room && child?.type === "div" && (own === undefined || full);
+    if (sized) child = { ...child, props: { ...child.props, style: { ...child.props?.style, width: room[1] + 0.5 } } };
+    const over = C.h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center" } }, below ? [child, layer] : [layer, child]);
+    return full && !sized ? over : C.h("div", { style: { display: "flex" } }, over);
 }
 Tooltip.Colors = { PRIMARY: "primary", BLACK: "black", GREY: "grey", BRAND: "brand", GREEN: "green", YELLOW: "yellow", RED: "red", CUSTOM: "custom", PREMIUM: "premium" };
 Tooltip.Positions = { TOP: "top", BOTTOM: "bottom", LEFT: "left", RIGHT: "right", CENTER: "center", WINDOW_CENTER: "window_center" };

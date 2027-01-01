@@ -110,7 +110,7 @@ GROUPS = [
         ("ui_child_switch", "wlm", ""),                # Windows, Linux: only where a build has no ui_switch_row
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
-        ("ui_deferred_into_any", "wm", ""),
+        ("ui_deferred_into_any", "wlm", ""),
         ("ui_switch_new", "wlm", ""),
         ("ui_switch_label", "w", ""),
         ("ui_switch_description", "w", ""),
@@ -510,16 +510,22 @@ LINUX_RUST_ONLY = (
     "app_badge_sum",
     "experiment_eval_bool",
     "user_profile_open",
+    "ui_deferred_into_any",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).
-LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "window_mouse", "voice_sound_bytes", "window_view_stack",
+LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "listeners_mouse_up", "listeners_mouse_exit", "listeners_scroll",
+                      "window_key_input", "render_image_shift", "window_mouse", "voice_sound_bytes", "window_view_stack",
                       "reply_ref_id", "reply_author_name_len", "dm_key_flag", "dm_key_channel", "dm_order_at",
                       "dm_order_seen", "dm_state_version")
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
     "listeners_mouse_move",
+    "listeners_mouse_up",
+    "listeners_mouse_exit",
+    "listeners_scroll",
+    "window_key_input",
     "row_message_id",
     "window_modifiers",
     "tokio_context",

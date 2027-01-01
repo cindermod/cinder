@@ -77,7 +77,7 @@ ELSEWHERE = {T + n for n in """
     linux_crash_trace_test
     js_lacks_test js_busy_test js_bytes_test js_identify_test
     json_head_test json_parts_test key_settle_test linux_image_test linux_minhook_test linux_modes_test linux_notify_test linux_spawn_test
-    modal_early_test modal_options_test nav_opens_test navigate_path_test
+    modal_early_test modal_options_test nav_opens_test navigate_path_test tooltip_listeners_test tooltip_native_test
     linux_vcnarrator_test log_clean_test log_file_test menu_item_style_test menu_layout_test modal_queue_test name_colors_test
     stores_memory_test js_memory_test sign_in_memory_test kept_frames_test ready_rewrite_test
     nosystembadge_native_test

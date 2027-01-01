@@ -141,6 +141,9 @@ void message_popover_want(bool on);  // ui/message_popover.cpp
 bool message_popover_on();
 #endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
+#ifdef __linux__
+bool click_actions_hover_room(uint64_t id, float room[3]);         // ui/click_actions.cpp
+#endif
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
 bool click_actions_on();                                           // ui/click_actions.cpp
 bool click_actions_drop_key_commands();                            // ui/click_actions.cpp
@@ -573,6 +576,19 @@ JSValue n_large_text(JSContext* ctx, JSValueConst, int, JSValueConst*) { return 
 JSValue n_hover_end(JSContext*, JSValueConst, int, JSValueConst*) {
     ui_inject_hover_end();
     return JS_UNDEFINED;
+}
+#endif
+#ifdef __linux__
+// hoverRoom(clickId): where the element hovered last is in the window's part it is drawn in, as [from its left edge, the
+// element's width, to its right edge], undefined where that isn't known. For a Tooltip: js/cinder/ui.js hoverRoom.
+JSValue n_hover_room(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int64_t id = 0;
+    float room[3];
+    if (argc > 0 && JS_ToInt64(ctx, &id, argv[0])) return JS_EXCEPTION;
+    if (!click_actions_hover_room((uint64_t)id, room)) return JS_UNDEFINED;
+    JSValue out = JS_NewArray(ctx);
+    for (uint32_t i = 0; i < 3; i++) JS_SetPropertyUint32(ctx, out, i, JS_NewFloat64(ctx, room[i]));
+    return out;
 }
 #endif
 JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
@@ -1406,6 +1422,9 @@ void install_native() {
 #endif
 #ifndef __APPLE__   // there js/cinder/ui.js renders a hovered button again (platform/mac/ui_inject_mac.cpp)
         {"hoverEnd", n_hover_end, 0},
+#endif
+#ifdef __linux__   // where a layer in a plugin's window is drawn in its place, so the window cuts it off
+        {"hoverRoom", n_hover_room, 1},
 #endif
         {"channelListRows", n_channel_list_rows, 0},
         {"serverMenus", n_server_menus, 0},
@@ -3173,6 +3192,7 @@ void cinder_refresh_decorations(bool can_wait) {
     if (!g_deco_asked.load()) return;
 #ifdef __linux__
     if (can_wait) { modal_redraw_later(); return; }
+    tooltip_note_change();
 #elif defined(_WIN32)
     // Phoenix draws a row again itself for what can wait (a presence). For the rest its cached lists have to be built again.
     if (!can_wait) {
