@@ -7,7 +7,8 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 const dialogs = [];   // open dialogs' ids, answered with answer()
 let names = null;   // what the core was told (__native.commandNames)
 let held = false;
-const C = bootCinder({ changesHeld: () => held, now: () => 1000, commandNames: t => { names = JSON.parse(t); }, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
+const refused = [];   // toasts
+const C = bootCinder({ changesHeld: () => held, toast: t => { refused.push(t); return true; }, now: () => 1000, commandNames: t => { names = JSON.parse(t); }, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
     { allowErrors: /executing command "hold" \(a text\)$/ });
 const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
@@ -200,6 +201,39 @@ check("an optional file reader also protects the shared store", [dialogs, files(
 gates.shift()();
 await settle();
 check("no file from the new account reaches an optional reader", read, [null, null]);
+
+// One that never returns: after a switch the others wait for it, until its command is taken away (its plugin was turned off).
+const hang = () => registerCommand({ name: "hang", description: "x", options: [{ name: "file", type: 11 }], execute: () => new Promise(() => { }) });
+const fileRuns = async (then = () => { }) => {
+    const had = ran;
+    C.runCommand("/gone file", "11");
+    await settle();
+    then();
+    if (dialogs.length) answer("current.png");
+    await settle();
+    return ran - had;
+};
+hang();
+C.runCommand("/hang file", "10");
+await settle();
+answer("a.png");
+await settle();
+check("a command that never ends: others with a file still run", await fileRuns(), 1);
+login("7");
+refused.length = 0;
+check("a new sign-in waits for it, and is told which one", [await fileRuns(), refused.length, /Wait for \/hang to finish/.test(refused[0])], [0, 1, true]);
+unregisterCommand("hang");
+hang();
+check("but not once its command was taken away", [await fileRuns(), refused.length], [1, 1]);
+C.runCommand("/hang file", "10");
+await settle();
+answer("a.png");
+await settle();
+check("its new run doesn't hold up this sign-in either", await fileRuns(), 1);
+login("8");
+check("and the next one waits for that run", await fileRuns(), 0);
+unregisterCommand("hang");
+check("until it is gone too", await fileRuns(), 1);
 
 // The core keeps the names, so that a command isn't posted as a message when JavaScript can't run it.
 check("the core knows every command", names, [...C.commands.keys()]);
