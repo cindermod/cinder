@@ -38,6 +38,11 @@ public:
                 if (path.compare(0, folder.size(), folder) == 0) return z.second->read(path.substr(folder.size()), out);
             return disk(path, out);
         };
+        // (a zip looks at its own sizes before it unpacks a file)
+        if (d.size) d.size = [zips = zips_, disk = d.size](const std::string& path) {
+            for (const auto& [folder, z] : zips) if (path.compare(0, folder.size(), folder) == 0) return uint64_t{0};
+            return disk(path);
+        };
         d.problem = [zips = zips_](const std::string& entry) -> std::pair<std::string, std::string> {
             for (const auto& [folder, z] : zips)
                 if (entry.compare(0, folder.size(), folder) == 0) return {z.first, z.second->problem()};

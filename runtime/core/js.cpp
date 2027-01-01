@@ -1920,7 +1920,15 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     d.ask = g_dev_dir.empty();   // whoever works on Cinder's own JavaScript changes files all the time
     d.read = [](const std::string& p, std::string& out) {
         // A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
-        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && std::filesystem::file_size(upath(p), kind) <= userplugins::kMaxBytes && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+    };
+    d.size = [](const std::string& p) -> uint64_t {
+        try {
+            std::error_code kind;
+            if (!std::filesystem::is_regular_file(upath(p), kind)) return 0;
+            const uint64_t n = std::filesystem::file_size(upath(p), kind);
+            return kind ? 0 : n;
+        } catch (const std::exception&) { return 0; }
     };
     if (!all.empty()) all.into(d);
     return d;

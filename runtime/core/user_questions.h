@@ -40,7 +40,9 @@ template <class Protects> Shown shown_question(const nlohmann::json& q, Protects
             return s;
         }
         const std::string source = multiple ? file + " (" + name + ")" : name;
-        s.title = problem == "big" ? source + " is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run."
+        const std::string big = json_str(q, "bigFile", "");
+        s.title = problem == "big" && !big.empty() ? source + " doesn't run: " + big + " is too big. A plugin can have up to 64 MB."
+                : problem == "big" ? source + " is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run."
                                    : source + " is switched off: Discord crashed " + (problem == "start" ? "while it was starting" : "soon after it started, so it may be the reason") +
                                          ". You can switch it on again in Cinder's settings.";
         return s;

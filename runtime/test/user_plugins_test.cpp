@@ -155,6 +155,56 @@ int main() {
     check("no such file", collect("/p", "none.js", read).hash.empty() && collect("/p", "none.js", read).files.empty());
     disk["/p/big.js"] = std::string(kMaxBytes + 1, 'x');
     check("too big: no hash, so never allowed by it", collect("/p", "big.js", read).hash.empty());
+    disk.erase("/p/big.js");
+    {   // The limits count before a file is read, and while the files are read.
+        std::map<std::string, std::string> d;
+        std::map<std::string, uint64_t> claims;   // files that only have a size
+        std::vector<std::string> taken;
+        uint64_t bytes = 0;
+        const Reader from = [&](const std::string& p, std::string& out) {
+            if (const auto c = claims.find(p); c != claims.end()) { taken.push_back(p); bytes += c->second; out.assign(c->second, ' '); return true; }
+            const auto it = d.find(p);
+            if (it == d.end()) return false;
+            taken.push_back(p); bytes += it->second.size(); out = it->second;
+            return true;
+        };
+        const Size sizes = [&](const std::string& p) -> uint64_t { return claims.count(p) ? claims[p] : d.count(p) ? d[p].size() : 0; };
+        const auto get = [&](const char* key) { taken.clear(); bytes = 0; return collect("/u", key, from, nullptr, false, sizes); };
+        claims["/u/huge.js"] = uint64_t{1} << 40;
+        Plugin p = get("huge.js");
+        check("a huge file is never read", taken.empty() && p.hash.empty() && p.files.empty() && p.big == "/u/huge.js");
+        d["/u/pet/index.js"] = "import './a'; import '../huge'; import './b'";
+        d["/u/pet/a.js"] = d["/u/pet/b.js"] = "1";
+        p = get("pet/index.js");
+        check("... nor one that is imported, and nothing after it", taken == std::vector<std::string>{"/u/pet/index.js", "/u/pet/a.js"} && p.hash.empty() && p.big == "/u/huge.js" && p.files.count(p.entry));
+        std::string many;
+        for (int i = 0; i < 40; i++) { many += "import './part" + std::to_string(i) + "';"; claims["/u/many/part" + std::to_string(i) + ".js"] = 10u << 20; }
+        d["/u/many/index.js"] = many;
+        p = get("many/index.js");
+        check("many large ones: no more is read than a plugin can have", taken.size() == 7 && bytes <= kMaxBytes && p.hash.empty() && p.big.empty() && p.files.count(p.entry));
+        claims.clear();
+        d["/u/fit/index.js"] = "import './rest'";
+        claims["/u/fit/rest.js"] = kMaxBytes - d["/u/fit/index.js"].size();
+        check("exactly the limit still fits", !get("fit/index.js").hash.empty());
+        claims["/u/fit/rest.js"]++;
+        check("... and a byte more doesn't", get("fit/index.js").hash.empty() && taken.size() == 1);
+        check("... nor when its size isn't known before", collect("/u", "fit/index.js", from).hash.empty());
+        claims.clear();
+        for (const size_t n : {kMaxFiles, kMaxFiles + 1}) {
+            many.clear();
+            for (size_t i = 1; i < n; i++) { const std::string name = "f" + std::to_string(i); many += "import './" + name + "';"; d["/u/many/" + name + ".js"] = ""; }
+            d["/u/many/index.js"] = many;
+            check("as many files as a plugin can have, and one more", get("many/index.js").hash.empty() == (n > kMaxFiles) && taken.size() == kMaxFiles + (n > kMaxFiles && !sizes));
+        }
+        // What the user reads.
+        Disk start;
+        start.folder = "/u"; start.keys = {"huge.js", "pet/index.js"}; start.read = from; start.size = sizes;
+        claims["/u/huge.js"] = uint64_t{1} << 40;
+        const Start s = begin(start, [](const std::string&) { return true; });
+        check("a plugin in one file that is too big: its page says so", s.broken.size() == 1 && s.broken[0].why == "This file is too big.");
+        const json q = {{"name", "pet"}, {"file", "pet"}, {"problem", "big"}, {"bigFile", "../huge.js"}};
+        check("one of its files: said which", userplugins::shown_question(q, [](const std::string&) { return std::string(); }).title == "pet doesn't run: ../huge.js is too big. A plugin can have up to 64 MB.");
+    }
 
     {
         // The same files as the build finds (tools/build_plugins.mjs): TypeScript, JSX, and folders with an index file.

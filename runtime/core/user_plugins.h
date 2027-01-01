@@ -202,6 +202,7 @@ inline std::string library_missing(const std::string& own, const std::string& na
 }
 
 using Reader = std::function<bool(const std::string& path, std::string& out)>;
+using Size = std::function<uint64_t(const std::string& path)>;   // in bytes, 0 for no file
 
 // The TypeScript of one of Cinder's own plugins (core/plugin_sources.h): path in its folder -> text.
 struct Ours {
@@ -236,6 +237,7 @@ struct Plugin {
     const Ours* ours = nullptr;     // its folder is called like this one's of Cinder's, which gives it the files that it doesn't have
     std::set<std::string> filled;   // ... those, by their path in the folder. None: a plugin of its own, or a whole copy
     bool cpp = false;               // it has a native.cpp of its own
+    std::string big{};              // the path of a file that is too big for a plugin all by itself: then there is no hash
 };
 // The path of one of its files as seen from the plugin's folder: "ui/Button.tsx", and "../lib/utils.ts" for one outside of it.
 // No two files have the same: a path has no ".." in it (collapse()), so nothing inside the folder is ever called "../...".
@@ -392,8 +394,9 @@ inline constexpr size_t kMaxFiles = 4000, kMaxBytes = 64u << 20;
 // Reads the plugin's files once. They run from here and not from the disk again: what was hashed is
 // what runs. ours: the plugin of Cinder's with the same folder name. A file that isn't in the user's folder comes from there, and
 // the user's always goes first, whatever it ends in. The hash is only over the user's: an update of Cinder's others asks nothing.
-// part: the user has no index file, so that one is Cinder's.
-inline Plugin collect(const std::string& folder, const std::string& key, const Reader& read, const Ours* ours = nullptr, bool part = false) {
+// part: the user has no index file, so that one is Cinder's. size: asked before a file is read. What is over the limits isn't
+// read, and nothing after it, so a plugin that is too big takes no more memory than one that fits.
+inline Plugin collect(const std::string& folder, const std::string& key, const Reader& read, const Ours* ours = nullptr, bool part = false, const Size& size = nullptr) {
     Plugin p{key, folder + "/" + key, {}, ""};
     const std::string own = own_folder(folder, p.entry);
     if (own.empty()) ours = nullptr;
@@ -401,11 +404,20 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
     std::vector<std::string> todo;
     std::map<std::string, std::string> found;   // read, and not in p.files yet
     std::set<std::string> gone;
+    size_t bytes = 0;
+    bool full = false;
+    // Whether the plugin can have one more file with so many bytes.
+    auto fits = [&](const std::string& path, uint64_t more) {
+        if (more > kMaxBytes) p.big = path;
+        return !(full = full || more > kMaxBytes - bytes || p.files.size() + found.size() >= kMaxFiles);
+    };
     auto is_file = [&](const std::string& path) {
         if (p.files.count(path) || found.count(path)) return true;
-        if (gone.count(path)) return false;
+        if (full || gone.count(path) || (size && !fits(path, size(path)))) return false;
         std::string src;
         if (!read(path, src)) { gone.insert(path); return false; }
+        if (!fits(path, src.size())) return false;
+        bytes += src.size();
         found.emplace(path, std::move(src));
         todo.push_back(path);
         return true;
@@ -416,6 +428,8 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
         const auto it = ours->files.find(name);
         if (it == ours->files.end()) return false;
         if (p.files.count(path) || found.count(path)) return true;
+        if (!fits(path, it->second.size())) return false;
+        bytes += it->second.size();
         found.emplace(path, it->second);
         todo.push_back(path);
         p.filled.insert(name);
@@ -429,21 +443,19 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
         for (const auto& there : {std::function<bool(const std::string&)>(is_file), std::function<bool(const std::string&)>(cinders)})
             for (const char* e : kEndings)
                 if (const auto path = own + "/native" + e; p.native.empty() && there(path)) p.native = path;
-    size_t bytes = 0;
-    while (!todo.empty()) {
+    while (!full && !todo.empty()) {
         std::string path = todo.back();
         todo.pop_back();
         std::string src = std::move(found[path]);
         found.erase(path);
-        bytes += src.size();
-        if (p.files.size() >= kMaxFiles || bytes > kMaxBytes) return p;
         std::string dir = path.substr(0, path.rfind('/') + 1);
         const std::vector<std::string> names = relative_names(src), libraries = library_names(src);
         p.files.emplace(path, std::move(src));
         for (const std::string& n : names) look(neighbour(dir, n));
         for (const std::string& n : libraries) if (library(own, n, is_file).empty() && ours) library(own, n, cinders);
     }
-    if (!p.files.count(p.entry)) return p;
+    p.files.merge(found);   // (only when it is full: what was read is still shown)
+    if (full || !p.files.count(p.entry)) return p;
     std::string all;
     for (const auto& [path, src] : p.files) {
         if (!p.filled.empty() && p.filled.count(path_in(p, path))) continue;
@@ -829,6 +841,7 @@ struct Disk {
     bool note_unreadable = false;
     bool ask = true;                   // false: Cinder's own JavaScript is being worked on (CINDER_JS_DIR)
     Reader read;
+    Size size;                         // of what read would read, null: not known before
     std::function<const Ours*(const std::string& folder)> ours;   // Cinder's plugin whose folder has this name, or null
     std::set<std::string> parts;       // the keys of folders like that without an index file of their own
     std::vector<Broken> broken;
@@ -853,7 +866,7 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
     int number = 0;
     for (const std::string& key : d.keys) {
         const bool folder = key.find('/') != std::string::npos, zip = folder && d.problem && !d.problem(d.folder + "/" + key).first.empty();
-        Plugin p = collect(d.folder, key, d.read, folder && !zip && d.ours ? d.ours(key.substr(0, key.find('/'))) : nullptr, d.parts.count(key) > 0);
+        Plugin p = collect(d.folder, key, d.read, folder && !zip && d.ours ? d.ours(key.substr(0, key.find('/'))) : nullptr, d.parts.count(key) > 0, d.size);
         if (std::string unused; folder && !zip) p.cpp = d.read(d.folder + "/" + key.substr(0, key.find('/')) + "/native.cpp", unused);
         p.number = ++number;   // (a file that can't be read has one too)
         if (d.problem) {
@@ -867,9 +880,7 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
         }
         if (p.item.empty()) p.item = key.substr(0, key.find('/'));
         if (!p.files.count(p.entry)) {
-            std::string unused;
-            const bool big = d.read(p.entry, unused);
-            s.broken.push_back({key, key, big ? "This file is too big." : "Cinder can't read this file. Check its permissions.", false, p.number});
+            s.broken.push_back({key, key, !p.big.empty() ? "This file is too big." : "Cinder can't read this file. Check its permissions.", false, p.number});
             continue;
         }
         Load what = decide(s.record, p, on);
@@ -1679,7 +1690,8 @@ public:
             for (const auto& [n, version] : u.files.replaces) replaces.push_back(n);
             out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"replaces", std::move(replaces)}, {"file", file}, {"name", shown.empty() ? file : shown},
                            {"multiple", names.size() > 1}, {"changed", ran && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
-                           {"aside", u.aside != Item::Aside::No}, {"problem", !u.question.open ? u.crashed : u.files.hash.empty() ? "big" : ""}});
+                           {"aside", u.aside != Item::Aside::No}, {"problem", !u.question.open ? u.crashed : u.files.hash.empty() ? "big" : ""},
+                           {"bigFile", u.files.big.empty() ? "" : plugin_notes::short_name(shown_path(u.files, u.files.big))}});
             // Identical bytes can come from different items. Switching back must not revive an earlier click either.
             if (u.question.open) out.back()["source"] = std::to_string(&u - items.data()) + "/" + std::to_string(u.source_change);
         }
@@ -1805,6 +1817,7 @@ private:
     // Why these files can't be used in the place of Cinder's, as far as it can be seen before they run, or "". What an import
     // can't find the engine says itself, before anything of the plugin runs (run()).
     std::string misfit(const Plugin& p) const {
+        if (!p.big.empty()) return plugin_notes::short_name(shown_path(p, p.big)) + " is too big.";
         if (p.hash.empty()) return "The plugin is too big.";
         if (p.ours && p.files.size() == p.filled.size()) return "Cinder's plugin uses none of your files. Each needs the name and the place that it has in Cinder's folder.";
         if (!host.helper || !p.native.empty() || p.cpp) return "";
