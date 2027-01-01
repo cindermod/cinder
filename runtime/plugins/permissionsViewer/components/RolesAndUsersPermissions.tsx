@@ -18,30 +18,33 @@ import { ContextMenuApi, GuildRoleStore, Menu, Modal, openModal, PermissionsBits
 
 import { PermissionOverwriteType } from "..";
 
-// Discord's permission titles (Vencord reads them from Discord's permission spec map).
+// Discord's permission titles (Vencord reads them from Discord's permission spec map), in the order of its own list of
+// permissions, which is the order Vencord shows them in. A newer permission without a title comes last.
 const TITLES: Record<string, string> = {
     CREATE_INSTANT_INVITE: "Create Invite", KICK_MEMBERS: "Kick, Approve, and Reject Members", BAN_MEMBERS: "Ban Members",
     ADMINISTRATOR: "Administrator", MANAGE_CHANNELS: "Manage Channels", MANAGE_GUILD: "Manage Server",
-    ADD_REACTIONS: "Add Reactions", VIEW_AUDIT_LOG: "View Audit Log", PRIORITY_SPEAKER: "Priority Speaker",
-    STREAM: "Video", VIEW_CHANNEL: "View Channels", SEND_MESSAGES: "Send Messages and Create Posts",
-    SEND_TTS_MESSAGES: "Send Text-to-Speech Messages", MANAGE_MESSAGES: "Manage Messages", EMBED_LINKS: "Embed Links",
-    ATTACH_FILES: "Attach Files", READ_MESSAGE_HISTORY: "Read Message History",
-    MENTION_EVERYONE: "Mention @everyone, @here, and All Roles", USE_EXTERNAL_EMOJIS: "Use External Emoji",
-    VIEW_GUILD_ANALYTICS: "View Server Insights", CONNECT: "Connect", SPEAK: "Speak", MUTE_MEMBERS: "Mute Members",
-    DEAFEN_MEMBERS: "Deafen Members", MOVE_MEMBERS: "Move Members", USE_VAD: "Use Voice Activity",
     CHANGE_NICKNAME: "Change Nickname", MANAGE_NICKNAMES: "Manage Nicknames", MANAGE_ROLES: "Manage Roles",
     MANAGE_WEBHOOKS: "Manage Webhooks", MANAGE_GUILD_EXPRESSIONS: "Manage Expressions",
-    USE_APPLICATION_COMMANDS: "Use Application Commands", REQUEST_TO_SPEAK: "Request to Speak",
-    MANAGE_EVENTS: "Manage Events", MANAGE_THREADS: "Manage Threads and Posts", CREATE_PUBLIC_THREADS: "Create Public Threads",
-    CREATE_PRIVATE_THREADS: "Create Private Threads", USE_EXTERNAL_STICKERS: "Use External Stickers",
-    SEND_MESSAGES_IN_THREADS: "Send Messages in Threads and Posts", USE_EMBEDDED_ACTIVITIES: "Use Activities",
-    MODERATE_MEMBERS: "Timeout Members", VIEW_CREATOR_MONETIZATION_ANALYTICS: "View Server Subscription Insights",
-    USE_SOUNDBOARD: "Use Soundboard", CREATE_GUILD_EXPRESSIONS: "Create Expressions", CREATE_EVENTS: "Create Events",
-    USE_EXTERNAL_SOUNDS: "Use External Sounds", SEND_VOICE_MESSAGES: "Send Voice Messages",
-    SET_VOICE_CHANNEL_STATUS: "Set Voice Channel Status", SEND_POLLS: "Create Polls", USE_EXTERNAL_APPS: "Use External Apps",
-    PIN_MESSAGES: "Pin Messages", BYPASS_SLOWMODE: "Bypass Slowmode",
-    MANAGE_OFFICIAL_MESSAGES: "Manage Official Messages",
+    CREATE_GUILD_EXPRESSIONS: "Create Expressions", VIEW_AUDIT_LOG: "View Audit Log", VIEW_CHANNEL: "View Channels",
+    VIEW_GUILD_ANALYTICS: "View Server Insights", VIEW_CREATOR_MONETIZATION_ANALYTICS: "View Server Subscription Insights",
+    MODERATE_MEMBERS: "Timeout Members", USE_EMBEDDED_ACTIVITIES: "Use Activities", USE_EXTERNAL_APPS: "Use External Apps",
+    SEND_MESSAGES: "Send Messages and Create Posts", SEND_TTS_MESSAGES: "Send Text-to-Speech Messages",
+    MANAGE_MESSAGES: "Manage Messages", EMBED_LINKS: "Embed Links", ATTACH_FILES: "Attach Files",
+    READ_MESSAGE_HISTORY: "Read Message History", MENTION_EVERYONE: "Mention @everyone, @here, and All Roles",
+    USE_EXTERNAL_EMOJIS: "Use External Emoji", ADD_REACTIONS: "Add Reactions",
+    USE_APPLICATION_COMMANDS: "Use Application Commands", MANAGE_THREADS: "Manage Threads and Posts",
+    CREATE_PUBLIC_THREADS: "Create Public Threads", CREATE_PRIVATE_THREADS: "Create Private Threads",
+    USE_EXTERNAL_STICKERS: "Use External Stickers", SEND_MESSAGES_IN_THREADS: "Send Messages in Threads and Posts",
+    SEND_VOICE_MESSAGES: "Send Voice Messages", SEND_POLLS: "Create Polls", PIN_MESSAGES: "Pin Messages",
+    BYPASS_SLOWMODE: "Bypass Slowmode", MANAGE_OFFICIAL_MESSAGES: "Manage Official Messages", CONNECT: "Connect",
+    SPEAK: "Speak", MUTE_MEMBERS: "Mute Members", DEAFEN_MEMBERS: "Deafen Members", MOVE_MEMBERS: "Move Members",
+    USE_VAD: "Use Voice Activity", PRIORITY_SPEAKER: "Priority Speaker", STREAM: "Video", USE_SOUNDBOARD: "Use Soundboard",
+    USE_EXTERNAL_SOUNDS: "Use External Sounds", SET_VOICE_CHANNEL_STATUS: "Set Voice Channel Status",
+    REQUEST_TO_SPEAK: "Request to Speak", MANAGE_EVENTS: "Manage Events", CREATE_EVENTS: "Create Events",
 };
+const PERMISSIONS = Object.keys({ ...TITLES, ...PermissionsBits })
+    .filter(name => name in PermissionsBits)
+    .map(name => [name, (PermissionsBits as Record<string, bigint>)[name]] as const);
 
 // What each allows, in Cinder's own words: Discord's explanations aren't within reach.
 const EXPLANATIONS: Record<string, string> = {
@@ -126,7 +129,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
 
             {selectedItem && (
                 <div style={{ display: "flex", flexDirection: "row", alignItems: "stretch", gap: 8 }}>
-                    <div style={{ display: "flex", flexDirection: "column", width: 260, maxHeight: 460, overflowY: "auto", gap: 2 }}>
+                    <div style={{ display: "flex", flexDirection: "column", width: 200, flexShrink: 0, maxHeight: 460, overflowY: "auto", gap: 2 }}>
                         {permissions.map((permission, index) => {
                             const user = UserStore.getUser(permission.id ?? "");
                             const role = roles[permission.id ?? ""];
@@ -176,8 +179,8 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                         })}
                     </div>
                     <div style={{ width: 1, background: "var(--background-modifier-accent)" }} />
-                    <div style={{ display: "flex", flexDirection: "column", width: 640, maxHeight: 460, overflowY: "auto", gap: 2 }}>
-                        {Object.entries(PermissionsBits as Record<string, bigint>).map(([name, bit]) => {
+                    <div style={{ display: "flex", flexDirection: "column", width: 700, maxHeight: 460, overflowY: "auto" }}>
+                        {PERMISSIONS.map(([name, bit]) => {
                             const overrideType = (() => {
                                 const { permissions, overwriteAllow, overwriteDeny } = selectedItem;
 
@@ -198,13 +201,13 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
 
                             return (
                                 <div key={name} style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
-                                <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: "6px 8px" }}>
+                                <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: "9px 8px" }}>
                                     {overrideType === "allowed"
                                         ? <span style={{ color: "#23a55a", fontWeight: 700 }}>✓</span>
                                         : <span style={{ color: "#f23f43", fontWeight: 700 }}>✕</span>}
-                                    <div style={{ flexGrow: 1 }}><Paragraph size="md">{TITLES[name] ?? name}</Paragraph></div>
+                                    <div style={{ width: "100%" }}><Paragraph size="md">{TITLES[name] ?? name}</Paragraph></div>
                                     {EXPLANATIONS[name] && (
-                                        <div aria-label={`What ${TITLES[name]} allows`} style={{ color: "var(--interactive-normal)", padding: "0 4px" }}
+                                        <div aria-label={`What ${TITLES[name]} allows`} style={{ color: "var(--interactive-normal)", padding: "0 4px", flexShrink: 0 }}
                                             onClick={() => explain(explained === name ? null : name)}><span>ⓘ</span></div>
                                     )}
                                 </div>
@@ -213,6 +216,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                                         <Paragraph size="sm" style={{ color: "var(--text-muted, #949ba4)" }}>{EXPLANATIONS[name]}</Paragraph>
                                     </div>
                                 )}
+                                    <div style={{ height: 1, background: "var(--background-modifier-accent)" }} />
                                 </div>
                             );
                         })}
