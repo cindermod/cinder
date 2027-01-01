@@ -768,6 +768,10 @@ case $nr_out in
 esac
 if [ -n "$nr_ok" ]; then printf 'ok    %-26s a real run stops\n' linux-no-room-real
 else printf 'FAIL  %-26s %s\n' linux-no-room-real "$nr_out"; fail=$((fail + 1)); fi
+nr_out=$(sh -c '. "$1"; room_said 1660000 1621000; echo; room_said 1660000 1000000' sh "$out/install-lib.sh")
+if [ "$nr_out" = "it needs about 1.7 GB, and 39.9 MB of that is missing
+it needs about 1.7 GB, 1.0 GB is free" ]; then printf 'ok    %-26s never the same number twice\n' linux-no-room-numbers
+else printf 'FAIL  %-26s %s\n' linux-no-room-numbers "$nr_out"; fail=$((fail + 1)); fi
 
 # The swap of a downloaded Phoenix (install_phoenix, sourced; the unpack is a stand-in that copies a
 # tree). A first rename that fails (the folder is a mount point: EBUSY) fails the step and leaves the

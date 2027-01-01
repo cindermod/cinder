@@ -293,7 +293,7 @@ function Set-Log([string]$Path, [string[]]$Lines) {
 }
 # The first line of every log says what isn't in it. One that Cinder wrote before that line was there is started
 # again, and one that begins like nothing Cinder ever wrote is somebody else's: it stays as it is (restart_old_logs in patcher/buildinfo.py).
-$script:LogNote = "Cinder's log (2). "
+$script:LogNote = "Cinder's log (3). "
 $script:LogFirst = $script:LogNote + 'No names, texts, links or ids'
 # "now" (begins with that line), "older" (as Cinder's logs did before), "empty" or "foreign". As log_start in
 # patcher/buildinfo.py, with the cases in runtime/test/log_starts.json.

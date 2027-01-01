@@ -180,6 +180,7 @@ for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     check(`${f}: only the time and the cleaned line are written`, [[...s.matchAll(/log_q\(\)\.add\((.*)\);/g)].map(m => m[1]), [...s.matchAll(/cinder_log_put\((.*)\);/g)].map(m => m[1]), /f(?:printf|write|puts?|putc)\((?!stdout|stderr)[^;]*g_log/.test(s)],
         [["at, strlen(at), line, len"], ["g_log_fd, text, n"], false]);
 }
+ok("on Linux the user's own home folder goes first", /#ifdef __linux__\n +for \(const char\* home : g_log_home\) len = cinder_log_clean_home\(line, len, home\);\n#endif\n +len = cinder_log_clean\(line, len, /.test(source("core/vpcore.cpp")));
 // A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
 for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(cinder_wide(dir.native())"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {
     const s = source(f);
