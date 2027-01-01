@@ -7,12 +7,13 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**70** have all they need, **26** work in part, **41** can't do anything yet.
+**70** have all they need, **25** work in part, **42** can't do anything yet.
 
 ## Can't do anything yet
 
 | Plugin | What is missing |
 |---|---|
+| AccountPanelServerProfile | Open Discord’s own profile of somebody in a server from a menu entry |
 | AlwaysExpandRoles | Cinder can't change this part of Discord |
 | AlwaysTrust | Cinder can't change this part of Discord |
 | BetterGifPicker | Cinder can't change this part of Discord |
@@ -59,7 +60,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 
 | Plugin | What is missing |
 |---|---|
-| AccountPanelServerProfile | Elements above the account panel |
 | AddAttachments | Buttons in the bar over a message under the mouse |
 | BetterFormatting | Read, add to and replace the text in the message box |
 | CallTimer | What it changes inside Discord |
