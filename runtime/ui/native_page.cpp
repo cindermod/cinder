@@ -2225,11 +2225,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     }
     memcpy(root.b, t.b, kDiv);
     if (numeric && f->invalid) {
-        std::string hint = "Enter a number";
-        if (o.minimum && o.maximum) hint += " between " + nlohmann::json(*o.minimum).dump() + " and " + nlohmann::json(*o.maximum).dump();
-        else if (o.minimum) hint += " of " + nlohmann::json(*o.minimum).dump() + " or more";
-        else if (o.maximum) hint += " of " + nlohmann::json(*o.maximum).dump() + " or less";
-        add_label(root, pooled(hint + ". Current value " + f->stored + "."), 14, 0, g_look.text);
+        add_label(root, pooled(option_number_hint(o.minimum, o.maximum) + ". Current value " + f->stored + "."), 14, 0, g_look.text);
     }
     return true;
 }

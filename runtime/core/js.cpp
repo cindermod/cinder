@@ -1946,12 +1946,24 @@ std::function<void()> g_ask_next;   // the plugins' notice that waits
 uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
+    bool over = false;
     {
         std::lock_guard<std::mutex> lk(g_ask_mu);
-        if (g_ask_up) return;
+        if (g_ask_up && !(over = g_user_questions.settled())) return;
     }
     const std::string text = g_user_questions.news();
-    if (text.empty()) return;
+    if (text.empty()) {
+        if (!over) return;
+        notice_clear(kAskNotice);   // each question has its answer, or its file is gone
+        std::function<void()> next;
+        {
+            std::lock_guard<std::mutex> lk(g_ask_mu);
+            g_ask_up = false;
+            next = std::exchange(g_ask_next, nullptr);
+        }
+        if (next) next();
+        return;
+    }
     if (!notice_available()) return cinder_notify("Cinder", text, nullptr);
     { std::lock_guard<std::mutex> lk(g_ask_mu); g_ask_up = true; }
     notice_show(kAskNotice, text, "", 2, NoticeStay::each_account);
