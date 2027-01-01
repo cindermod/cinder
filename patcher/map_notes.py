@@ -162,6 +162,10 @@ INSTEAD = {("win", "x64"): {
     "header_time_build_21": [("header_time_build",)],
     "dm_row_render": [("dm_row_render_view",)],                                         # dm_row.cpp
     "dm_row_render_view": [("dm_row_render",)],
+    "voice_name_leaf": [("voice_name_leaf_in_place",)],                                 # role_colors.cpp
+    "voice_name_leaf_in_place": [("voice_name_leaf",)],
+    "role_text_color": [("role_text_color_in_place",)],
+    "role_text_color_in_place": [("role_text_color",)],
     "gif_tab_new": [("gif_tab_new_cx6",)],                                              # betterGifPicker
     "gif_tab_new_cx6": [("gif_tab_new",)],
     "typing_dots_anim": [("typing_dots_anim_r9",)],                                     # noTypingAnimation
@@ -182,10 +186,6 @@ INSTEAD = {("win", "x64"): {
     "member_list_child": [("member_list_child_node_call", "member_list_child_node")],
     "member_list_child_node_call": [("member_list_child_call", "member_list_child")],
     "member_list_child_node": [("member_list_child_call", "member_list_child")],
-    "voice_name_leaf": [("voice_name_leaf_node", "role_text_color_node")],              # role_colors.cpp
-    "role_text_color": [("voice_name_leaf_node", "role_text_color_node")],
-    "voice_name_leaf_node": [("voice_name_leaf", "role_text_color")],
-    "role_text_color_node": [("voice_name_leaf", "role_text_color")],
     "char_counter_state": [("char_counter_props",)],                                    # characterCounter/native.cpp
     "display_name_paint": [("display_name_paint_40",)],                                 # display_name.cpp
     "settings_set_page": [("#settings_page_off", "#settings_prev_off")],                # settings_entry.cpp, decode_offsets

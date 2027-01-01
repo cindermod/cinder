@@ -145,9 +145,9 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   # the staff pages are views of their own: older Cinders have no settings there
-                                  "settings_page_has_view": None,
+                                  "settings_page_has_view": "1.2.0",
                                   # the message menu's builder gets ctx, not &ctx: older Cinders have no plugin entries there
-                                  "message_menu_collect_direct": None,
+                                  "message_menu_collect_direct": "1.2.0",
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
                                   "global_banner_new": "1.0.1",
                                   # without ui_switch_row, an older Cinder turns its settings pages off

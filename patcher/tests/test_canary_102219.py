@@ -284,7 +284,7 @@ def test_the_server_lists_items(monkeypatch, found, pending, args, fine):
     monkeypatch.setattr(P, "_string_funcs", lambda img, text: set(found[text]))
     monkeypatch.setattr(P, "_crate_location_funcs", lambda img, crate, path: set(found.get(path, pending)))
     monkeypatch.setattr(P, "_stack_args", lambda img, f: args)
-    monkeypatch.setattr(P, "_takes_rail_item", lambda img, f: False)   # the way for no Location in rail.rs: test_canary_102318.py
+    monkeypatch.setattr(P, "_reads_rail_item", lambda img, f: False)   # (test_ui_sites.py has the form with one of them)
     if fine:
         assert P.sym_ui_site_rail_item(None) == 1
     else:

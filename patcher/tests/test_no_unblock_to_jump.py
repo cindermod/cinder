@@ -70,14 +70,14 @@ class FakeImage:
         return list(self.cs.disasm(self.code[beg][:end - beg], beg))
 
 
-def run(funcs, located=(PINS,), name="pins.rs"):
+def run(funcs, located=(PINS,), file="pins.rs"):
     img = FakeImage(funcs)
     saved = P._location_funcs_any
     asked = []
 
     def located_for(im, path):
         asked.append(path)
-        return set(located) if path.endswith("discord-desktop-chat/src\\nav\\" + name) else set()
+        return set(located) if path.endswith("discord-desktop-chat/src\\nav\\" + file) else set()
     P._location_funcs_any = located_for
     try:
         return P.sym_jump_rejection_for_message(img), asked
@@ -110,13 +110,9 @@ def test_made_up_code_decodes_as_meant():
 def test_finds_the_check_pins_calls():
     found, asked = run(REAL)
     assert found == CHECK
-    assert asked == [P._DESKTOP + "discord-desktop-chat/src\\nav\\" + n for n in ("pins.rs", "pins\\pin_view.rs")]
-
-
-def test_pins_in_a_file_of_their_own():
-    """Canary 2.0.102318 has pins' Jump in nav/pins/pin_view.rs."""
-    assert run(REAL, name="pins\\pin_view.rs")[0] == CHECK
-    assert "found 0" in str(refused(REAL, name="pins\\other.rs"))
+    nav = P._DESKTOP + "discord-desktop-chat/src\\nav\\"
+    assert asked == [nav + "pins.rs", nav + "pins\\pin_view.rs"]
+    assert run(REAL, file="pins\\pin_view.rs")[0] == CHECK      # 2.0.102307
 
 
 def test_the_order_of_the_answers_does_not_matter():

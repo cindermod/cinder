@@ -415,6 +415,13 @@ some finders go by have other names or are gone. Not everything is found yet.
 - **DM row.** `dm_row_render` is `(out, &view, window, app)`: the row and the DM are one struct, which the render only borrows
   (name at +0x80, channel +0x90, user +0x38). Before it was `(out, &DmRowView, &row, window, cx)`. The older hook would take
   the window for the row, so its finder refuses fewer than 5 arguments, and this form is `dm_row_render_view`.
+- **Names in voice channels.** `voice_name_leaf` and `role_text_color` change the element in its place: `(div, env)` and
+  `(div, rgba)`, with the element back in rax. Before they were `(out, in, env)` and `(out, in, rgba)`. The older hook would
+  take the env for the element, so these are `voice_name_leaf_in_place` and `role_text_color_in_place`. The row is the same.
+- **Reply previews.** `reply_quote` is there twice: the crate that draws the timeline has a copy of its own. Both write the
+  same, and the second is `reply_quote_b`.
+- **Server list items and the send button.** Both take the same arguments as before, but name fewer source files: the items only
+  `rail/items.rs` (found with "rail-home" and the bounds check it begins with), the send button none (found by what it hands back).
 - **GIF tab.** `GifTab::new` has its context as argument 6 instead of 4. The older hook hands on argument 4, so this form is
   `gif_tab_new_cx6`.
 - **Typing dots.** The animation driver has two more arguments before its spec, which is now in r9 instead of rdx. The
@@ -431,22 +438,14 @@ some finders go by have other names or are gone. Not everything is found yet.
 
 ## What changes on Windows in canary 2.0.102318
 
-Two more views are made of nodes (`f(node, ..) -> node`, docs/ui-inject-research.md) instead of Divs that a function fills in, and some
+Two more places are made of nodes (`f(node, ..) -> node`, docs/ui-inject-research.md) instead of Divs that a function fills in, and some
 names and files that finders go by are gone.
 
-- **Names in voice channels.** `voice_name_leaf` is `(node, env) -> node` and text_color `(node, rgba) -> node`, with the same env and
-  the same row. The older hook takes the first argument for a Div to fill in, so this form is `voice_name_leaf_node` and
-  `role_text_color_node`.
 - **Above the account panel and the member list.** The first card and the list go in through `child(node, child) -> node`. These calls are
   `user_panels_child_node_call` and `member_list_child_node_call`, and what they call has the name without `_call`. The slot goes in as
   a keyed element before, as above a message. The account panel's right-click layer needs a Div and is off there.
-- **Channel list.** The keys `cat-name`, `ch-chat-ix` and `ch-inv-ix` are gone. The label is found by `ch-name` alone and has to read the name
-  as before; the row's builder by `ch-chat-focus` and `sidebar-channel`.
 - **Quick reactions.** The selector is called without a closure. In the hover bar's step the message's id goes through two registers.
 - **Secret ringtone.** The same roll with a third set of bytes, which the runtime has to know (`kRolls`).
-- **Pins and forums.** The pins' jump is in `nav/pins/pin_view.rs`. The forum defaults are reached from `sort_menu.rs`.
-- **Server list and send button.** The item's builder has no Location in `rail.rs` and the send button's none in `chat/composer_buttons.rs`.
-  Both start as before, which is what the finders go by.
 - **Attachment links.** The click checks the link through a small function of its own.
 - **Emoji autocomplete.** The search takes 13 arguments and has a second caller, so `emoji_search` is absent. `emoji_query` takes the same
   eight arguments and has the same three callers.
@@ -496,6 +495,10 @@ python3 patcher/check.py phx/Discord.app --baseline old-map.json --out new-map.j
 - `--json` prints the machine report instead of the text one.
 - `patcher/check.py` also reads a Linux binary (with the Python Linux finders, the Rust scan's
   oracle: same report, ~45 s); on 2.0.101989 both print the same text and JSON byte for byte.
+- No scan covers two of libc's functions that Cinder stands in front of on Linux: `_exit()` (`runtime/platform/linux/exit.cpp`:
+  the last changes are written when Discord quits) and `flock()` (`first.cpp`: Discord opened again right after a quit gets
+  Cinder). On a new Linux build `nm -D bin/discord-phoenix` has to list both, `grep -c app.lock` has to find that name in the
+  program, and when you quit Discord and open it again at once, ten times, Cinder has to be in it each time.
 - Exit codes:
   - 0: every required symbol was found;
   - 1: a required symbol is missing;

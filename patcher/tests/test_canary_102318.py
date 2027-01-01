@@ -1,5 +1,5 @@
-"""Finders for forms that canary 2.0.102318 has: the server list's item without a Location in rail.rs, the send button that is only
-registered, and the emoji autocomplete's rows by their callers. On code made up here in the shape of that build's."""
+"""The finder of the emoji autocomplete's rows by their callers, a form that canary 2.0.102318 has. On code made up here in the
+shape of that build's."""
 import os
 import sys
 from collections import namedtuple
@@ -42,78 +42,6 @@ def changed(code, old, new):
     """code with the line `old` replaced, which has to be in it."""
     assert old is None or old in code
     return [new if x == old else x for x in code if not (x == old and new is None)]
-
-
-# ---- the server list's item
-
-ITEM = [("push", "rbp"), ("mov", "rsi, rcx"), ("cmp", "r8, qword ptr [rdx + 0x388]"), ("jae", "0x1100"),
-        ("mov", "r14, rdx"), ("mov", "rax, qword ptr [rdx + 0x380]"), ("mov", "rcx, r8"), ("shl", "rcx, 4"),
-        ("mov", "edi, dword ptr [rax + rcx]"), ("call", "0x9000"), ("ret", "")]
-
-
-@pytest.mark.parametrize("old, new, fine", [
-    (None, None, True),
-    (ITEM[2], ("cmp", "r9, qword ptr [rdx + 0x388]"), False),            # another argument is the index
-    (ITEM[3], ("ja", "0x1100"), False),
-    (ITEM[5], ("mov", "rax, qword ptr [rdx + 0x378]"), False),           # not the list whose length it compared
-    (ITEM[7], ("shl", "rcx, 5"), False),                                 # items of another size
-    (ITEM[8], ("mov", "edi, dword ptr [rax + rdx]"), False),
-    (ITEM[1], ("call", "0x9000"), False),                                # only after a call: the registers are others
-])
-def test_the_lookup_of_the_server_lists_item(old, new, fine):
-    assert P._takes_rail_item(Img({0x1000: changed(ITEM, old, new)}), 0x1000) is fine
-
-
-@pytest.mark.parametrize("takes, args, pending, fine", [
-    ({1}, 8, {9}, True), (set(), 8, {9}, False), ({1, 2}, 8, {9}, False), ({1}, 7, {9}, False), ({1}, 8, set(), False),
-])
-def test_the_server_lists_item_without_rail_rs(monkeypatch, takes, args, pending, fine):
-    found = {"rail-home": {1, 2, 5}, "rail.rs": {3}, "rail/items.rs": {1, 2, 4}}
-    monkeypatch.setattr(P, "_string_funcs", lambda img, text: set(found[text]))
-    monkeypatch.setattr(P, "_crate_location_funcs", lambda img, crate, path: set(found.get(path) or pending))
-    monkeypatch.setattr(P, "_stack_args", lambda img, f: args)
-    monkeypatch.setattr(P, "_takes_rail_item", lambda img, f: f in takes)
-    if fine:
-        assert P.sym_ui_site_rail_item(None) == 1
-    else:
-        with pytest.raises(P.PatchError, match="ui_site_rail_item"):
-            P.sym_ui_site_rail_item(None)
-
-
-# ---- the send button
-
-SEND, LIB, ELSEWHERE, OTHER = 0x1000, 0x2000, 0x3000, 0x4000
-BUTTON = [("push", "rbp"), ("mov", "rsi, rcx"), ("cmp", "byte ptr [r8 + 0x2f], 0"), ("je", "0x1020"), ("call", "0x9000"),
-          ("ret", ""), ("nop", ""), ("nop", ""), ("mov", "qword ptr [rsi], 0"), ("ret", "")]
-LIB_RS = "L:" + P._DESKTOP_SRC + "discord-desktop-chat/src/lib.rs"
-
-
-def send_button(monkeypatch, funcs, refs, args=5, texts=(SEND,)):
-    def pattern(img):
-        raise P.PatchError("ui_site_chatbar_send: nothing")
-    monkeypatch.setattr(P, "_ui_site", lambda name: pattern)
-    monkeypatch.setattr(P, "_string_funcs", lambda img, text: set(texts) if text == "SEND_MESSAGE" else set())
-    monkeypatch.setattr(P, "_stack_args", lambda img, f: args)
-    monkeypatch.setattr(P, "func_refs", lambda img, f: {LIB_RS} if f == LIB else set())
-    return P.sym_ui_site_chatbar_send(Img({LIB: [("lea", "rax, [rip]"), ("ret", "")], ELSEWHERE: [("ret", "")], **funcs}, refs))
-
-
-def test_the_send_button(monkeypatch):
-    assert send_button(monkeypatch, {SEND: BUTTON}, {SEND: [0xffff00, ELSEWHERE, LIB]}) == SEND
-
-
-@pytest.mark.parametrize("funcs, more", [
-    ({SEND: changed(BUTTON, BUTTON[2], ("cmp", "byte ptr [r8 + 0x30], 0"))}, {}),                 # reads another flag
-    ({SEND: changed(BUTTON, BUTTON[8], ("mov", "qword ptr [rsi], 1"))}, {}),                      # never "nothing"
-    ({SEND: changed(BUTTON, BUTTON[1], ("mov", "rsi, rdx"))}, {}),                                # out is not kept
-    ({SEND: BUTTON}, {"args": 6}),
-    ({SEND: BUTTON}, {"refs": {SEND: [ELSEWHERE]}}),                                              # registered by another file
-    ({SEND: BUTTON, OTHER: [("call", hex(SEND)), ("ret", "")]}, {}),                              # called, not only registered
-    ({SEND: BUTTON, OTHER: BUTTON}, {"texts": (SEND, OTHER)}),                                    # two of them
-])
-def test_not_the_send_button(monkeypatch, funcs, more):
-    with pytest.raises(P.PatchError, match="ui_site_chatbar_send: nothing"):
-        send_button(monkeypatch, funcs, **{"refs": {SEND: [LIB]}, **more})
 
 
 # ---- the emoji autocomplete's rows

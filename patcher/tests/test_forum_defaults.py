@@ -35,50 +35,29 @@ def test_a_missing_or_doubled_getter_is_refused():
     assert pair([LAYOUT, LAYOUT2, SORT]) is None
 
 
-class Ins:
-    def __init__(self, line):
-        self.mnemonic, _, self.op_str = line.partition(" ")
+def test_the_resolvers_by_the_layout_getter():
+    text = bytearray(0x600)
+    for f in (LAYOUT, SORT, LAYOUT2):                       # cmp word ptr [rax + 0xbc], 0x10
+        text[f + 9:f + 17] = bytes.fromhex("6683b8bc00000010")
 
+    class Image:
+        text_rva = 0
 
-BODY, MENU, STEP, RESOLVER = 0x10000, 0x20000, 0x30000, 0x40000
-GETTERS = {
-    0x50000: ["cmp word ptr [rax + 0xbc], 0x10", "mov al, 2", "test byte ptr [rax + 0x8a], 0x40", "ret"],
-    0x60000: ["test byte ptr [rax + 0x8a], 0x40", "cmp byte ptr [rcx + 0x69], 1", "and al, byte ptr [rcx + 0x68]", "ret"],
-    0x70000: ["ret"],
-}
+        def __init__(self):
+            self._text_bytes = bytes(text)
 
-
-def find(monkeypatch, **calls):
-    """Which functions call which: body, menu and step; the resolver calls the three getters."""
-    code = {BODY: calls.get("body", ()), MENU: calls.get("menu", ()), STEP: (RESOLVER,), RESOLVER: calls.get("resolver", tuple(GETTERS))}
-    code = {**{f: [f"call {t:#x}" for t in to] + ["ret"] for f, to in code.items()}, **GETTERS}
-
-    class Img:
-        def func_of(self, f):
-            return f, f + 0x80
-
-        def disasm(self, b, e):
-            return [Ins(x) for x in code[b]]
-    monkeypatch.setattr(phxpatch, "funcs_referencing", lambda img, text: {(BODY, 0)} if text == "forum-grid" else set())
-    monkeypatch.setattr(phxpatch, "_callees", lambda img, f: {int(x[5:], 16) for x in code[f] if x.startswith("call")})
-    monkeypatch.setattr(phxpatch, "_location_funcs_any", lambda img, path: {MENU} if path.endswith("forums-view/src\\sort_menu.rs") else set())
+        def func_of(self, rva):
+            return rva & ~0xff, (rva & ~0xff) + (0x200 if rva & ~0xff == LAYOUT2 else 0x100)
+    saved = phxpatch._callers
+    phxpatch._callers = lambda img, f: {LAYOUT: {0x900, 0xa00}, LAYOUT2: {0xb00}, SORT: {0xc00}}[f]
     try:
-        return phxpatch._forum_defaults(Img())
-    except phxpatch.PatchError as e:
-        return str(e)
-
-
-def test_from_the_body_or_the_sort_menu(monkeypatch):
-    found = {"resolver": RESOLVER, "layout": 0x50000, "sort": 0x60000}
-    assert find(monkeypatch, body=(STEP,)) == found
-    assert find(monkeypatch, menu=(RESOLVER,)) == found       # canary 2.0.102318
-    assert "found []" in find(monkeypatch)
-    assert "found []" in find(monkeypatch, menu=(RESOLVER,), resolver=(0x50000, 0x70000, 0x70000))
+        assert phxpatch._forum_resolvers(Image(), is_layout) == {0x900, 0xa00}      # not of another shape, nor a large one
+    finally:
+        phxpatch._callers = saved
 
 
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):
-            if "monkeypatch" not in v.__code__.co_varnames:
-                v()
+            v()
     print("ok")

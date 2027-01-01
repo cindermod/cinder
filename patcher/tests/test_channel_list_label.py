@@ -21,12 +21,9 @@ def row(key_len, target, base="rsi", at=0):
             "lock inc qword ptr [r8]", "jle 0x100", "mov r9, qword ptr [rbp + 0x270]", "mov rdx, r15", f"call {target:#x}", "nop "]
 
 
-READS = ["push rbp", "mov rbx, r9", "mov rax, qword ptr [rdx + 0x20]", "lea rdx, [r8 + 0x10]", "lea rcx, [rbp + 0x280]",
-         "mov r8, r9", "call 0x9000", "mov rdx, rax", "ret "]
-
-
-def make(monkeypatch, channel, category, others=(), stack_args=4, label=READS):
-    code = {CHANNEL: channel, LABEL: label, **({CATEGORY: category} if category else {}), **{TEXT_ROW + 0x100 * i: c for i, c in enumerate(others)}}
+def make(monkeypatch, channel, category, others=(), stack_args=4, voice=()):
+    """category: None on a build without the key. voice: the voice row, as the strings in it say."""
+    code = {CHANNEL: channel, **({CATEGORY: category} if category else {}), **{TEXT_ROW + 0x100 * i: c for i, c in enumerate(others)}}
 
     def ins(line):
         lock = line.startswith("lock ")
@@ -35,10 +32,10 @@ def make(monkeypatch, channel, category, others=(), stack_args=4, label=READS):
 
     class Img:
         def strings(self, key):
-            return {"ch-name": [1], "cat-name": [2] if category else []}[key]
+            return {"ch-name": [1], "cat-name": [2]}[key]
 
         def refs(self, at):
-            return [f for f in code if f != LABEL and (f == CATEGORY) == (at == 2)]
+            return [f for f in code if (f == CATEGORY) == (at == 2)]
 
         def func_of(self, site):
             return site & ~0xFFF, (site & ~0xFFF) + 0x1000
@@ -46,6 +43,7 @@ def make(monkeypatch, channel, category, others=(), stack_args=4, label=READS):
         def disasm(self, beg, end):
             return [ins(x) for x in code[beg]]
     monkeypatch.setattr(P, "_stack_args", lambda img, f: stack_args)
+    monkeypatch.setattr(P, "_sidebar_rows", lambda img: set(voice))
     return Img()
 
 
@@ -53,6 +51,17 @@ def test_found_by_both_callers(monkeypatch):
     # 2.0.101989 keeps the channel's id behind a register and the category's in the frame; text rows use the key elsewhere
     img = make(monkeypatch, row(7, LABEL), row(8, LABEL, "rbp", 0x158), [row(7, OTHER), ["lea rcx, [rip + 0x100]", "ret "]])
     assert P.sym_channel_list_label(img) == LABEL
+
+
+def test_no_category_key(monkeypatch):
+    """2.0.102307: the voice row's call alone counts, and only when nothing else has such a call."""
+    assert P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, voice=[CHANNEL])) == LABEL
+    for voice, others in (([], []), ([OTHER], []), ([CHANNEL], [row(7, OTHER)])):
+        with pytest.raises(P.Refused, match="0 functions"):
+            P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, others, voice=voice))
+    # with the key, the voice row alone is not enough
+    with pytest.raises(P.Refused, match="0 functions"):
+        P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), row(8, OTHER), voice=[CHANNEL]))
 
 
 @pytest.mark.parametrize("change", [
@@ -78,25 +87,3 @@ def test_different_functions_refused(monkeypatch):
 def test_other_arguments_refused(monkeypatch, n):
     with pytest.raises(P.Refused, match="does not take 4"):
         P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), row(8, LABEL), stack_args=n))
-
-
-def test_without_a_category_name(monkeypatch):
-    # canary 2.0.102318: nothing has the key "cat-name"
-    img = make(monkeypatch, row(7, LABEL), None)
-    assert P.sym_channel_list_label(img) == LABEL
-    with pytest.raises(P.Refused, match="2 functions"):
-        P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, [row(7, OTHER)]))
-    with pytest.raises(P.Refused, match="0 functions"):
-        P.sym_channel_list_label(make(monkeypatch, ["ret "], None))
-
-
-@pytest.mark.parametrize("old, new", [
-    ("lea rdx, [r8 + 0x10]", "lea rdx, [r8 + 0x18]"),
-    ("lea rdx, [r8 + 0x10]", "mov rdx, r8"),
-    ("mov r8, r9", "mov r8, rbx"),
-    ("mov rbx, r9", "mov r9, rbx"),
-    ("lea rcx, [rbp + 0x280]", "mov r8, rax"),
-])
-def test_a_name_read_another_way_is_refused(monkeypatch, old, new):
-    with pytest.raises(P.Refused, match="as known"):
-        P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, label=[new if x == old else x for x in READS]))

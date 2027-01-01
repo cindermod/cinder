@@ -24,9 +24,9 @@ const tick = () => { now += 300; C.tick?.(); renderAll(); };
 const tree = () => { const slot = [...uiSlots].find(([k, v]) => k.startsWith("modal:") && v); return slot ? JSON.parse(slot[1]) : null; };
 const click = label => { C.uiClick(nodes(tree()).filter(n => n.click && text(n).trim() === label).at(-1).click, 0); tick(); };
 const type = (i, v) => { C.uiInput(nodes(tree()).filter(n => n.t === "input")[i].id, v); tick(); };
-const open = id => {
-    const item = JSON.parse(C.navMenu("user-context", id, "")).find(i => i.label === "Edit User");
-    C.menuAction(item.plugin, "user-context|" + item.id);
+const open = (id, menu = "user-context") => {
+    const item = JSON.parse(C.navMenu(menu, id, "")).find(i => i.label === "Edit User");
+    C.menuAction(item.plugin, menu + "|" + item.id);
     tick();
 };
 const users = () => JSON.parse(stored.get("EditUsers.users") ?? "{}");
@@ -142,7 +142,8 @@ open("2");
 type(0, "Al");
 click("Save");
 check("Vencord's other fields are kept", users()[2], { username: "Al", usernameColor: "ff0000", pronouns: "", flags: 65 });
-open("2");
+// The same window from a profile's "..." menu.
+open("2", "user-profile-actions");
 click("Reset All");
 click("Save");
 check("Reset All removes the user", users(), {});
