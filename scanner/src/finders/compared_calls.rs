@@ -94,6 +94,8 @@ fn rolls(ins: &[Ins]) -> BTreeSet<(usize, u64, u64)> {
 
 const RING: &str = "0x8000000000000000";
 const PLAY: &str = "0x8000000000000001";
+/// Each caller's code is read: more would take minutes.
+const MOST_CALLERS: usize = 400;
 
 fn sounds(s: &Scan) -> R<Arc<(u64, u64)>> {
     s.memo("_lx_sounds", || {
@@ -117,9 +119,11 @@ fn sounds(s: &Scan) -> R<Arc<(u64, u64)>> {
         let mut sends = BTreeSet::new();
         let by_ring = called(BTreeSet::from([ring]))?;
         for f in s.lx_direct(&small(play)).into_iter().filter(|f| by_ring.contains(f)) {
-            // Half the program may call it (one that frees memory): the ring's own calls first, then until one says no.
+            // Half the program may call it (one that frees memory). The one that sends commands has 16 callers.
+            let sites = s.lx_callers(f);
+            if sites.len() > MOST_CALLERS { continue; }
             let (mut rings, mut others) = (0, BTreeSet::new());
-            for site in s.lx_callers(f) {
+            for site in sites {
                 let from = s.func_of(site)?.0;
                 if from == ring { rings += usize::from(makes_ring(&run_to(site)?)); } else { others.insert(from); }
             }
