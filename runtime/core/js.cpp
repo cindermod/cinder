@@ -748,7 +748,7 @@ JSValue n_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
         listening = true;
         ui_inject_set_draft_listener([](bool) { post([] { call_cinder("draftChanged", {}); }); });
     }
-    std::string t = ui_inject_draft(argc > 0 ? strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10) : 0);
+    std::string t = argc > 0 ? ui_inject_draft_in(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)) : ui_inject_draft();
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
 // modalOpen(key): opens Cinder modal `key` (its tree is the slot "modal:<key>"); false when
