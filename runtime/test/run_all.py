@@ -79,6 +79,7 @@ ELSEWHERE = {T + n for n in """
     stores_memory_test js_memory_test sign_in_memory_test kept_frames_test ready_rewrite_test
     js_message_menu_test
     linux_start_test
+    modal_panes_test
     linux_links_test
     update_mode_test update_quit_test
     message_popover_native_test nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test

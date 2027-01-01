@@ -229,6 +229,10 @@ void* lookup_hook(void* out, const void* handle) {
             vp_log("modal: the workspace handle found at start differs from Phoenix's, using Phoenix's");
         }
         g_ws_found = false;
+#ifndef _WIN32
+        // A new window's, and the old one was closed: what needs a Window waits for the next draw, as in ensure_ws.
+        if (g_ws_ok && memcmp(g_ws, handle, 8) != 0 && !entity_alive(g_ws)) g_window = nullptr;
+#endif
         memcpy(g_ws, handle, sizeof g_ws);
         g_ws_id.store(*(const uint64_t*)g_ws, std::memory_order_relaxed);
         g_ws_ok = true;
@@ -666,7 +670,7 @@ NotifyFn g_notify = nullptr;
 // - Cinder's own page or modal (native_page_request_page_redraw): App::notify on the view it is
 //   drawn in: a Cinder modal's own view and the Workspace around it, else the settings view.
 //   Phoenix's other views are reused.
-// - The chat bar's plugin elements (modal_redraw_pane): the chat pane; the server list's (modal_redraw_rail): its view.
+// - The chat bar's plugin elements (modal_redraw_pane): the chat panes; the server list's (modal_redraw_rail): its view.
 // - Any draw at all, for what waits for a render (modal_redraw_any, a toast): the Workspace.
 // - Everything (native_page_request_redraw): a forced frame (RequestFrameOptions' force_render,
 //   field request_frame_force), as on macOS (platform/mac/frame_mac.mm).
@@ -681,7 +685,11 @@ NotifyFn g_notify = nullptr;
 int64_t g_force_off = -1;
 RedrawPlan g_redraw;
 std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
-std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
+// The chat panes' views (their bars hold the slot "chatbar-buttons"), two with a thread open beside its channel: weak
+// handles as in g_ws (UI thread only). g_pane_known: there was one.
+struct Pane { uint8_t view[0x20]; };
+std::vector<Pane> g_panes;
+std::atomic<bool> g_pane_known{false};
 std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
 std::atomic<bool> g_rail_due{false};
 std::unordered_set<uint64_t> g_fields;   // Cinder's text fields' entity ids (UI thread only)
@@ -826,7 +834,9 @@ void frame_hook(void* self, void* opts) {
         void* app = g_app.load();
         if (f.page) notify_drawer(app);
         if (f.front) notify_front(app);
-        if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
+        if (f.pane)
+            for (const Pane& p : g_panes)
+                if (entity_alive(p.view)) notify_id(app, *(const uint64_t*)p.view);
         if (g_rail_due.exchange(false)) notify_id(app, g_rail.load(std::memory_order_relaxed));
         if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
         if (f.window) kind = 3;
@@ -1107,9 +1117,9 @@ void modal_redraw_note_view(void* cx) {
     g_view.store(id, std::memory_order_relaxed);
 }
 // The chat bar's plugin elements changed with no input Phoenix sees (a button a plugin adds once the
-// open channel is known): rebuilds the chat pane. False: no pane is known yet, so nothing was asked.
+// open channel is known): rebuilds the chat panes. False: no pane is known yet, so nothing was asked.
 bool modal_redraw_pane() {
-    if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_pane.load(std::memory_order_relaxed)) return false;
+    if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_pane_known.load(std::memory_order_relaxed)) return false;
     g_redraw.want_pane();
     g_wake.ask(GetTickCount64());
     return true;
@@ -1117,9 +1127,13 @@ bool modal_redraw_pane() {
 // From the chat bar's build (UI thread): cx is the chat pane's Context.
 void modal_redraw_note_pane(void* cx) {
     if (!cx) return;
-    uint64_t id;
-    memcpy(&id, (const uint8_t*)cx + 8, 8);
-    g_pane.store(id, std::memory_order_relaxed);
+    Pane now;
+    memcpy(now.view, (const uint8_t*)cx + 8, sizeof now.view);
+    for (const Pane& p : g_panes)
+        if (!memcmp(p.view, now.view, 8)) return;
+    std::erase_if(g_panes, [](const Pane& p) { return !entity_alive(p.view); });   // closed since
+    g_panes.push_back(now);
+    g_pane_known.store(true, std::memory_order_relaxed);
 }
 // The same two for the plugins' part of the server list, which a forced frame draws as it was (ui/rail_heights.cpp).
 bool modal_redraw_rail() {
