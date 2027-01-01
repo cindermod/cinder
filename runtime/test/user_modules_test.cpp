@@ -41,6 +41,12 @@ int main() {
     check("... its own folder", m.own_folder(v + "\x01" "2/foo/ui/Button.tsx"), v + "\x01" "2/foo");
     check("... on its page", m.readable(m.name(v + "\x01" "2/foo/ui/Button.tsx") + ":3; user plugin 2, version 3:1"), "ui/Button.tsx:3; index.tsx:1");
     check("a single file that came later has no folder", m.own_folder(v + "\x01" "3/new.ts"), "");
+    // A file outside of the folder keeps its path when it changes, and gets another name.
+    const std::string outside = "C:/code/list.ts", was = m.name(outside);
+    m.renew(outside);
+    const std::string now = m.name(outside);
+    check("a file with a new text: another name, which stays", now != was && m.name(outside) == now ? "yes" : "no", "yes");
+    check("... and both are this file", *m.path(was) + " " + *m.path(now) + " " + m.readable(was + ", " + now), outside + " " + outside + " list.ts, list.ts");
     m.plugins({d + "foo/index.tsx", d + "bar.ts"}, d.substr(0, d.size() - 1));
     check("TypeScript in a folder", m.name(d + "foo/index.tsx"), "user plugin 2 of 2");
     check("... and what it imports", m.name(d + "foo/ui/Button.tsx"), "user plugin 2 of 2, file 2");

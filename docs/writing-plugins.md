@@ -314,6 +314,8 @@ Details:
 - Cinder skips disabled plugins. Enabling a plugin loads it. Disabling it stops the plugin. Restart Discord to unload the code.
 - A plugin can import files that it names in quotes (`"./helper"`). A path put together while it runs
   (`import("./" + name)`) is refused because the new file was never approved.
+- Write these paths with `/`, as seen from the file that imports (`"./ui/Row"`, `"../shared/list"`). Imports that are no path
+  next to the plugin are left out: with a `\` or a `:` in them, or with more `../` than there are folders.
 - A user plugin can replace a built-in plugin, in whole or in part: [Change a built-in plugin](#change-a-built-in-plugin).
 - User plugins can use C++ on Windows x64. Keep `native.cpp` in the plugin folder. Cinder asks before building on your computer and
   requires both "Development mode" and "Native code (C++)". It loads approved code on the next start (`core/user_native.h`).

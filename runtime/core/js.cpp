@@ -1480,6 +1480,10 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
         std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
         if (p.rfind("user:", 0) == 0) {
             p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
+            if (p.empty()) {
+                JS_ThrowReferenceError(ctx, "%s", userplugins::left_out(n).c_str());
+                return nullptr;
+            }
             const std::string file = userplugins::resolve(p, [](const std::string& f) { return g_user_files.count(f) > 0; });
             out = "user:" + (file.empty() ? p : file);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
@@ -1751,15 +1755,25 @@ userplugins::PluginSources& plugin_sources() {
     static userplugins::PluginSources& all = *new userplugins::PluginSources(cinder_js_files);
     return all;
 }
+// The checksums of the texts that g_user_files was made from, by path.
+std::map<std::string, std::string> g_user_texts;
 // The plugin's files into g_user_files. Only what the user allowed gets here (userplugins::Loader).
 bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
     std::unique_ptr<translate::Translator> own;
     if (!g_translator) own = new_translator();
     translate::Translator& t = own ? *own : *g_translator;
-    std::map<std::string, std::string> files;
+    std::map<std::string, std::string> files, texts;
     if (p.entry.find('\x01') != std::string::npos) g_user_modules.later(p.entry, p.number);
+    // A file outside of the plugins folder has the same path after a change (userplugins::moved). When one of them has another
+    // text now, all of these are loaded again, as they can import each other. Who has them already keeps the old ones.
+    bool changed = false;
     for (const auto& [path, src] : p.files) {
-        if (g_user_files.count(path)) continue;   // another plugin's too
+        const auto was = g_user_texts.find(path);
+        changed = (was != g_user_texts.end() && was->second != (texts[path] = userplugins::sha256(src))) || changed;
+    }
+    const auto again = [&](const std::string& path) { return changed && path != p.entry && path != p.native; };
+    for (const auto& [path, src] : p.files) {
+        if (g_user_files.count(path) && !again(path)) continue;   // another plugin's too
         if (translate::ending(path).empty()) { files.emplace(path, src); continue; }
         const auto ahead = g_translated.find(path);
         translate::Result r = ahead != g_translated.end() && ahead->second.first == src ? std::move(ahead->second.second) : t.file(src, path);
@@ -1769,7 +1783,12 @@ bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
         vp_log("js: %s can't be translated, line %d", name.c_str(), r.line);   // (what is wrong can quote the code)
         return false;
     }
-    g_user_files.merge(files);
+    for (auto& [path, code] : files) {
+        if (g_user_files.count(path)) g_user_modules.renew(path);
+        std::string& text = texts[path];
+        g_user_texts[path] = text.empty() ? userplugins::sha256(p.files.at(path)) : std::move(text);
+        g_user_files.insert_or_assign(path, std::move(code));
+    }
     return true;
 }
 
@@ -1916,7 +1935,15 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     d.ask = g_dev_dir.empty();   // whoever works on Cinder's own JavaScript changes files all the time
     d.read = [](const std::string& p, std::string& out) {
         // A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
-        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && std::filesystem::file_size(upath(p), kind) <= userplugins::kMaxBytes && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+    };
+    d.size = [](const std::string& p) -> uint64_t {
+        try {
+            std::error_code kind;
+            if (!std::filesystem::is_regular_file(upath(p), kind)) return 0;
+            const uint64_t n = std::filesystem::file_size(upath(p), kind);
+            return kind ? 0 : n;
+        } catch (const std::exception&) { return 0; }
     };
     if (!all.empty()) all.into(d);
     return d;
