@@ -25,6 +25,7 @@ pub mod settings;
 pub mod sites;
 pub mod tasks;
 pub mod text;
+pub mod theme_media;
 pub mod themes;
 pub mod toast;
 pub mod util;
@@ -189,6 +190,12 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("friends_page", "pages", pages::symbol),
     ("asset_embedded_get", "pages", pages::symbol),
     ("paint_quad", "pages", quads::symbol),
+    ("voice_sound_play", "theme_media", theme_media::symbol),
+    ("voice_sound_loop", "theme_media", theme_media::symbol),
+    ("boost_peek_lottie", "theme_media", theme_media::symbol),
+    ("boost_row_lottie", "theme_media", theme_media::symbol),
+    ("tray_icon_load", "theme_media", theme_media::symbol),
+    ("paint_svg_inner", "text", text::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -219,6 +226,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (gateway::fields, Some("gateway")),       // ws_message_tag
+    (theme_media::fields, Some("theme_media")),   // voice_sound_bytes
 ];
 
 pub struct Found {
@@ -566,11 +574,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_147() {
+    fn symbols_are_unique_and_153() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 147);
+        assert_eq!(n.len(), 153);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 147);
+        assert_eq!(n.len(), 153);
     }
 }
