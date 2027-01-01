@@ -461,14 +461,14 @@ there. Only a local folder needs no signature. That is for tests: a dry run or `
 For every release:
 
 1. Make the folder (`tools/release.py`) and test it, as a local folder (`CINDER_ALLOW_LOCAL=1`).
-2. `python install/sign_release.py look OUT/dl` prints the code of the tested folder. It is the SHA-256 of
-   `SHA256SUMS`, so it changes with every file.
+2. `python install/sign_release.py look OUT/dl` prints what the folder is (version, build, systems, and the manifest's files with
+   their SHA-256) and the code of the tested folder. The code is the SHA-256 of `SHA256SUMS`, so it changes with every file.
 3. `python install/sign_release.py sign OUT/dl --tested CODE` checks that nothing changed since, that both
    manifests say the same as the files, and that the installers and the Linux updater in the folder know this
    key. It looks at the release that is online at the same address and stops when this one would take a system away (`--drop SYSTEM` when that is
    meant). On a machine without internet, `--online ../rel/online` reads the copy instead. Only then it asks for the private key, from the clipboard or pasted. It shows and stores nothing of it.
    It has to be an OpenSSH key without a passphrase. Then it signs, and checks both signatures with the public
-   key, with its own code and with OpenSSH. The last line is `ALL GOOD: ...`, or `STOP: ...` with the reason.
+   key, with its own code and with OpenSSH. Right before the key it prints the same as `look`: compare it with what you mean to sign. The last line is `ALL GOOD: ...`, or `STOP: ...` with the reason.
 4. Upload the whole folder with `manifest.json.sig` and `manifest.txt.sig`, and switch it over at once. They are
    not in `SHA256SUMS`, which was there first.
 5. Install and update from the server once before it is announced.
