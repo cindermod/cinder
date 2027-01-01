@@ -420,7 +420,7 @@ GROUPS = [
     ("chat", ("ui_site_chatbar_", "composer_", "submit_", "autocomplete_", "entity_", "rich_text_set",
               "reset_composer", "jump_rejection_", "message_deleted_", "click_", "msg_", "header_", "reply_", "char_counter_", "hover_bar_",
               "chat_pane_", "emoji_", "relative_time_", "typing_dots_", "quick_reactions_",
-              "masked_link_", "gif_picker_", "gif_tab_", "picker_", "staged_")),
+              "masked_link_", "spoiler_", "gif_picker_", "gif_tab_", "picker_", "staged_")),
     ("text drawing", ("text_", "wrapped_line_", "shaped_line_", "rich_text_glyph", "paint_", "icon_names",
                       "display_name_")),
     ("widgets", ("ui_", "div_element_", "user_panels_", "scroll_handle_", "slider_", "smol_str_", "a11y_")),
