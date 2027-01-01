@@ -34,9 +34,12 @@ prepare() {
   ln -s "$lib" "$at/lib-ö/libcinder.so"
 }
 # launch on|off TEXT FILE [second]: starts the stand-in there, up to TEXT in FILE. on|off: crash reports afterwards.
+# Discord's "No Access" page is open then where the map is right, unless $access says "asks" (core/app_access.h).
 launch() {
+  opens=asks
+  [ "$1" = on ] || opens=${access:-open}
   preload="$san$at/lib-ö/libcinder.so:$dir/other.so"
-  if env -i HOME="$at/Jörg" XDG_RUNTIME_DIR="$at/run" PATH="$at/none" ASAN_OPTIONS=detect_leaks=0 CINDER_DATA_DIR="$data" \
+  if env -i HOME="$at/Jörg" XDG_RUNTIME_DIR="$at/run" PATH="$at/none" ASAN_OPTIONS=detect_leaks=0 CINDER_DATA_DIR="$data" TEST_ACCESS="$opens" \
     CINDER_TARGET="$dir/phoenix" LD_PRELOAD="$preload" "$dir/phoenix" run "$1" "${4:+$preload}" "$3" "$2"
   then :; else fail "ended with $?"; fi
 }
@@ -105,6 +108,24 @@ on=$(grep -c "js info: plugin .* started" "$log" || true)
 off=$(sed -n 's/.*features: \([0-9]*\) plugin(s) can do nothing here.*/\1/p' "$log")
 if [ "${off:-0}" -gt 0 ] && [ $((on + off)) = $((plugins + 1)) ]; then echo "PASS log: $on plugins started, $off can do nothing here"
 else fail "log: $on plugins started and ${off:-no word of any} can do nothing here, of $((plugins + 1))"; fi
+
+# Discord's "No Access" page: open without a word about it (above, and here with a launcher.json about something else), left
+# alone after a no, after a file that may have said no, and where the place isn't what the map says.
+access_start() {   # access_start NAME open|asks LAUNCHER_JSON LOG [SED]
+  prepare "$1"
+  "$dir/phoenix" map | sed "${5:-}" > "$at/lib-ö/vp-symbols.json"
+  mkdir -m 700 "$data"
+  printf '%s\n' "$3" > "$data/launcher.json"
+  access=$2
+  start off "js: plugins started in "
+  access=
+  expect "$4"
+}
+access_start access-open open '{"updates": "off"}' "access: open: "
+access_start access-left asks '{"updates": "off", "app_access": false}' "stays as it is, as the user chose"
+access_start access-cut-short asks '{"updates": "off", "app_access": fal' "launcher.json can't be read"
+access_start access-not-found asks '{}' "Cinder can't find the place on this version of Discord" 's/app_access_answer/another_symbol/'
+access_start access-other-bytes asks '{}' "Cinder can't find the place on this version of Discord" 's/"head": "0f94c0/"head": "0f95c0/'
 
 # Opened again while the last one still ends: that one has Cinder's lock, and Phoenix's own is free (platform/linux/first.cpp)
 held() {   # held COMMAND...: it holds the lock until it ends

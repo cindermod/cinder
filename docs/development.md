@@ -158,6 +158,7 @@ if Phoenix changes it.
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. It says if Discord starts with Cinder, and if not, why. |
 | `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
 | `cinder --links on` or `off` | Open `discord://` links in Discord with Cinder, or give them back to the app that had them. |
+| `cinder --app-access off` or `on` | Leave Discord's "No Access" page as it is, or get past it (the default). From Discord's next start on. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
