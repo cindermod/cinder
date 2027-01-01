@@ -195,6 +195,16 @@ inline std::string node_module(std::string name) {
         if (first == n) return "This plugin uses Node's \"" + name + "\", which Cinder doesn't have.";
     return "";
 }
+// The folders of Vencord's source, and of its forks', that a plugin imports from ("@utils/misc"). What Cinder doesn't have of
+// them gets a stand-in (core/stand_ins.h), and the report says so (tools/plugin-report/facts.mjs reads this list).
+inline constexpr const char* kVencordFolders[] = {"api", "components", "debug", "equicord", "main", "shared", "utils", "vencord", "vesktop", "webpack",
+    "plugins", "equicordplugins", "testcordplugins", "userplugins", "vencordplugins"};
+inline bool vencord_module(const std::string& name) {
+    if (name == "~plugins") return true;
+    if (name.empty() || name[0] != '@' || name.size() > 200) return false;
+    const std::string folder = name.substr(1, name.find('/') - 1);
+    return std::any_of(std::begin(kVencordFolders), std::end(kVencordFolders), [&](const char* f) { return folder == f; });
+}
 inline std::string library_missing(const std::string& own, const std::string& name) {
     if (std::string why = node_module(name); !why.empty()) return why;
     return "it needs the library \"" + name + "\", which isn't there. " +
@@ -790,6 +800,7 @@ public:
     std::map<std::string, size_t> by_name;            // the name on the Plugins page -> items
     std::set<std::string> seen_on;                    // the plugins that were on when their switch was last looked at
     std::map<std::string, std::string> notes;         // Disk::notes
+    std::map<std::string, std::string> asked;         // name -> what asked_for() made of it, a sentence for its page
     std::set<std::string> own;                        // the names of Cinder's own plugins, from before any file here ran
     std::map<std::string, std::string> own_versions;  // ... their versions, where they have one
     std::set<std::string> fixed{"Settings", "Updater", "NoTrack"};   // ... those that nothing can replace
@@ -1315,8 +1326,36 @@ public:
         if (it == by_name.end()) return "";
         const Item& u = items[it->second];
         const auto more = notes.find(u.files.key);
-        const std::string note = own_note(name, u);
-        return more == notes.end() ? note : note + (note.empty() ? "" : " ") + more->second;
+        std::string note = own_note(name, u);
+        const auto lacks = asked.find(name);
+        for (const std::string* s : {more == notes.end() ? nullptr : &more->second, lacks == asked.end() || !u.problem.empty() ? nullptr : &lacks->second})
+            if (s) note += (note.empty() ? "" : " ") + *s;
+        return note;
+    }
+
+    // What it asked for while it ran and Cinder doesn't have (js/cinder.js askedFor). names: with a space between them, from the
+    // plugin's code, so only what looks like a name gets on its page. failed: that ended its start. True when the page says more.
+    bool asked_for(const std::string& name, const std::string& names, bool failed) {
+        if (!by_name.count(name)) return false;
+        std::vector<std::string> all;
+        size_t more = 0;
+        for (size_t i = 0; i < names.size();) {
+            const size_t e = std::min(names.find(' ', i), names.size());
+            const std::string one = names.substr(i, e - i);
+            i = e + 1;
+            const bool fine = !one.empty() && one.size() <= 48 && one.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$@~./-") == std::string::npos;
+            if (fine && all.size() < 4) all.push_back(one);
+            else if (!one.empty()) more++;
+        }
+        std::string text;
+        for (size_t i = 0; i < all.size(); i++) text += (i == 0 ? "" : i + 1 == all.size() && !more ? " and " : ", ") + all[i];
+        if (more) text += all.empty() ? "something" : " and " + std::to_string(more) + " more";
+        if (!text.empty()) text = failed ? plugin_notes::short_name(name) + " can't start: it asks for " + text + ", which Cinder doesn't have."
+                                         : "While it ran, it asked for " + text + ", which Cinder doesn't have. Nothing happened there.";
+        std::string& now = asked[name];
+        if (now == text) return false;
+        now = text;
+        return true;
     }
 
     // Before the plugin of this name starts or stops: one whose code has not run is loaded or asked about when it is switched on.

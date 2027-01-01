@@ -1,5 +1,6 @@
 // The constants that Vencord's build writes into a plugin's code, for the user's own plugins: what is true in Cinder.
 import { version } from "cinder/version";
+import "cinder/page";
 
 const now = {
     IS_WEB: false, IS_EXTENSION: false, IS_USERSCRIPT: false,

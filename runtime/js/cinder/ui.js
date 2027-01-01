@@ -267,7 +267,7 @@ function convert(node, out, clicks, target) {
     if (typeof node !== "object") return;
     if (node[OWNED]) { C.runAs(node.owner, convert, undefined, node.tree, out, clicks, node.target ?? target); return; }
     const p = node.props ?? {};
-    if (typeof node.type === "function") { convert(node.type(p), out, clicks, target); return; }
+    if (typeof node.type === "function") { if (!C.drawsNothing(node.type)) convert(node.type(p), out, clicks, target); return; }
     if (node.type === "svg" || node.type === "phoenix-icon") {
         if (C.host?.full()) { const icon = iconNode(node); if (icon) out.push(icon); return; }
         const s = C.iconOf?.(node);
@@ -473,6 +473,7 @@ export function addSlotRenderer(slot, fn) {
     slots.get(slot).renderers.add(C.claim(fn));   // renders under the owner that added it
     schedule();
 }
+C.isSlotEmpty = slot => !slots.get(slot)?.last;
 export function removeSlotRenderer(slot, fn) {
     const s = slots.get(slot);
     if (!s) return;
@@ -601,7 +602,7 @@ C.uiClick = (id, button, mods = 0) => {
             button: +button === 2 ? 2 : 0, ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8),
             preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null,
         });
-    } catch (e) { C.report?.("ui click", e); }
+    } catch (e) { C.report?.("ui click", e); if (+button < 3) C.sayRefused?.(e); }
     schedule(true);
 };
 

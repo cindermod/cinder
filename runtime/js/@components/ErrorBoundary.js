@@ -24,7 +24,7 @@ function render(children, props) {
 function ErrorBoundary(props) {
     return render(props?.children, props);
 }
-ErrorBoundary.wrap = (Component, opts = {}) => props => render(() => Component(props), opts);
+ErrorBoundary.wrap = (Component, opts = {}) => props => render(() => C.drawsNothing?.(Component) ? null : Component(props), opts);
 
 export default ErrorBoundary;
 export { ErrorBoundary };

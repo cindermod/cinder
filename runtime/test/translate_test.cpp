@@ -5,6 +5,7 @@
 // test, of Cinder's own, and how long it takes. test/plugin_report_test.mjs has the rest of its rules.
 // Build and run: test\translate_test.cmd (after build.cmd), test/translate_test.sh (after build.sh). It opens nothing.
 #include "core/plugin_report.h"
+#include "core/stand_ins.h"
 #include "core/translate.h"
 #include "core/user_modules.h"
 #include "core/user_plugins.h"
@@ -57,11 +58,25 @@ static void start_thread(size_t stack, std::function<void()> fn) {
 
 // ---- Cinder's engine, as core/js.cpp sets it up, without Discord
 static UserModules modules;
-static std::map<std::string, std::string> user_files;
+static std::map<std::string, std::string> user_files, stand_in_files;
+static stand_ins::StandIns parts;
+// The module for what a user's file imports from `n` when something of it is missing, else "".
+static std::string stand_in(const std::string& b, const std::string& n, bool there) {
+    if (b.rfind("user:", 0) != 0) return "";
+    const std::string file = b.substr(5), mine = modules.name(file), src = parts.module(file, n, there, mine.substr(0, mine.find(", file ")));
+    if (src.empty()) return "";
+    stand_in_files[file + "\x02" + n] = src;
+    return modules.name(file + "\x02" + n);
+}
+static std::string cinders(const std::string& n) { return "js/" + n + (n.size() > 3 && n.compare(n.size() - 3, 3, ".js") == 0 ? "" : ".js"); }
+static bool is_cinders(const std::string& n) { std::string text; return n == "cinder/version" || read_file(root + cinders(n), text); }
 static char* normalize(JSContext* ctx, const char* base, const char* name, void*) {
     std::string n = name, b = base ? base : "", out;
     if (const std::string* p = modules.path(b)) b = "user:" + *p;
-    if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) out = "js/" + n + (n.size() > 3 && n.compare(n.size() - 3, 3, ".js") == 0 ? "" : ".js");
+    if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
+        out = is_cinders(n) ? stand_in(b, n, true) : n;
+        if (out.empty()) out = cinders(n);
+    }
     else if (userplugins::relative(n)) {
         std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
         if (p.rfind("user:", 0) == 0) {
@@ -70,8 +85,15 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
             out = f.empty() && userplugins::style_sheet(n) ? "js/cinder/styleSheet.js" : modules.name(f.empty() ? p : f);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
     } else out = n;
-    if (std::string text; b.rfind("user:", 0) == 0 && out == n) {
+    if (std::string text; b.rfind("user:", 0) == 0 && out == n && n == "electron" && userplugins::library(modules.own_folder(b.substr(5)), n, [](const std::string& x) { return user_files.count(x) > 0; }).empty()) out = "js/cinder/electron.js";
+    else if (b.rfind("user:", 0) == 0 && out == n) {
         const std::string own = modules.own_folder(b.substr(5)), f = userplugins::library(own, n, [](const std::string& x) { return user_files.count(x) > 0; });
+        if (std::string part = f.empty() && !userplugins::style_sheet(n) ? stand_in(b, n, false) : ""; !part.empty()) {
+            out = part;
+            char* r = (char*)js_malloc(ctx, out.size() + 1);
+            memcpy(r, out.c_str(), out.size() + 1);
+            return r;
+        }
         if (f.empty() && !userplugins::style_sheet(n)) { JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str()); return nullptr; }
         out = f.empty() ? "js/cinder/styleSheet.js" : modules.name(f);
     }
@@ -82,7 +104,8 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
 static JSModuleDef* loader(JSContext* ctx, const char* name, void*) {
     std::string src;
     const std::string* p = modules.path(name);
-    if (p && user_files.count(*p)) src = user_files[*p];
+    if (p && stand_in_files.count(*p)) src = stand_in_files[*p];
+    else if (p && user_files.count(*p)) src = user_files[*p];
     else if (!strcmp(name, "js/cinder/version.js")) src = "export const version = \"0.0.0\"; export const gitHash = \"test\";";
     else if (p || !read_file(root + name, src)) { JS_ThrowReferenceError(ctx, "no module '%s'", name); return nullptr; }
     JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
@@ -140,6 +163,16 @@ struct Engine {
         return out;
     }
 };
+
+// As core/js.cpp learn_modules(): what these files import, and what Cinder's modules have.
+static void learn(Engine& e, const std::map<std::string, std::string>& files) {
+    for (const auto& f : files) parts.read(f.first, user_files[f.first]);
+    const auto unknown = parts.unknown(files, is_cinders);
+    if (unknown.empty()) return;
+    const std::string err = e.module("js/names.js", stand_ins::StandIns::question(unknown));
+    check("the names of Cinder's modules", err.empty(), err);
+    parts.known(nlohmann::json::parse(e.eval("__cinder.moduleNames()"), nullptr, false));
+}
 
 int main(int argc, char** argv) {
     root = argc > 1 ? argv[1] : ".";
@@ -217,7 +250,7 @@ int main(int argc, char** argv) {
         r = of({{"/u/a/index.tsx", send}, {"/u/a/b.ts", "const a = = 1;"}, {"/u/a/c.js", std::string(200000, '[')}, {"/u/a/d.js", "x"}});
         check("files that nothing imports can have mistakes", r == "clear", r);
         r = of({{"/u/a/index.tsx", "import \"./b\"; import \"./c\"; import \"@api/Gone\";\n" + send}, {"/u/a/b.ts", "const a = = 1;"}, {"/u/a/c.js", std::string(200000, '[')}});
-        check("one with a mistake is unread, and the reason in another is still there", r == "stops !module:@api/Gone", r);
+        check("one with a mistake is unread, and the reason in another is still there", r == "unread module:@api/Gone", r);
         r = of({{"/u/a/index.js", std::string(200000, '[')}});
         check("only brackets", r == "unread", r);
         std::string big;
@@ -301,6 +334,7 @@ int main(int argc, char** argv) {
             verdicts[r.verdict] += " " + name;
             check(name + ": what stops it", r.verdict != "stops" && r.verdict != "unread", r.lines.empty() ? r.verdict : r.lines[0].kind + (r.lines[0].names.empty() ? "" : " " + r.lines[0].names[0]));
         }
+        learn(user, p.files);
         for (Engine* e : {&built, &user})
             e->eval("globalThis.__n = __cinder.plugins.length; __cinder.beginUser()");
         const std::string err = built.module("plugins/" + name + "/index.js", src);
@@ -346,6 +380,66 @@ int main(int argc, char** argv) {
         check("their values", c == "[false,false,false,false,false,false,false,false,false,true,true,\"0.0.0\"]", c);
     }
     check("compared every plugin", size_t(same) == names.size());
+    check("nothing that Cinder's own plugins import is missing", stand_in_files.empty(), stand_in_files.empty() ? "" : stand_in_files.begin()->first);
+    {
+        // What one of the user's own imports of Vencord's and Cinder doesn't have (core/stand_ins.h, js/cinder/standin.js)
+        Engine e;
+        const std::string a = dir + "/askerOne/index.js", helper = dir + "/askerOne/help.js", b = dir + "/askerTwo/index.js";
+        modules.later(a, 901), modules.later(b, 902);
+        const std::string use = "const why = f => { try { f(); return 'nothing'; } catch (e) { return e.message; } };\n";
+        auto run = [&](const std::string& entry, std::map<std::string, std::string> files) {
+            for (const auto& [path, text] : files) user_files[path] = text;
+            learn(e, files);
+            e.eval("__cinder.beginUser('{}', '[]', '[]', " + nlohmann::json(modules.name(entry)).dump() + ")");
+            const std::string err = e.module(modules.name(entry), user_files[entry]);
+            e.eval("__cinder.endUser(" + std::string(err.empty() ? "'1'" : "''") + ")");
+            return modules.readable(err);
+        };
+        auto lacks = [](const std::string& what) { return "This plugin uses " + what + ", which Cinder doesn't have."; };
+        std::string err = run(a, {{a, use + "import D, { thing as renamed } from '@plugins/gone';\nimport * as W from '@webpack/common';\nimport { React, GoneStore } from '@webpack/common';\nimport { help } from './help';\nimport '@equicordplugins/other';\n"
+                "const { AlsoGone } = W, top = GoneStore.Types.A;\n"
+                "globalThis.__a = { why, GoneStore, W, D, f: { def: () => D(), named: () => renamed.x, star: () => W.GoneToo.x(), star2: () => AlsoGone(), top: () => `${top}`, store: () => new GoneStore(), json: () => JSON.stringify({ a: [GoneStore] }), json2: () => JSON.stringify(GoneStore),"
+                " text: () => 'a' + GoneStore, key: () => ({ [GoneStore]: 1 }), list: () => [...GoneStore], take: () => { const [x] = GoneStore; }, spread: () => ({ ...GoneStore }), rest: () => { const { ...x } = GoneStore; }, copy: () => Object.assign({}, GoneStore),"
+                " keys: () => Object.entries(GoneStore), from: () => Array.from(GoneStore), loop: () => { for (const k in GoneStore); }, of: () => new Map(GoneStore), inst: () => ({}) instanceof GoneStore, less: () => GoneStore < 1, same: () => GoneStore == 'x', num: () => Math.max(GoneStore), set: () => { GoneStore.x = 1; },"
+                " re: () => 'abc'.replace('b', GoneStore), test: () => /a/.test(GoneStore), date: () => new Date(GoneStore), url: () => encodeURIComponent(GoneStore), sort: () => [3, 2].sort(GoneStore), bytes: () => new Uint8Array(GoneStore), big: () => BigInt(GoneStore), sym: () => Symbol(GoneStore), reflect: () => Reflect.construct(GoneStore, []), bind: () => GoneStore.call(null) },"
+                " react: React === __cinder.React || !!React.createElement, help, run: async () => { await null; const m = await import('@plugins/later'); return [why(() => m.start()), why(() => m.default())].join('|'); } };\n"
+                "class Mine extends GoneStore { } globalThis.__a.Mine = Mine;\nimport definePlugin from '@utils/types';\nexport default definePlugin({ name: 'AskerOne', authors: [], description: 'x' });"},
+            {helper, "import { GoneStore, GoneInHelper } from '@webpack/common';\nexport const help = () => [GoneStore, () => GoneInHelper()];"}});
+        check("a plugin that imports what Cinder doesn't have loads", err.empty(), err);
+        const std::string store = lacks("Vencord's GoneStore");
+        const std::pair<const char*, std::string> want[] = {{"def", lacks("code of another plugin (gone: gone)")}, {"named", lacks("code of another plugin (gone: thing)")}, {"star", lacks("Vencord's GoneToo")}, {"star2", lacks("Vencord's AlsoGone")}, {"top", lacks("Vencord's GoneStore.Types.A")}};
+        for (const auto& [f, w] : want) { const std::string got = e.eval(std::string("__a.why(__a.f.") + f + ")"); check(std::string("a part that isn't there: ") + f, got == w, got); }
+        const std::string others = e.eval("Object.keys(__a.f).slice(5).map(k => [k, __a.why(__a.f[k])]).filter(([, t]) => t !== " + nlohmann::json(store).dump() + ").map(x => x.join(': ')).join('; ')");
+        check("whatever the plugin does with it, it gets no value", others.empty(), others);
+        check("what the module has is Cinder's own", e.eval("__a.react + ' ' + (typeof __a.W.useState)") == "true function");
+        check("the same part in another file of the plugin is the same", e.eval("(__a.help()[0] === __a.GoneStore) + ' ' + __a.why(__a.help()[1])") == "true " + lacks("Vencord's GoneInHelper"));
+        check("a class made from it", e.eval("__a.why(() => new __a.Mine())") == store, e.eval("__a.why(() => new __a.Mine())"));
+        check("it is no promise", e.module("js/t1.js", "globalThis.__p = (await __a.GoneStore) === __a.GoneStore && (await Promise.resolve(__a.D)) === __a.D;").empty() && e.eval("String(__p)") == "true");
+        err = e.module("js/t2.js", "globalThis.__p = await __a.run();");
+        check("one imported while it runs, after an await", e.eval("String(__p)") == lacks("code of another plugin (later: start)") + "|" + lacks("code of another plugin (later: later)"), err + e.eval("String(__p)"));
+        err = run(b, {{b, use + "import { OnlyTwo } from '@webpack/common';\nglobalThis.__b = { why, OnlyTwo };"}});
+        check("another plugin has its own", err.empty() && e.eval("__b.why(() => __b.OnlyTwo())") == lacks("Vencord's OnlyTwo"), err);
+        err = run(b, {{b, "import { OnlyTwo } from '@webpack/common';\nconst all = OnlyTwo.map(x => x);"}});
+        // (the version is another module: the engine keeps the one it has)
+        modules.later(dir + "\x01" "1/askerTwo/index.js", 902);
+        const std::string next = dir + "\x01" "1/askerTwo/index.js";
+        err = run(next, {{next, use + "import { OnlyTwo, React } from '@webpack/common';\nglobalThis.__c = { why, OnlyTwo };"}});
+        check("a new version of it has new ones", err.empty() && e.eval("(__c.OnlyTwo === __b.OnlyTwo) + __c.why(() => __c.OnlyTwo())") == "false" + lacks("Vencord's OnlyTwo"), err);
+        modules.later(dir + "\x01" "2/askerTwo/index.js", 902);
+        const std::string third = dir + "\x01" "2/askerTwo/index.js";
+        err = run(third, {{third, "import { OnlyTwo } from '@webpack/common';\nconst all = OnlyTwo.map(x => x);"}});
+        check("one that needs it at its top doesn't load, and says what it is", err.find(lacks("Vencord's OnlyTwo.map")) != std::string::npos, err);
+        // "@plugins/askerThree/ui" in askerThree's folder is its own file (the map of its files has it, as collect() finds it)
+        const std::string own = dir + "/askerThree/index.js", ui = dir + "/askerThree/ui.js";
+        modules.later(own, 904);
+        err = run(own, {{own, "import { go } from '@plugins/askerThree/ui';\nglobalThis.__d = go();"}, {ui, "export const go = () => 'its own';"}});
+        check("its own file under Vencord's name for it", err.empty() && e.eval("__d") == "its own", err);
+        for (const char* line : {"import { missing } from 'cinder/ui';", "import x from 'somelibrary';", "import { y } from './nowhere';"}) {
+            modules.later(dir + "\x01" "3/askerTwo/" + std::to_string(strlen(line)) + "/index.js", 903);
+            const std::string file = dir + "\x01" "3/askerTwo/" + std::to_string(strlen(line)) + "/index.js";
+            check(std::string("still no stand-in: ") + line, !run(file, {{file, line}}).empty());
+        }
+    }
     for (const auto& [v, n] : verdicts) printf("report %s:%s\n", v.c_str(), v == "clear" ? (" " + std::to_string(std::count(n.begin(), n.end(), ' '))).c_str() : n.c_str());
     printf("reports, translation included: %.1f ms for each plugin, the slowest %.0f ms, %zu KB of code\n", reading / std::max<size_t>(names.size(), 1), slowest, read_bytes >> 10);
     // Plugins of Cinder's that are C++ here have nothing of their own to do in a copy: the few that may say so.
@@ -363,7 +457,9 @@ int main(int argc, char** argv) {
         int count = 0;
         for (std::string n; in >> n; count++) {
             const bool missing = r.code.find("page:" + n + "\"") != std::string::npos || r.code.find("constant:" + n + "\"") != std::string::npos;
-            if (missing != (user.eval("typeof " + n) == "undefined")) wrong += " " + n;
+            // (js/cinder/page.js has these, and they do nothing: a report names them all the same)
+            const bool idle = n == "document" || n == "addEventListener" || n == "removeEventListener";
+            if (missing != (idle || user.eval("typeof " + n) == "undefined")) wrong += " " + n;
         }
         check("the names of a web page", r.ok && count > 100 && wrong.empty(), wrong);
     }

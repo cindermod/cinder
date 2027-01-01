@@ -158,7 +158,7 @@ check("the code that runs is the code that was checked, under its number", [run.
     taken.includes("for (const auto& [path, src] : p.files) {"), taken.includes("ahead->second.first == src"), /read_file|upath/.test(taken),
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
-    ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "g_user_modules.name(start)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
+    ['"js/boot.js"', '"js/names.js"', "const std::string& name", "g_user_modules.name(p.entry)", "g_user_modules.name(start)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
 // One that takes the place of Cinder's own: only with the name and the version that the question had.
 {
     const C = (await session()).C, tried = p => { try { C.definePlugin({ authors: [], ...p }); return "ok"; } catch (e) { return e.message; } };
@@ -295,7 +295,7 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     s.C.endUser();
     settings.set("Curious.enabled", true); s.C.syncOne("Curious");
     check("a plugin's JavaScript has no answer to it", answers, []);
-    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!(Cut|Fetch|Pick|Text|Review)$)/.test(n)), []);
+    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!(Cut|Asked|Fetch|Pick|Text|Review)$)/.test(n)), []);
     settings.delete("Curious.enabled");
     const page = fs.readFileSync(path.join(R, "ui/native_page.cpp"), "utf8");
     check("one place answers, and only the page's click leads there", [core, page].map(t => [t.split("g_user_plugins.answer(").length - 1, t.split("cinder_user_answer(").length - 1]), [[1, 1], [0, 1]]);

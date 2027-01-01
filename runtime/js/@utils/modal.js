@@ -65,11 +65,18 @@ const noWindows = () => console.warn("[Cinder] openModal: modals are not availab
 // Whether Phoenix took the modal.
 function tryOpen(key, render, options, owner) {
     const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
-    const renderer = () => render(props);
+    let lacks = "";
+    const renderer = () => C.refusedIn(() => render(props), words => { lacks = words; });
     // The modal renders (and its onCloseCallback runs) under the owner that opened it.
     open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, onDrawn: options?.onDrawn, onDropped: options?.onDropped, runs: options?.runs, owner });
     addSlotRenderer("modal:" + key, renderer);
     renderAll();   // the tree is ready before Phoenix first draws the modal
+    if (lacks && C.isSlotEmpty("modal:" + key)) {   // all that is in it is a part that Cinder doesn't have: no empty window
+        open.delete(key);
+        removeSlotRenderer("modal:" + key, renderer);
+        N.toast?.(lacks, "failure");
+        return true;
+    }
     if (N.modalOpen?.(key)) return true;
     open.delete(key);
     removeSlotRenderer("modal:" + key, renderer);

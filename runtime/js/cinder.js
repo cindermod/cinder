@@ -61,7 +61,7 @@
         "@utils": "Logger Queue clipboard constants css discord guards lazy lazyReact margins mergeDefaults misc modal onlyOnce react text types web",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native offNotice rest safeMode stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
+        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native offNotice page rest safeMode standin stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -83,7 +83,9 @@
     };
     const json = a => { try { return JSON.stringify(a) ?? String(a); } catch { return "(can't be read)"; } };
     const answerWords = status => Number.isInteger(status) ? `(an answer, status ${status})` : "(an object)";
+    const parts = new WeakMap(), refusals = new WeakMap();   // what a user's plugin asks for and Cinder doesn't have: below
     const fmt = (a, named) => isError(a) ? errorWords(a)
+        : typeof a === "function" && parts.has(a) ? `(${parts.get(a).name}, which Cinder doesn't have)`
         : typeof a === "string" ? (named && a ? "(a text)" : a)
         : named && typeof a === "symbol" ? "(a text)"
         : named && a && (typeof a === "object" || typeof a === "function") ? answerWords(read(a, "status"))
@@ -93,6 +95,7 @@
     const clean = s => s.replace(/(?<!\d)(?<!\d\.)\d{16,}/g, ":id").replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s\/?#"<>`]*@)?([\w.-]*(?::\d+)?)[^\s"<>`]*/gi, "$1$2");
     const log = level => (...args) => {
         let line;
+        if ((level === "warn" || level === "error") && args.some(a => !tellRefusal(a))) return;
         try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
         N.log(level, line);
     };
@@ -101,6 +104,7 @@
     // by: the plugin whose code it came from, where the caller knows it (what a promise was rejected with).
     function report(where, e, by) {
         console.error(`${where}:`, e);
+        if (refusals.has(e)) return;
         wentWrong(by ?? throwerOf(e), e);
     }
     // One of the user's plugins that has WRONGS errors or timeouts within a minute is switched off (core/user_plugins.h, cut()).
@@ -121,6 +125,69 @@
         let text = "";
         try { text = String(e?.message ?? e); } catch { }
         if (N.userPluginCut?.(name, text) && realFn("toast")) N.toast(`${shownName(name)} was switched off: too many errors. Its page in Cinder's settings says more.`, "failure");
+    }
+
+    // ---- what a user's plugin asks for and Cinder doesn't have ----------
+    // A missing part of Vencord's is a stand-in (cinder/standin.js, core/stand_ins.h), `document` is cinder/page.js. What they
+    // throw says what was asked for. That is no mistake the plugin makes over and over: it doesn't count for WRONGS, and the log
+    // has it once for each name. The plugin's page has the names (core/user_plugins.h page_note).
+    // parts: a stand-in -> it, refusals: an error -> it. it: { name, words or text, file }. file: what the engine calls the
+    // plugin's main file, where it is known.
+    const refusedTold = new Set();
+    const filePlugins = new Map();    // file -> the plugins it defined
+    const ASKED = 20;                 // names for each plugin
+    const askedOf = new WeakMap();    // plugin -> the names
+    function askersOf(it) {
+        const of = it.file && filePlugins.get(it.file);
+        if (owner !== null && fromUser.has(owner) && (!of || of.includes(owner))) return [owner];
+        if (of) return of;
+        // (after an await of its own the code has no owner: the file it is in says whose it is)
+        for (const [, place] of owner === null ? placesOf(read(new Error(), "stack")) : [])
+            for (const [file, names] of filePlugins) if (place === file || place.startsWith(`${file}, file `)) return names;
+        return [];
+    }
+    function askedFor(it, failed = "") {   // failed: the plugin whose start this ended
+        if (!fromUser.size || loadingUser(it)) return;   // (what stops a file from loading is said there)
+        for (const name of failed ? [failed] : askersOf(it)) {
+            const p = byName.get(name);
+            if (!p || !fromUser.has(name) || !p.started && !busy.has(name)) continue;
+            if (!askedOf.has(p)) askedOf.set(p, new Set());
+            const names = askedOf.get(p), before = names.size;
+            if (before < ASKED) names.add(it.name);
+            if (failed || names.size > before) N.userPluginAsked?.(name, failed ? it.name : [...names].join(" "), !!failed);
+        }
+    }
+    // The main file of the user's plugin whose code runs now, as the engine calls it, or "".
+    function userFile() {
+        if (loadingFile) return loadingFile.main;
+        if (owner !== null && fromUser.has(owner)) for (const [file, names] of filePlugins) if (names.includes(owner)) return file;
+        return "";
+    }
+    const loadingUser = it => loadingFile !== null && (it.file === undefined || it.file === loadingFile.main);
+    const wordsOf = it => it.text ?? `This plugin uses ${it.words}, which Cinder doesn't have.`;
+    let lastRefused = null;
+    function refusal(it) {
+        askedFor(it);
+        lastRefused = it;
+        const e = mistake(wordsOf(it));
+        refusals.set(e, it);
+        return e;
+    }
+    // Runs fn, and tells say what it asked for in vain: in words, or "".
+    function refusedIn(fn, say) {
+        lastRefused = null;
+        try { return fn(); } finally { say(lastRefused ? wordsOf(lastRefused) : ""); }
+    }
+    // Somebody clicked, and the log and the plugin's page are far from there.
+    const refusedWords = e => refusals.has(e) ? wordsOf(refusals.get(e)) : "";
+    const sayRefused = e => { if (refusals.has(e) && realFn("toast")) N.toast(refusedWords(e), "failure"); };
+    // Whether the log gets this error: each name once. Anything but a refusal: yes.
+    function tellRefusal(e) {
+        const it = refusals.get(e);
+        if (!it) return true;
+        const key = `${it.file ?? throwerOf(e) ?? ""}|${it.name}`;
+        if (refusedTold.has(key) || refusedTold.size > 1000) return false;
+        return !!refusedTold.add(key);
     }
 
     // ---- the host: what it is and what it can do -----------------------
@@ -559,6 +626,7 @@
     }
     // What a file of the user's registers while it loads belongs to no plugin yet. When its plugin is taken away, or a newer
     // file takes its place, that goes too.
+    let moduleNames = {};
     let loadingFile = null;            // { fns, timers, load } between beginUser and endUser
     const fileOf = new Map();          // plugin -> { fns: WeakSet, timers }
     const isOf = (fn, name) => (ownerOf(fn) === name || !!fileOf.get(name)?.fns.has(fn));
@@ -1375,7 +1443,8 @@
         };
         const authorIds = authors.map(idOf);
         return {
-            authors: authors.map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+            // (a fork's list of its authors can be missing: SomeDevs.Ann is Ann)
+            authors: authors.map(a => String(typeof a === "string" ? a : parts.get(a)?.name.split(".").at(-1) ?? a?.name ?? "?")),
             ...(authorIds.some(Boolean) ? { authorIds } : {}),
         };
     };
@@ -1463,7 +1532,12 @@
         globalThis.__cinder.currentPlugin = p.name;
         let failed = false;
         busy.add(p.name);
-        try { reportAsync(runAs(p.name, p.start ?? noop, p), `${p.name} start`, p.name); } catch (e) { failed = true; report(`${p.name} start`, e); }
+        if (askedOf.has(p)) N.userPluginAsked?.(p.name, [...askedOf.get(p)].join(" "), false);   // (its page may say that it can't start)
+        try { reportAsync(runAs(p.name, p.start ?? noop, p), `${p.name} start`, p.name); } catch (e) {
+            failed = true;
+            report(`${p.name} start`, e);
+            if (refusals.has(e)) askedFor(refusals.get(e), p.name);
+        }
         globalThis.__cinder.currentPlugin = undefined;
         if (failed) {
             // As Vencord: a plugin whose start() threw is not started (no hooks, no handlers). Its
@@ -1879,11 +1953,21 @@
         hookScope.effects.push([hk, effect, owner]);
     }
 
+    // A stand-in for a component that Cinder doesn't have. (nobody has one without plugins of their own: then h() doesn't look)
+    let someParts = false;
+    function newPart(made, it) { someParts = true; parts.set(made, it); }
+    function drawsNothing(type) {
+        const it = someParts ? parts.get(type) : undefined;
+        if (it) { askedFor(it); lastRefused = it; }
+        return !!it;
+    }
+
     // JSX factory (esbuild --jsx-factory=Cinder.h): components are plain functions of props.
     function h(type, props, ...children) {
         props = { ...(props ?? {}) };
         if (children.length) props.children = children.length === 1 ? children[0] : children;
-        return typeof type === "function" ? callComponent(type, props) : el(String(type), props);
+        if (typeof type !== "function") return el(String(type), props);
+        return drawsNothing(type) ? null : callComponent(type, props);
     }
     const Fragment = p => p?.children ?? null;
 
@@ -2435,7 +2519,8 @@
     function menuAction(pluginName, id) {
         const a = currentMenuAction(pluginName, id);
         if (typeof a?.fn !== "function") return;
-        try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`, a.owner); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
+        const wrong = e => { report(`${pluginName} menu action ${id}`, e, a.owner); sayRefused(e); };
+        try { const r = runAs(a.owner, a.fn); if (typeof r?.catch === "function") r.catch(wrong); } catch (e) { wrong(e); }
     }
 
     // Whether a plugin (or shared module) has its own INITIAL_GUILD handler or subscriber.
@@ -3095,6 +3180,7 @@
                 dropKeyCmds("the channel changed");
             return runFlux(type, () => ({ type, ...action }));
         },
+        userFile, newPart, refusal, refusedIn, refusedWords, sayRefused, askedFor, drawsNothing, loadingUser,
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
@@ -3285,14 +3371,15 @@
         // definePlugin() replaces the plugin of its name. endReload returns the names defined.
         beginReload() { reloading = []; },
         // What the core writes into the log of an error that nobody caught.
-        errorText: (e, loading) => clean(isError(e) ? errorWords(e, loading) : fmt(e, true)),
+        // "-": nothing, it is a missing part that the log names already.
+        errorText: (e, loading) => !loading && !tellRefusal(e) ? "-" : clean(isError(e) ? errorWords(e, loading) : fmt(e, true)),
         endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
         // may: { name: version } of Cinder's own plugins that it replaces. before: [name] of what it defined with its files
         // from before, which runs until endUser("1"). After endUser("") it goes on as if nothing had been.
-        beginUser(may, before, names) {
+        beginUser(may, before, names, main = "") {
             declaredNative = new Set(JSON.parse(names || "[]"));
             usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}")));
             olds = new Set(JSON.parse(before || "[]"));
@@ -3301,10 +3388,10 @@
             staged = [];
             nativeLoad++;
             nativeOfFile = null;
-            loadingFile = { fns: [], timers: [], load: nativeLoad };
+            loadingFile = { fns: [], timers: [], load: nativeLoad, main };
         },
         endUser(ok = "1", pending = "") {
-            const { fns, timers: ids, load } = loadingFile ?? { fns: [], timers: [] };
+            const { fns, timers: ids, load, main } = loadingFile ?? { fns: [], timers: [] };
             loadingFile = null;
             const next = staged;
             staged = null;
@@ -3321,8 +3408,10 @@
             }
             const names = new Set(defining ?? []);
             const file = { fns: new WeakSet(fns), timers: ids, load };
+            if (main && names.size) filePlugins.set(main, [...names]);
             for (const name of names) {
                 fileOf.set(name, file);
+                N.userPluginAsked?.(name, "", false);
                 if (nativeOfFile) nativeSides.set(name, nativeOfFile); else nativeSides.delete(name);
             }
             nativeOfFile = null;
@@ -3337,6 +3426,10 @@
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
         userNative(exports) { nativeOfFile = exports; },
+        // The names in Cinder's modules, for the imports of a user's plugin (core/stand_ins.h): __cinder.modulesHave is given the
+        // modules, moduleNames() says what they have. (also what is undefined now: it can be something later, like a notice)
+        modulesHave(modules) { moduleNames = Object.fromEntries(Object.entries(modules).map(([id, m]) => [id, Object.keys(m)])); },
+        moduleNames() { const all = JSON.stringify(moduleNames); moduleNames = {}; return all; },
         // The same for a plugin in runtime/plugins (tools/build_plugins.mjs).
         ourNative(name, exports, load) {
             if (!load) { nativeSides.set(name, exports); return; }

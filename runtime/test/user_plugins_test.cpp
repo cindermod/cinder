@@ -335,6 +335,19 @@ int main() {
         check("... and none where the place isn't known", lines_around(p, "x").empty() && lines_around(p, "other.ts, line 1: x").empty() && lines_around(p, "index.tsx, line 0: x").empty() && lines_around(p, "index.tsx, line 900: x").empty());
         check("one with patches for the web app: its page says so", t.l.page_note("Web").find("They do nothing") != std::string::npos);
         check("any other: nothing", t.l.page_note("Fine").empty() && t.l.page_note("None").empty());
+        {   // what it asked for while it ran and Cinder doesn't have
+            auto& l = t.l;
+            check("one that asks for a part that Cinder doesn't have", l.asked_for("Fine", "ColorPicker", false) && l.page_note("Fine") == "While it ran, it asked for ColorPicker, which Cinder doesn't have. Nothing happened there.");
+            check("... the same again is nothing new", !l.asked_for("Fine", "ColorPicker", false));
+            check("... for two", l.asked_for("Fine", "ColorPicker document.head", false) && l.page_note("Fine").find("for ColorPicker and document.head, which") != std::string::npos);
+            check("... for many", l.asked_for("Fine", "A B C D E F", false) && l.page_note("Fine").find("for A, B, C, D and 2 more, which") != std::string::npos);
+            check("... when that ended its start", l.asked_for("Fine", "ColorPicker", true) && l.page_note("Fine") == "Fine can't start: it asks for ColorPicker, which Cinder doesn't have.");
+            check("what doesn't look like a name isn't on its page", l.asked_for("Fine", "Ok <b>x</b> \xe2\x9c\x93 " + std::string(49, 'a'), false) && l.page_note("Fine").find("for Ok and 3 more, which") != std::string::npos);
+            check("... nor one alone", l.asked_for("Fine", "a\"b", false) && l.page_note("Fine").find("it asked for something, which") != std::string::npos);
+            check("with what its page says anyway", l.asked_for("Web", "ColorPicker", false) && l.page_note("Web").find("They do nothing") < l.page_note("Web").find("While it ran"));
+            check("nobody's name", !l.asked_for("None", "ColorPicker", false));
+            check("the next start takes it back", l.asked_for("Fine", "", false) && l.page_note("Fine").empty() && l.asked_for("Web", "", false));
+        }
         for (const char* n : {"Web", "broken.tsx"}) t.flip(n, false);
         t.end(); t.cut.clear(); t.start();
         check("... also while it is off, and an error is gone with the next start", !t.ran("web.tsx") && !t.l.page_note("Web").empty() && t.l.page_note("broken.tsx").empty());

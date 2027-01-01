@@ -60,6 +60,12 @@ const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id,
 // the reply target).
 const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 
+// What a listener left can be something that no request can have: a part of Vencord's that Cinder doesn't have (cinder/standin),
+// a BigInt. This throws then, before any of it counts, and the listener is left out like one that failed.
+const sendable = (m, o) => { JSON.stringify([m, o?.allowedMentions, o?.flags]); };
+
+const isSendable = c => { try { sendable(c.m, c.o); return true; } catch (e) { console.error("[MessageEvents] listener failed", e); return false; } };
+
 // Runs the listeners in order. True when one cancelled the message: that is final, the ones after it
 // aren't asked (what the host does with it: js/cinder.js httpStep). Where the host can't wait inside
 // the request, an async listener makes this a promise of that, and the listeners after it run when
@@ -204,7 +210,7 @@ const onSend = (base, key = SEND_KEY) => (body, info) => {
         };
         return { m, o, args: [channelId, m, o, props] };
     };
-    const keep = c => { unsilence(c.m, c.o); state.m = c.m; state.o = c.o; };
+    const keep = c => { sendable(c.m, c.o); unsilence(c.m, c.o); state.m = c.m; state.o = c.o; };
     const done = () => progress?.(sendBody(body, state.m, state.o));
     // The answers given at Enter by listeners that run here all the same (after one that is asked
     // again, as it read what the message turned out to have, or a promise still to come): each its
@@ -249,7 +255,7 @@ const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft,
     const [, , channelId, , messageId] = path.split("/");
     const state = { m: { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] } };
     const fresh = () => { const m = clone(state.m); return { m, args: [channelId, messageId, m] }; };
-    const keep = c => { state.m = c.m; };
+    const keep = c => { sendable(c.m); state.m = c.m; };
     const done = () => progress?.({ ...body, content: state.m.content });
     return thenDo(run(editListeners, "MessageEditHandler", fresh, keep, isAnswered ?? (() => false),
         done, o => running?.(o), "req:PATCH /channels/:id/messages/:id", pick, guardsLeft, finished, undefined, cancelledBy),
@@ -424,6 +430,7 @@ function step(run, i, atEnter) {
         let r;
         try {
             r = C.callOwned(l, undefined, ...c.args);
+            sendable(c.m, c.o);
         } catch (e) {
             if (c.rd.set || assumed(c.rd)) {   // (it failed on what it couldn't know yet): asked again on the request
                 c.rd.set = true;
@@ -452,7 +459,7 @@ function step(run, i, atEnter) {
             run.busy = { o, at: nowMs() };   // (the wait isn't time it was busy)
             if (!got.done) { later(run, i, r, c, o, st, before); return "WAIT"; }
             if (!liveAt(l, st)) { if (onceAt(run, i)) i--; continue; }   // switched off while it worked (on again: once more)
-            if (!got.ok) return notSent(o, "failed");
+            if (!got.ok || !isSendable(c)) return notSent(o, "failed");
             r = got.value;
         }
         if (r?.cancel) return cancelledAtEnter(o);
@@ -514,6 +521,7 @@ function later(run, i, r, c, o, st, before) {
         if (over || !end()) return;
         if (!liveAt(l, st)) return left();
         if (v?.cancel) { drop(run); cancelledAtEnter(o); return; }
+        if (!isSendable(c)) { drop(run); notSent(o, "failed"); return; }
         ended(run, l, st, c, v, before);
         goOn(i + 1);
     }, e => {

@@ -96,6 +96,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/features.h"
 #include "core/plugin_data.h"
 #include "core/plugin_notes.h"
+#include "core/stand_ins.h"
 #include "core/health.h"
 #include "core/file_writer.h"
 #include <cstdlib>
@@ -250,7 +251,7 @@ void log_exception(const char* where, bool loading = false) {
     const std::string line = g_error_log.line(g_ctx, e, loading);
     g_deadline = deadline;
     g_interrupted = interrupted;
-    vp_log("js: %s: %s", where, line.c_str());
+    if (line != "-") vp_log("js: %s: %s", where, line.c_str());   // ("-": cinder.js said it before, errorText)
     JS_FreeValue(g_ctx, e);
 }
 
@@ -1389,6 +1390,7 @@ JSValue n_plugin_data(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);   // below, with the plugins
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_asked(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_fetch(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_pick(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_text(JSContext*, JSValueConst, int, JSValueConst*);
@@ -1419,7 +1421,7 @@ void install_native() {
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginPick", n_user_plugin_pick, 1}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginReview", n_user_plugin_review, 0},
+        {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginAsked", n_user_plugin_asked, 3}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginPick", n_user_plugin_pick, 1}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginReview", n_user_plugin_review, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -1443,6 +1445,10 @@ std::map<std::string, std::string> g_user_files;
 constexpr const char* kNativeOf = "\x02native";
 constexpr const char* kOurNativeOf = "js/cinder/native of ";
 constexpr const char* kStyleSheet = "js/cinder/styleSheet.js";   // instead of a plugin's .css file
+// What of Vencord's the user's plugins import and Cinder doesn't have (core/stand_ins.h). Such a module is another one for each
+// file, "<the file><\x02><the name of the module>", and its source, which Cinder writes, is in g_stand_in_files.
+stand_ins::StandIns g_stand_ins;
+std::map<std::string, std::string> g_stand_in_files;
 // The name of the plugin's file or folder: "<root>/pet/ui/a.ts" and "<root>\x01" "3/pet/index.ts" are pet's.
 size_t end_of_item(const std::string& path) {
     const size_t at = path.find('/', g_user_modules.root().size());
@@ -1457,6 +1463,15 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     std::string n = name, b = base ? base : "";
     if (const std::string* p = g_user_modules.path(b)) b = "user:" + *p;
     std::string out;
+    auto stand_in = [&](bool there) {   // the module for this import when something of it is missing, else ""
+        if (b.rfind("user:", 0) != 0) return std::string();
+        const std::string file = b.substr(5), mine = g_user_modules.name(file);
+        const std::string src = g_stand_ins.module(file, n, there, mine.substr(0, mine.find(", file ")));
+        if (src.empty()) return std::string();
+        const std::string path = file + "\x02" + n;
+        g_stand_in_files[path] = src;
+        return "user:" + path;
+    };
     if (n == "cinder/native" && b.rfind("user:", 0) == 0) out = b.substr(0, 5 + end_of_item(b.substr(5))) + kNativeOf;
     else if (n == "cinder/native" && b.rfind("plugins/", 0) == 0) out = kOurNativeOf + b.substr(8, b.find('/', 8) - 8);
     else if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
@@ -1478,12 +1493,13 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
         const std::string file = userplugins::library(own, n, [](const std::string& f) { return g_user_files.count(f) > 0; });
         if (file.empty() && n == "electron") out = "js/cinder/electron.js";
         else if (file.empty() && userplugins::style_sheet(n)) out = kStyleSheet;
+        else if (std::string part = file.empty() ? stand_in(false) : ""; !part.empty()) out = part;
         else if (file.empty()) {
             if (out != n) JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
             else JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str());
             return nullptr;
         } else out = "user:" + file;
-    }
+    } else if (std::string part = stand_in(true); !part.empty()) out = part;
     if (out.rfind("user:", 0) == 0) out = g_user_modules.name(out.substr(5));
     char* r = (char*)js_malloc(ctx, out.size() + 1);
     memcpy(r, out.c_str(), out.size() + 1);
@@ -1510,7 +1526,8 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
             return nullptr;
         }
         src.replace(src.find(mark), mark.size(), json(key).dump(-1, ' ', true, json::error_handler_t::replace));
-    } else if (p) {
+    } else if (const auto part = p ? g_stand_in_files.find(*p) : g_stand_in_files.end(); part != g_stand_in_files.end()) src = part->second;
+    else if (p) {
         auto it = g_user_files.find(*p);
         if (it == g_user_files.end()) {   // (name: the engine's, without the path)
             JS_ThrowReferenceError(ctx, "cannot read module %s (a user plugin can import files it names in quotes, as \"./x\")", name);
@@ -1755,6 +1772,16 @@ bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
     return true;
 }
 
+// What its files import from Vencord's modules, and what those have in Cinder, before its code runs: an import finds both in
+// g_stand_ins. They are loaded for that, as the plugin would do it.
+void learn_modules(const userplugins::Plugin& p) {
+    for (const auto& file : p.files) if (const auto it = g_user_files.find(file.first); it != g_user_files.end()) g_stand_ins.read(it->first, it->second);
+    const auto unknown = g_stand_ins.unknown(p.files, [](const std::string& id) { std::string src; return source_of("js/" + id + ".js", src); });
+    if (unknown.empty()) return;
+    if (eval_entry("js/names.js", stand_ins::StandIns::question(unknown))) g_stand_ins.known(json::parse(json_from_js(call_cinder("moduleNames", {})), nullptr, false));
+    else vp_log("js: what Cinder's modules have isn't known, so a name that is missing in one stops a plugin");
+}
+
 // The JS thread has something to do for the plugins folder (user_plugins_turn).
 std::atomic<bool> g_user_work{false};
 // A stop can arrive while a change is being translated. Defer that step
@@ -1771,6 +1798,7 @@ userplugins::Host user_plugin_host() {
     h.run = [](const userplugins::Plugin& p, json& about, std::string& problem) {
         if (!take_user_files(p, problem)) return false;
         JsScope one(3000);
+        learn_modules(p);
         // A module may read its helpers before definePlugin. Identify the literal names it declares.
         json declared = json::array();
         if (!p.native.empty()) {
@@ -1779,7 +1807,7 @@ userplugins::Host user_plugin_host() {
         }
         call_cinder("beginUser", {json(p.replaces).dump(-1, ' ', false, json::error_handler_t::replace),
                                    json(p.before).dump(-1, ' ', false, json::error_handler_t::replace),
-                                   declared.dump(-1, ' ', false, json::error_handler_t::replace)});
+                                   declared.dump(-1, ' ', false, json::error_handler_t::replace), g_user_modules.name(p.entry)});
         // native.ts first, so that index.tsx finds its functions.
         const std::string start = p.native.substr(0, p.native.rfind('/') + 1) + "\x02start";
         bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
@@ -1983,6 +2011,16 @@ bool ask_notice_event(uint64_t id, const std::string& what) {
 // userPluginCut(name, error): cinder.js counted too many errors of this plugin. False when it is none of the user's.
 JSValue n_user_plugin_cut(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_NewBool(ctx, argc >= 2 && g_user_plugins.cut(arg_str(ctx, argv[0]), arg_str(ctx, argv[1])));
+}
+
+// userPluginAsked(name, names, failed): what it asked for while it ran and Cinder doesn't have, each with a space between, for its
+// page. failed: this ended its start.
+void show_user_note(const std::string& name);
+JSValue n_user_plugin_asked(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 3) return JS_UNDEFINED;
+    const std::string name = arg_str(ctx, argv[0]);
+    if (g_user_plugins.asked_for(name, arg_str(ctx, argv[1]), JS_ToBool(ctx, argv[2]) == 1)) post([name] { JsScope one(1000); show_user_note(name); });
+    return JS_UNDEFINED;
 }
 
 std::atomic<uint64_t> g_folder_changed{0};   // when it last did, 0: nothing new

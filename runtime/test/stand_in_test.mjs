@@ -1,0 +1,208 @@
+// What a plugin of the user's gets for a part of Vencord's that Cinder doesn't have (js/cinder/standin.js) and for `document`
+// (js/cinder/page.js): it can be named, and using it says so in words. It must not get into a message, a request, a setting or
+// a picture of Cinder's own. test/stand_ins_test.cpp has which imports get one, test/translate_test.cpp the import itself.
+// Run: node runtime/test/stand_in_test.mjs (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+
+const settings = new Map([["Cinder.welcomeSeen", "true"]]), logged = [], asked = [], cuts = [], requests = [], slots = new Map(), toasts = [], opened = [];
+let clock = 1000;
+const C = bootCinder({
+    now: () => clock,
+    log: (level, text) => { if (level === "error" || level === "warn") logged.push(text); },
+    pluginSettings: p => JSON.stringify(Object.fromEntries([...settings].filter(([k]) => k.startsWith(p + ".")).map(([k, v]) => [k.slice(p.length + 1), v]))),
+    settingGet: (p, k) => settings.get(`${p}.${k}`), settingSet: (p, k, v) => { settings.set(`${p}.${k}`, v); return true; },
+    pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
+    toast: text => { toasts.push(text); return true; }, uiSet: (slot, json) => { slots.set(slot, json); },
+    modalOpen: key => { opened.push(key); return true; }, composerAtEnter: () => true,
+    rest: (...a) => { requests.push(a); return "1"; },
+    userPluginCut: (name, text) => { cuts.push([name, text]); return true; },
+    userPluginAsked: (name, names, failed) => { asked.push([name, names, !!failed]); },
+}, { allowErrors: /./ });
+const [{ missingPart }, page, ui, common, { addMessagePreSendListener, removeMessagePreSendListener }, { Logger }, boundary, menus, buttons, { definePluginSettings }, webpack] = await bundle(
+    ["cinder/standin", "cinder/page", "cinder/ui", "@webpack/common", "@api/MessageEvents", "@utils/Logger", "@components/ErrorBoundary", "@api/ContextMenu", "@api/ChatButtons", "@api/Settings", "@webpack"], { imports: BOOT_IMPORTS });
+const { h } = C;
+const MAIN = "user plugin 1 of 2", lacks = what => `This plugin uses ${what}, which Cinder doesn't have.`;
+const why = fn => { try { return ["no error", typeof fn()]; } catch (e) { return e.message; } };
+const turn = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(setImmediate); };
+// A plugin whose file is run between beginUser and endUser, as core/js.cpp does it.
+function load(name, main, make) {
+    C.beginUser("{}", "[]", "[]", main);
+    C.definePlugin({ name, authors: [], ...make((id, from = "@webpack/common") => missingPart(main, from)(id)) });
+    const about = JSON.parse(C.endUser());
+    settings.set(name + ".enabled", true);
+    return about[0];
+}
+const since = (list, fn) => { const from = list.length; fn(); return list.slice(from); };
+
+// ---- what it does in the plugin's hands
+let part, parts;
+const about = load("Asker", MAIN, take => {
+    part = take("ColorPicker");
+    parts = { part, same: take("ColorPicker"), other: take("MediaEngineStore"), plugin: take("startAll", "@plugins/otherOne"), whole: take("default", "@components/settings/tabs"), list: take("default", "~plugins"), deep: part.Item.Title };
+    // Files read into it at their top, and some make a class of it.
+    parts.klass = class extends take("Flux").Store { };
+    parts.read = (({ Types: { A, ...rest } }) => 0) instanceof Function;
+    return { description: "asks", start() { }, flux: { ASK() { parts.run?.(); }, async LATER() { await null; parts.run?.(); } } };
+});
+C.sync();
+check("the plugin is described and starts", [about.name, C.plugins.find(p => p.name === "Asker").started, logged, asked.filter(a => a[1])], ["Asker", true, [], []]);
+check("the same part is the same stand-in", [parts.same === part, parts.other === part], [true, false]);
+const COLOR = lacks("Vencord's ColorPicker");
+check("calling it", why(() => part()), COLOR);
+check("new", why(() => new part()), COLOR);
+check("a class made from it", [typeof parts.klass, why(() => new parts.klass())], ["function", lacks("Vencord's Flux.Store")]);
+check("in a text", [why(() => `${part}`), why(() => part + ""), why(() => String(part)), why(() => "a".concat(part)), why(() => [part].join())], Array(5).fill(COLOR));
+check("as a number, in a comparison", [why(() => +part), why(() => part < 1), why(() => part == "a"), why(() => part & 1)], Array(4).fill(COLOR));
+check("as JSON, alone and in something", [why(() => JSON.stringify(part)), why(() => JSON.stringify({ a: [part] }))], Array(2).fill(COLOR));
+check("in a loop", [why(() => [...part]), why(() => { for (const x of part) return x; }), why(() => ({ ...part })), why(() => Object.keys(part)), why(() => { for (const x in part) return x; }), why(() => part.map(x => x)), why(() => part.length)],
+    [COLOR, COLOR, COLOR, COLOR, COLOR, COLOR, COLOR]);
+check("writing, asking, taking away", [why(() => { part.x = 1; }), why(() => "x" in part), why(() => delete part.x), why(() => Object.defineProperty(part, "x", { value: 1 })), why(() => ({}) instanceof part)], Array(5).fill(COLOR));
+check("as a key of an object", why(() => ({ [part]: 1 })), COLOR);
+check("reading one of its values while the plugin runs: no answer is better than a wrong one", [why(() => parts.other.isSelfMute()), why(() => part.REPLY), why(() => part["some text"])],
+    [lacks("Vencord's MediaEngineStore"), COLOR, COLOR]);
+check("other names", [why(() => parts.plugin()), why(() => parts.whole()), why(() => parts.list.some), why(() => parts.deep())],
+    [lacks("code of another plugin (otherOne: startAll)"), lacks("Vencord's tabs"), lacks("Vencord's list of its plugins"), lacks("Vencord's ColorPicker.Item.Title")]);
+check("it is a function to ask, and no promise", [typeof part, await part === part, await Promise.resolve(part) === part, part.then, Array.isArray(part)], ["function", true, true, undefined, false]);
+check("listening to it does nothing", [parts.other.addChangeListener(() => 0), parts.other.removeChangeListener(() => 0), missingPart(MAIN, "@api/Styles")("enableStyle")("x")], [undefined, undefined, undefined]);
+check("a list can hold it, and a filter with it fails", [[part].includes(part), why(() => [1].filter(part)), why(() => [2, 1].sort(part))], [true, COLOR, COLOR]);
+{
+    let node = part, steps = 0, text = "";
+    C.beginUser("{}", "[]", "[]", MAIN);
+    try { while (node) { node = node.parent; steps++; } } catch (e) { text = e.message; }
+    C.endUser("");
+    ok("a loop over its parents ends", steps > 0 && steps < 50 && /^This plugin uses Vencord's ColorPicker/.test(text), `${steps} ${text}`);
+}
+check("writing it into the log", why(() => { new Logger("Asker").info("have", part, { part }); console.log(part, [part]); })[0], "no error");
+
+// ---- the log and the page
+{
+    asked.length = logged.length = 0;
+    const first = missingPart(MAIN, "@webpack/common")("Clickable"), second = missingPart(MAIN, "@webpack/common")("ChannelRouter");
+    parts.run = () => first();
+    for (let i = 0; i < 12; i++) C.flux("ASK", "{}");
+    check("twelve times: once in the log, once on the page, and it stays on", [logged.map(x => x.split("\n")[0]), asked.map(([name, names]) => [name, names.split(" ").at(-1)]), cuts, C.plugins.find(p => p.name === "Asker").started],
+        [[`Asker flux ASK: Error, ${lacks("Vencord's Clickable")}`], [["Asker", "Clickable"]], [], true]);
+    parts.run = () => second.transitionTo();
+    for (let i = 0; i < 12; i++) { C.flux("LATER", "{}"); await turn(); }
+    check("also after an await of its own", [logged.length, asked.length, asked.at(-1)[1].split(" ").at(-1), cuts], [2, 2, "ChannelRouter", []]);
+    parts.run = () => { throw new TypeError("its own mistake"); };
+    for (let i = 0; i < 5; i++) C.flux("ASK", "{}");
+    check("its own mistakes still count", cuts.map(c => c[0]), ["Asker"]);
+    cuts.length = toasts.length = 0;
+    parts.run = undefined;
+}
+
+// ---- drawing
+{
+    asked.length = 0;
+    const tree = C.runAs?.("Asker", () => h("div", null, h(part, { color: 1 }, "inside"), h(part.Item, null), h("span", null, "after")));
+    const drawn = tree ?? h("div", null, h(part, { color: 1 }, "inside"), h(part.Item, null), h("span", null, "after"));
+    check("a component that isn't there draws nothing, and what is around it stays", drawn.props.children.filter(Boolean).map(x => x.type), ["span"]);
+    const Wrapped = (boundary.default ?? boundary.ErrorBoundary).wrap(part, { noop: true });
+    check("... in an ErrorBoundary too", Wrapped({}), null);
+}
+
+// ---- in the hands of Cinder's own functions
+{
+    const pic = missingPart(MAIN, "@webpack/common")("Clickable"), sentence = lacks("Vencord's Clickable"), plain = '{"content":"as typed"}';
+    const send = () => { const enter = C.preSend("as typed", "1"), out = C.http("req:POST /channels/:id/messages", "/channels/1/messages", 0, plain); return [enter, JSON.parse(out || plain).content]; };
+    const plugin = load("User", MAIN, take => ({
+        authors: [take("SomeDevs", "@utils/constants").Ann], start() { }, renderMessageAccessory: pic, chatBarButton: { icon: pic, render: pic },
+        settings: definePluginSettings({ colour: { type: C.OptionType.STRING, description: "a colour", default: "red" }, odd: { type: C.OptionType.STRING, description: "odd", default: pic }, own: { type: C.OptionType.COMPONENT, description: "its own", component: pic } }),
+        contextMenus: { "user-context"(children) { children.push(pic, h(pic, null), h(C.Menu.MenuItem, { id: "a", label: pic, action() { } }), h(C.Menu.MenuItem, { id: "b", label: "Open", icon: pic, action: () => pic() })); } },
+    }));
+    load("After", "user plugin 2 of 2", () => ({ start() { } }));
+    settings.set("User.enabled", true); settings.set("After.enabled", true);
+    C.sync();
+    check("described, with its author's name", [plugin.authors, plugin.options.map(o => [o.key, o.default])], [["Ann"], [["colour", "red"], ["odd", null], ["own", null]]]);
+    const user = C.plugins.find(p => p.name === "User"), store = user.settings.store;
+    check("it starts", user.started, true);
+    check("a setting: nothing is saved", [why(() => { store.colour = pic; }), why(() => { store.colour = [pic]; }), settings.has("User.colour"), store.colour], [sentence, sentence, false, "red"]);
+
+    const mine = (_, m) => { m.content = pic; }, next = (_, m) => { m.content += "!"; };
+    C.runAs("User", addMessagePreSendListener, undefined, mine);
+    check("a message that it is put into goes as it was typed", send(), ["", "as typed"]);
+    C.runAs("After", addMessagePreSendListener, undefined, next);
+    check("... and the next plugin has its turn", send(), ["", "as typed!"]);
+    removeMessagePreSendListener(mine);
+    C.runAs("User", addMessagePreSendListener, undefined, (_, m) => { m.content = `${m.content} ${pic}`; });
+    check("... also as a part of the text", send(), ["", "as typed!"]);
+
+    const { RestAPI, showToast, ContextMenuApi } = common;
+    check("a request that has it isn't sent", [[{ url: `/users/${""}`, body: { a: pic } }, { url: "/x", body: pic }, { url: pic }, { url: "/x", query: { a: pic } }].map(o => why(() => RestAPI.post(o))), requests], [Array(4).fill(sentence), []]);
+    check("a toast", [why(() => showToast(pic)), toasts], [sentence, []]);
+
+    const items = JSON.parse(C.navMenu("user-context", JSON.stringify({ user: { id: "1" } })));
+    check("a menu: the items that can be read stay", items.map(i => [i.id, i.label, i.icon]), [["b", "Open", ""]]);
+    C.menuAction("User", `user-context|${items[0].id}`);
+    check("... and a click says what is missing", toasts, [sentence]);
+    toasts.length = 0;
+    const tree = ui.describe([h("b", null, "a"), { type: pic, props: {} }, pic, h("i", { title: pic, onClick: () => pic() }, "c")]);
+    check("a tree with it", tree.c.map(x => x.s ?? x.c[0].s), ["a", "c"]);
+    C.uiClick(tree.c[1].click, 0);
+    check("a click on a plugin's own button says it too", toasts, [sentence]);
+    toasts.length = opened.length = 0;
+    common.openModal(props => h(pic, props));
+    common.openModal(() => h(pic.Root, null));
+    check("a window that would be empty doesn't open, and says why", [opened, toasts], [[], [sentence, lacks("Vencord's Clickable.Root")]]);
+    common.openModal(() => h("div", null, h(pic, null), "a text"));
+    check("... one with more in it does", opened.length, 1);
+    toasts.length = 0;
+    setTimeout(pic, 1); clock += 10; C.tick(); await turn();
+    check("as a timer's function: nothing but a line in the log", [cuts, user.started], [[], true]);
+}
+// ---- a start that asks for it
+{
+    asked.length = 0;
+    load("Early", MAIN, take => { const gone = take("ChannelRouter"); return { start() { gone.open(); } }; });
+    C.sync();
+    check("it isn't started, and its page says why", [C.plugins.find(p => p.name === "Early").started, asked.at(-1)], [false, ["Early", "ChannelRouter", true]]);
+    check("only its page", asked.filter(a => a[1] && a[0] !== "Early"), []);
+}
+// ---- document
+{
+    asked.length = logged.length = 0;
+    const web = what => `This plugin uses ${what}, a part of Discord's web page. The new app has none.`;
+    let use = () => 0;
+    load("Page", "user plugin 2 of 2", () => ({
+        start() {
+            document.addEventListener("keydown", () => 0); window.addEventListener?.("x", () => 0); addEventListener("blur", () => 0);
+            const style = document.createElement("style");
+            style.id = "mine"; style.textContent = "a{}"; document.head.appendChild(style); document.head.append(style);
+            this.found = document.getElementById("mine") === style; style.remove(); this.gone = document.getElementById("mine");
+        },
+        flux: { ASK() { use(); } },
+    }));
+    C.sync();
+    const p = C.plugins.find(p => p.name === "Page");
+    check("listening and a style sheet don't stop it, and its page names them", [p.started, p.found, p.gone, asked.at(-1)[1].split(" ").sort()], [true, true, null, ["document.addEventListener", "document.getElementById", "document.head", "window.addEventListener"].sort()]);
+    check("everything else says what it is", [why(() => document.querySelector("a")), why(() => document.createElement("div")), why(() => document.body.appendChild), why(() => { document.title = "a"; }), why(() => document.head.querySelector("a")), why(() => document.head.appendChild({})), why(() => `${document}`), why(() => Object.keys(document))],
+        [web("document.querySelector"), web("document.createElement"), web("document.body"), web("document.title"), web("document.head.querySelector"), web("document.head.appendChild"), web("document"), web("document")]);
+    check("it is no promise", await document === document, true);
+    for (let i = 0; i < 10; i++) { use = () => document.querySelector("a"); C.flux("ASK", "{}"); }
+    check("ten of them don't switch the plugin off, and the log has one line", [cuts, logged.filter(l => l.includes("querySelector")).length], [[], 1]);
+    load("Web", MAIN, () => ({ start() { document.querySelector("#app").remove(); } }));
+    C.sync();
+    check("a start that needs more of it", [C.plugins.find(p => p.name === "Web").started, asked.at(-1)], [false, ["Web", "document.querySelector", true]]);
+    check("what doesn't throw", [page.documentHas.filter(k => why(() => document[k])[0] !== "no error"), page.windowHas], [[], ["addEventListener", "removeEventListener"]]);
+}
+// ---- what the finders of "@webpack" give, and a getter at the top of a file
+{
+    const at = {};
+    load("Finder", "user plugin 2 of 2", take => {
+        Object.assign(at, { lazy: take("getUserSettingLazy", "@api/UserSettings"), props: webpack.findByPropsLazy("startWarp", "b"), code: webpack.findComponentByCodeLazy("x:1,("), store: webpack.findStoreLazy("WarpStore"),
+            mangled: webpack.mapMangledModuleLazy("x", { openWarp: () => true }), there: webpack.findStoreLazy("UserStore") });
+        at.setting = at.lazy("status", "x");
+        return { description: "finds", start() { at.late = webpack.findByProps("lateWarp"); } };
+    });
+    const lines = since(logged, () => C.sync());
+    const LAZY = lacks("Vencord's getUserSettingLazy");
+    check("a getter that says what will be needed can be called while the file loads", [typeof at.setting, why(() => at.setting.getSetting()), why(() => at.lazy("a", "b"))], ["function", LAZY, LAZY]);
+    check("what a finder can't find refuses", [why(() => at.props.startWarp()), why(() => at.code()), why(() => at.store.getWarp()), why(() => `${at.mangled.openWarp}`), why(() => at.late.lateWarp())],
+        [lacks("startWarp of Discord's web code"), lacks("something of Discord's web code"), lacks("WarpStore of Discord's web code"), lacks("openWarp of Discord's web code"), lacks("lateWarp of Discord's web code")]);
+    check("what it finds is Cinder's", at.there === common.UserStore, true);
+    check("the log says what was looked for", lines.filter(l => l.includes("lateWarp")), ["[webpack] not available on Phoenix: findByProps(lateWarp)"]);
+    check("Cinder's own plugins get what they always got", [why(() => webpack.findByProps("ownWarp").ownWarp()), why(() => webpack.findComponentByCode("x")())], [["no error", "undefined"], ["no error", "object"]]);
+}
+
+done();
