@@ -399,6 +399,23 @@ def test_what_the_first_linux_release_may_not_know(allow, monkeypatch):
     assert set(mn.missing(m)) == {"menu", "modals", "requests"}
 
 
+def test_a_linux_map_without_the_settings_views(allow):
+    # 2.0.102347 was scanned without them, and Cinder would have had no place in Discord's settings
+    allow({})
+    m = a_map(("linux", "x64"), channel="canary")
+    m["cinder_min"] = "9999.0.0"
+    view, switch = "settings_page_has_view", "ui_child_switch"
+    head = m["symbols"]["modal_open"]
+    m["symbols"].pop(view, None)
+    m["symbols"].pop(switch, None)
+    m["symbols"]["ui_switch_row"] = head
+    assert mn.missing(m) == {}                                  # 2.0.102204 draws these pages another way
+    m["symbols"][switch] = m["symbols"].pop("ui_switch_row")
+    assert mn.missing(m)["settings"].names == [view]
+    m["symbols"][view] = head
+    assert mn.missing(m) == {}
+
+
 def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
     old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
     m = a_map(channel="canary")
