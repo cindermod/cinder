@@ -239,7 +239,8 @@ bool channel_list_install() {
     } else vp_log("channel list: name label not found on this build, plugin names on voice rows off");
     uint8_t* item = cinder_symbol_opt("channel_list_item");
     // The item's fields moved on 2.0.101652 (name +0x28 -> +0x68, id +0x70 -> +0xc8): read per build.
-    int64_t fname = cinder_field("channel_item_name", 0x28), fid = cinder_field("channel_item_id", 0x70);
+    // Only asked with the item there: without it they aren't missing (Linux), and the health line would name them.
+    int64_t fname = item ? cinder_field("channel_item_name", 0x28) : kNoField, fid = item ? cinder_field("channel_item_id", 0x70) : kNoField;
     if (item && (fname < 0 || fid < 0)) { vp_log("channel list: sidebar item fields unknown, text rows off"); item = nullptr; }
     else if (item) { g_item_name = (size_t)fname; g_item_id = (size_t)fid; }
     if (item) {

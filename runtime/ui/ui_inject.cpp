@@ -1270,7 +1270,6 @@ std::string ui_inject_draft() {
 bool ui_inject_install(uint8_t* exe) {
     int on = 0;
     g_rail_items = cinder_field("rail_items", 0x348);
-    int64_t composer = cinder_field("pane_composer", 0x1830);
     for (int i = 0; i < kSiteCount; i++) {
         const Site& s = kSites[i];
         if (!s.name) continue;
@@ -1315,9 +1314,10 @@ bool ui_inject_install(uint8_t* exe) {
         // its TypeId check: pcmpeqb xmm0, [rip+disp32] (66 0f 74 05 disp32), +0x39 on 2.0.101321
         for (int k = 0; p && k < 0x70 && !g_composer_type; k++)
             if (memcmp(p + k, "\x66\x0f\x74\x05", 4) == 0) g_composer_type = p + k + 8 + *(int32_t*)(p + k + 4);
+        const uint8_t* set_text = cinder_symbol_opt("rich_text_set_text");
+        const int64_t composer = p || set_text ? cinder_field("pane_composer", 0x1830) : kNoField;   // neither there (Linux): nothing needs it
         if (composer < 0) g_composer_type = nullptr;
         else g_pane_composer = (size_t)composer;
-        const uint8_t* set_text = cinder_symbol_opt("rich_text_set_text");
         const int at = set_text ? state_text_at(set_text) : -1;
         const bool known = at >= 0 || state_text_known(cinder_build());
         g_state_text = at >= 0 ? (size_t)at : 0x30;
