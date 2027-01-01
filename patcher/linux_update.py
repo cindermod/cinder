@@ -10,11 +10,12 @@ There is no watcher on Linux: the launcher script does both halves at a start. T
 another one (mode_now).
 
 1. linux.py --update-check, in the background (Discord is not held up), when update.json is older
-   than CHECK_EVERY or update-request.json is there: read the manifest, compare with app/VERSION
-   (never a lower or equal release, never one rolled back for this Discord build), and in mode
-   "auto" or once asked for ("install"/"restart" request, or `cinder --update-now`) download the
-   Linux bundle and install.sh into updates/<version>/, check them, unpack the bundle there;
-   staged.json last. In mode "notify" a new release is said once (notify-send).
+   than CHECK_EVERY (AGAIN_EVERY after a check that failed or was cut short) or
+   update-request.json is there: read the manifest, compare with app/VERSION (never a lower or
+   equal release, never one rolled back for this Discord build), and in mode "auto" or once asked
+   for ("install"/"restart" request, or `cinder --update-now`) download the Linux bundle and
+   install.sh into updates/<version>/, check them, unpack the bundle there; staged.json last. In
+   mode "notify" a new release is said once (notify-send).
 2. linux.py --apply-staged, in the foreground before Discord starts, when update.json says
    "staged": unless a Discord already runs (this start only hands it a link), the staged bundle's
    linux.py --install puts the new app in (the old one kept as app.prev) and scans Discord with it.
@@ -46,6 +47,7 @@ OS_ARCH = ("linux", "x86_64")
 BUNDLE = "cinder-linux-x86_64.tar.gz"
 CHECK_EVERY = U.CHECK_EVERY       # 6 hours; the launcher script gates on update.json's age the same
 RETRY_EVERY = U.RETRY_EVERY
+AGAIN_EVERY = RETRY_EVERY - 300   # after a check that failed or was cut short (the launcher looks every 30 minutes, and not a moment too early)
 APPLY_TRIES = U.APPLY_TRIES
 INSTALL_WAIT = 60                 # seconds a start waits for another one that is installing a release (installing_elsewhere)
 INSTALL_TIMEOUT = 180             # the new release's linux.py --install: seconds, but its scan may take linux.SCAN_TIMEOUT (120)
@@ -378,6 +380,7 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         return st, None, None
     now = time.time() if now is None else now
     cur = installed_build(root)
+    st.pop("looking", None)
     st.update(mode=mode_now(cfg), current=cur, checked=U.now_iso(now), checked_at=now, error=None)
     base = U.base_of(cfg, {"base_url": lx.install_conf(root).get("base_url")})
     if base and base == U.DEFAULT_BASE:     # nothing saved, or the address of before Linux had its own: that one is for Windows now
@@ -386,8 +389,9 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         st.update(state="idle", error="no release location is configured for this build")
         U.save_state(paths, st)
         return st, None, None
-    st["state"] = "checking"
-    U.save_state(paths, st)
+    # A downloaded release stays "staged" meanwhile: cut short here, the next start still installs it.
+    st["state"] = "staged" if st.get("state") == "staged" and staged_latest(paths, st) else "checking"
+    U.save_state(paths, dict(st, looking=True))
     try:
         m, fbase = U.read_manifest(base, opener)
         # (one key signs the releases of every system)
@@ -616,11 +620,11 @@ def _tick(root, lx, paths, opener, now, tell, request):
     # (without "discord" the last check was an older Cinder's: linux_discord.py needs to know which builds work)
     due = req != "restart" and (req is not None or last is None or now - last >= CHECK_EVERY
                                 or ("discord" not in st and st.get("state") != "failed")
-                                or now < last or (st.get("state") == "failed" and now - last >= RETRY_EVERY))
+                                or now < last or (st.get("state") in ("failed", "checking", "downloading") and now - last >= AGAIN_EVERY))
     if (mode == "off" and req != "check" and not bind) or not due:
         st["mode"] = mode
         drop_unwanted(paths, st)   # (a yes for another release than update.json names: no check to wait for)
-        U.save_state(paths, st)   # (also its age: the launcher script asks again after CHECK_EVERY)
+        U.save_state(paths, st)   # (also its age, which the launcher script goes by)
         return 0
     st, m, fbase = _check(paths, root, lx, cfg, discord_build(root, lx), opener, now)
     if bind and st.get("wanted") and st.get("state") in ("available", "staged") and wish_of(st):
@@ -861,12 +865,13 @@ def _still_paused(root, binary):
 def installing_elsewhere(paths):
     """Another start has update.lock and installs a release, or is about to: wait until it is done. app/ is moved meanwhile,
     so going on would mean Discord without Cinder. Not for a check, which has the lock too and may download for minutes:
-    update.json doesn't say "staged" then for long. True when this start waited."""
+    update.json says "looking" then, or not "staged". True when this start waited."""
     end = time.monotonic() + INSTALL_WAIT
     waited = False
     while time.monotonic() < end:
         try:
-            busy = U.load_state(paths).get("state") in ("staged", *U.UNFINISHED) and U.lock_held(paths.lock)
+            st = U.load_state(paths)
+            busy = (st["state"] in U.UNFINISHED or st["state"] == "staged" and not st.get("looking")) and U.lock_held(paths.lock)
         except U.StateUnreadable:
             busy = False
         if not busy:
@@ -980,6 +985,7 @@ def _apply(paths, root, lx, s, run, now, tell):
 
     def begin(st):
         n = U.attempts(st, version) + 1
+        st.pop("looking", None)   # (left by a check that was cut short)
         st.update(state="applying", attempts={"version": version, "count": n},
                   applying={"version": version, "build": build, "from": cur, "at": U.now_iso(now), "swapped": False})
         return n

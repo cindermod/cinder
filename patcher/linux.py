@@ -138,6 +138,7 @@ KILL_SIGNALS = (1, 2, 9, 15)              # SIGHUP, SIGINT, SIGKILL, SIGTERM: en
 RELINK_SECS = 120   # how long after a stock start --relink keeps Cinder's discord:// handler in place
 EXIT_RELAUNCH = 6    # --apply-staged: a new Cinder release is in (linux_update.EXIT_RELAUNCH); --discord-start, --exited: another Discord is
 CHECK_EVERY = 6 * 3600   # the launcher's background release check (linux_update.CHECK_EVERY)
+AGAIN_EVERY = 1500       # the same after one that failed or was cut short (linux_update.AGAIN_EVERY)
 LOOK_EVERY = 1800        # how often the launcher sees whether that check is due while Discord runs
 # What a self-update keeps besides app/ (linux_update.py): a fresh install or an uninstall removes it.
 SELF_UPDATE_FILES = ("update.json", "update.json.lock", "update-request.json", "update.lock", "update-check.lock",
@@ -1740,9 +1741,11 @@ if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-
 fi
 # The same check looks after Discord's own end (linux_discord.py): also at every start once this build has ended.
 # (A file from the future was written while the clock was wrong: not fresh.)
-fresh() {{ age=$(($(date +%s) - $(stat -Lc %Y "$data/$1" 2>/dev/null || echo 0))); [ $age -ge 0 ] && [ $age -lt {check_every} ]; }}
+fresh() {{ age=$(($(date +%s) - $(stat -Lc %Y "$data/$1" 2>/dev/null || echo 0))); [ $age -ge 0 ] && [ $age -lt $2 ]; }}
 check_due() {{
-   {{ [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || ! fresh update.json; }}; }} || ! fresh discord.json
+   every={check_every}
+   ! grep -Eq '"state": *"(failed|checking|downloading)"' "$data/update.json" 2>/dev/null || every={again_every}   # (the last two: cut short)
+   {{ [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || ! fresh update.json $every; }}; }} || ! fresh discord.json {check_every}
 }}
 if check_due || [ "$(date +%s)" -ge "$(cat "$rt/discord-end" 2>/dev/null || echo 9999999999)" ] 2>/dev/null; then
    wait_for_gnome
@@ -2138,7 +2141,7 @@ def write_launcher(conf, root):
                            next=linux_official.NEXT_SED, runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, found=EXIT_FOUND, desktop_id=q(desktop_id(conf)),
                            desktop_icon=q(entry_icon(conf)), links=links_kept(conf),
                            crash_secs=CRASH_SECS, quit_secs=QUIT_SECS, exit_stock=EXIT_STOCK, exit_safe=EXIT_SAFE, look=EXIT_LOOK, opens_secs=OPENS_SECS,
-                           relaunch=EXIT_RELAUNCH, check_every=CHECK_EVERY, look_every=LOOK_EVERY)
+                           relaunch=EXIT_RELAUNCH, check_every=CHECK_EVERY, again_every=AGAIN_EVERY, look_every=LOOK_EVERY)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
     put_file(launcher, body, 0o755)

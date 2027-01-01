@@ -962,10 +962,12 @@ def test_a_short_look_at_the_lock_does_not_cost_the_install():
 def test_a_start_does_not_wait_for_a_check():
     """It has update.lock too, and may download for minutes. Nor longer than INSTALL_WAIT for an install."""
     h = staged_home()
-    t0 = time.monotonic()
     with U.file_lock(h.paths.lock, timeout=0):
-        U.update_state(h.paths, lambda st: st.__setitem__("state", "checking"))
-        assert h.apply(now=2000) == 0 and time.monotonic() - t0 < 5
+        for looks in ({"state": "checking"}, {"state": "staged", "looking": True}):   # (without and with a release that waits)
+            t0 = time.monotonic()
+            U.update_state(h.paths, lambda st: st.update(looks))
+            assert h.apply(now=2000) == 0 and time.monotonic() - t0 < 5
+        t0 = time.monotonic()
         U.update_state(h.paths, lambda st: st.__setitem__("state", "applying"))
         with mock.patch.object(LU, "INSTALL_WAIT", 1):
             assert h.apply(now=2000) == 0 and time.monotonic() - t0 >= 1
@@ -1860,7 +1862,7 @@ def test_launcher_text():
     apply = text[text.index("--apply-staged"):].splitlines()
     assert [line.strip() for line in apply[1:3]] == ["rc=$?", 'say "$said"'] and apply[3].strip().startswith(f"[ $rc = {LU.EXIT_RELAUNCH} ] ")
     assert linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
-    assert f"$age -lt {LU.CHECK_EVERY} ]" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
+    assert f"every={LU.CHECK_EVERY}\n" in text and f"every={LU.AGAIN_EVERY} " in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
     assert "|--update-now|--updates|" in text
     # the update comes before the pause and the scan (it may lift the pause and changes the runtime)
     assert text.index("--apply-staged") < text.index('"$data/paused"') < text.index("--scan-only")
@@ -2228,27 +2230,67 @@ def test_the_next_start_cleans_a_download_cut_short():
     assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
 
 
+def _due(h, minutes):
+    """What the launcher script says this long after update.json was written: is a check due?"""
+    functions = re.findall(r"(?s)\nfresh\(\) .*?\n}\n", open(h.conf["launcher"]).read())[0]
+    write(os.path.join(h.root, "discord.json"), "{}")   # (looked at just now)
+    at = time.time() - minutes * 60
+    os.utime(h.paths.state, (at, at))
+    return subprocess.run(["sh", "-c", f"data='{h.root}'\n{functions}\ncheck_due"], timeout=60).returncode == 0
+
+
+@unittest.skipUnless(sys.platform == "linux", "the shell launcher runs on Linux")
+def test_the_launcher_comes_back_soon_after_a_check_that_did_not_end_well():
+    """Discord opens at login, before the network is up, and is quit before six hours have passed. Day after day."""
+    def offline(url, timeout=60):
+        raise OSError("Name or service not known")
+    assert linux.AGAIN_EVERY == LU.AGAIN_EVERY and linux.CHECK_EVERY == LU.CHECK_EVERY
+    h = Home("auto")
+    LU.tick(h.root, h.lx(), opener=offline, now=1000, tell=lambda *a: None)
+    assert h.state()["state"] == "failed" and not _due(h, 10) and _due(h, 30)
+    h.tick(Web(), now=1000 + 30 * 60)
+    assert h.state()["state"] == "staged" and not _due(h, 30) and _due(h, 361)
+    for cut in ("checking", "downloading"):   # the session ended meanwhile: as good as a failed one
+        h = Home("auto")
+        U.save_state(h.paths, {"state": cut, "latest": "0.15.0", "latest_build": NEW, "checked_at": 1000})
+        assert not _due(h, 10) and _due(h, 30), cut
+        h.tick(Web(), now=1000 + 30 * 60)
+        assert h.state()["state"] == "staged", cut
+
+
+def test_a_release_that_waits_goes_in_after_a_check_cut_short():
+    def cut(url, timeout=60):
+        raise SystemExit("the session ends")
+    h = staged_home()
+    with contextlib.suppress(SystemExit):
+        LU.tick(h.root, h.lx(), opener=cut, now=1000 + LU.CHECK_EVERY, tell=lambda *a: None)
+    assert h.apply(now=1000 + LU.CHECK_EVERY + 60) == LU.EXIT_RELAUNCH and "looking" not in h.state()
+
+
 def test_interrupted_check_keeps_only_the_complete_current_build():
     for damage in (None, "different build", "incomplete"):
         h = staged_home()
 
+        if damage == "incomplete":
+            os.remove(os.path.join(h.paths.stage("0.15.0"), "bundle", "cinder-scan"))
+        during = "checking" if damage == "incomplete" else "staged"
+
         def stop(url, timeout=60):
-            assert h.state()["state"] == "checking"
+            assert h.state()["state"] == during
             raise SystemExit("check interrupted")
 
         try:
             LU.check(h.paths, h.root, h.lx(), LU.config(h.paths), DISCORD, opener=stop, now=2000)
         except SystemExit as exc:
             assert str(exc) == "check interrupted"
-        assert h.state()["state"] == "checking"
-        if damage == "different build":
-            U.save_state(h.paths, dict(h.state(), latest_build="0.15.0+replacement"))
-        elif damage == "incomplete":
-            os.remove(os.path.join(h.paths.stage("0.15.0"), "bundle", "cinder-scan"))
+        assert h.state()["state"] == during
+        if damage == "different build":   # (an older Cinder's check: it wrote "checking" over it)
+            during = "checking"
+            U.save_state(h.paths, dict(h.state(), state=during, latest_build="0.15.0+replacement"))
         os.makedirs(os.path.join(h.paths.updates, ".new-0.16.0"))
         w = Web()
         h.tick(w, now=2001)
-        assert not w.asked and not h.runs and h.state()["state"] == "checking"
+        assert not w.asked and not h.runs and h.state()["state"] == during
         assert _updates(h) == ([] if damage else ["0.15.0"]), damage
         if not damage:
             assert LU.staged_latest(h.paths, h.state())
