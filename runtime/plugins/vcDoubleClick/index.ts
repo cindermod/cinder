@@ -21,8 +21,8 @@
  *
  * As there, a click on a voice or stage channel counts when it is the second within 500 ms, or when
  * you are in that channel already. Enter, Space and a screen reader's click join at once: they
- * can't double-click. Clicks come from Cinder's onChannelClick (ui/channel_click.cpp, Windows only
- * for now). Vencord also keeps invites to voice channels from joining; that is not done here.
+ * can't double-click. Clicks come from Cinder's onChannelClick (ui/channel_click.cpp, Windows and Linux
+ * so far). Vencord also keeps invites to voice channels from joining; that is not done here.
  */
 
 import { Devs } from "@utils/constants";
