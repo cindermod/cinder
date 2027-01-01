@@ -1035,11 +1035,17 @@ def sym_message_menu_entry_item(img):
 def _message_menu_collect_entries(img, direct=False):
     """2.0.101989's message_menu_collect: Vec::from_iter over the 16-byte entries, calling
     message_menu_entry_item directly. Checked as on 2.0.101652: the entries are at [iter + 8] up to
-    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20 (`direct`: ctx is [iter + 0x20]), and the
-    empty case writes Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
+    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20 (`direct`: ctx is [iter + 0x20], read for each
+    entry or, on canary 2.0.102344, once before the first), and the empty case writes Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
     import re
     item = sym_message_menu_entry_item(img)
     out = set()
+
+    def passes_ctx(ops):
+        """[iter + 0x20] goes to the builder as its second argument, straight or through a register."""
+        read = {m[1] for name, o in ops if name == "mov" and (m := re.match(r"^(r\w+), qword ptr \[rdx \+ 0x20\]$", o))}
+        return "rdx" in read or any(name == "mov" and o == f"rdx, {r}" for name, o in ops for r in read)
+
     for c in _call_sites(img, item):
         try:
             b, e = img.func_of(c)
@@ -1050,7 +1056,7 @@ def _message_menu_collect_entries(img, direct=False):
         ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
         has = lambda m_, pat: any(m == m_ and re.match(pat, o) for m, o in ops)
         if (has("mov", r"^r\w+, qword ptr \[rdx \+ 8\]$") and has("mov", r"^r\w+, qword ptr \[rdx \+ 0x18\]$")
-                and (has("mov", r"^rdx, qword ptr \[rdx \+ 0x20\]$") if direct else has("lea", r"^r\w+, \[rdx \+ 0x20\]$"))
+                and (passes_ctx(ops) if direct else has("lea", r"^r\w+, \[rdx \+ 0x20\]$"))
                 and has("add", r"^r\w+, 0x10$")
                 and has("mov", r"^qword ptr \[r\w+ \+ 8\], 8$")):
             out.add(b)
@@ -6569,7 +6575,8 @@ def _quick_reactions(img):
     list; ret is where the call of the hover bar's own one returns. That one is reached from the type name of its selector
     (hover_bar::quick::HoverQuickReactions): the function naming it calls the one that hands over the selector's closure,
     whose vtable {drop, size, align, call} leads to the selector. Canary 2.0.102318 calls the selector without a closure:
-    there it is one of the small functions up to four calls down from the one naming the type.
+    there it is one of the small functions up to four calls down from the one naming the type (the longest of them
+    has 90 instructions there, and 141 on 2.0.102344).
 
     list 0xe89ff0b, take 0xfbc3144, called from 0x81a7be6 on 2.0.102170."""
     cache = img.__dict__.setdefault("_quick_reactions", {})
@@ -6624,7 +6631,7 @@ def _quick_reactions(img):
     if not hits:
         level, seen = named, set(named)
         for _ in range(4):
-            level = {g for f in level for _, g in targets(f) if 0 < len(body(g)) <= 120} - seen
+            level = {g for f in level for _, g in targets(f) if 0 < len(body(g)) <= 160} - seen
             seen |= level
             for select in level:
                 for x, fn in targets(select):

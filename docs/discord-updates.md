@@ -471,6 +471,17 @@ names and files that finders go by are gone.
   (`dm_order_rebuild`), so after a pin nothing would move the channel. `dm_sort_key`, `dm_order_update` and `dm_order_rebuild` are
   absent and the plugin stays off.
 
+## What changes on Windows in canary 2.0.102344
+
+Nearly all of it is 2.0.102335's code: of the 240 functions in both maps, 194 are the same to the instruction. What finders had to learn:
+
+- **Message menu.** `message_menu_collect_direct` reads the menu's context once before the first entry, not for each one.
+- **Quick reactions.** One of the functions on the way to the hover bar's selector has 141 instructions (90 before).
+- **PinDMs.** `dm_order_rebuild` and `dm_order_update` are functions of their own again, with 2.0.102170's arguments, key and way to
+  say that the order changed, so the plugin works there.
+- **Friend requests.** The cached counts are used only after one more check, else they are counted as before, in the same way.
+- **Author's name, styled names.** As on 2.0.102335.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron
