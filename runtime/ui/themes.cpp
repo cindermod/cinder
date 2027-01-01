@@ -832,6 +832,9 @@ bool lend(uint32_t* at, uint32_t rgba, uint32_t* was) {
         return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+bool peek(const uint32_t* at, uint32_t* now) {
+    SEH_TRY { *now = *at; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 struct Aside {
     bool on;
     explicit Aside(const uint32_t* t) : on(t && t == g_lent.table) { if (on) t_() = g_lent.was; }
@@ -1081,8 +1084,7 @@ uint32_t themes_on_screen(const char* token) {
     auto it = g_token_idx.find(token);
     if (!g_screen || g_sure <= 0 || it == g_token_idx.end()) return 0;
     uint32_t now = 0;
-    SEH_TRY { now = g_screen[it->second]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { now = 0; }
-    return now;
+    return peek(g_screen + it->second, &now) ? now : 0;
 }
 
 ThemesDrawWith::ThemesDrawWith(const char* token, uint32_t rgba) {

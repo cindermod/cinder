@@ -149,7 +149,7 @@ struct Cost {
         static int count = 0;
         if (count >= 300) return;
         const long long took = duration_cast<microseconds>(steady_clock::now() - began).count();
-        sum += took, most = std::max(most, took);
+        sum += took, most = (std::max)(most, took);
         if (++count == 300) vp_log("themes: a page's picture painted 300 times: %lld us each, %lld us at most", sum / 300, most);
     }
 };

@@ -163,7 +163,7 @@ inline bool parse_focus(const std::string& s, double& x, double& y) {
 // with CSS's background-position, the point x of the picture lies on the point x of the area.
 struct Box { double x, y, w, h; };
 inline Box place(const Box& area, double w, double h, bool contain, double x, double y) {
-    const double a = area.w / w, b = area.h / h, k = contain ? std::min(a, b) : std::max(a, b);
+    const double a = area.w / w, b = area.h / h, k = contain ? (std::min)(a, b) : (std::max)(a, b);
     return {area.x + (area.w - w * k) * x, area.y + (area.h - h * k) * y, w * k, h * k};
 }
 
@@ -200,8 +200,8 @@ inline std::string load_picture(const nlohmann::json& page, const Read& read, Fi
     if (!file) {
         std::string bytes;
         if (!left) return "the theme's pictures are too big together";
-        if (const std::string why = read(path, std::min(kMaxPicture, left), bytes); !why.empty()) return why;
-        if (bytes.size() > std::min(kMaxPicture, left)) return "too big";
+        if (const std::string why = read(path, (std::min)(kMaxPicture, left), bytes); !why.empty()) return why;
+        if (bytes.size() > (std::min)(kMaxPicture, left)) return "too big";
         left -= bytes.size();
         file = std::make_shared<const std::string>(std::move(bytes));
     }

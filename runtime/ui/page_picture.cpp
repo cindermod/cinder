@@ -51,14 +51,14 @@ std::vector<std::shared_ptr<Still>> g_kept;   // g_mu
 }  // namespace
 
 std::vector<uint8_t> page_picture_fitted(const std::string& rgba, int w, int h, int& out_w, int& out_h) {
-    const double k = std::min({1.0, (double)kMaxW / w, (double)kMaxH / h});
-    const int tw = out_w = std::max(1, (int)(w * k + 0.5)), th = out_h = std::max(1, (int)(h * k + 0.5));
+    const double k = (std::min)({1.0, (double)kMaxW / w, (double)kMaxH / h});
+    const int tw = out_w = (std::max)(1, (int)(w * k + 0.5)), th = out_h = (std::max)(1, (int)(h * k + 0.5));
     std::vector<uint8_t> out((size_t)tw * th * 4);
     const auto* from = (const unsigned char*)rgba.data();
     for (int y = 0; y < th; y++) {
-        const int y0 = (int)((int64_t)y * h / th), y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * h / th));
+        const int y0 = (int)((int64_t)y * h / th), y1 = (std::max)(y0 + 1, (int)((int64_t)(y + 1) * h / th));
         for (int x = 0; x < tw; x++) {
-            const int x0 = (int)((int64_t)x * w / tw), x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * w / tw));
+            const int x0 = (int)((int64_t)x * w / tw), x1 = (std::max)(x0 + 1, (int)((int64_t)(x + 1) * w / tw));
             uint32_t r = 0, g = 0, b = 0, a = 0;
             for (int v = y0; v < y1; v++)
                 for (int u = x0; u < x1; u++) {
