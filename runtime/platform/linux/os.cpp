@@ -382,7 +382,6 @@ void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<s
 // core/prehook.cpp builds Windows-ABI stubs (rcx, rdx, r8, r9) and core/probe.cpp uses them for
 // research; neither is in the Linux build. A pre-hook asked for is not available.
 void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
-void* make_return_stub(void*, void*, void**) { return nullptr; }
 
 // --- discord:// links. Phoenix (re)writes $XDG_DATA_HOME/applications/
 // <desktop id>.url-handler.desktop (com.discord.libdiscord) on every start, with Exec= its own executable, so a

@@ -220,7 +220,7 @@ GROUPS = [
         ("chat_pane_type_id", "wl", ""),
     ]),
     ("Opened spoilers (ui/spoilers.cpp)", [
-        ("spoiler_is_open", "w", ""),
+        ("spoiler_is_open", "wl", ""),
     ]),
     ("Message hover bar: plugins' buttons over a message (ui/message_popover.cpp)", [
         ("hover_bar_quick", "w", ""),                  # its field: hover_bar_quick_id
@@ -322,7 +322,7 @@ GROUPS = [
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
         ("channel_list_item", "wm", ""),
-        ("channel_list_click", "w", ""),               # ui/channel_click.cpp
+        ("channel_list_click", "wl", ""),               # ui/channel_click.cpp
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
         ("slider_new", "w", ""),                       # volumeBooster
@@ -344,7 +344,7 @@ GROUPS = [
         ("profile_roles_section", "wm", ""),
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
-        ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
+        ("voice_call_idle_check", "wl", ""),            # disableCallIdle: an instruction, not a function
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_search_scoped", "w", ""),              # 2.0.102335: in its place, for a channel or a server
@@ -357,8 +357,8 @@ GROUPS = [
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
-        ("forum_default_layout", "w", ""),             # overrideForumDefaults
-        ("forum_default_sort", "w", ""),
+        ("forum_default_layout", "wl", ""),             # overrideForumDefaults
+        ("forum_default_sort", "wl", ""),
         ("quick_reactions_list", "w", ""),             # moreQuickReactions
         ("quick_reactions_take", "w", ""),
         ("quick_reactions_ret", "w", ""),              # a return address, not a function
@@ -367,9 +367,9 @@ GROUPS = [
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
-        ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
-        ("sound_play", "w", ""),                       # notificationVolume
-        ("sound_send", "w", ""),
+        ("ringtone_secret_roll", "wl", ""),             # secretRingTone: an instruction, not a function
+        ("sound_play", "wl", ""),                       # notificationVolume
+        ("sound_send", "wl", ""),
         ("voice_sound_play", "w", ""),
         ("voice_sound_loop", "w", ""),
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
@@ -379,10 +379,10 @@ GROUPS = [
         ("masked_link_download_warning", "w", ""),     # alwaysTrust
         ("masked_link_download_ret", "w", ""),         # a return address, not a function
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
-        ("pending_friends_row", "w", ""),              # noPendingCount
-        ("pending_home_total", "w", ""),
-        ("message_requests_count", "w", ""),
-        ("message_requests_badge_ret", "w", ""),       # a return address, not a function
+        ("pending_friends_row", "wl", ""),              # noPendingCount
+        ("pending_home_total", "wl", ""),
+        ("message_requests_count", "wl", ""),
+        ("message_requests_badge_ret", "wl", ""),       # a return address, not a function
         ("tray_icon_load", "w", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
         ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
@@ -468,6 +468,18 @@ LINUX_RUST_ONLY = (
     "friends_page",
     "asset_embedded_get",
     "paint_quad",
+    "spoiler_is_open",
+    "channel_list_click",
+    "pending_friends_row",
+    "pending_home_total",
+    "message_requests_count",
+    "message_requests_badge_ret",
+    "forum_default_layout",
+    "forum_default_sort",
+    "voice_call_idle_check",
+    "ringtone_secret_roll",
+    "sound_play",
+    "sound_send",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

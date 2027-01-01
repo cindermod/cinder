@@ -71,7 +71,7 @@ u64 __fastcall sort_hook(u64 store, u64 channel, u64 a3, u64 a4) {
 
 void start() {
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared_on_linux_too()) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return; }
     uint8_t* layout = cinder_symbol_opt("forum_default_layout");
     uint8_t* sort = cinder_symbol_opt("forum_default_sort");
     if (!layout || !sort || layout == sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return; }

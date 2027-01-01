@@ -100,7 +100,7 @@ void hook_badge(uint8_t* requests) {
 
 void start() {
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("NoPendingCount: off, the badge counts were not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared_on_linux_too()) { vp_log("NoPendingCount: off, the badge counts were not compared on %s", *build ? build : "this build"); return; }
     uint8_t* row = cinder_symbol_opt("pending_friends_row");
     uint8_t* total = cinder_symbol_opt("pending_home_total");
     uint8_t* requests = cinder_symbol_opt("message_requests_count");

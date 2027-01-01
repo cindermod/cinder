@@ -4,6 +4,7 @@
 //   ui/spoilers.cpp, ui/channel_click.cpp, ui/composer_sticker.cpp, and the plugins SecretRingToneEnabler, DisableCallIdle,
 //   NoPendingCount, NotificationVolume and OverrideForumDefaults (kComparedBuilds);
 //   the author's colour in ui/message_header.cpp (kComparedNameColor).
+// All of kComparedBuilds' parts but ui/composer_sticker.cpp were compared on Linux too (kComparedLinux).
 // A build comes into a list only when everything the list is for is the same on it: each function whole, what it calls and
 // reads (by content), every caller, and what gives its answer the meaning. If only some are the same, those need a list of
 // their own.
@@ -20,6 +21,12 @@ inline constexpr const char* kComparedBuilds[] = {
     // map's sound_ring_tag), and a ring that is not started again while it plays.
     "phoenix-2.0.102335",
     "phoenix-2.0.102344",   // the same code as 2.0.102335 in all that matters: a check more before the cached friend counts
+};
+
+// Linux builds on which those parts are what they are on 2.0.102170: the same functions, arguments and answers, with callers of
+// the same kinds.
+inline constexpr const char* kComparedLinux[] = {
+    "linux-7d70c30ec215",   // Stable 2.0.102204
 };
 
 // Not 2.0.102335 and 2.0.102344: their name producers get the name and the colour in other structs (argument 4 is no colour there).
@@ -39,4 +46,12 @@ inline bool cinder_build_in(const char* const (&builds)[N]) {
 }
 
 inline bool cinder_build_compared() { return cinder_build_in(kComparedBuilds); }
+// For the parts in kComparedLinux. On another Linux build they are missing in that Discord, not on Linux.
+inline bool cinder_build_compared_on_linux_too() {
+    for (const char* b : kComparedLinux)
+        if (strcmp(cinder_build(), b) == 0) return true;
+    for (const char* b : kComparedBuilds)
+        if (strcmp(cinder_build(), b) == 0) return true;
+    return false;
+}
 inline bool cinder_name_color_compared() { return cinder_build_in(kComparedNameColor); }

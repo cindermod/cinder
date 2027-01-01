@@ -7,7 +7,7 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**53** have all they need, **37** work in part, **47** can't do anything yet.
+**60** have all they need, **37** work in part, **40** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -19,7 +19,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | BetterUploadButton | Cinder can't change this part of Discord |
 | CharacterCounter | Cinder can't change this part of Discord |
 | CustomCommands | Run plugin slash commands when you submit them |
-| DisableCallIdle | Cinder can't change this part of Discord |
 | DontRoundMyTimestamps | Cinder can't change this part of Discord |
 | FavoriteEmojiFirst | Cinder can't change this part of Discord |
 | ForceOwnerCrown | Text after a name in the member list, and the owner’s crown |
@@ -32,15 +31,12 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | MoreQuickReactions | Cinder can't change this part of Discord |
 | NoF1 | Keyboard shortcuts |
 | NoMaskedUrlPaste | Cinder can't change this part of Discord |
-| NoPendingCount | Cinder can't change this part of Discord |
 | NoServerEmojis | Cinder can't change this part of Discord |
 | NoSystemBadge | Cinder can't change this part of Discord |
-| NotificationVolume | Cinder can't change this part of Discord |
 | NoTypingAnimation | Cinder can't change this part of Discord |
 | NoUnblockToJump | Cinder can't change this part of Discord |
 | oneko | Cinder can't change this part of Discord |
 | OpenInApp | See, change or stop a link Discord is about to open |
-| OverrideForumDefaults | Cinder can't change this part of Discord |
 | petpet | Run plugin slash commands when you submit them |
 | PictureInPicture | Cinder can't change this part of Discord |
 | PinDMs | Cinder can't change this part of Discord |
@@ -48,8 +44,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | PreviewMessage | Read, add to and replace the text in the message box |
 | QuickReply | Keyboard shortcuts |
 | ReplyTimestamp | The name in the line above a reply, of the message it answers |
-| RevealAllSpoilers | Show the spoilers in a message’s text as opened |
-| SecretRingToneEnabler | Cinder can't change this part of Discord |
 | ShowAllMessageButtons | Cinder can't change this part of Discord |
 | ShowMeYourName | The author’s name on a message; the name in the line above a reply, of the message it answers |
 | SpotifyControls | Elements above the account panel |
@@ -58,7 +52,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | StickerPaste | Put a sticker picked in the sticker picker into the message box instead of sending it |
 | TypingIndicator | The name of a channel in a server’s list |
 | UserMessagesPronouns | Text and icons after the time of a message |
-| VoiceChatDoubleClick | A click on a channel in a server’s channel list, which a plugin can take over |
 | VoiceMessages | Run plugin slash commands when you submit them |
 
 ## Work in part
@@ -109,7 +102,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 
 ## Have all they need
 
-AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, KeepCurrentChannel, KeywordNotify, MessageClickActions, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, VoiceDownload, XSOverlay.
+AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, DisableCallIdle, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, KeepCurrentChannel, KeywordNotify, MessageClickActions, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoPendingCount, NoProfileThemes, NoReplyMention, NotificationVolume, NoTrack, OnePingPerDM, OverrideForumDefaults, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, RevealAllSpoilers, ReverseImageSearch, SecretRingToneEnabler, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, VoiceChatDoubleClick, VoiceDownload, XSOverlay.
 
 ## For developers
 
