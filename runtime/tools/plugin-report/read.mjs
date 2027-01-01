@@ -216,7 +216,7 @@ export function reader(given) {
 
         // What a piece of code uses, and what of that surely happens when it runs (straight), as short texts:
         //   "x" "x.y"  a name of this file, and what it takes from it. In straight, "()" after it: it is called.
-        //   "this.y", "page:x", "constant:x", "open:", "code:" (it runs text as code), "native:", "own:x" (VencordNative.x), "tag:x"
+        //   "this.y", "page:x", "constant:x", "open:", "code:" (it runs text as code), "native:", "own:x.y" (VencordNative.x.y), "tag:x"
         //   "send:" (an answer with content), "reply:" (in a command that is one), "switch:" (a setting goes on or off)
         //   "find:findByProps:a|b", "sub:EVENT", "act:ACTION", "menu:id"
         // In the answer: d is straight, a is the rest, w says that it is an async function or a generator, and has what of d it
@@ -288,7 +288,7 @@ export function reader(given) {
                         if (next?.open === "(" && l[i + 2]?.open === "{") continue;   // or of a method
                     }
                     const member = dot(next) && word(l[i + 2]) ? l[i + 2] : "", call = l[i + (member ? 3 : 1)];
-                    if (t === "VencordNative" && !declared.has(t)) { put(member === "pluginHelpers" ? "native:" : "own:" + member, false); continue; }
+                    if (t === "VencordNative" && !declared.has(t)) { put(member === "pluginHelpers" ? "native:" : "own:" + member + (member && dot(l[i + 3]) && word(l[i + 4]) ? "." + l[i + 4] : ""), false); continue; }
                     if (t === "__cinder" && member === "h" && call?.open === "(") {
                         const tag = key(call[0]);
                         if (quoted(call[0]) && elements.has(tag)) put("tag:" + tag, false);
@@ -475,11 +475,12 @@ export function reader(given) {
         const inside = (id, name) => members[id]?.get(name) || undefined;
         const common = "@webpack/common", stores = "cinder/stores";
         const lookup = name => [stores, common].find(id => members[id]?.has(name));
-        function finder(text) {   // true: Cinder has it; "" it doesn't matter; false: nothing
+        function finder(text) {   // true: Cinder has it, or the feature that it needs; "" it doesn't matter; false: nothing
             const [, how, args = ""] = text.split(":"), names = args.split("|").filter(Boolean);
             if (/^(filters|findCssClasses|waitFor|extractAndLoad|onceReady|search|cache|wreq|\*)/.test(how) || !/^(find|mapMangled|proxyLazy|webpackDependant)/.test(how)) return "";
             if (/^findStore/.test(how)) return !!lookup(names[0]);
-            if (/^findByProps/.test(how)) return names.length > 0 && [stores, common].some(id => [...members[id] ?? []].some(([, has]) => has && names.every(n => has.has(n))));
+            if (/^findByProps/.test(how)) return names.length > 0 && ([stores, common].some(id => [...members[id] ?? []].some(([, has]) => has && names.every(n => has.has(n)))) ||
+                (facts.parts.find(([, part]) => names.every(n => part.includes(n)))?.[0] ?? false));
             if (/^mapMangled/.test(how)) return names.length > 0 && names.every(lookup);
             return false;
         }
@@ -625,7 +626,11 @@ export function reader(given) {
                 else if (kind === "switch") switches = true;
                 else if (kind === "code") { does = true; miss("code", ""); }
                 else if (kind === "gone") lacking = true;
-                else if (kind === "own") lack("page", "VencordNative" + (rest && "." + rest));
+                else if (kind === "own") {
+                    const [group, name] = rest.split("."), has = Object.hasOwn(facts.helpers, group) && facts.helpers[group];
+                    if (!has.length || name && !has.includes(name)) lack("page", "VencordNative" + (group && "." + group) + (has.length ? "." + name : ""));
+                    else if (name === "openExternal") effect("links");
+                }
                 else if (kind === "page" || kind === "constant") miss(kind, rest);
                 else if (kind === "tag") { web = true; miss("element", rest); }
                 else if (kind === "sub") { if (rest !== "?" && !comes(rest)) noEvent(rest); }
@@ -633,7 +638,11 @@ export function reader(given) {
                 else if (kind === "act") {
                     if (events.has(rest) || facts.actions.includes(rest)) effect("gateway.inject");
                     else if (rest !== "?" && !subscribed.has(rest)) lack("action", rest);
-                } else if (kind === "find" && finder(text) === false) lack("finder", rest.slice(rest.indexOf(":") + 1).split("|")[0]);
+                } else if (kind === "find") {
+                    const there = finder(text);
+                    if (there === false) lack("finder", rest.slice(rest.indexOf(":") + 1).split("|")[0]);
+                    else if (there && there !== true) effect(there);
+                }
             });
             // A message from a bot or a toast says how it went. That is something that people notice, unless what it is about
             // is missing (something looked for, an action, a part of Cinder's), or it only says that a setting of the plugin's is

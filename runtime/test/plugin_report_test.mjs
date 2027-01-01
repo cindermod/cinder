@@ -151,6 +151,13 @@ says("... and one that copies something", `
     export default definePlugin({ name: "a", patches: [{}], contextMenus: { "user-context": (children, { user }) => { children.push(<Menu.MenuItem id="a" label="A" action={() => copy(user.id)} />); } } });`, ["some", "patches +1"]);
 says("something looked for in the web client", `import definePlugin from "@utils/types"; import { findByPropsLazy } from "@webpack"; const Actions = findByPropsLazy("makeUpSomething"); export default definePlugin({ name: "a", onMessageClick() { Actions.makeUpSomething(); } });`, ["nothing", "finder makeUpSomething"]);
 says("... that Cinder has", `import definePlugin from "@utils/types"; import { findStoreLazy } from "@webpack"; const Users = findStoreLazy("UserStore"); export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: Users.getCurrentUser().id }) }] });`, ["clear"]);
+const finds = (what, use) => `import definePlugin from "@utils/types"; import { findByPropsLazy } from "@webpack"; const Part = findByPropsLazy(${what}); export default definePlugin({ name: "a", onMessageClick() { ${use}; } });`;
+says("... a part of Discord's code that Cinder has in its place", finds('"selectPrivateChannel"', 'Part.selectPrivateChannel("1")'), ["clear"]);
+says("... and two of one", finds('"createFriendInvite", "revokeFriendInvites"', "Part.revokeFriendInvites()"), ["clear"]);
+says("... but not with another part's", finds('"createFriendInvite", "selectPrivateChannel"', "Part.createFriendInvite()"), ["nothing", "finder createFriendInvite"]);
+says("... on a Cinder that can't do it", finds('"selectPrivateChannel"', 'Part.selectPrivateChannel("1")'), ["nothing", "feature navigate"], { host: { states: { navigate: "no" } } });
+says("VencordNative: what Cinder can do of it", `start() { VencordNative.csp.isDomainAllowed("https://example.com"); }, onMessageClick() { VencordNative.native.openExternal("https://example.com"); }`, ["clear"]);
+says("... and what it can't", `onMessageClick() { VencordNative.native.openExternal("https://example.com"); VencordNative.native.getRendererCss(); VencordNative.quickCss.get(); VencordNative.constructor.x(); VencordNative.makeUpSomething; }`, ["some", "page VencordNative.native.getRendererCss VencordNative.quickCss VencordNative.constructor VencordNative.makeUpSomething"]);
 says("a part that Cinder's store doesn't have", `import definePlugin from "@utils/types"; import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: UserStore.makeUpSomething() }) }] });`, ["nothing", "member UserStore.makeUpSomething"]);
 says("... when it is only asked sometimes", `import definePlugin from "@utils/types"; import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: args => ({ content: args.length ? UserStore.makeUpSomething() : "" }) }] });`, ["some", "member UserStore.makeUpSomething"]);
 says("elements of a page", `renderMessageAccessory: () => <iframe src="https://example.com" />`, ["nothing", "element iframe"]);
@@ -212,6 +219,9 @@ for (const path of known.answers) {
 }
 for (const f of known.asks.split(" ")) ok(`Cinder uses the field ${f}`, !!found.fields[f] || found.hooks.includes(f));
 ok("the tables of cinder.js were found", found.fields.flux && found.menus["user-context"] && found.hooks.length > 3 && found.made.includes("CHANNEL_SELECT") && found.dead.includes("toolboxActions"));
+check("what Cinder has of Discord's code, and of VencordNative", [found.parts.map(([f, part]) => f + " " + part[0]), Object.keys(found.helpers).filter(g => found.helpers[g].length), found.helpers.native.includes("openExternal"), found.helpers.native.includes("getRendererCss")],
+    [["rest createFriendInvite", "navigate selectPrivateChannel"], ["native", "csp"], true, false]);
+ok("... and their features", found.parts.every(([f]) => found.features[f]));
 ok("the modules too", found.modules["@webpack/common"].UserStore.split(" ").includes("getUser") && "default" in found.modules["@utils/types"] && found.node.includes("fs"));
 const twice = text => text.split(" ").filter((n, i, all) => all.indexOf(n) !== i);
 check("no name twice", ["gateway", "globals", "constants", "fields", "asks"].flatMap(k => twice(known[k])), []);

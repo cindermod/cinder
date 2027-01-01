@@ -31,6 +31,7 @@ const known = [
     },
     { selectPrivateChannel: id => { Common.NavigationRouter.transitionTo(`/channels/@me/${id}`); } },
 ];
+globalThis.__cinder.discordParts = { rest: known[0], navigate: known[1] };   // feature -> what needs it, for tools/plugin-report
 
 const lookup = name => Stores[name] ?? Common[name];
 

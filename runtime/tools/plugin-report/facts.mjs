@@ -65,6 +65,10 @@ export async function facts(root) {
         modules, node, does: known.does, answers: known.answers, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
         empty: JSON.parse(run("JSON.stringify(Object.entries(__modules).flatMap(([id, m]) => Object.keys(m).filter(k => m[k] === undefined).map(k => id + '/' + k)))")),
         features: Object.fromEntries(Object.entries(table(core, "FEATURES")).map(([id, f]) => [id, f.what[0].toLowerCase() + f.what.slice(1)])),
+        parts: JSON.parse(run("JSON.stringify(Object.entries(__cinder.discordParts).map(([feature, part]) => [feature, Object.keys(part)]))")),   // of Discord's code
+        // VencordNative's groups, each with what doesn't only refuse (cinder.js notHere()).
+        helpers: JSON.parse(run(`JSON.stringify(Object.fromEntries(Object.entries(VencordNative).filter(([group]) => group !== "pluginHelpers")
+            .map(([group, all]) => [group, Object.keys(all).filter(name => !String(all[name]).includes("isn't available in Cinder"))])))`)),
         fields: table(core, "FIELD_FEATURES"), menus: table(core, "MENU_FEATURES"),
         hooks: all(/\bcan\(\w+, "(\w+)"\)/g),                                              // fields that cinder.js calls
         made: all(/\b(?:runFlux|runFluxSteps|dispatchFlux\??\.?)\("([A-Z_]+)"/g),            // events that Cinder makes itself
