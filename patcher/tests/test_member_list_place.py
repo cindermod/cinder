@@ -128,7 +128,7 @@ class Nodes:
 
     def disasm(self, beg, end):
         f = beg & ~0xffff
-        return [I(f + 0x10 * k, *line.partition(" ")[::2], 5) for k, line in enumerate(self.code[f]) if beg <= f + 0x10 * k]
+        return [I(f + 0x10 * k, line.partition(" ")[0], line.partition(" ")[2], 5) for k, line in enumerate(self.code[f]) if beg <= f + 0x10 * k]
 
 
 def nodes(find, view, child=CHILD_CODE, args=4):

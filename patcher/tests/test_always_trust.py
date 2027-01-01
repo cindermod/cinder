@@ -248,9 +248,9 @@ def test_attachment_found():
     assert run(find, between) == CLASSIFIER + 0x9
     both = {**between, ATTACH: attach_click((CLASSIFIER, EXTRA)), EXTRA: attach_click((OTHER,), EXTRA), OTHER: classifier(OTHER)}
     assert run(find, both) == CLASSIFIER + 0x9
-    assert "found 2" in refused(find, {**between, EXTRA: attach_click((CLASSIFIER, OTHER), EXTRA), OTHER: classifier(OTHER)})
+    assert "found 2" in str(refused(find, {**between, EXTRA: attach_click((CLASSIFIER, OTHER), EXTRA), OTHER: classifier(OTHER)}))
     large = lambda: code(EXTRA, ["90" * 0x200, ("call", CLASSIFIER), "c3"])  # noqa: E731
-    assert "found 0" in refused(find, {**between, EXTRA: large})
+    assert "found 0" in str(refused(find, {**between, EXTRA: large}))
 
 
 def test_attachment_refusals():

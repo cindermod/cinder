@@ -70,7 +70,7 @@ def test_the_lookup_of_the_server_lists_item(old, new, fine):
 def test_the_server_lists_item_without_rail_rs(monkeypatch, takes, args, pending, fine):
     found = {"rail-home": {1, 2, 5}, "rail.rs": {3}, "rail/items.rs": {1, 2, 4}}
     monkeypatch.setattr(P, "_string_funcs", lambda img, text: set(found[text]))
-    monkeypatch.setattr(P, "_crate_location_funcs", lambda img, crate, path: set(found.get(path, pending)))
+    monkeypatch.setattr(P, "_crate_location_funcs", lambda img, crate, path: set(found.get(path) or pending))
     monkeypatch.setattr(P, "_stack_args", lambda img, f: args)
     monkeypatch.setattr(P, "_takes_rail_item", lambda img, f: f in takes)
     if fine:

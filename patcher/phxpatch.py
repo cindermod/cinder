@@ -4862,8 +4862,10 @@ def _voice_names_node(img, at):
         k = next((k for k, o in enumerate(ops) if o == ("mov", "rax, qword ptr [rdx]")), None)
         load = next((k for k, (mn, o) in enumerate(ops) if mn == "mov" and (r := re.fullmatch(r"edx, dword ptr \[\w+ \+ (\w+)\]", o))
                      and int(r[1], 0) == at), None)
-        after = next((c for c in calls if c > load), None) if load is not None else None
-        speaks = k is not None and k < 12 and ops[k + 1] == ("cmp", "byte ptr [rax], 0") and ops[k + 2][0] == "je"
+        if k is None or load is None:
+            continue
+        after = next((c for c in calls if c > load), None)
+        speaks = k < 12 and ops[k + 1] == ("cmp", "byte ptr [rax], 0") and ops[k + 2][0] == "je"
         keeps = next((o.split(",")[0] for mn, o in ops[:12] if mn == "mov" and re.fullmatch(r"r\w+, rcx", o)), None)
         if (speaks and keeps and after is not None and calls[0] < load and ops[calls[0]][1].startswith("0x") and ops[after] == ops[calls[0]]
                 and not any(_reg64(o.split(", ")[0]) == "rdx" for _, o in ops[load + 1:after])
@@ -5006,9 +5008,8 @@ def _reads_name(img, fn):
         if x.mnemonic == "call":
             break
         run.append(f"{x.mnemonic} {x.op_str}")
-    at = [next((k for k, t in enumerate(run) if t.startswith(("mov " + reg, "lea " + reg))), None) for reg in ("rdx,", "r8,", "r9,")]
-    return at[2] is None and None not in at[:2] and at[0] < at[1] and run[at[0]] == "lea rdx, [r8 + 0x10]" and run[at[1]] == "mov r8, r9" \
-        and sum(t.startswith(("mov rdx,", "lea rdx,", "mov r8,", "lea r8,")) for t in run) == 2
+    sets = [t for t in run if re.match(r"(mov|lea) (rdx|r8|r9),", t)]
+    return sets == ["lea rdx, [r8 + 0x10]", "mov r8, r9"]
 
 
 def _label_call(img, site, end, key_len):

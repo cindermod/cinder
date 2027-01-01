@@ -116,7 +116,7 @@ def test_finds_the_check_pins_calls():
 def test_pins_in_a_file_of_their_own():
     """Canary 2.0.102318 has pins' Jump in nav/pins/pin_view.rs."""
     assert run(REAL, name="pins\\pin_view.rs")[0] == CHECK
-    assert "found 0" in refused(REAL, name="pins\\other.rs")
+    assert "found 0" in str(refused(REAL, name="pins\\other.rs"))
 
 
 def test_the_order_of_the_answers_does_not_matter():

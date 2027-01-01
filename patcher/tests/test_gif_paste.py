@@ -154,9 +154,9 @@ def test_the_flags_register_used_anew():
                  own,                                                    # lea rbx, [rbx + 0x20]: made of the flag
                  lea + jump,                                             # a je before the jmp: it may get to the test
                  lea + "stay"):                                          # goes on to the test
-        assert "before its test" in _refused(good(reuse=code)), code
-    assert "before its test" in _refused(good(reuse=lea, forward="other"))
-    assert "before its test" in _refused(good(reuse=lea, forward=2))
+        assert "before its test" in str(_refused(good(reuse=code))), code
+    assert "before its test" in str(_refused(good(reuse=lea, forward="other")))
+    assert "before its test" in str(_refused(good(reuse=lea, forward=2)))
 
 
 def test_refusals():

@@ -146,7 +146,7 @@ def test_other_calls_before_the_colour():
 def test_made_of_nodes():
     assert names(node_build()) == {"row": ROW, "leaf_node": LEAF, "text_color_node": TEXT_COLOR}
     img = Image(node_build(), COLOURS)
-    img._voice_names = {"row": ROW, "leaf_node": LEAF, "text_color_node": TEXT_COLOR}
+    vars(img)["_voice_names"] = {"row": ROW, "leaf_node": LEAF, "text_color_node": TEXT_COLOR}
     assert P.sym_voice_name_leaf_node(img) == LEAF and P.sym_role_text_color_node(img) == TEXT_COLOR
     for name in ("voice_name_leaf", "role_text_color"):      # the older hooks take a Div to fill in
         try:

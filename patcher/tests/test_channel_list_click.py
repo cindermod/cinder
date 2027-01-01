@@ -102,10 +102,10 @@ def test_the_click_is_found():
 
 def test_the_row_by_its_other_names():
     img = program()                       # canary 2.0.102318
-    img.names = ("ch-chat-focus", "sidebar-channel")
+    vars(img)["names"] = ("ch-chat-focus", "sidebar-channel")
     assert phxpatch._channel_list_click(img) == img.at["click"][0]
     for names in (("ch-chat-focus",), ("sidebar-channel",), ("ch-chat-ix", "ch-chat-focus", "sidebar-channel")):
-        img.names = names                 # only one of them, or one of the first two
+        vars(img)["names"] = names                 # only one of them, or one of the first two
         with pytest.raises(phxpatch.PatchError):
             phxpatch._channel_list_click(img)
 
