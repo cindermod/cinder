@@ -305,6 +305,14 @@ What is known [live, research-text-injection.md 3.8]:
 - Notifying the list renderer's entity (`self+0x38`), `App::refresh_windows` (`0x9b8b9f0`) and the
   0x405 frame did not rebuild text rows. Their builder `0xffb964e` is reached from `0x8766175` through
   a boxed `dyn Fn`.
+- The same on Windows 2.0.102170 (Jan 2027) [live]: `modal_redraw_channels()` tells the list's view
+  (`channel_list_row`), and text rows stay as they were. Seen with colours: with a theme turned off, three
+  rows kept its red, also after that call.
+- Only the mouse over a row, or opening or leaving its channel, had it drawn again. Scrolling did not, nor
+  did opening and closing the settings.
+- So telling the list does not reach text rows after a theme change, nor for plugins' channel names
+  (TypingIndicator makes this very call). The next step is lead 2: note each row's own entity id while it is
+  built, and tell every row [guess that this rebuilds them].
 - `ui_app_notify` has a finder on Linux (phxpatch.py, `S["ui_app_notify"]`) and macOS
   (mac_ui_symbols.py `ui_app_notify`), not on Windows.
 

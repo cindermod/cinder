@@ -72,10 +72,10 @@ const KNOWN = {
         '!lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known"'],
     "ui/role_colors.cpp": ["sym"],
     // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
-    "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
+    // note: a page's fixed name and why its picture isn't there, fixed texts and limits of page_picture.cpp, page_gif.cpp and gif_frames.cpp
+    "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()", "note.c_str()"],
     "ui/login_first.cpp": ["why"],   // one of the fixed texts there
     "ui/theme_pages.cpp": ["on.c_str()"],   // the pages' fixed names, each on or off
-    "ui/theme_home.cpp": ['all.empty() ? "nothing that Cinder saw" : all.c_str()'],   // names of Discord's own icons ("icons/...")
     "ui/theme_sounds.cpp": ["symbol"],   // the two functions' names in the map
     "ui/tooltip.cpp": ["why"],
     "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym", "what"],

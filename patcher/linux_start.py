@@ -4,6 +4,7 @@ import contextlib, hashlib, os, re, subprocess, sys
 import linux_official
 
 SYSTEM_PYTHON = "/usr/bin/python3"   # (the launcher falls back to it too)
+HANDED_SECS = 3   # nobody opens and quits Discord in less. The one it gave its link to can have crashed since, so it isn't looked for
 
 
 def lasting_python():
@@ -60,6 +61,25 @@ def _started(pid):
     """When this process was started, in the system's own count."""
     with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
         return int(f.read().rsplit(")", 1)[1].split()[19])
+
+
+def handed_over(phoenix, secs):
+    """Whether the Discord that has just ended, `secs` seconds after its start, only gave its link to one that was open before
+    it: that one holds Discord's app.lock (runtime/platform/linux/first.cpp). One that was opened later, as Ctrl+R does, isn't meant."""
+    if secs < HANDED_SECS:
+        return True
+    with contextlib.suppress(OSError, ValueError):   # (another system)
+        with open("/proc/uptime", encoding="ascii") as f:
+            began = float(f.read().split()[0]) - secs + 1   # (the shell counts whole seconds)
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            with contextlib.suppress(OSError, ValueError, IndexError):   # (it has ended, or is another user's)
+                exe = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+                if linux_official.running(phoenix, {exe}) and _started(pid) / os.sysconf("SC_CLK_TCK") <= began:
+                    for fd in os.listdir(f"/proc/{pid}/fd"):
+                        with contextlib.suppress(OSError):   # (closed meanwhile)
+                            if os.path.basename(os.readlink(f"/proc/{pid}/fd/{fd}")) == "app.lock":
+                                return True
+    return False
 
 
 def open_without_cinder(phoenix, before):

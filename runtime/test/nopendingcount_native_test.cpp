@@ -75,7 +75,7 @@ MH_STATUS WINAPI MH_EnableHook(LPVOID target) {
 MH_STATUS WINAPI MH_RemoveHook(LPVOID target) { g_hooks.erase(target); return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS st) { return st == MH_OK ? "MH_OK" : "failed"; }
 
-// (the stub is machine code for Windows: core/prehook.cpp)
+// (the stub is machine code: test/return_stub_test.cpp)
 static void* g_badge_cb = nullptr;
 static void* g_badge_ret = nullptr;
 static uint8_t g_stub[16];
@@ -118,7 +118,7 @@ int main() {
     count row = (count)g_hooks[g_row_fn].detour, total = (count)g_hooks[g_total_fn].detour;
 
     // Builds the counts were not compared on: no hooks, whichever way Cinder starts it.
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", "linux-000000000000", ""}) {
         reset(other);
         cinder_install_native_patches(true);
         CHECK(g_hooks.empty());
@@ -127,7 +127,7 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("NoPendingCount: off, the badge counts were not compared on"));
     }
-    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344"}) {   // compared as well
+    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344", "linux-7d70c30ec215"}) {   // compared as well
         reset(b);
         cinder_install_native_patches(true);
         CHECK(both_enabled());

@@ -1032,7 +1032,7 @@ def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
     stock = os.path.join(e.src_dir, "Discord.exe")
     for _ in range(2):
         e.run()
-        e.confirm([0xC0000409, None, 0xC0000409])    # (the first one of each is only opened again; None: open after SETTLE_SECS)
+        e.confirm([0xC0000409] + [None, 0xC0000409] * 3)    # (the first three of each are only opened again; None: open after SETTLE_SECS)
     assert len(e.boxes) == 1 and "closed 2 times" in e.boxes[0]
     assert e.started[-1] == stock                                 # started right away
     assert e.state_now().get("stock_started")
@@ -1049,7 +1049,7 @@ def _counts(e):
     return [c["count"] for c in e.state_now()["crashes"].values()]
 
 
-def test_discord_that_closes_right_after_its_start_is_opened_once_more(tmp_path):
+def test_discord_that_closes_right_after_its_start_is_opened_again(tmp_path):
     e = Env(tmp_path)
     _built(e)
     exe = os.path.join(e.build, "Discord.exe")
@@ -1057,13 +1057,16 @@ def test_discord_that_closes_right_after_its_start_is_opened_once_more(tmp_path)
     with mock.patch.object(cinder.log, "warning") as said:
         assert e.confirm([0xC0000409, None]) is None
     assert e.started == [exe] * 2 and e.boxes == [] and _counts(e) == []
-    assert any("once more" in str(c) for c in said.call_args_list)
+    assert any("opening it again" in str(c) for c in said.call_args_list)
     e.run()
-    assert e.confirm([-1073740791, None, 0xC0000409, None]) == 0xC0000409     # the second time counts, and nothing opens it then
-    assert e.started == [exe] * 4 and e.boxes == [] and _counts(e) == [1]
+    assert e.confirm([-1073740791, None, 0xC0000409, None, 0xC0000409, None]) is None    # the third one again works
+    assert e.started == [exe] * 6 and e.boxes == [] and _counts(e) == []
+    e.run()
+    assert e.confirm([0xC0000409] + [None, 0xC0000409] * 3 + [None]) == 0xC0000409      # the fourth time counts, and nothing opens it then
+    assert e.started == [exe] * 10 and e.boxes == [] and _counts(e) == [1]
 
 
-def test_opening_it_once_more_leaves_the_count_as_it_is(tmp_path):
+def test_opening_it_again_leaves_the_count_as_it_is(tmp_path):
     e = Env(tmp_path)
     _built(e)
     e.run()
@@ -1089,12 +1092,27 @@ def test_no_second_discord_while_another_of_the_same_build_is_open(tmp_path):
     e = Env(tmp_path)
     _built(e)
     e.run()
-    with mock.patch.object(cinder, "discord_procs", lambda a: {7: os.path.join(e.build, "Discord.exe")}):
+    with mock.patch.object(cinder, "discord_procs", lambda a: {7: os.path.join(e.build, "Discord.exe")}), \
+            mock.patch.object(cinder, "GONE_SECS", 0.3):
         e.confirm([0xC0000409, None])
     assert len(e.started) == 1 and _counts(e) == [1]
 
 
-def test_the_discord_opened_once_more_gets_the_link(tmp_path):
+def test_the_discord_that_closed_may_be_listed_for_a_moment(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    exe, looks = os.path.join(e.build, "Discord.exe"), []
+
+    def listed(a):
+        looks.append(1)
+        return {7: exe} if len(looks) < 3 else {}
+    with mock.patch.object(cinder, "discord_procs", listed):
+        assert e.confirm([0xC0000409, None]) is None
+    assert e.started == [exe] * 2 and _counts(e) == [] and len(looks) >= 3
+
+
+def test_the_discord_opened_again_gets_the_link(tmp_path):
     e = Env(tmp_path)
     _built(e)
     e.run()
