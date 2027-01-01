@@ -70,7 +70,7 @@ function LinkWindow({ link, close }) {
         link.state = "done";
         if (take) {
             const ready = N.userPluginReview();
-            showToast(ready ? "Choose Save File or Cancel at the top of Plugins." : "Check the pending download in Plugins and try again.", ready ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
+            showToast(ready ? (key ? "Now choose Save File or Cancel." : "Choose Save File or Cancel at the top of Plugins.") : "Check the pending download in Plugins and try again.", ready ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
         }
         close();
     };

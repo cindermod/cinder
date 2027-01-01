@@ -50,6 +50,11 @@ public:
         add(path, owner + ", file " + std::to_string(n));
         return names_[path];
     }
+    // Another name for a file that has a new text now: the engine keeps a module for good, under the name that it had.
+    void renew(const std::string& path) {
+        names_.erase(path);
+        name(path);
+    }
     // The file with that name in the engine, or null: no user plugin's.
     const std::string* path(const std::string& name) const {
         auto it = paths_.find(name);

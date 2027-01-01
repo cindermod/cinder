@@ -102,7 +102,7 @@ int main() {
     getter layout = (getter)g_hooks[g_layout_fn].detour, sort = (getter)g_hooks[g_sort_fn].detour;
 
     // Builds the getters were not compared on: no hooks, whichever way Cinder starts it.
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", "linux-000000000000", ""}) {
         reset(other);
         cinder_install_native_patches(true);
         CHECK(g_hooks.empty());
@@ -111,7 +111,7 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("OverrideForumDefaults: off, the forum getters were not compared on"));
     }
-    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344"}) {   // compared as well
+    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344", "linux-7d70c30ec215"}) {   // compared as well
         reset(b);
         cinder_install_native_patches(true);
         CHECK(both_enabled());

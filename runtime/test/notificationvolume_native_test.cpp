@@ -75,6 +75,10 @@ static uint8_t g_play_fn[16], g_send_fn[16], g_shot_fn[16], g_loop_fn[16];
 // The trampoline MinHook makes for a pre-hooked function: one of its own for each.
 static void* trampoline(void* target) { return (uint8_t*)target + 8; }
 
+// What sound_send's trampoline is, when a test calls through it.
+static uint64_t(__fastcall* g_sent_fn)(uint64_t) = nullptr;
+static float g_sent_volume = 0;
+
 // The pre-hook stubs: records what each was made with. g_no_stub: the number of the one refused.
 struct Stub { prehook_cb cb; uintptr_t ctx; void** tramp; };
 static std::vector<Stub> g_stubs;
@@ -88,7 +92,7 @@ void* make_prehook_stub(void* cb, uintptr_t ctx, void** tramp) {
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
     if (fails()) return MH_ERROR_MEMORY_ALLOC;
     g_hooks[target] = {detour, false};
-    *orig = target == g_play_fn ? (void*)&play_orig : trampoline(target);
+    *orig = target == g_play_fn ? (void*)&play_orig : g_sent_fn && target == g_send_fn ? (void*)g_sent_fn : trampoline(target);
     return MH_OK;
 }
 MH_STATUS WINAPI MH_EnableHook(LPVOID target) {
@@ -172,7 +176,7 @@ int main() {
     const std::vector<Stub> stubs = g_stubs;
 
     // Builds the player was not compared on: no hook, whichever way Cinder starts it.
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", "linux-000000000000", ""}) {
         reset(other);
         cinder_install_native_patches(true);
         CHECK(g_hooks.empty());
@@ -181,7 +185,7 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("NotificationVolume: off, the sound player was not compared on"));
     }
-    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344"}) {   // compared as well
+    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344", "linux-7d70c30ec215"}) {   // compared as well
         reset(b);
         cinder_install_native_patches(true);
         CHECK(hooked() && logged("NotificationVolume: ring hook MH_OK"));
@@ -193,7 +197,7 @@ int main() {
     CHECK(g_hooks.empty());
     CHECK(logged("sound player not found"));
 
-    // Without sound_send, or no pre-hook stub, or its MinHook calls failing: the player alone, which
+    // Without sound_send, or its MinHook calls failing: the player alone, which
     // still leaves the whole share (below); the ring keeps Phoenix's volume.
     auto player_alone = [](const char* why) {
         cinder_install_native_patches(true);
@@ -205,13 +209,28 @@ int main() {
     reset("phoenix-2.0.101989");
     g_symbols.erase("sound_send");
     player_alone("sound_send not found on this build, the ring keeps its volume");
-    reset("phoenix-2.0.101989");
-    g_no_stub = 1;
-    player_alone("no pre-hook stub, the ring keeps its volume");
     for (int at = 3; at <= 4; at++) {
         reset("phoenix-2.0.101989", true, at);
         player_alone("ring hook failed");
     }
+    // No pre-hook stub (Linux): a plain hook, which passes the command on with the ring's volume scaled.
+    reset("linux-7d70c30ec215");
+    g_no_stub = 1;
+    g_sent_fn = [](uint64_t cmd) -> uint64_t { memcpy(&g_sent_volume, (const void*)(cmd + 0x18), 4); return 7; };
+    settings({{"notificationVolume", 50}});
+    cinder_install_native_patches(true);
+    CHECK(hooked() && g_stubs.empty());
+    {
+        uint64_t ring[8] = {0x8000000000000000ull, 1, 2, 0}, play_cmd[8] = {0x8000000000000001ull, 1, 2, 0};
+        const float vol = 0.8f;
+        memcpy(&ring[3], &vol, 4);
+        memcpy(&play_cmd[3], &vol, 4);
+        auto send = (uint64_t(__fastcall*)(uint64_t))g_hooks[g_send_fn].detour;
+        CHECK(send((uint64_t)ring) == 7 && leaves(g_sent_volume, vol, 0.5f));
+        CHECK(send((uint64_t)play_cmd) == 7 && g_sent_volume == vol);
+    }
+    g_sent_fn = nullptr;
+    settings(nlohmann::json::object());
     // The audio thread's own functions are not needed: a map without them changes nothing.
     reset("phoenix-2.0.101989");
     g_symbols.erase("voice_sound_play");

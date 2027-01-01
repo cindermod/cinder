@@ -71,6 +71,7 @@ extern char** environ;
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/card_colors.h"
+#include "ui/page_gif.h"
 #include "ui/page_parts.h"
 #include "ui/option_number.h"
 #include "ui/option_state.h"
@@ -285,7 +286,7 @@ struct Capture {
     uint64_t action, revision;
     constexpr Capture(uint64_t a, uint64_t r = 0) : action(a), revision(r) {}
 };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_SWAP, K_ADD, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_PLAY_GIFS, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_SWAP, K_ADD, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD, K_TAB };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -315,6 +316,9 @@ uint64_t g_remove_since = 0;
 bool g_remove_reveal = false;   // only until the dialog has shown both choices
 uint32_t g_review_shown = 0;
 uint64_t g_review_since = 0;
+userplugins::PageReads g_page_reads;   // UI thread: since when an open plugin's page shows a question of the Plugins page too
+bool g_review_reveal = false;   // only until the plugin's page has scrolled to the download's choices
+constexpr size_t kYes = 1, kInPage = 2;   // opt of K_ANSWER and K_DOWNLOAD
 // The question belongs to the definition that opened it, even when a replacement has the same name.
 struct LiveQuestion {
     size_t plugin = (size_t)-1;
@@ -395,6 +399,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     }
     if (kind_of(a) == K_PRIVACY_NOTES) {
         cinder_setting_set_bool("Cinder", "privacyNotes", checked != 0);
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_PLAY_GIFS) {     // (ui/page_gif_host.cpp asks for it at each frame)
+        cinder_setting_set_bool("Cinder", kPlayGifs, checked != 0);
         redraw_after_change(app);
         return;
     }
@@ -1062,15 +1071,20 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         return;
     }
     if (kind_of(a) == K_DOWNLOAD) {
+        const bool yes = opt_of(a) & kYes;
         if (!g_review_shown || g_review_shown != plugin_of(a)) return;
-        if (opt_of(a) == 1 && plat::now_ms() - g_review_since < (uint64_t)userplugins::kReadMs)
+        if (yes && (plat::now_ms() - g_review_since < (uint64_t)userplugins::kReadMs ||
+                    ((opt_of(a) & kInPage) && !g_page_reads.read(userplugins::PageReads::Download, g_review_shown, (int64_t)plat::now_ms()))))
             return tell_user("Check the download first, then choose Save File again.");
-        cinder_download_answer(g_review_shown, opt_of(a) == 1);
+        cinder_download_answer(g_review_shown, yes);
         g_review_shown = 0;
         return;
     }
-    if (kind_of(a) == K_ANSWER) {   // plugin field: the question's id. opt 1: yes
-        cinder_user_answer(plugin_of(a), opt_of(a) == 1);
+    if (kind_of(a) == K_ANSWER) {   // plugin field: the question's id
+        const bool yes = opt_of(a) & kYes;
+        if (yes && (opt_of(a) & kInPage) && !g_page_reads.read(userplugins::PageReads::Question, plugin_of(a), (int64_t)plat::now_ms()))
+            return tell_user("That was quick. Read it first, then click again.");
+        cinder_user_answer(plugin_of(a), yes);
         return;
     }
     size_t pi = plugin_of(a);
@@ -1175,6 +1189,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
             open = g_pages.open(pi);
             was_modal = !open && g_pages.close(pi);
         }
+        if (open) g_page_reads.opened();
         if (g_expand_cb) g_expand_cb(p->name, open);
         // Vencord opens a plugin's settings in a modal; inline under the card when modals are off.
         if (open && modal_ready() && modal_request_open(modal_key(*p))) {
@@ -2422,6 +2437,9 @@ void build_core_settings(DivBuf& root) {
     rows.push_back({"cinder-privacy-notes", cinder_setting_bool("Cinder", "privacyNotes", true), "Show privacy notes",
                     "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
                     action(K_PRIVACY_NOTES)});
+    rows.push_back({"cinder-play-gifs", cinder_setting_bool("Cinder", kPlayGifs, kPlayGifsDefault), "Play GIFs in themes",
+                    "A theme's GIF behind a page moves while you use Discord. That takes noticeably more of your processor, and a lot on a computer without a graphics card. It stands still when this is off, when Discord is in the background, or when your system asks for less movement.",
+                    action(K_PLAY_GIFS)});
     rows.push_back({"cinder-dev-mode", cinder_dev_mode(), "Development mode",
                     "For people who make plugins. Turning this on sets up your editor. New Plugin creates a starter plugin. Errors show the lines around them. When you turn this off, live reload stops. Loaded C++ stays active until Discord closes. Only the C++ part stays off at the next start.",
                     action(K_DEV_MODE)});
@@ -2973,6 +2991,48 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
     if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }
 
+// A question of the Plugins page. It stands on the page of the plugin that it is about as well: an open page covers the others.
+// in_page: kInPage there, 0 on the Plugins page.
+void download_card(DivBuf& parent, const PluginDownload& review, size_t in_page) {
+    if (review.id != g_review_shown) {
+        g_review_shown = review.id;
+        g_review_since = plat::now_ms();
+    }
+    if (in_page && g_page_reads.drawn(userplugins::PageReads::Download, review.id, (int64_t)plat::now_ms())) g_review_reveal = true;
+    DivBuf c, row;
+    card(c, 16, 8);
+    st_border(c, g_look.warn_line);
+    add_label(c, pooled("Save " + review.file + " from " + review.host + "?"), 16, 600, g_look.text);
+    add_label(c, "Only save a plugin you chose and trust. Saving puts the file in your plugins folder.", 14, 0, g_look.text);
+    if (review.update) add_label(c, "This replaces the installed file. The old copy moves to userplugins-removed.", 14, 600, g_look.text);
+    hrow(row, 8);
+    const auto id = (in_page ? "page-" : "") + std::to_string(review.id);
+    add_button(row, pooled("cinder-download-no-" + id), "Cancel", action(K_DOWNLOAD, review.id, in_page), {});
+    add_button(row, pooled("cinder-download-yes-" + id), "Save File", action(K_DOWNLOAD, review.id, kYes | in_page), {BV_SECONDARY});
+    add_div(c, row);
+    add_div(parent, c);
+}
+void question_card(DivBuf& parent, const userplugins::Shown& q, size_t in_page) {
+    if (in_page) g_page_reads.drawn(userplugins::PageReads::Question, q.id, (int64_t)plat::now_ms());
+    const std::string id = (in_page ? "page-" : "") + std::to_string(q.id);
+    DivBuf c;
+    card(c, 16, 8);
+    st_box(c, g_look.warn_bg, 0, -1, -1);
+    st_border(c, g_look.warn_line);
+    add_label(c, pooled(q.title), 20, 600, g_look.text);
+    for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
+    for (const std::string& l : q.important) add_label(c, pooled(l), 14, 600, g_look.text);
+    add_label(c, "Plugins from outside Cinder can", 14, 600, g_look.text);
+    for (const std::string& l : q.can) add_label(c, pooled("\xE2\x80\xA2 " + l), 14, 0, g_look.text);
+    add_label(c, pooled(q.trust), 14, 0, g_look.text);
+    DivBuf row;
+    hrow(row, 8);
+    add_button(row, pooled("cinder-ask-no-" + id), q.replaces ? "Use Cinder's" : "Keep It Off", action(K_ANSWER, (size_t)q.id, in_page), {});
+    add_button(row, pooled("cinder-ask-yes-" + id), q.replaces ? "Use Mine" : "Allow", action(K_ANSWER, (size_t)q.id, kYes | in_page), {BV_SECONDARY});
+    add_div(c, row);
+    add_div(parent, c);
+}
+
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = nullptr) {
     bool reopened;
     { std::lock_guard<std::mutex> lk(g_expand_mu); reopened = g_pages.take_refresh(i); }
@@ -2988,11 +3048,13 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
     }
+    bool asked = false;
+    for (const userplugins::Shown& q : cinder_user_questions(p.name)) question_card(c, q, kInPage), asked = true;
     if (p.swap) {
         DivBuf box;
         stack(box, 8);
         add_label(box, p.swap, 14, 600, g_look.text);
-        if (p.swap_button) {
+        if (p.swap_button && !asked) {   // (the question has the same two buttons)
             DivBuf row;
             hrow(row, 8);
             add_button(row, pooled(std::string("cinder-swap-") + p.name), p.swap_button, {action(K_SWAP, i, p.swap_mine ? 0 : 1), p.revision}, {BV_SECONDARY, BS_SMALL});
@@ -3089,6 +3151,10 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
         }
         add_button(row, pooled(std::string("cinder-remove-") + p.name), "Remove", action(K_REMOVE, i), {BV_SECONDARY, BS_SMALL});
         add_div(box, row);
+        if (const auto review = cinder_download_review(); review.id && review.update && review.plugin == p.name) {
+            download_card(box, review, kInPage);
+            if (g_review_reveal && scroll_to_end(scroll)) g_review_reveal = false;
+        }
         if (p.removal && p.removal == g_remove_ask.lock()) {
             add_label(box, pooled(std::string("Move ") + p.file + " to userplugins-removed?"), 16, 600, g_look.text);
             if (p.siblings) add_label(box, pooled(std::string("This also removes ") + p.siblings + "."), 14, 0, g_look.text);
@@ -3156,42 +3222,11 @@ bool switch_on(const PluginDef& p) {
 // The files in the plugins folder that wait for an answer (core/user_questions.h), before everything else on the page.
 void user_questions(DivBuf& root) {
     if (const auto review = cinder_download_review(); review.id) {
-        if (review.id != g_review_shown) {
-            g_review_shown = review.id;
-            g_review_since = plat::now_ms();
-        }
-        DivBuf c, row;
-        card(c, 16, 8);
-        st_border(c, g_look.warn_line);
-        add_label(c, pooled("Save " + review.file + " from " + review.host + "?"), 16, 600, g_look.text);
-        add_label(c, "Only save a plugin you chose and trust. Saving puts the file in your plugins folder.", 14, 0, g_look.text);
-        if (review.update) add_label(c, "This replaces the installed file. The old copy moves to userplugins-removed.", 14, 600, g_look.text);
-        hrow(row, 8);
-        const auto id = std::to_string(review.id);
-        add_button(row, pooled("cinder-download-no-" + id), "Cancel", action(K_DOWNLOAD, review.id, 0), {});
-        add_button(row, pooled("cinder-download-yes-" + id), "Save File", action(K_DOWNLOAD, review.id, 1), {BV_SECONDARY});
-        add_div(c, row);
-        add_div(root, c);
+        download_card(root, review, 0);
         space(root, 12);
     }
     for (const userplugins::Shown& q : cinder_user_questions()) {
-        const std::string id = std::to_string(q.id);
-        DivBuf c;
-        card(c, 16, 8);
-        st_box(c, g_look.warn_bg, 0, -1, -1);
-        st_border(c, g_look.warn_line);
-        add_label(c, pooled(q.title), 20, 600, g_look.text);
-        for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
-        for (const std::string& l : q.important) add_label(c, pooled(l), 14, 600, g_look.text);
-        add_label(c, "Plugins from outside Cinder can", 14, 600, g_look.text);
-        for (const std::string& l : q.can) add_label(c, pooled("\xE2\x80\xA2 " + l), 14, 0, g_look.text);
-        add_label(c, pooled(q.trust), 14, 0, g_look.text);
-        DivBuf row;
-        hrow(row, 8);
-        add_button(row, pooled("cinder-ask-no-" + id), q.replaces ? "Use Cinder's" : "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
-        add_button(row, pooled("cinder-ask-yes-" + id), q.replaces ? "Use Mine" : "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
-        add_div(c, row);
-        add_div(root, c);
+        question_card(root, q, 0);
         space(root, 12);
     }
 }
@@ -4038,11 +4073,11 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
 }
 
 // Like native_page_wrap (the element stays in the flow, in a plain column the size of its content),
-// plus a marker: a Div absolutely positioned at the wrapper's top left (inset top 0, left 0),
+// plus a marker: a Div absolutely positioned at the wrapper's top left (top and left at `inset`),
 // exactly `size` x `size`, added after the element. Absolute, it takes no place in the layout, and
 // its explicit size makes its hitbox a known one; it does not occlude, so the element keeps its own
 // hover and clicks. `decorate` gets the marker.
-int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx, float inset) {
     if (!g_ready || !any || !decorate) return 0;
     DivBuf d, t, o;
     column(o, 0);
@@ -4054,8 +4089,8 @@ int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     auto len = [&](size_t off, float v) { uint32_t tag = 0; memcpy(S + off, &tag, 4); memcpy(S + off + 4, &v, 4); };
     S[kPosition] = 1;
-    len(kInset, 0);        // top
-    len(kInset + 24, 0);   // left
+    len(kInset, inset);        // top
+    len(kInset + 24, inset);   // left
     len(kWidth, size);
     len(kHeight, size);
     decorate(o.b, ctx);
