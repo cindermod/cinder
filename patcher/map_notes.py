@@ -119,6 +119,7 @@ FIELDS = {
     "app_propagate": "gpui App: offset of the propagate-event byte",
     "window_modifiers": "gpui Window: offset of the keyboard modifiers (Shift is bit 0x10)",
     "window_content_masks": "gpui Window: offset of the content mask stack's pointer (its length is 8 after it)",
+    "window_view_stack": "gpui Window: offset of the pointer of the stack of views being drawn (its length is 8 after it)",
     "spotify_poll_state": "Spotify auto-pause poll future: offset of its state byte",
     "text_run_size": "sizeof(ShapedRun) in a LineLayout",
     "text_paint_app": "text_paint: 0 when it has no App argument (Cinder passes the App it captured)",
@@ -205,7 +206,8 @@ GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as
 FEWER = "this build has fewer of these places, and Cinder uses every one it has"
 # cinder_symbols.LINUX_EXTRA_FIELDS: what a map without one says.
 EXTRAS = {"listeners_mouse_move": "Cinder can not see what the mouse is over, so hover effects from plugins and keybind commands are off",
-          "render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank"}
+          "render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank",
+          "window_view_stack": "Cinder can not tell which part of a window is being drawn, so moving pictures in themes stand still"}
 MAX_REASON = 200
 
 

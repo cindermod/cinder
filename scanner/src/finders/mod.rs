@@ -220,6 +220,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (gateway::fields, Some("gateway")),       // ws_message_tag
+    (misc::view_stack, None),                 // window_view_stack
 ];
 
 pub struct Found {

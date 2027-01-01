@@ -3413,6 +3413,50 @@ def _window_content_masks(img):
     return _one(found, "content mask stack")
 
 
+# mov L, [W + S + 8]; test L, L; je; mov P, [W + S]; mov r32, [P + L*8 - 8]; mov r32, [P + L*8 - 4]
+_VIEW_STACK = rb"\x8b[\x80-\xbf]..\0\0[\x48-\x4d]\x85.(?:\x74.|\x0f\x84....)[\x48-\x4f]\x8b[\x80-\xbf]..\0\0[\x40-\x47]?\x8b"   # from the second byte on
+
+
+def _view_stack_at(ins):
+    """(S, whether it is Window::current_view) for the code above at the start of ins, or None."""
+    import re
+    if [x.mnemonic for x in ins[:6]] != ["mov", "test", "je", "mov", "mov", "mov"]:
+        return None
+    a = re.fullmatch(r"(\w+), qword ptr \[(\w+) \+ (0x[0-9a-f]+)\]", ins[0].op_str)
+    if not a or ins[1].op_str != f"{a[1]}, {a[1]}":
+        return None
+    at = int(a[3], 16) - 8
+    b = re.fullmatch(rf"(\w+), qword ptr \[{a[2]} \+ {at:#x}\]", ins[3].op_str)
+    if not b or not 0x1000 <= at < 0x10000 or at % 8:
+        return None
+    halves = [re.fullmatch(rf"(\w+), dword ptr \[{b[1]} \+ {a[1]}\*8 - {k}\]", x.op_str) for k, x in zip((8, 4), ins[4:6])]
+    if not all(halves):
+        return None
+    ends = [x.mnemonic for x in ins[6:8]]
+    return at, a[2] == "rcx" and [h[1] for h in halves] == ["eax", "edx"] and (ends[:1] == ["ret"] or ends == ["add", "ret"])
+
+
+def _window_view_stack(img):
+    """gpui Window: offset of the pointer of the stack of views being drawn (Vec<EntityId>: capacity 8 before,
+    length 8 after it, an id is two u32). Its last one is the view that paints right now: what App::notify
+    (ui_app_notify) takes to have just that view painted again, for moving pictures behind a page.
+
+    Window::current_view returns it, a function of 0x32 bytes, and is inlined in a few more places. All have to
+    name the same place, and the function itself has to be among them. 0x2e38 on 2.0.102154 (PTB) and
+    2.0.102170, 0x41d0 on Canary 2.0.102344."""
+    import re
+    found, getter = set(), False
+    for m in re.finditer(_VIEW_STACK, _text_bytes(img), re.S):
+        hit = _view_stack_at(_raw_disasm(img, img.text_rva + m.start() - 1, 0x30)[:8])
+        if hit:
+            found.add(hit[0])
+            getter |= hit[1]
+    at = _one(found, "stack of views being drawn")
+    if not getter:
+        raise PatchError(f"stack of views being drawn: no function returns the last one at {at:#x}")
+    return at
+
+
 # Elements above a message's text (runtime/ui/message_top.cpp). Phoenix builds a message's content
 # with its node API (a tree of Rc node handles, see docs/ui-inject-research.md), not by returning
 # GPUI elements, so the slot is a node child: a keyed element whose closure builds Cinder's tree.
@@ -10483,6 +10527,7 @@ DERIVED_FIELDS.update({
     "listeners_mouse_move": _listener_mouse_move,
     "window_modifiers": _window_modifiers,
     "window_content_masks": _window_content_masks,
+    "window_view_stack": _window_view_stack,
     "spotify_poll_state": lambda img: _spotify_poll(img)[1],
     "idle_timer_ms": lambda img: _idle_timer(img)["off"],
     "text_run_size": _text_run_size,
