@@ -66,8 +66,8 @@ const sendable = (m, o) => { JSON.stringify([m, o?.allowedMentions, o?.flags]); 
 
 const isSendable = (c, by) => { try { sendable(c.m, c.o); return true; } catch (e) { console.error("[MessageEvents] listener failed", e); leftOut(by, e); return false; } };
 
-// The message goes out without what this plugin does to it, because it asked for a part that isn't there. Whoever counts on the
-// plugin has to see that. (a protecting one's message doesn't go out, and another toast says so)
+// The message goes out without what this plugin does to it: whoever counts on the plugin has to see that. (a protecting one's
+// message doesn't go out, and another toast says so)
 const leftOut = (by, e) => { if (!C.protects(by)) C.saySentWithout(by, e); };
 
 // Runs the listeners in order. True when one cancelled the message: that is final, the ones after it

@@ -65,17 +65,20 @@ const noWindows = () => console.warn("[Cinder] openModal: modals are not availab
 // Whether Phoenix took the modal.
 function tryOpen(key, render, options, owner) {
     const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
-    let lacks = "";
-    const renderer = () => C.refusedIn(() => render(props), (_, short) => { lacks = short; });
+    let lacks = null;
+    const renderer = () => C.refusedIn(() => render(props), (_, it) => { lacks = it; });
     // The modal renders (and its onCloseCallback runs) under the owner that opened it.
     open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, onDrawn: options?.onDrawn, onDropped: options?.onDropped, runs: options?.runs, owner });
     addSlotRenderer("modal:" + key, renderer);
     renderAll();   // the tree is ready before Phoenix first draws the modal
-    if (lacks && C.isSlotEmpty("modal:" + key)) {   // all that is in it is a part that Cinder doesn't have: no empty window
+    // All that is in it is a part that Cinder doesn't have: no empty window. It throws like any use of such a part, so that nobody
+    // waits for an answer from a window that isn't there: a plugin that asks before each message would hold them all back.
+    if (lacks && C.isSlotEmpty("modal:" + key)) {
         open.delete(key);
         removeSlotRenderer("modal:" + key, renderer);
-        N.toast?.(lacks, "failure");
-        return true;
+        const e = C.refusal(lacks);
+        C.sayRefused(e);
+        throw e;
     }
     if (N.modalOpen?.(key)) return true;
     open.delete(key);

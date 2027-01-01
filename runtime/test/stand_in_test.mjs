@@ -134,7 +134,7 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
     C.runAs("User", addMessagePreSendListener, undefined, () => { other.isMasked("1"); });
     check("... and again for another one (after an await: later_test.mjs)", [send()[1], toasts.splice(0)], ["as typed!", [`Sent without User: ${short("MaskedStore")}`]]);
     C.runAs("User", addMessagePreSendListener, undefined, () => { throw new TypeError("its own mistake"); });
-    check("a mistake of the plugin's own is for the log", [send()[1], toasts.splice(0)], ["as typed!", []]);
+    check("a mistake of the plugin's own is told too, once", [send()[1], send()[1], toasts.splice(0)], ["as typed!", "as typed!", ["Sent without User: it had an error."]]);
 
     const { RestAPI, showToast } = common;
     check("a request that has it isn't sent", [[{ url: `/users/${""}`, body: { a: pic } }, { url: "/x", body: pic }, { url: pic }, { url: "/x", query: { a: pic } }].map(o => why(() => RestAPI.post(o))), requests], [Array(4).fill(sentence), []]);
@@ -150,9 +150,24 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
     C.uiClick(tree.c[1].click, 0);
     check("a click on a plugin's own button says it too", toasts, [short("Clickable")]);
     toasts.length = opened.length = 0;
-    common.openModal(props => h(pic, props));
-    common.openModal(() => h(pic.Root, null));
-    check("a window that would be empty doesn't open, and says why", [opened, toasts], [[], [short("Clickable"), short("Clickable.Root")]]);
+    check("a window that would be empty doesn't open, and whoever wanted it is refused", [why(() => common.openModal(props => h(pic, props))), why(() => common.openModal(() => h(pic.Root, null))), why(() => common.openModal(() => pic())), opened],
+        [sentence, lacks("Vencord's Clickable.Root"), sentence, []]);
+    check("... and it says why", toasts.splice(0), [short("Clickable"), short("Clickable.Root"), short("Clickable")]);
+    const asking = ui.describe([h("b", null, "a"), h("i", { onClick: () => common.openModal(() => h(pic, null)) }, "c")]);
+    C.uiClick(asking.c[1].click, 0);
+    check("... once, after a click", toasts.splice(0), [short("Clickable")]);
+    const late = ui.describe([h("b", null, "a"), h("i", { onClick: async () => { await null; pic(); } }, "c")]);
+    C.uiClick(late.c[1].click, 0); await turn();
+    check("a click whose function is refused after an await says it too", toasts.splice(0), [short("Clickable")]);
+    // A plugin that asks before a message goes out, in a window that Cinder has nothing of.
+    let waits = false;
+    const ask = async () => {
+        if (waits) return { cancel: true };
+        waits = true;
+        try { if (!await new Promise(yes => common.openModal(() => h(pic, { onConfirm: () => yes(true), onCancel: () => yes(false) })))) return { cancel: true }; } finally { waits = false; }
+    };
+    check("... so it doesn't wait for an answer for ever, and hold all messages back", [await ask().then(() => "", e => e.message), await ask().then(() => "", e => e.message)], [sentence, sentence]);
+    toasts.length = 0;
     common.openModal(() => h("div", null, h(pic, null), "a text"));
     check("... one with more in it does", opened.length, 1);
     toasts.length = 0;
