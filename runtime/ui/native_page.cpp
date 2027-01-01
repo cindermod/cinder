@@ -78,6 +78,7 @@ extern char** environ;
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/theme_home.h"
 #include "ui/theme_icons.h"
 #include "ui/text_pool.h"
 #include "ui/tree_window.h"
@@ -3270,6 +3271,7 @@ void build_themes(DivBuf& root) {
             if (t.icons) info += (t.colours ? ", " : "") + std::to_string(t.icons) + (t.icons == 1 ? " icon" : " icons");
             for (const std::string& n : t.notes) info += ", " + n;
             if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
+            if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
             add_label(c, pooled(info), 12, 0, g_look.muted);
             add_div(r, c);
         }

@@ -12,6 +12,7 @@
 // What is set from here is set by one thread of its own, made when a theme with such an icon is on for the first time. It
 // waits for messages the rest of the time. No lock is held while Windows is called.
 #include "ui/theme_icons.h"
+#include "ui/theme_home.h"
 #include "core/log.h"
 
 #ifdef _WIN32
@@ -272,6 +273,7 @@ DWORD WINAPI icons_thread(void* ready) {
 
 // The themes that are on have these now (any thread).
 void media_changed(const theme_assets::Media& m) {
+    theme_home_set(m.icons[theme_assets::HOME]);
     bool any = false, start = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);

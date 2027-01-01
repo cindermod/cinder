@@ -11,6 +11,7 @@
 #include "core/no_throw.h"
 #include "core/wpath.h"
 #include "core/asset_overrides.h"
+#include "ui/theme_home.h"
 #include "ui/theme_icons.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
@@ -935,6 +936,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #endif
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
+    theme_home_install();    // a theme's picture on the Home button, drawn as inline_icons.cpp draws pictures
 #ifdef __linux__
     // The recolour runs where every line is painted (core/inline_icons.cpp's paint_line hook).
     { extern bool inline_line_colours(); if (inline_line_colours()) msglog_set_styled(true);

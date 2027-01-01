@@ -40,7 +40,7 @@ within 256 KiB. For earlier builds, share the same colours as a plain `Dusk.json
 
 ## Icons in a theme
 
-A theme folder or a `.ctheme` can also have pictures for Discord's icon in the taskbar, its badge and its icon in the tray. It
+A theme folder or a `.ctheme` can also have pictures for the Home button, for Discord's icon in the taskbar, its badge and its icon in the tray. It
 needs no colours: one picture is a theme, too. They work on Windows, for now.
 
 ```json
@@ -48,6 +48,7 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
   "format": 1,
   "name": "Embers",
   "icons": {
+    "home": "icons/home.png",
     "taskbar": "icons/taskbar.png",
     "badge": "icons/badge.png",
     "tray": "icons/tray.png",
@@ -58,6 +59,7 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
 
 | Name | Where |
 | --- | --- |
+| `home` | the Home button, top left in the server list. 40 x 40 at a zoom of 100%, with round corners |
 | `taskbar` | Discord's windows in the taskbar and in Alt+Tab |
 | `badge` | the small picture on the taskbar button while something is unread. It takes the place of the number |
 | `tray` | the icon next to the clock |
@@ -73,6 +75,8 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
 - Turning the theme off brings Discord's icons back at once. Icons only change while Discord runs: a shortcut, and a button
   that is pinned to the taskbar while Discord is closed, keep theirs. A badge that Discord showed before the first theme with
   one was turned on changes with the next unread message.
+- The Home button keeps its click, its colour under the mouse and its number of unread messages. Where your picture can be seen
+  through, the button's own colour shows.
 - With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
 
 Cinder reads nothing outside the theme, follows no links and loads nothing from the internet.
