@@ -103,6 +103,10 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | VolumeBooster | What it changes inside Discord |
 | WhoReacted | Pictures in what Cinder shows: avatars, icons and previews |
 
+- **BetterFormatting** has no button in the chat bar: all it does is open a menu, and Linux's map doesn't have the function for that yet (`context_menu_open`). Text between the wrappers (`^^like this^^`) is changed when you send it.
+- **JumpToTop** works: its button is in the chat bar instead.
+- JumpToTop and **KeepCurrentChannel** (below) go to a channel through Cinder's own launcher, so the regular Discord isn't opened for it.
+
 ## Have all they need
 
 AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, KeepCurrentChannel, KeywordNotify, MessageClickActions, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, VoiceDownload, XSOverlay.
