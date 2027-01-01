@@ -16,8 +16,9 @@
  * changed or blocked here, so nothing goes to Discord for a hidden channel (gatewaySend, httpBlock).
  *
  * Turning the plugin (or a setting) on or off needs no restart: the hidden channels are handed to
- * Phoenix again as CHANNEL_UPDATEs with the overwrite added or taken away, in batches. A batch holds
- * channel ids; each update is made when its batch goes, and a newer Discord event drops it.
+ * Phoenix again as CHANNEL_UPDATEs with the overwrite added or taken away, in batches, the open
+ * server's first. A batch holds channel ids; each update is made when its batch goes, and a newer
+ * Discord event drops it.
  *
  * Where Cinder can change the channel list's names (Windows), hidden channels get Phoenix's lock
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
@@ -32,7 +33,7 @@ import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
 import { closeModal, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SelectedChannelStore, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SelectedChannelStore, SelectedGuildStore, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
 
 // Vencord's values, so a Vencord settings import carries the choice over.
 const enum ChannelFilter { All, VoiceChannels, VoiceChannelsWithUsers }
@@ -280,6 +281,16 @@ function unqueue(match: (id: string, p: Pending) => boolean) {
     for (const [id, p] of [...pending]) if (match(id, p)) pending.delete(id);
 }
 
+// The open server's channels before all others: with many servers the updates take some seconds, and
+// that list is the one being looked at.
+function openServerFirst(channels: any[]) {
+    const open = SelectedGuildStore.getGuildId();
+    if (!open) return channels;
+    const first: any[] = [], rest: any[] = [];
+    for (const c of channels) (c?.guild_id === open ? first : rest).push(c);
+    return first.concat(rest);
+}
+
 // Every hidden channel Cinder's stores know, revealed (the plugin turned on after login). One pass
 // over the stores' channels, a slice per tick (SCAN_MS or SCAN_MAX channels); a channel is copied
 // only once it is known to be hidden.
@@ -289,7 +300,7 @@ function revealAll() {
     const me = UserStore.getCurrentUser()?.id;
     if (!me || !running) return;
     const pass = ++scan;
-    const list = Object.values(ChannelStore.getMutableGuildChannels()) as any[];
+    const list = openServerFirst(Object.values(ChannelStore.getMutableGuildChannels()) as any[]);
     let i = 0, count = 0;
     const step = () => {
         if (pass !== scan || !running) return;
@@ -326,7 +337,7 @@ function restoreAll(stopping = false) {
     scan++;
     const dropped = new Set<string>();
     for (const [id, p] of [...pending]) if (!p.restore) { pending.delete(id); dropped.add(id); }
-    const frames = [...hidden.values()].filter(c => !dropped.has(c.id));
+    const frames = openServerFirst([...hidden.values()].filter(c => !dropped.has(c.id)));
     hidden.clear();
     for (const d of frames) pending.set(d.id, { frame: d, restore: true, guild: d.guild_id, expect: owsKey(ChannelStore.getChannel(d.id)) });
     let ids = frames.map(d => d.id);
@@ -430,7 +441,7 @@ function Header({ c }: { c: any; }) {
     const tags = obfuscated ? [] : channelTags(c);
     return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "8px 0" }}>
-            <PhoenixIcon name="Lock" size={48} color="#b5bac1" />
+            <PhoenixIcon name="Lock" size={48} color="var(--interactive-normal, #b5bac1)" />
             <div style={{ fontSize: 22, fontWeight: 700, color: "var(--header-primary)", textAlign: "center" }}>
                 {obfuscated ? `Hidden ${typeName} channel` : c.name}
             </div>
@@ -512,8 +523,17 @@ const inHidden = (path: string) => { const id = channelOf(path); return !!id && 
 const early = new Set<string>();
 const guessed = new Map<string, string>();
 
-// The lock screen opens once per selection of a hidden channel.
-let selected = { id: null as string | null, at: 0, opened: false };
+// The lock screen opens once per selection of a hidden channel. Coming back to a server, Discord
+// selects its last channel again: a lock screen already seen there doesn't open once more. Any other
+// channel opened in that server ends that.
+let selected = { id: null as string | null, guild: undefined as string | undefined, at: 0, opened: false };
+const seenIn = new Map<string, string>();   // server id -> its open channel, whose lock screen was shown
+
+function showLockOnce(id: string) {
+    selected.opened = true;
+    if (selected.guild) seenIn.set(selected.guild, id);
+    openLockScreen(id);
+}
 
 export default definePlugin({
     name: "ShowHiddenChannels",
@@ -522,6 +542,7 @@ export default definePlugin({
     privacy: [],
     security: [],
     tags: ["Servers", "Utility"],
+    uses: ["image.paint"],   // the avatars on the page of a voice channel
     settings,
 
     start() {
@@ -529,7 +550,8 @@ export default definePlugin({
         const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[savedValue("ShowHiddenChannels", "channelFilter") as string];
         if (old !== undefined) settings.store.channelFilter = old;
         running = true;
-        selected = { id: null, at: 0, opened: false };
+        selected = { id: null, guild: undefined, at: 0, opened: false };
+        seenIn.clear();
         reapplyTimer = revealTimer = undefined;   // their timers went with the last stop
         // Turned on after login: Phoenix already has Discord's data. Hiding them again (a stop just
         // before) must finish first.
@@ -675,11 +697,13 @@ export default definePlugin({
     flux: {
         CHANNEL_SELECT({ channelId }: { channelId?: string | null; }) {
             const id = channelId ?? null;
-            if (id !== selected.id) selected = { id, at: now(), opened: false };
-            if (id && hidden.has(id) && !selected.opened) {
-                selected.opened = true;
-                openLockScreen(id);
+            if (id !== selected.id) {
+                const guild = id ? ChannelStore.getChannel(id)?.guild_id : undefined;
+                const seen = !!guild && seenIn.get(guild) === id && guild !== selected.guild;
+                if (guild && !seen) seenIn.delete(guild);
+                selected = { id, guild, at: now(), opened: seen };
             }
+            if (id && hidden.has(id) && !selected.opened) showLockOnce(id);
         },
     },
 
@@ -690,8 +714,7 @@ export default definePlugin({
             if (status !== 403) return;
             const id = /\/channels\/(\d+)\/messages(?:[?/]|$)/.exec(path)?.[1];
             if (!id || id !== selected.id || selected.opened || !hidden.has(id) || now() - selected.at > SELECT_WINDOW_MS) return;
-            selected.opened = true;
-            openLockScreen(id);
+            showLockOnce(id);
         },
     },
 

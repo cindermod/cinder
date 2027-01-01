@@ -6,7 +6,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_in
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types, unittest
+import contextlib, io, json, os, re, shutil, signal, subprocess, sys, tempfile, types, unittest
 from typing import Any
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -257,7 +257,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
             os.symlink(shutil.which(n), os.path.join(tools, n))
         for n in ("apt-get", "curl"):       # no package manager runs, and nothing is asked of the network
             write(os.path.join(tools, n), "#!/bin/sh\nexit 7\n", 0o755)
-        write(os.path.join(release, "manifest.txt"), "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\n" + "".join(
+        write(os.path.join(release, "manifest.txt"), "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\nsystem\tlinux\n" + "".join(
             f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nphoenix\tlinux-{a}\t2.0.1\t5\t{'0' * 64}\t"
             f"https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.1/full.distro\t1\n" for a in ("x86_64", "aarch64")))
         env = {"HOME": h.home, "PATH": tools, "CINDER_ALLOW_LOCAL": "1", "CINDER_BASE_URL": release, "TMPDIR": h.home}
@@ -378,6 +378,17 @@ def test_undo_keeps_what_it_could_not_undo():
         os.mkdir(blocked)
         assert linux.uninstall(h.root, purge=False, force=True) == 0
         assert os.listdir(h.root) == [] and "the user's own" in open(os.path.join(blocked, "discord")).read()
+
+
+def test_what_a_power_cut_left_beside_the_launcher_goes_with_it():
+    with temp_home() as h:
+        fake_install(h, checkout=False)
+        launcher = linux.launcher_path(linux.load_conf(h.root))
+        folder = os.path.dirname(launcher)
+        for n in (".cinder.ab_d3fgh.cinder-new", ".cinder.mine.cinder-new"):
+            write(os.path.join(folder, n), "")
+        assert linux.uninstall(h.root, purge=False, force=True) == 0
+        assert os.listdir(folder) == [".cinder.mine.cinder-new"]
 
 
 def test_temp_home_is_home_on_windows_too():
@@ -721,7 +732,8 @@ def test_an_undo_list_cut_short_goes():
         with temp_home() as h:
             write(os.path.join(h.root, "linux.json"), record(h.root))
             write(os.path.join(h.root, "installer-undo.new"), "remove\t/x")
-            with patch.object(linux.os, "replace", side_effect=KeyboardInterrupt), contextlib.suppress(KeyboardInterrupt):
+            with patch.object(linux.os, "replace", side_effect=KeyboardInterrupt), patch.object(linux.os, "remove", side_effect=KeyboardInterrupt), \
+                    contextlib.suppress(KeyboardInterrupt):   # (killed: it doesn't clean up either)
                 linux.put_file(os.path.join(h.root, "installer-undo"), "remove\t/x\tcinder-install\n")
             write(os.path.join(h.root, ".installer-undo.mine.cinder-new"), "mine")
             assert len(os.listdir(h.root)) == 4, os.listdir(h.root)
@@ -770,15 +782,16 @@ def test_only_cinders_own_unfinished_backups_are_deleted():
                 write(os.path.join(h.root, "settings.json"), "{}")
                 backup = os.path.join(h.root, "backup")
                 cinders = [os.path.join(backup, *n.split("/")) for n in
-                           ("bin/cinder.part", "bin/discord.part", "applications/my.id.desktop.part", "applications/my.id.url-handler.desktop.part")]
+                           ("bin/cinder.part", "bin/discord.part", "applications/my.id.desktop.part", "applications/my.id.url-handler.desktop.part",
+                            "bin/cinder.0a1b2c3d.part", "applications/my.id.desktop.0a1b2c3d.part")]
                 theirs = [os.path.join(backup, *n.split("/")) for n in
-                          ("films/holiday.part", "films/holiday.txt", "films/cinder.part", "bin/tool.part", "applications/notes.part",
+                          ("films/holiday.part", "films/holiday.txt", "films/cinder.part", "bin/tool.part", "bin/cinder.mine.part", "applications/notes.part",
                            "applications/other.id.desktop.part", "cinder.part")]
                 if linked:   # Cinder's names, but the folder is elsewhere
                     away = [write(os.path.join(h.home, "elsewhere", n), "mine") for n in ("cinder.part", "discord.part")]
                     os.makedirs(backup)
                     os.symlink(os.path.dirname(away[0]), os.path.join(backup, "bin"))
-                    cinders, theirs = cinders[2:], [p for p in theirs if os.sep + "bin" + os.sep not in p] + away
+                    cinders, theirs = [p for p in cinders if os.sep + "bin" + os.sep not in p], [p for p in theirs if os.sep + "bin" + os.sep not in p] + away
                 for p in cinders + theirs:
                     write(p, "mine")
                 assert quiet_uninstall(h, purge)[0] is None
@@ -1814,6 +1827,23 @@ def installer(h, *args, **env):
            "CINDER_BASE_URL": os.path.join(h.home, "no release"), **env}
     r = subprocess.run([shutil.which("sh"), script, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
+
+
+def test_a_script_that_cinder_becomes_can_get_a_sigpipe():
+    """Python ignores that signal. A script it becomes would too, and "tr ... | head" in install.sh said "Broken pipe"."""
+    if not sys.platform.startswith("linux"):
+        return
+    shows = "#!/bin/sh\necho \"$*\"; grep SigIgn /proc/self/status\n"
+    for source, option, given in ((False, "--update", "--update"), (False, "--uninstall", "--uninstall"), (True, "--update", "")):
+        with temp_home() as h:
+            checkout = os.path.join(h.home, "checkout")
+            write(os.path.join(*((checkout, "install-linux.sh") if source else (h.root, "install.sh"))), shows)
+            write(os.path.join(h.home, "bin", "git"), "#!/bin/sh\n", 0o755)
+            linux.save_conf(h.root, json.loads(record(h.root, **({"source": checkout} if source else {}))))
+            r = subprocess.run([sys.executable, os.path.join(PATCHER, "linux.py"), option], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                               env={"HOME": h.home, "CINDER_DATA_DIR": h.root, "PATH": os.path.join(h.home, "bin") + ":/usr/bin:/bin"})
+            said = re.fullmatch(r"(.*)\nSigIgn:\s*([0-9a-f]+)\n", r.stdout)
+            assert r.returncode == 0 and said and said[1] == given and not int(said[2], 16) & 1 << signal.SIGPIPE - 1, r
 
 
 def test_the_installer_leaves_a_refused_data_folder_untouched():

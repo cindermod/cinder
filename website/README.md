@@ -47,6 +47,10 @@ with a section for each. Google calls many similar pages made for searches
 instead of making one per plugin. It lists the plugins that are in the tag of the version in `release.json`. The list of
 missing plugins on `/vencord` comes from PROGRESS.md (❌ and ⌛).
 
+The ratings for Windows come from the marks in PROGRESS.md, those for Linux from the three lists in `docs/linux-plugins.md`:
+nothing missing is rated as on Windows, "Work in part" is Partial and "Can't do anything yet" is Unavailable. The build stops when
+it can't read the lists or their counts don't fit.
+
 `node pictures.mjs` draws the link preview pictures into `static/`. Commit the
 result. Discord and others keep a picture for a while, so a new one shows
 sooner under a new name.
@@ -154,7 +158,9 @@ a note in the plugin, never here.
 
 **Overview** also has the status pin of the home page. It is automatic at first:
 `admin/pin.mjs` writes it from `components/release.json`, "In testing" before
-the release and "NEW RELEASE" with `Cinder v<version>` after it. A text of your own replaces it
+the release and "NEW RELEASE" with `Cinder v<version>` after it. When Windows and Linux
+have different versions, the pin shows the higher published number. Windows plans still
+follow the Windows version. A text of your own replaces it
 until you press Back to automatic. If a release came out after you wrote the text,
 the editor asks whether it is still true, and the home page shows the automatic
 text until you press Keep it. An empty text means no pin.
@@ -215,8 +221,10 @@ page, install guide, styles, script and map index before accepting a release.
 
 ## A new Cinder release
 
-`components/release.json` says what the site offers. Write the installer of a new
-release into it with one command, from the `manifest.json` of the `/dl` tree:
+`components/release.json` says what the site offers. Linux has releases of its
+own ([why](../docs/maintaining.md#two-addresses)). For one of those, change only
+`linuxVersion`. For a new Windows release, write the installer into it
+with one command, from the `manifest.json` of the `/dl` tree:
 
 ```sh
 python3 website/release_day.py path/to/dl/manifest.json
@@ -233,7 +241,12 @@ sentence about Cinder not being out yet, on all pages. `systems` lists the
 systems people can install it on; the steps for a system show up on /install by
 themselves then. For the others, `components/NotOut.tsx` has the words for both
 the home page and /install, and `check_export.py` refuses steps or commands.
-Upload the `/dl` tree first, then merge the change and publish the site.
+The Linux steps are written already. To see them, add `"linux"` to `systems` in
+your copy, and a number as `linuxVersion`. `test_site.py` checks that their
+commands and options exist in `install.sh` and `cinder`. They also link the
+package next to `install.sh`, `/dl/linux/cinder-setup_<linuxVersion>_all.deb`.
+Upload the `/dl` or `/dl/linux` tree first, then merge the change and publish
+the site.
 On Windows the home page and /install ask first whether people have Discord's new app, because the installer needs it and
 the PowerShell command gets it. The question is only in `components/HaveApp.tsx`. "Not sure" has to lead to the way that
 works for everybody. Some ad blockers stop pages from copying such commands, and the page can’t see that. `PowerShellCommand.tsx` says so below the
@@ -250,6 +263,9 @@ form, a download before the release and an old "in testing" sentence after it.
 Without the .md the page shows the plain text. Both can be there before the release: `release.json` decides, and the
 date is the one of the tag. The box on top is `docs/releases/next.txt`, unless the owner chose something else at /admin: a heading with the version and a short list,
 without dates. Once that version is out, the box is gone until the file has new plans.
+
+Linux has releases of its own, with the files `<version>-linux.txt` and `<version>-linux.md`. They show as soon as `systems`
+in `release.json` has `linux`, up to `linuxVersion`.
 
 ## Version history and announcements
 

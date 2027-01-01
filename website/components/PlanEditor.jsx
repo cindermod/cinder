@@ -41,7 +41,7 @@ export default function PlanEditor({ built, draft, update }) {
             <input
               value={version}
               maxLength={14}
-              placeholder="1.0.2"
+              placeholder="1.1.0"
               aria-invalid={!!wrongVersion}
               aria-describedby={wrongVersion ? 'planned-version-problem' : undefined}
               onChange={(e) => change({ version: e.target.value.trim() })}

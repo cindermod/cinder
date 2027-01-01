@@ -46,6 +46,38 @@ class ChangelogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '1.0.3.txt is missing'):
             self.versions(OUT | {'version': '1.0.3'})
 
+    def test_one_version_can_ship_on_each_platform_in_either_order(self):
+        for name in ('1.1.0', '1.1.0-linux'):
+            (self.folder / f'{name}.txt').write_text(NOTES, encoding='utf-8')
+        self.plan('# Planned for 1.1.0\n- More.\n')
+        for windows in (False, True):
+            for linux in (False, True):
+                state = OUT | {'version': '1.1.0' if windows else '1.0.1', 'linuxVersion': '1.1.0' if linux else '',
+                               'systems': ['windows', 'linux'] if linux else ['windows']}
+                data = changelog.changelog(self.repo, state)
+                newest = {e['version'] for e in data['released'] if e['newest']}
+                self.assertEqual(newest, {state['version']} | ({'1.1.0-linux'} if linux else set()))
+                self.assertEqual(bool(data['planned']), not windows)
+
+    def test_linux_has_releases_of_its_own(self):
+        for version in ('1.1.0-linux', '1.1.1-linux', '1.0.1-linux'):
+            (self.folder / f'{version}.txt').write_text(NOTES, encoding='utf-8')
+        self.git('tag', '--no-sign', 'v1.0.1-linux')
+        self.assertEqual(self.versions(OUT | {'systems': ['windows'], 'linuxVersion': ''}), ['1.0.1', '1.0.0'])
+        both = OUT | {'systems': ['windows', 'linux'], 'linuxVersion': '1.1.0'}
+        shown = changelog.changelog(self.repo, both)['released']
+        self.assertEqual([(e['version'], e['title'], e['newest']) for e in shown], [
+            ('1.1.0-linux', '1.1.0 for Linux', True), ('1.0.1', '1.0.1', True), ('1.0.1-linux', '1.0.1 for Linux', False), ('1.0.0', '1.0.0', False)])
+        self.assertIsNotNone(shown[2]['date'])   # the day of its own tag
+        self.assertEqual((changelog.planned(self.repo, both) or {}).get('version'), '1.0.2')    # a higher number for Linux ends no plans
+        with self.assertRaisesRegex(ValueError, '1.1.2-linux.txt is missing'):
+            self.versions(both | {'linuxVersion': '1.1.2'})
+        page = ''.join(f'<section class="version" id="{e["version"]}">' for e in shown)
+        changelog.check(page, both)
+        for text, state in ((page.replace('1.1.0-linux', '1.1.1-linux'), both), (page, OUT), (page.replace('id="1.0.1"', 'id="1.0.2"'), both)):
+            with self.assertRaises(ValueError):
+                changelog.check(text, state)
+
     def test_the_text_of_a_release(self):
         newest, first = changelog.changelog(self.repo, OUT)['released']
         self.assertEqual(newest['parts'], [

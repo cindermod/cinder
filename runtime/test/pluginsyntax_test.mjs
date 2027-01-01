@@ -53,6 +53,14 @@ const unlowered = (await build({ ...prod, supported: {}, write: false, logLevel:
 check("Cinder's build without the lowering: native async/await found (the check above can fail)", nativeAsync(unlowered), [true, true]);
 check("Cinder's build: js/ modules stay imports", /from\s*"@api\//.test(code) || /from\s*"@webpack/.test(code) || /from\s*"cinder\//.test(code), true);
 
+// A library: the file beside the plugin's index file goes first, then what is installed from npm.
+const own = tempDir();
+fs.writeFileSync(path.join(own, "index.ts"), 'import { GIFEncoder } from "gifenc"; console.log(GIFEncoder);');
+const withLib = async () => (await build({ ...pluginBuildOptions(R, path.join(own, "index.ts"), path.join(own, "out.js")), write: false, logLevel: "error" })).outputFiles[0].text;
+check("Cinder's build: a library from npm", (await withLib()).includes("beside the plugin"), false);
+fs.writeFileSync(path.join(own, "gifenc.js"), 'export const GIFEncoder = "beside the plugin";');
+check("Cinder's build: a library's file beside the plugin goes first", (await withLib()).includes("beside the plugin"), true);
+
 C.sync();
 await new Promise(r => setImmediate(r));
 check("a test's own plugin: still its owner after an await", [owners.before, owners.after], ["Awaits", "Awaits"]);

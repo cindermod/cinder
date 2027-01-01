@@ -68,8 +68,9 @@ volatile LONG g_recolored = 0, g_faults = 0, g_odd_tags = 0, g_calls = 0, g_line
 bool g_ok = false;
 
 // Vencord's deleted-text color: var(--status-danger), which is #da3e44 in the current Discord theme
-// (sampled from Vencord on the desktop client; #f04747 is only the CSS fallback), as gpui Hsla.
+// (sampled from Vencord on the desktop client; #f04747 is only the CSS fallback), as gpui Hsla. UI thread only.
 constexpr float kRedH = 0.9936f, kRedS = 0.6783f, kRedL = 0.5490f;
+struct Red { float h = kRedH, s = kRedS, l = kRedL; } g_red;
 
 // SmolStr: tag byte 0..23 = inline length (bytes follow), 24 = &'static str, 25 = Arc<str>.
 bool line_text(const uint8_t* s, const uint8_t** p, size_t* n) {
@@ -100,6 +101,16 @@ void rgb_to_hsl(int32_t rgb, float* h, float* s, float* l) {
     else if (mx == g) *h = (b - r) / d + 2;
     else *h = (r - g) / d + 4;
     *h /= 6;
+}
+// The deleted text's red, from the theme on screen when it can be read; read again when that changes.
+void read_red() {
+    uint32_t c;
+    if (themes_colour("status-danger", &c) && c & 255) rgb_to_hsl((int32_t)(c >> 8), &g_red.h, &g_red.s, &g_red.l);
+}
+const Red& deleted_red() {
+    static bool asked = false;
+    if (!asked) { asked = true; themes_on_colours(&read_red); read_red(); }
+    return g_red;
 }
 volatile LONG g_mentions = 0, g_other_at = 0;
 bool recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
@@ -250,6 +261,7 @@ bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const
     // deleteStyle "overlay": the row is red (logger.cpp's msglog_row_tint), the text keeps its colours.
     if (del && msglog_overlay()) return changed;
     if ((!del && !old) || !cinder_plugin_enabled("MessageLogger", false)) return changed;
+    const Red red = del ? deleted_red() : Red{};
     for (size_t i = 0; i < nruns; i++) {
         uint8_t* run = runs + i * kRunSize;
         float orig[4];
@@ -260,7 +272,7 @@ bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const
             float* c = (float*)(run + o);
             if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
             // deleteStyleText.css: --text-default/--text-muted -> --status-danger (muted text too, so full alpha).
-            if (del) { c[0] = kRedH; c[1] = kRedS; c[2] = kRedL; c[3] = 1.0f; }
+            if (del) { c[0] = red.h; c[1] = red.s; c[2] = red.l; c[3] = 1.0f; }
             // messageLogger.css, dark theme: .messagelogger-edited { filter: brightness(80%) }. Runs can be
             // painted again from a cached layout, so the alpha's last bit marks a run already dimmed.
             else if (!(*(uint32_t*)&c[3] & 1)) { c[2] *= 0.8f; *(uint32_t*)&c[3] |= 1; }
@@ -399,6 +411,7 @@ bool redden_row(void* app, uint8_t* runs, size_t nruns) {
     }
     auto close = [](float a, float b) { return fabsf(a - b) < 0.004f; };   // the theme's colours have 8 bits
     bool changed = false;
+    const Red red = deleted_red();
     for (size_t i = 0; i < nruns; i++) {
         uint8_t* run = runs + i * kRunSize;
         float orig[4];
@@ -410,7 +423,7 @@ bool redden_row(void* app, uint8_t* runs, size_t nruns) {
         for (size_t o = 0; o + 16 <= kRunSize; o += 4) {   // the underline's copy too
             float* c = (float*)(run + o);
             if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
-            c[0] = link[k] ? 0 : kRedH; c[1] = link[k] ? 0.5637f : kRedS; c[2] = link[k] ? 0.4765f : kRedL;
+            c[0] = link[k] ? 0 : red.h; c[1] = link[k] ? 0.5637f : red.s; c[2] = link[k] ? 0.4765f : red.l;
         }
     }
     return changed;

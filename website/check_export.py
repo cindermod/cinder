@@ -18,6 +18,8 @@ OUTPUT = HERE / 'out'
 RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-8'))
 LINKS = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))
 DISCORD, GITHUB = LINKS['discord'], LINKS['github']
+# The Linux package lies next to install.sh, not in the version's folder (install/dl_page.py).
+DEB = f"https://cinder.inimi.dev/dl/linux/cinder-setup_{RELEASE['linuxVersion']}_all.deb"
 
 
 LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
@@ -228,6 +230,8 @@ def check_not_found(text):
 
 def check_preview(preview=False):
     release_day.check(RELEASE)
+    if 'linux' in RELEASE['systems'] and not re.fullmatch(r'\d+\.\d+\.\d+', RELEASE['linuxVersion']):
+        raise ValueError('release.json: Linux is out, and linuxVersion has no number')
     check_authors()
     check_discord_ids()
     for page in OUTPUT.rglob('*'):
@@ -280,7 +284,9 @@ def check_preview(preview=False):
                 if RELEASE['released'] and name in ('index.html', 'install.html') and link in (
                         RELEASE['installer'], release_page(RELEASE)):
                     continue
-                if name == 'changelog.html' and re.fullmatch(re.escape(RELEASE['github']) + r'/tag/v\d+\.\d+\.\d+', link):
+                if RELEASE['released'] and name == 'install.html' and 'linux' in RELEASE['systems'] and link == DEB:
+                    continue
+                if name == 'changelog.html' and re.fullmatch(re.escape(RELEASE['github']) + r'/tag/v\d+\.\d+\.\d+(-linux)?', link):
                     continue
                 if RELEASE['released'] and name in ('index.html', 'install.html', 'privacy.html') and link == RELEASE['powershell'].split()[1]:
                     continue   # the script, to read it first
@@ -293,7 +299,7 @@ def check_preview(preview=False):
                 if name == 'privacy.html' and link in PRIVACY_LINKS:
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
-                if (name in ('developers.html', 'learn.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
+                if (name in ('developers.html', 'install.html', 'learn.html', 'library.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
                     doc = link[len(repo):].split('#')[0]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue

@@ -11,8 +11,10 @@ bool inline_icons_available();
 std::string inline_icon_marker(const std::string& path, const std::string& svg, uint32_t rgba, float size);
 // The same with the text of the Tooltip around the icon (Windows: shown while the icon is hovered,
 // ui/tooltip.cpp); "" is inline_icon_marker. Not on macOS (platform/mac/decor_mac.cpp).
+// theme: the CSS variable the colour comes from, without "--" ("": none). Then the icon has the theme's colour and follows
+// it, in texts that are drawn already too; rgba is for when the theme has none of that name or can't be read.
 std::string inline_icon_marker_tip(const std::string& path, const std::string& svg, uint32_t rgba, float size,
-                                   const std::string& tip);
+                                   const std::string& tip, const std::string& theme = std::string());
 // The marker text for an image (Vencord's <img>): fetched from `url` (Discord CDN over HTTPS, no redirects), drawn
 // w x h px from the marker's top-left with rounded corners. "" if images can't be drawn.
 // in_text: for Phoenix's own text (an avatar before a name): the marker takes about 1.5em and the

@@ -2,11 +2,12 @@
 // JS lock to rewrite a frame. The gateway must get the lock within the wait it is given (a dropped
 // or rewritten type: its 100 ms run budget), not after the whole burst; a wait that runs out must
 // end close to its limit and report the time it waited; READY waits for the plugins' startup and the
-// lock, within its limit, wherever it comes. Built and run by test/js_lock_test.sh.
+// lock, within its limit, wherever it comes. Built and run by test/js_lock_test.sh and test\js_lock_test.cmd.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <thread>
@@ -97,16 +98,52 @@ static void burst(const char* what, bool rewrites, int jobs, int job_ms, int tri
     CHECK(order_bad == 0);
 }
 
+// JS_Call as js_inside runs it: a C function that calls back into C++, and that one throws. (bsearch stands in for QuickJS.)
+static int throws(const void*, const void*) { throw 5; }
+static bool js_that_throws(JsLock& lock) {
+    std::lock_guard<JsLock> lk(lock);
+    const char one = 0;
+    return js_inside(lock, [&] { return bsearch(&one, &one, 1, 1, throws); }) != nullptr;
+}
+
 int main() {
 #ifdef _WIN32
     timeBeginPeriod(1);   // else every short wait lasts to the next tick, up to 16 ms, and hides what is measured
 #endif
     // The gateway rewrite of a dropped / rewritten type during a burst (B1).
-    CHECK(js_gateway_wait_ms(false, true) >= kGatewayRewriteBudgetMs);
+    CHECK(js_gateway_wait_ms(false, true) >= js_task_longest_ms(kGatewayRewriteBudgetMs));
+#ifdef __linux__
+    CHECK(js_gateway_wait_ms(false, true) >= js_task_longest_ms(kJsRequestBudgetMs));   // a request's handlers on a busy computer
+#endif
     burst("rewrite during a burst", true, 60, 10, 20, 7);
     // A thread that waits without a bound (the outgoing presence, a menu being built) is let in
     // between jobs too, rather than after the burst.
     burst("unbounded wait during a burst", true, 60, 10, 20, 7, true);
+
+    // A long job holds the lock and frame after frame wants it: one waits the full time, those after it don't, so that the
+    // waits don't add up on Phoenix's gateway task. Once a frame got the lock, the next wait is a full one again.
+    {
+        JsLock lock;
+        JsFrameWait frames;
+        std::atomic<bool> held{false}, done{false};
+        std::thread holder([&] { lock.lock(); held = true; while (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1)); lock.unlock(); });
+        while (!held) std::this_thread::yield();
+        uint32_t sum = 0;
+        for (int i = 0; i < 4; i++) {
+            uint32_t us = 0;
+            CHECK(frames.ms() == (i ? kGatewayRewriteBudgetMs : js_gateway_wait_ms(false, true)));
+            CHECK(!frames.lock_for(lock, &us));
+            sum += us / 1000;
+        }
+        printf("held by a long job: four frames waited %u ms\n", sum);
+        CHECK(sum >= kGatewayRewriteWaitMs + 3 * kGatewayRewriteBudgetMs);
+        CHECK(sum < kGatewayRewriteWaitMs + 3 * kGatewayRewriteBudgetMs + 4 * kLateMs);
+        done = true;
+        holder.join();
+        CHECK(frames.lock_for(lock));
+        lock.unlock();
+        CHECK(frames.ms() == js_gateway_wait_ms(false, true));
+    }
 
     // A wait that runs out ends near its limit, measured (B2: Windows' sleep rounding made the
     // 5 ms wait one ~16 ms retry), and the time reported is the time waited.
@@ -731,6 +768,23 @@ int main() {
         CHECK(queued(q) == 2);   // (left for js_queue_close)
         CHECK(lock.try_lock());
         lock.unlock();
+    }
+
+    // An exception that leaves JS: the lock is let go on its way, and JS is dead. MSVC takes it that a C function
+    // throws nothing (/EHsc), and must not leave that out.
+    {
+        JsLock lock;
+        bool caught = false;
+        try { js_that_throws(lock); } catch (int) { caught = true; }
+        bool free = false;
+        std::thread([&] { free = lock.try_lock(); if (free) lock.unlock(); }).join();
+        printf("an exception through JS: %s, the lock is %s, JS is %s\n", caught ? "caught" : "lost", free ? "free" : "still taken",
+               lock.dead() ? "dead" : "not dead");
+        CHECK(caught);
+        CHECK(free);
+        CHECK(lock.dead());
+        JsLock well;
+        CHECK(js_inside(well, [] { return 7; }) == 7 && !well.dead());   // a call that comes back changes nothing
     }
 
     // The lock stays recursive: a thread that holds it gets it again at once.

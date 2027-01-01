@@ -134,6 +134,9 @@ fn py(v: Option<i64>) -> String { v.map_or("None".into(), |v| v.to_string()) }
 /// `_lx_footer_text(img)`.
 fn search(s: &Scan) -> R<Footer> {
     let foot = super::sites::symbol(s, "ui_site_settings_footer")?;
+    // 2.0.102218: its texts are nodes of Discord's own, not gpui's Text in a Div (the runtime puts Cinder's
+    // lines under the footer then)
+    if super::sites::footer_is_nodes(s)? { return Err(Miss::Absent("footer: made of nodes on this build".into())); }
     let ins = s.lx_body(foot, None)?;
     let ver: BTreeSet<u64> = s.strings("settings-footer-version").into_iter().collect();
     let Some(kv) = ins.iter().position(|x| x.mnemonic == "lea" && x.op_str.contains("rip")

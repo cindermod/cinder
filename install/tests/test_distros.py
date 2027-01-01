@@ -90,17 +90,49 @@ def test_the_server_answers_for_the_newest_release(made, tmp_path):
         api = "/api/updates/distributions/phoenix/manifests/latest?platform=linux&arch=x64&channel="
         for online, version, discord in (("one", "9.0.0", [2, 0, 101652]), ("four", "9.3.0", [2, 0, 101700])):
             (state / "online").write_text(online + "\n")
-            manifest = json.loads(get("cinder.inimi.dev", "/dl/manifest.json")[1])
+            manifest = json.loads(get("cinder.inimi.dev", "/dl/linux/manifest.json")[1])
             assert manifest["version"] == version
             feed = json.loads(get("discord.com", api + "stable")[1])["full"]
             assert feed["host_version"] == discord
             package = get("stable.dl2.discordapp.net", feed["url"].split("discordapp.net", 1)[1])
             assert package[0] == 200 and hashlib.sha256(package[1]).hexdigest() == feed["package_sha256"]
-        assert get("discord.com", api + "ptb")[0] == get("cinder.inimi.dev", "/maps/index.json")[0] == get("cinder.inimi.dev", "/../../ca.crt")[0] == 404
+        assert get("cinder.inimi.dev", "/dl/manifest.json")[0] == get("discord.com", api + "ptb")[0] == get("cinder.inimi.dev", "/maps/index.json")[0] == get("cinder.inimi.dev", "/../../ca.crt")[0] == 404
         assert "404 discord.com" + api + "ptb" in (state / "asked").read_text()
     finally:
         server.kill()
         server.wait()
+
+
+DOCKER = """#!/bin/sh
+# In docker's place: it has one image, and starts no container.
+echo "$*" >>"$ASKED"
+case "$*" in
+   version) ;;
+   "image inspect "*RepoDigests*) echo "$DIGESTS" ;;
+   "image inspect "*.Id*) echo sha256:1d ;;
+   "image inspect "*.Created*) echo 2026-01-02T03:04:05.678Z ;;
+   "image inspect "*) exit 1 ;;
+   pull*) echo pulled ;;
+   *) exit 1 ;;
+esac
+"""
+
+
+@pytest.mark.skipif((os.uname().sysname, os.uname().machine) != ("Linux", "x86_64") if hasattr(os, "uname") else True, reason="run.sh is for Linux on x86_64")
+@pytest.mark.parametrize("digests, named", [("docker.io/library/fedora@sha256:ab12 other/name@sha256:ab12", "docker.io/library/fedora@sha256:ab12"),
+                                            ("", "docker.io/library/fedora:latest@sha256:1d")])
+def test_the_log_names_the_image_that_was_used(tmp_path, digests, named):
+    """At its start and in the sum at the end, also when nothing worked in it."""
+    docker = tmp_path / "docker"
+    docker.write_text(DOCKER)
+    docker.chmod(0o755)
+    r = subprocess.run(["sh", str(DISTROS / "run.sh"), "--prepared", str(tmp_path), "fedora"], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "DOCKER": str(docker), "ASKED": str(tmp_path / "asked"), "DIGESTS": digests, "TMPDIR": str(tmp_path)})
+    assert r.returncode == 1 and "FAIL  no container" in r.stdout, r.stdout + r.stderr
+    assert f"image {named}, made 2026-01-02\n" in r.stdout, r.stdout
+    assert r.stdout.rstrip().endswith(f"fedora: 0 ok, 1 failed ({named}, made 2026-01-02)"), r.stdout
+    asked = (tmp_path / "asked").read_text().splitlines()
+    assert not [a for a in asked if a.split()[0] == "exec"] and "rmi docker.io/library/fedora:latest" in asked
 
 
 def test_what_runs_in_a_container_runs_nowhere_else():

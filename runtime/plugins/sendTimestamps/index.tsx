@@ -17,7 +17,7 @@ import { Devs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { useMemo, useState } from "@webpack/common";
+import { useRef, useState } from "@webpack/common";
 
 const settings = definePluginSettings({
     replaceMessageContents: {
@@ -59,7 +59,7 @@ function addMonths(d: Date, n: number) {
 }
 // moment's fromNow() with the thresholds Discord sets for <t:x:R> (s 60, ss -1, m 60). Like moment it
 // counts whole calendar months between the two dates, then the milliseconds left over. Now is rounded to a second as the
-// chosen time is: else a time just taken could be "in 1 seconds".
+// chosen time is. Within a minute keep the label stable to avoid a full redraw every second.
 function relative(time: number) {
     const to = new Date(time * 1000), now = new Date(Math.round(Date.now() / 1000) * 1000), future = +to > +now;
     const [a, b] = future ? [now, to] : [to, now];
@@ -70,7 +70,7 @@ function relative(time: number) {
     const sec = r(days * 86400 + ms / 1000), min = r(days * 1440 + ms / 6e4), hr = r(days * 24 + ms / 36e5), d = r(days + ms / 864e5);
     const mo = r(months + ms / 864e5 * 4800 / 146097), yr = r((months + ms / 864e5 * 4800 / 146097) / 12);
     const text =
-        sec < 60 ? `${sec || 1} seconds` :
+        sec < 60 ? "less than a minute" :
         min <= 1 ? "a minute" : min < 60 ? `${min} minutes` :
         hr <= 1 ? "an hour" : hr < 22 ? `${hr} hours` :
         d <= 1 ? "a day" : d < 26 ? `${d} days` :
@@ -101,14 +101,25 @@ const formatTimestamp = (time: number, format: Format) => `<t:${time}${format &&
 // "2026-12-24 18:30", "2026-12-24T18:30" (what datetime-local gives), or anything Date parses.
 function parseInput(text: string) {
     const m = text.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+    // Date normalizes February 30 even with a zone. Check the calendar
+    // separately so an offset crossing midnight still works.
+    const iso = !m && text.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ Tt]/);
+    if (iso) {
+        const day = new Date(Date.UTC(+iso[1], +iso[2] - 1, +iso[3]));
+        if (day.getUTCMonth() !== +iso[2] - 1 || day.getUTCDate() !== +iso[3]) return undefined;
+    }
     const d = m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0)) : new Date(text);
+    if (!m && /^[\d T:-]+$/.test(text.trim())) return undefined;
+    if (m && (d.getFullYear() !== +m[1] || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]
+        || d.getHours() !== +(m[4] ?? 0) || d.getMinutes() !== +(m[5] ?? 0) || d.getSeconds() !== +(m[6] ?? 0))) return undefined;
     return Number.isNaN(d.getTime()) ? undefined : Math.round(d.getTime() / 1000);
 }
 
 function Button({ label, primary, onClick, width }: { label: string; primary?: boolean; onClick(): void; width?: number; }) {
     return (
         <div onClick={onClick} style={{
-            background: primary ? "#5865f2" : "#4e5058", color: "#ffffff", padding: "6px 12px", borderRadius: 4,
+            background: primary ? "var(--control-primary-background-default, #5865f2)" : "var(--control-secondary-background-default, #4e5058)",
+            color: primary ? "var(--control-primary-text-default, #ffffff)" : "var(--control-secondary-text-default, #ffffff)", padding: "6px 12px", borderRadius: 4,
             ...(width ? { width } : {}),
         }}>
             {label}
@@ -132,9 +143,22 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
     const [time, setTime] = useState(() => Math.round(Date.now() / 1000));
     const [format, setFormat] = useState<Format>("f");
     const formatted = formatTimestamp(time, format);
-    // "5 seconds ago" would be another text every second, and for each one Discord draws its whole window again.
-    // So it is only worked out for a new time, and once a minute.
-    const ago = useMemo(() => preview(time, "R"), [time, Math.floor(Date.now() / 60_000)]);
+    // A native click can arrive before the next render. Keep the latest input
+    // alongside the displayed preview so Copy and Insert never use an older date.
+    const chosen = useRef<number | undefined>(time);
+    const chosenFormat = useRef(format);
+    const selectFormat = (m: Format) => {
+        chosenFormat.current = m;
+        setFormat(m);
+    };
+    const choose = (t: number) => {
+        chosen.current = t;
+        setValue("");
+        setTime(t);
+    };
+    const step = (move: (t: number) => number) => choose(move(chosen.current ?? time));
+    const valid = !value.trim() || parseInput(value) !== undefined;
+    const ago = preview(time, "R");
     // The long formats get rows of their own (text in a button does not wrap).
     const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s", "S"], 176], [["D", "f"], 272], [["F"], undefined]];
 
@@ -151,33 +175,35 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
                     onChange={e => {
                         setValue(e.currentTarget.value);
                         const t = parseInput(e.currentTarget.value);
+                        chosen.current = e.currentTarget.value.trim() ? t : time;
                         if (t !== undefined) setTime(t);
                     }}
                 />
-                <span style={{ fontSize: 16, fontWeight: 600 }}>{preview(time, "F")}</span>
+                <span style={{ fontSize: 16, fontWeight: 600 }}>{valid ? preview(time, "F") : "Enter a valid date and time."}</span>
                 <div style={{ display: "flex", flexDirection: "row", gap: 12 }}>
-                    <Stepper label="day" step={86400} setTime={setTime} />
-                    <Stepper label="hour" step={3600} setTime={setTime} />
+                    <Stepper label="day" step={86400} setTime={step} />
+                    <Stepper label="hour" step={3600} setTime={step} />
                 </div>
                 <div style={{ display: "flex", flexDirection: "row", gap: 12 }}>
-                    <Stepper label="15 min" step={900} setTime={setTime} />
-                    <Stepper label="1 min" step={60} setTime={setTime} />
+                    <Stepper label="15 min" step={900} setTime={step} />
+                    <Stepper label="1 min" step={60} setTime={step} />
                 </div>
                 <div style={{ display: "flex", flexDirection: "row" }}>
-                    <Button label="Now" onClick={() => { setValue(""); setTime(Math.round(Date.now() / 1000)); }} />
+                    <Button label="Now" onClick={() => choose(Math.round(Date.now() / 1000))} />
                 </div>
-                <span style={{ color: "#b5bac1", fontSize: 12, fontWeight: 700, marginTop: 8 }}>FORMAT</span>
+                <span style={{ color: "var(--header-secondary, #b5bac1)", fontSize: 12, fontWeight: 700, marginTop: 8 }}>FORMAT</span>
                 {rows.map(([row, width]) => (
                     <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
-                        {row.map(m => <Button label={m === "R" ? ago : preview(time, m)} primary={format === m} width={width} onClick={() => setFormat(m)} />)}
+                        {row.map(m => <Button label={m === "R" ? ago : preview(time, m)} primary={format === m} width={width} onClick={() => selectFormat(m)} />)}
                     </div>
                 ))}
-                <span style={{ marginTop: 8 }}>Raw Markdown: <code style={{ background: "#1e1f22", padding: "2px 4px" }}>{formatted}</code></span>
+                <span style={{ marginTop: 8 }}>Raw Markdown: <code style={{ background: "var(--background-code, #1e1f22)", padding: "2px 4px" }}>{valid ? formatted : ""}</code></span>
             </ModalContent>
             <ModalFooter>
-                <Button label="Copy" onClick={() => copyWithToast(formatted)} />
+                <Button label="Copy" onClick={() => { if (chosen.current !== undefined) copyWithToast(formatTimestamp(chosen.current, chosenFormat.current)); }} />
                 <Button label="Insert" primary onClick={() => {
-                    insertTextIntoChatInputBox(formatted + " ");
+                    if (chosen.current === undefined) return;
+                    insertTextIntoChatInputBox(formatTimestamp(chosen.current, chosenFormat.current) + " ");
                     props.onClose();
                 }} />
             </ModalFooter>
@@ -186,7 +212,7 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
 }
 
 const SendTimestampIcon = ({ height = 20, width = 20 }: { height?: number; width?: number; }) => (
-    <svg aria-hidden="true" role="img" width={width} height={height} viewBox="0 0 24 24" style={{ scale: "1.2" }} color="#b5bac1">
+    <svg aria-hidden="true" role="img" width={width} height={height} viewBox="0 0 24 24" style={{ scale: "1.2" }} color="var(--interactive-normal, #b5bac1)">
         <g fill="none" fillRule="evenodd">
             <path fill="currentColor" d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7v-5z" />
             <rect width="24" height="24" />

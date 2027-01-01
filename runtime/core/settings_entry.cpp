@@ -10,6 +10,8 @@
 //   - category header and page titles: Cinder's names; icon table: Cinder's icons,
 //   - body dispatcher: the borrowed pages get an empty body (the jump-table entries point at the
 //     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself,
+//   - Linux, where Phoenix has views of their own for the borrowed pages (2.0.102218): it is told
+//     that they have none, or it would show those views and never call the body dispatcher.
 //   - sub-entries (newer builds list a page's sections under it): none for the borrowed pages.
 // Accounts that already see the real pages (staff, or a build that shows them) get Cinder's pages
 // in their place too, or Cinder would have no settings UI there (one can be kept: the Cinder
@@ -36,6 +38,7 @@
 #include "core/settings.h"
 #include "core/hook_batch.h"
 #include "core/symbols.h"
+#include "core/wpath.h"
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp
 #include "core/log.h"
 
@@ -65,6 +68,11 @@ Dispatch g_dispatch = nullptr;
 // The same as a closure (Linux, and Windows from 2.0.102180 on): (out, id, &{state, data, vtable, window, cx}) -> out
 using DispatchClosure = void* (*)(void* out, uint32_t id, void** caps);
 DispatchClosure g_dispatch_closure = nullptr;
+#ifdef __linux__
+// Whether a page is drawn by a view of its own (contains_key of the map from page to view).
+using HasView = bool (*)(const void* views, const uint8_t* page);
+HasView g_has_view = nullptr;
+#endif
 
 const uint8_t* g_category = nullptr;    // the borrowed category's table entry
 uint8_t g_pages[kMaxPages] = {};        // its pages, in sidebar order
@@ -250,7 +258,7 @@ uint8_t* hook_header(uint8_t* out, const uint8_t* category) {
 // Settings (opening it included) go to that Cinder tab, then the file is removed. For checking the
 // pages without clicking (screenshots); without the file nothing changes.
 int take_dev_page() {
-    const std::filesystem::path base = native_page_cinder_dir();
+    const std::filesystem::path base = wpath(native_page_cinder_dir());
     if (base.empty()) return -1;
     std::filesystem::path f = base / "dev-page";
     std::error_code ec;
@@ -291,6 +299,12 @@ void* hook_dispatch_closure(void* out, uint32_t id, void** caps) {
     }
     return g_dispatch_closure(out, id, caps);
 }
+
+#ifdef __linux__
+bool hook_has_view(const void* views, const uint8_t* page) {
+    return settings_view_answer(ours() && index_of(*page) >= 0, g_has_view(views, page));
+}
+#endif
 
 // The body dispatcher, and whether it is the closure. On Windows the two forms have a name each, and a map has
 // the one whose arguments the patcher has proven. So a Cinder that only knows the other form finds nothing,
@@ -461,7 +475,12 @@ void settings_entry_install() {
                g_page_off, g_prev_off, g_npages, (void*)g_jump);
         return;
     }
-    if (!settings_pages_drawn(g_jump, g_pages, g_npages)) {
+    const bool drawn = settings_pages_drawn(g_jump, g_pages, g_npages);
+    bool can_take = drawn;
+#ifdef __linux__
+    can_take = drawn || cinder_symbol("settings_page_has_view");   // then Discord can be told to have the dispatcher draw them
+#endif
+    if (!can_take) {
         vp_log("settings entry: this Discord draws the borrowed pages somewhere else, no Cinder category");
         return;
     }
@@ -474,6 +493,12 @@ void settings_entry_install() {
         vp_log("settings entry: a hook failed, no Cinder category");
         return;
     }
+#ifdef __linux__
+    if (!drawn && !cinder_hook("settings_page_has_view", (void*)&hook_has_view, (void**)&g_has_view)) {
+        vp_log("settings entry: Discord's own views of these pages cannot be left out, no Cinder category");
+        return;
+    }
+#endif
     const char* name = "settings_page_dispatch";
     void* detour = (void*)&hook_dispatch_closure;
     void** orig = (void**)&g_dispatch_closure;

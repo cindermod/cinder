@@ -70,6 +70,21 @@ def test_untrusted_fields_cannot_supply_text(tmp_path, monkeypatch, value):
         "Last runtime build: unknown")
 
 
+def test_facts_are_only_fixed_words(tmp_path):
+    """The caller's word counts for nothing: render has its own list, for each line."""
+    plain = report.render(tmp_path, "Linux", checks={"Scanner": True})
+    assert report.render(tmp_path, "Linux", checks={"Scanner": True}, facts={NOTE: "yes", "Session": None}) == plain
+    for value in (*PRIVATE, NOTE, "yes\n", "yes\n" + NOTE, "x11 " + NOTE, "２.４２", "", True, 7, [NOTE], {NOTE: "yes"}):
+        text = report.render(tmp_path, "Linux", checks={"Scanner": True}, facts=dict.fromkeys(report.LINUX_FACTS, value))
+        extra = [line for line in text.splitlines() if line not in plain.splitlines()]
+        assert extra == [f"{name}: unknown" for name in report.LINUX_FACTS], value
+    good = {"Starts with Cinder": "no (crashes)", "Crashes in a row": "3", "Symbols": "own scan, cached", "This Discord ends": "in 9 days",
+            "Session": "wayland", "glibc": "2.42", "Distribution": "Pop!_OS", "Desktop": "KDE Plasma"}
+    assert list(good) == list(report.LINUX_FACTS)
+    text = report.render(tmp_path, "Linux", checks={"Scanner": True}, facts=good)
+    assert text.splitlines()[4:] == [f"{name}: {value}" for name, value in good.items()] + ["Scanner: pass"]
+
+
 def test_unavailable_records_are_optional(tmp_path, monkeypatch):
     monkeypatch.setattr(report.platform, "machine", lambda: "aarch64")
     baseline = report.render(tmp_path, "Linux", checks={})
@@ -144,6 +159,11 @@ def test_parts_by_known_names_and_plugins_only_as_numbers(tmp_path):
     assert result.splitlines()[4:] == [
         "Runtime parts working: 1", "Runtime parts not in this version of Discord: 2 (text.dmRow)",
         "Runtime parts not on this system yet: 2 (keys)", "Cinder's plugins here: 2 can do nothing, 1 work in part"]
+
+
+def test_no_numbers_of_plugins_after_a_start_with_them_off(tmp_path):
+    put(tmp_path, "health.json", {"safe": True, "plugins": [{"name": "Translate", "on": False, "off": NOTE}]})
+    assert report.render(tmp_path, "Linux", checks={}).splitlines()[-1] == "Cinder's plugins here: not known, the last start with Cinder had plugins off"
 
 
 @pytest.mark.parametrize("value", [None, [], NOTE, 1, {NOTE: NOTE}])

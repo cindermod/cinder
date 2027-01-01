@@ -16,7 +16,7 @@ static std::vector<Told> g_told;
 static std::string g_url_answer, g_log;
 void vp_log(const char* f, ...) { char b[512]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); g_log += std::string(b) + "\n"; }
 bool cinder_js_wants(const std::string& key) { return key.compare(0, 6, "block:") != 0; }
-std::string cinder_js_http(const std::string& key, const std::string&, int, const std::string& body, const std::string&) {
+std::string cinder_js_http(const std::string& key, const std::string&, int, const std::string& body, const std::string&, const std::string&) {
     g_told.push_back({key, body});
     return key.compare(0, 4, "url:") == 0 ? g_url_answer : std::string();
 }

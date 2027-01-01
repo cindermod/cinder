@@ -189,9 +189,13 @@ def test_scanner_order():
     with tempfile.TemporaryDirectory() as d, scanners(d, native=False):
         ok, why = lin.available()                                   # nothing at all
         assert not ok and why.startswith(f"{mpl.NO_SCANNER} (no {exe} on PATH")
+        release = os.path.join(mpl.REPO, "scanner", "out", exe)                # 4. the one of the release (scanner/build_release.sh)
+        write(release, b"")
+        assert lin.scanner() == release
         built = os.path.join(mpl.REPO, "scanner", "target", "release", exe)    # 3. this checkout's build
         write(built, b"")
         assert lin.scanner() == built and mpl.adapter("linux", "x64") is lin
+        os.remove(release)
         on_path = os.path.join(d, "empty-path", exe)                           # 2. PATH
         write(on_path, b"")
         os.chmod(on_path, 0o755)

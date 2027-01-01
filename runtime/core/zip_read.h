@@ -1,0 +1,34 @@
+#pragma once
+// A plugin in a zip (<userplugins>/name.zip), read in memory: nothing is ever written to the disk. The zip is somebody
+// else's file, so what doesn't fit together is refused as a whole, with a sentence for the plugin's page. Only the
+// files that a plugin asks for are unpacked. test/user_zips_test.cpp runs it.
+#include <cstdint>
+#include <map>
+#include <string>
+
+namespace userplugins {
+
+class Zip {
+public:
+    // Opens it: finds the plugin inside. max_bytes: how much may come out of it in all, over every read().
+    Zip(std::string bytes, size_t max_bytes);
+    // Why it can't be used, in a sentence, or "". A file that is damaged is only noticed when it is read.
+    const std::string& problem() const { return problem_; }
+    // "index.tsx" (or .ts, .jsx, .js), lying at the top of the plugin.
+    const std::string& index() const { return index_; }
+    // A file of the plugin, by its path in there. As on Windows and macOS, "Utils.ts" is "utils.ts" too. False: there is
+    // none, or it can't be unpacked (problem()).
+    bool read(const std::string& path, std::string& out);
+
+private:
+    struct Entry { uint32_t crc, packed, size, at; uint16_t method, flags; };
+    std::string open();
+    std::string unpack(const std::string& name, const Entry& e, std::string& out);
+    std::string bytes_, problem_, index_, root_;
+    size_t left_;
+    std::map<std::string, Entry> files_;   // the code in it, by its path in lower case
+};
+
+uint32_t crc32(const std::string& s);
+
+}  // namespace userplugins

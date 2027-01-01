@@ -50,9 +50,9 @@ export default function Security() {
                   certificate. Cinder also adds shortcuts and an entry in Windows’ list of installed apps.
                 </li>
                 <li>
-                  <strong>Windows, in the background.</strong> No part of Cinder starts with Windows. A small part of it
-                  runs while Discord is open and checks for updates. It ends about two minutes after
-                  you close Discord.
+                  <strong>Windows, in the background.</strong> Replace opens Discord with Cinder through its standard Windows startup entry when enabled.
+                  Alongside leaves Discord startup unchanged and keeps Cinder closed by default.
+                  The updater runs while Discord with Cinder is open and stops about two minutes after you quit.
                 </li>
                 <li>
                   <strong>macOS.</strong> The launcher makes a separate copy of Discord, signs it locally
@@ -120,9 +120,9 @@ export default function Security() {
               </p>
               <p>
                 These checks catch incomplete downloads and files that differ from the manifest. The
-                manifest itself comes from the release server. A matching digest alone cannot establish
-                who published it. The check also doesn’t authenticate the initial script or installer you
-                chose to run.
+                manifest itself is signed. The scripts, and Cinder when it updates itself, check the signature
+                with Cinder’s public key before they read the manifest, and stop without a good one. They
+                can’t vouch for the script or installer you run first.
               </p>
               <p>
                 The Windows installer carries its own payload. The Mac installer is not notarized. The
@@ -216,8 +216,14 @@ export default function Security() {
               <ul>
                 <li>Describe the problem, its impact and how to reproduce it.</li>
                 <li>
-                  Include the Cinder version from <code>version.txt</code>, operating system, Discord
-                  build and channel.
+                  Include the Cinder version from <code>version.txt</code>
+                  {out('linux') && (
+                    <>
+                      {' '}
+                      (on Linux, <code>cinder --version</code> prints it)
+                    </>
+                  )}
+                  , operating system, Discord build and channel.
                 </li>
                 <li>
                   Say whether the issue is already public. Remove tokens, personal information and

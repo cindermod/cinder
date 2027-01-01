@@ -68,6 +68,9 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 - **SendTimestamps** lets you pick a time once. Each reader sees it in their own time zone.
 - **FavoriteEmojiFirst** puts your favorites at the top when you type `:`.
 
+On Linux, PinDMs and FavoriteEmojiFirst don’t work yet, and SilentTyping and SendTimestamps work in part.
+[What each plugin can do on Linux](docs/linux-plugins.md).
+
 On Windows and Linux, try [a small JSON theme](docs/themes.md). In **Cinder Settings → Themes**, choose
 **Open Themes Folder**, put the file there, choose **Reload Themes** and switch it on.
 
@@ -81,7 +84,7 @@ Cinder leaves the original Discord app files in place. On Windows and macOS it r
 separate copy. On Linux it loads Cinder when you start Discord through the launcher.
 
 Discord opens Phoenix to some accounts only. On Windows, both installers change that check in Cinder’s copy, on the
-versions the patch was made for. You can turn that off: a checkbox in the installer window, a question or `-Gate Leave` in `install.ps1`. [SECURITY.md](SECURITY.md) has the details.
+versions the patch was made for. You can turn that off: a checkbox in the installer window, a question or `-Gate Leave` in `install.ps1`. On Linux and Mac, Cinder doesn’t change the check. [SECURITY.md](SECURITY.md) has the details.
 
 For a source build, the Windows launcher gives you a separate way to open Cinder.
 On Linux, use `./install-linux.sh --desktop-id none` to leave your current menu entry
@@ -112,21 +115,21 @@ translation provider. Only install plugins you trust.
 
 Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
 
-- `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux, and when Discord has updated.
-  On Windows only while Discord is open, as nothing of Cinder starts with Windows.
+- `cinder.inimi.dev/dl` (on Linux `cinder.inimi.dev/dl/linux`) for new Cinder versions: every 6 hours on Windows and Linux, and when Discord has updated.
+  On Windows, the updater runs with Discord. Replace follows Discord's existing startup preference.
   A Mac only checks after a Discord update, and only if you installed Cinder with the shell command. On Linux,
   `cinder --updates off` turns the 6-hour check off. On Windows, `"updates": "off"` in
   `%LOCALAPPDATA%\Cinder\launcher.json` stops Cinder from looking for and installing new versions. It still reads the
-  release list every 6 hours while Discord is open, to see whether your version of Discord is known not to work with Cinder. On Windows,
-  Cinder downloads new versions by itself and installs them when you close Discord. The switch in the Updater plugin’s settings
-  turns that off, and Cinder asks you first. On Linux it asks first unless you turn that on.
+  release list every 6 hours while Discord is open, to see whether your version of Discord is known not to work with Cinder.
+  Cinder downloads new versions by itself, and installs them when you close Discord on Windows and when Discord starts on Linux.
+  The switch in the Updater plugin’s settings turns that off, and Cinder asks you first.
 - `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux: when Discord or Cinder
   has updated, and every 6 hours for a corrected one. `CINDER_MAP_URL=off` turns it off.
 - Discord’s own download servers, when the installer looks for or downloads Phoenix. On Windows, Cinder also asks every
   6 hours while Discord is open which version is the newest, or sooner when it got no answer or your version is too old.
-  On Linux, if the installer downloaded your Discord, Cinder asks for the newest version when yours has 3 days or less left,
-  has ended or doesn’t work with Cinder. It downloads a newer one after you say yes, or by itself with `cinder --updates auto`.
-  `cinder --updates off` turns both off.
+  On Linux, if the installer downloaded your Discord, Cinder downloads a newer one by itself when yours ends within 7 days, has ended
+  or doesn’t work with Cinder. With `cinder --updates notify` it only does so after you say yes. It asks Discord which version is
+  the newest when yours ends within 3 days, has ended or doesn’t work with Cinder. `cinder --updates off` turns both off.
 - GitHub, when you open the Windows installer window: it looks for a newer installer, and downloads it if you choose so.
 - PyPI, on Linux, only when Cinder or its installer has to unpack Phoenix and finds nothing that can. It then gets Python’s `brotli`
   package with pip, which also tells PyPI your Python version, system and processor type.

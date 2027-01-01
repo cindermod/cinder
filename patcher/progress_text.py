@@ -73,6 +73,7 @@ DESCRIPTIONS = {
     "settings_category_header": "the settings category headings",
     "settings_page_dispatch": "the settings page loader",
     "settings_page_dispatch_closure": "the settings page loader",
+    "settings_page_has_view": "the settings pages' views",
     "settings_page_subnav": "the entries under a settings page",
     "settings_category_table": "the settings category table",
     "settings_page_dispatch_table": "the settings page loader table",
@@ -320,6 +321,7 @@ DESCRIPTIONS = {
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
     "forum_default_layout": "the forum default layout",
     "forum_default_sort": "the forum default sort order",
+    "rust_panic_cleanup": "Discord's own error clean-up",
     # Checks only
     "client_mods_false": "a request setting",
 }
@@ -369,7 +371,7 @@ def patching(name, file=None):
 
 # The parts of Discord a headline names, first match wins (prefixes of the symbol id).
 GROUPS = [
-    ("startup", ("crash_reports_", "client_mods", "loading_tip_")),
+    ("startup", ("crash_reports_", "client_mods", "loading_tip_", "rust_panic_")),
     ("settings", ("settings_", "ui_site_settings_footer", "footer_")),
     ("menus", ("menu_", "message_menu_", "context_menu_", "rc_alloc")),
     ("chat", ("ui_site_chatbar_", "composer_", "submit_", "autocomplete_", "entity_", "rich_text_set",

@@ -97,8 +97,27 @@
     };
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
-    function report(where, e) {
+    // by: the plugin whose code it came from, where the caller knows it (what a promise was rejected with).
+    function report(where, e, by) {
         console.error(`${where}:`, e);
+        wentWrong(by ?? throwerOf(e), e);
+    }
+    // One of the user's plugins that has WRONGS errors or timeouts within a minute is switched off (core/user_plugins.h, cut()).
+    const WRONGS = 5, WRONG_TIME = 60000;
+    const wrongs = new Map();       // a plugin -> when it went wrong
+    const throwers = new WeakMap();   // an error -> the plugin whose code threw it (runAs)
+    let thrown = null;              // the last one: also for what is no object
+    const throwerOf = e => e !== null && typeof e === "object" ? throwers.get(e) : thrown?.e === e ? thrown.by : undefined;
+    function wentWrong(name, e) {
+        if (!name || !fromUser.has(name) || !byName.get(name)?.started) return;
+        const now = N.now(), times = (wrongs.get(name) ?? []).filter(t => now - t < WRONG_TIME);
+        times.push(now);
+        wrongs.set(name, times);
+        if (times.length < WRONGS) return;
+        wrongs.delete(name);
+        let text = "";
+        try { text = String(e?.message ?? e); } catch { }
+        if (N.userPluginCut?.(name, text) && realFn("toast")) N.toast(`${shownName(name)} was switched off: too many errors. Its page in Cinder's settings says more.`, "failure");
     }
 
     // ---- the host: what it is and what it can do -----------------------
@@ -168,7 +187,7 @@
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
         ["files.pick", "openFile", "Let the user choose a file"],
         ["speech", "", "Speak a text aloud"],
-        ["theme", "themeTokens themePluginColors", "Read and change the client’s colours"],
+        ["theme", "themeTokens themePluginColors themeColor", "Read and change the client’s colours"],
         ["assets", "assetOverrides assetOverridesPlatform", "Replace pictures of Discord’s own"],
         ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
         ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
@@ -277,7 +296,7 @@
     // look whether they are there and have their own way without them.
     const NOTHING = { draftText: "", themeTokens: "", iconMarker: "", imageMarker: "", nativeHelpers: "[]", channelListRows: 0,
         themePluginColors: -1, updateInfo: undefined, decodeImage: null, settingGet: undefined };
-    const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad"]);
+    const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad", "themeColor"]);
     const missingTold = new Set();
     function standIn(feature, name) {
         const fn = function () {
@@ -380,7 +399,7 @@
         const no = all.some(f => hostState(f) === "no");   // else: nothing on this platform is to blame
         const where = !no ? "this version of Discord" : hostPlatform() === "linux" ? "Linux yet" : "this platform";
         return `Does nothing on ${where}` + (parts.length ? `. Missing: ${list(parts.slice(0, 8).map(featureWords))}`
-            : no ? ": Cinder can't make its change inside Discord there" : ": Cinder can't find what it changes there")
+            : no ? ": Cinder can't change this part of Discord" : ": Cinder can't find what it changes there")
             + (savedOn(p) ? ". It starts by itself once this works" : "");
     }
     // The plugins that are off for that, though the user has them on: [{ name, protects }].
@@ -470,7 +489,11 @@
     function runAs(o, fn, self, ...args) {
         const prev = owner;
         owner = o ?? null;
-        try { return fn.apply(self, args); } finally { owner = prev; }
+        try { return fn.apply(self, args); } catch (e) {
+            // (the innermost plugin it went through first is the one)
+            if (owner !== null) { if (e === null || typeof e !== "object") thrown = { e, by: owner }; else if (!throwers.has(e)) throwers.set(e, owner); }
+            throw e;
+        } finally { owner = prev; }
     }
     // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
     // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
@@ -524,7 +547,7 @@
                 if (!timers.has(id) || !keep(t) || t.at > now) continue;
                 if (t.every) t.at = now + t.every; else timers.delete(id);
                 const where = t.owner ? `${t.owner} timer` : "timer";
-                try { reportAsync(runAs(t.owner, t.fn, undefined, ...t.args), where); } catch (e) { report(where, e); }
+                try { reportAsync(runAs(t.owner, t.fn, undefined, ...t.args), where, t.owner); } catch (e) { report(where, e); }
             }
             for (const t of timers.values()) if (keep(t)) { const w = Math.max(0, t.at - N.now()); if (next < 0 || w < next) next = w; }
         } finally { owner = prev; }
@@ -1020,6 +1043,7 @@
     const USER_PRIVACY = "Doesn't say what it does with your data.";
     const NOTES = 5, NOTE_LENGTH = 140;
     let defining = null, usersOnly = false;
+    let replaces = new Map();   // Cinder's own plugins that this file may replace: the user's answer named them (core/user_plugins.h)
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
@@ -1031,7 +1055,9 @@
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
         const old = byName.get(name);
-        if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
+        const instead = !!old && !reloading && !fromUser.has(name) && replaces.has(name) && replaces.get(name) === p.version;
+        if (old && !reloading && !instead) throw mistake(fromUser.has(name) || !usersOnly ? `definePlugin: duplicate plugin ${p.name}`
+            : `definePlugin: duplicate plugin ${p.name}: Cinder has its own. To replace it, name and version have to stand in definePlugin as plain text, with a higher version`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
@@ -1039,6 +1065,7 @@
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
+            if (instead) { replaces.delete(name); fromUser.add(name); defining?.push(name); }
         } else {
             plugins.push(p);
             if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
@@ -1150,7 +1177,7 @@
         for (const [p, fn] of handlers) {
             try {
                 const r = runAs(p.name, fn, p, action);
-                if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e));
+                if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e, p.name));
             } catch (e) { report(`${p.name} flux ${type}`, e); }
             yield;
         }
@@ -1192,7 +1219,7 @@
     const isEnabled = p => requiredOf(p) || (N.pluginEnabled(p.name, onByDefault(p)) && !says(() => !hostUsable(p)));
 
     // A promise a plugin hook returned: its rejection is reported under the plugin's name.
-    const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
+    const reportAsync = (r, where, by) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e, by)); };
 
     // Starting and stopping run under the plugin as owner, its start/stop hooks (the APIs that
     // register its fields) included, so what they add is the plugin's.
@@ -1272,7 +1299,7 @@
         globalThis.__cinder.currentPlugin = p.name;
         let failed = false;
         busy.add(p.name);
-        try { reportAsync(runAs(p.name, p.start ?? noop, p), `${p.name} start`); } catch (e) { failed = true; report(`${p.name} start`, e); }
+        try { reportAsync(runAs(p.name, p.start ?? noop, p), `${p.name} start`, p.name); } catch (e) { failed = true; report(`${p.name} start`, e); }
         globalThis.__cinder.currentPlugin = undefined;
         if (failed) {
             // As Vencord: a plugin whose start() threw is not started (no hooks, no handlers). Its
@@ -1410,7 +1437,7 @@
                 };
                 try {
                     const r = p.onKeyDown ? runAs(p.name, p.onKeyDown, p, e) : undefined;
-                    if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
+                    if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err, p.name));
                 } catch (err) { report(`${p.name} onKeyDown`, err); }
                 if (cmds.length > before) owners.add(p.name);
             }
@@ -1748,9 +1775,8 @@
         }
         return `<${node.type}${attrs}>${svgMarkup(p.children, false, mask)}</${node.type}>`;
     }
-    // "#rgb", "#rrggbb", "#rrggbbaa", "rgb(a)(...)" -> 0xRRGGBBAA; anything else (currentColor,
-    // var(--...)) -> 0, the text's own colour.
-    // Discord's CSS colour variables plugins use, as Phoenix's dark theme draws them.
+    // Discord's CSS colour variables plugins use, as a dark theme has them: where the theme on screen can't be
+    // asked (N.themeColor: macOS, a build it isn't found on), and for names it doesn't have.
     const CSS_VARS = {
         "--text-normal": "#dbdee1", "--text-default": "#dbdee1", "--text-muted": "#949ba4", "--text-link": "#00a8fc",
         "--header-primary": "#f2f3f5", "--header-secondary": "#b5bac1", "--interactive-normal": "#b5bac1",
@@ -1760,11 +1786,39 @@
         "--background-primary": "#313338", "--background-secondary": "#2b2d31", "--background-secondary-alt": "#232428",
         "--background-tertiary": "#1e1f22", "--modal-background": "#313338", "--background-modifier-accent": "#3f4147",
     };
-    function parseColor(c) {
+    const themeColors = new Map();   // "--text-muted" -> its colour in the theme on screen, or null; until that changes
+    function themeColor(name) {
+        let c = themeColors.get(name);
+        if (c === undefined) themeColors.set(name, c = N.themeColor?.(name.slice(2)) ?? null);
+        return c;
+    }
+    const colors = new Map();   // what parseColor gave: the same few again and again, for every element of every slot
+    // From the native side: another theme, or other colours in it. Elements are described again (cinder/ui.js); icons in
+    // texts follow on their own (iconMarker's last argument).
+    function themeChanged() {
+        themeColors.clear();
+        colors.clear();
+        globalThis.__cinder.uiSchedule?.(true);
+    }
+    const CSS_VAR = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/;
+    // "#rgb", "#rrggbb", "#rrggbbaa", "rgb(a)(...)", "var(--text-muted, #949ba4)" -> 0xRRGGBBAA; anything else
+    // (currentColor, a variable nobody knows) -> 0, the text's own colour.
+    // themed false: what a variable is where the theme isn't known.
+    function parseColor(c, themed = true) {
         if (typeof c === "number") return c >>> 0;
         if (typeof c !== "string") return 0;
-        const v = c.trim().match(/^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/);
-        if (v) return CSS_VARS[v[1]] ? parseColor(CSS_VARS[v[1]]) : v[2] ? parseColor(v[2]) : 0;
+        if (!themed) return readColor(c, false);
+        let v = colors.get(c);
+        if (v === undefined) {
+            v = readColor(c, true);
+            if (colors.size >= 500) colors.clear();
+            if (c.length < 100) colors.set(c, v);   // (a picture as a background is no colour, and long)
+        }
+        return v;
+    }
+    function readColor(c, themed) {
+        const v = c.trim().match(CSS_VAR);
+        if (v) return (themed ? themeColor(v[1]) : null) ?? (CSS_VARS[v[1]] ? parseColor(CSS_VARS[v[1]]) : v[2] ? parseColor(v[2], themed) : 0);
         let m = c.trim().match(/^#([0-9a-f]{3,8})$/i);
         if (m) {
             let h = m[1];
@@ -1779,6 +1833,16 @@
         }
         return 0;
     }
+    // An icon's colour for iconMarker: [the colour where the theme isn't known, the theme's name for it or ""].
+    // In "var(--mine, var(--text-muted))" that is text-muted when the theme has no --mine.
+    function iconColor(c) {
+        let name = "";
+        for (let v, at = c; typeof at === "string" && (v = at.trim().match(CSS_VAR)); at = v[2]) {
+            name ||= v[1];
+            if (themeColor(v[1]) !== null) { name = v[1]; break; }
+        }
+        return [parseColor(c, false), name.slice(2)];
+    }
     // An icon inside Discord's Tooltip carries its text (the Tooltip puts it in the icon's props,
     // @webpack/common), shown by Phoenix's native side when the icon is hovered (ui/tooltip.cpp).
     // Member list and DM rows only for now; messages keep theirs in the time's tooltip (tipSink).
@@ -1789,13 +1853,14 @@
         // At most 200 characters, cut between code points (a cut surrogate pair would show as U+FFFD).
         const tip = iconTips && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
         let marker = "";
+        const [color, theme] = iconColor(node.type === "phoenix-icon" ? p.color : p.fill ?? p.color);
         if (node.type === "phoenix-icon") {
             const name = String(p.name ?? "");
-            if (/^[A-Za-z0-9]+$/.test(name)) marker = N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0, tip) ?? "";
+            if (/^[A-Za-z0-9]+$/.test(name)) marker = N.iconMarker?.(`icons/${name}.svg`, "", color, +p.size || 0, tip, theme) ?? "";
         } else {
             const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
             const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
-            marker = N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size, tip) ?? "";
+            marker = N.iconMarker?.("", svgMarkup(node, true), color, size, tip, theme) ?? "";
         }
         if (marker) return marker;
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
@@ -2021,7 +2086,7 @@
         openMenus.set(navId, { tree, owner, start: startOf(owner) });
         event?.preventDefault?.();
         event?.stopPropagation?.();
-        if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (no click on a plugin element yet)");
+        if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
     function navMenu(navId, a, b) {
@@ -2072,7 +2137,7 @@
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
         if (typeof a?.fn !== "function" || !current(a)) return;   // switched off while the menu was open
-        try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
+        try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`, a.owner); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
     // Whether a plugin (or shared module) has its own INITIAL_GUILD handler or subscriber.
@@ -2095,7 +2160,7 @@
         // Discord's Flux sends voice changes as VOICE_STATE_UPDATES, each with the channel the
         // user was in before (oldChannelId), which the stores no longer know once they are fed.
         const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
-        const oldVoiceChannel = fed ? fed.oldVoiceChannel : voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
+        const oldVoiceChannel = fed ? fed.oldVoiceChannel : voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid, d) : undefined;
         if (!fed) {
             const feed = globalThis.__cinder.storeSteps?.(type, d);
             if (feed) yield* feed;
@@ -2123,7 +2188,7 @@
         let d;
         try { d = JSON.parse(frameText).d; } catch (e) { fedEarly.set(id, { bad: true }); return report(`flux ${type}: bad frame`, e); }
         const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
-        const fed = { d, oldVoiceChannel: voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined };
+        const fed = { d, oldVoiceChannel: voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid, d) : undefined };
         fedEarly.set(id, fed);
         globalThis.__cinder.storeFeed?.(type, d);
     }
@@ -2359,7 +2424,7 @@
         } catch { }
     }
 
-    function httpBody(key, path, status, text, asked) {
+    function httpBody(key, path, status, text, asked, uploadId) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
@@ -2375,6 +2440,7 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        if (uploadId) info.uploadId = uploadId;   // local to one attachment reservation and its response
         // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
         for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
         // (cut off before any handler ran: never the body as it came while a protecting one is due;
@@ -2715,7 +2781,7 @@
                 dropKeyCmds("the channel changed");
             return runFlux(type, () => ({ type, ...action }));
         },
-        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
+        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
@@ -2813,6 +2879,8 @@
                 return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
                     security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
             };
+            // Vencord's webpack patches: a plugin made for Discord's web app can have them, and nothing here applies them.
+            const patchesWeb = p => { try { return Array.isArray(p.patches) && p.patches.length > 0; } catch { return false; } };
             const describeOne = p => ({
                 ...(() => {
                     const notes = hostNotes(p);
@@ -2826,9 +2894,12 @@
                 ...authorsOf(p),
                 ...saysOf(p),
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
+                ...(fromUser.has(p.name) && patchesWeb(p) ? { patches: true } : {}),
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
                 protects: !!protects(p.name),
+                ...(protects(p.name) ? { protected: protects(p.name) } : {}),   // for Cinder's question about a file that replaces it
+                ...(typeof p.version === "string" ? { version: p.version } : {}),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
@@ -2877,14 +2948,14 @@
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
-        beginUser() { usersOnly = true; defining = []; },
+        // may: { name: version } of Cinder's own plugins that it replaces.
+        beginUser(may) { usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}"))); },
         endUser() {
             const names = new Set(defining ?? []);
             defining = null;
+            replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
-        // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.
-        userPluginsChanged() { globalThis.__cinder.askUserPlugins?.(); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {
@@ -3050,10 +3121,10 @@
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
-        http(key, path, status, text, asked) {
+        http(key, path, status, text, asked, uploadId) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            return httpBody(key, path, status, text, asked);
+            return httpBody(key, path, status, text, asked, uploadId);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
@@ -3384,6 +3455,7 @@
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
+        themeChanged,
         accountsChanged() { },   // one or two accounts are connected (cinder/accounts.js)
 
         // core/js.cpp calls this first thing in its next call into JS after one was cut off by its
@@ -3392,14 +3464,16 @@
         // At an entry from native code nothing runs yet, so none of them applies. A wait inside a
         // request (waitHere) that was cut off never got to its finally either: without this every
         // later wait would return at once, as if nested.
-        // Nothing here switches a plugin off. One that protects something (definePlugin({ protects }))
+        // Nothing here switches one of Cinder's plugins off. One that protects something (definePlugin({ protects }))
         // whose start was cut off is started again, once, from the JS thread's next turn (its stop()
         // first undoes what the cut start did): left half started, its checks would be missing while
         // it shows as on. Cut off again (or in that clean-up), it is stopped the same way and counts as
         // failed to start (as one whose start() threw): until it is switched off and on its routes are
         // held back (down()), and the log, a toast and a notice that stays say so.
         afterInterrupt() {
+            const slow = owner;   // the finally that puts it back didn't run
             owner = null;
+            wentWrong(slow, "It took too long, so Cinder stopped it.");
             waitDepth = 0;
             globalThis.__cinder.currentPlugin = undefined;
             // (a name leaves busy only once its restart is set: cut off in here, the next call finds it)

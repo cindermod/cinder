@@ -74,7 +74,7 @@ Nothing installs a schedule by itself; they are set up by hand on the build mach
 
 **A schedule from before this** (with `--key-store` or `--to`) stops with exit code 2 and says why. Remove it, and set the job up again for a user without the key.
 
-The `--cinder-min` in the schedule has to be raised by hand when a Cinder release needs it (maps record it, they don't check it yet).
+The `--cinder-min` in the schedule has to be raised by hand when a map needs a newer Cinder. An older Cinder refuses such a map; on Linux it then scans Discord itself.
 
 ## Signing
 

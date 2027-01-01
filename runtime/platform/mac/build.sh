@@ -22,12 +22,12 @@ fi
 # The QuickJS commit, for core/js.cpp's log line and tools/release.py's check.
 python3 tools/qjs_stamp.py header out/gen/qjs_commit.h --objects "$OUT/qjs" --ext .o
 
-[ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
+[ -d tools/node_modules/esbuild ] && [ -d tools/node_modules/sucrase ] || (cd tools && npm install --silent)
 node tools/build_plugins.mjs
 python3 tools/embed_js.py
 
 # The parts of the runtime that are already portable; the rest joins as it gets a platform layer.
-SRCS=(core/settings.cpp core/file_writer.cpp core/broken.cpp core/plugins.cpp core/import_vencord.cpp core/js.cpp core/symbols.cpp core/health.cpp core/gateway_events.cpp core/deferred.cpp
+SRCS=(core/settings.cpp core/file_writer.cpp core/broken.cpp core/plugins.cpp core/import_vencord.cpp core/js.cpp core/zip_read.cpp core/symbols.cpp core/health.cpp core/gateway_events.cpp core/deferred.cpp
       core/context_menu.cpp core/updater_native.cpp plugins/messageLogger/logger.cpp plugins/messageLogger/native.cpp ui/native_page.cpp out/gen/js_bundle.cpp)
 rm -f "$OUT"/obj/*.o
 for s in "${SRCS[@]}"; do

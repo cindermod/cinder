@@ -43,14 +43,14 @@ export default function Changelog() {
       </h1>
       <p className="lead">See what’s new in each version of Cinder and what’s coming next.</p>
       <Planned built={planned} />
-      {released.map(({ version, date, day, parts }, i) => (
+      {released.map(({ version, title, newest, date, day, parts }) => (
         <section className="version" id={version} key={version}>
           <div>
-            <h2>Cinder {version}</h2>
+            <h2>Cinder {title}</h2>
             {date && <time dateTime={date}>{day}</time>}
-            {i === 0 && <span className="newest">Newest version</span>}
+            {newest && <span className="newest">Newest version</span>}
             <a className="textlink" href={`${release.github}/tag/v${version}`}>
-              {version} on GitHub
+              {title} on GitHub
             </a>
           </div>
           <div>

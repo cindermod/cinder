@@ -24,6 +24,8 @@ pub struct Settings {
     pub category_table: u64,
     pub jump_table: u64,
     pub keep_page: u8,
+    /// The pages of the category Cinder borrows (Staff Only).
+    pub staff: Vec<u8>,
     /// Python fills its cache before raising "jump table not found", so only the first caller of
     /// `_linux_settings` sees that error; later ones get the cached values with the jump table 0.
     jump_raised: std::sync::atomic::AtomicBool,
@@ -37,6 +39,9 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         return page_subnav(s);
     }
     let t = find(s)?;
+    if name == "settings_page_has_view" {
+        return page_has_view(s, &t);
+    }
     Ok(match name {
         "settings_page_title" => t.title,
         "settings_page_visible" => t.visible,
@@ -68,14 +73,15 @@ pub fn icon_names(s: &Scan) -> R<u64> {
 }
 
 /// The settings sidebar's sub-entries, `(out: rdi, state: rsi, page: dl, window: rcx, cx: r8) -> out`, an Option: the
-/// one function that names Developer Options' own list. Older builds list no sub-entries (Absent). It has to begin with
+/// one function that names both Developer Options' own list and Appearance's (since 2.0.102218 the views of these pages
+/// name their list too). Older builds list no sub-entries (Absent). It has to begin with
 /// `movzx eax, dl; dec eax; cmp eax, <last page - 1>; ja <none>`, so that page 0, which Cinder asks it for, gets None.
 fn page_subnav(s: &Scan) -> R<u64> {
     const LIST: &str = "us-developer-options-subnav";
     if s.strings(LIST).is_empty() {
         return Err(Miss::Absent("settings sub-entries: this build has none".into()));
     }
-    let f = one(s.funcs_referencing(LIST)?.into_iter().map(|f| f.0), "settings sub-entries")?;
+    let f = one(&s.string_funcs(LIST) & &s.string_funcs("us-appearance-subnav"), "settings sub-entries")?;
     let (b, e) = s.func_of(f)?;
     let ins = s.disasm(b, e.min(b + 0x80))?;
     let ops: Vec<(&str, &str)> = ins.iter().take(24).map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
@@ -175,6 +181,73 @@ fn case_of(s: &Scan, jt: u64, page: u8) -> u64 {
 fn case_names(s: &Scan, case: u64, set: &BTreeSet<u64>) -> R<bool> {
     let xs = s.disasm(case, case + 0x60)?;
     Ok(xs.iter().take(16).any(|x| rip_target(x).is_some_and(|t| set.contains(&t))))
+}
+
+/// `has(views, &page) -> bool`: what User Settings asks to know whether a page is drawn by a view of its own
+/// (then the body dispatcher is not called). 2.0.102218 has such views for the staff pages, whose cases in the
+/// dispatcher are the empty one all these pages share (Account's, page 1). Before, the dispatcher draws them.
+fn page_has_view(s: &Scan, t: &Settings) -> R<u64> {
+    if t.jump_table == 0 { miss!("settings_page_has_view: no jump table"); }
+    if !t.staff.iter().any(|&p| case_of(s, t.jump_table, p) == case_of(s, t.jump_table, 1)) {
+        return Err(Miss::Absent("settings_page_has_view: the body dispatcher draws the staff pages".into()));
+    }
+    let bodies = &s.string_funcs("us-sidebar-native") & &s.string_funcs("dom-user-settings");
+    let body = one(bodies, "settings_page_has_view: functions that draw User Settings")?;
+    let mut hits = BTreeSet::new();
+    for f in asked_for_a_view(&s.lx_body(body, None)?) {
+        if is_lookup(&s.lx_body(f, None)?) && s.lx_callers(f).len() == 1 { hits.insert(f); }
+    }
+    one(hits, "settings_page_has_view")
+}
+
+/// The functions `ins` asks `f(&self.views, &page)` and, if they say yes, the settings `[vtable + 0x38](page)`;
+/// further on it passes the struct with the views in it (at + 0x48) to the function that makes the page's view.
+fn asked_for_a_view(ins: &[Ins]) -> Vec<u64> {
+    let mut out = Vec::new();
+    for (k, x) in ins.iter().enumerate() {
+        let tested = |k: usize| ins.get(k + 1).is_some_and(|y| y.mnemonic == "test" && y.op_str == "al, al")
+            && ins.get(k + 2).is_some_and(|y| y.mnemonic == "je");
+        if x.mnemonic != "call" || !tested(k) { continue; }
+        let Some(f) = x.op_str.strip_prefix("0x").and_then(|h| u64::from_str_radix(h, 16).ok()) else { continue };
+        let args = &ins[k.saturating_sub(4)..k];
+        if !args.iter().any(|y| y.mnemonic == "mov" && y.op_str == "byte ptr [rsi], al") { continue; }
+        let Some(views) = args.iter().filter(|y| y.mnemonic == "lea")
+            .find_map(|y| rmatch(r"rdi, \[(r\w+) \+ (0x[0-9a-f]+)\]$", &y.op_str)) else { continue };
+        let Some(asks) = (k + 1..ins.len().min(k + 20)).find(|&j| ins[j].mnemonic == "call") else { continue };
+        if rmatch(r"qword ptr \[r\w+ \+ 0x38\]$", &ins[asks].op_str).is_none() || !tested(asks) { continue; }
+        let Some(at) = parse_int(&views[2]).and_then(|v| v.checked_sub(0x48)) else { continue };
+        let of = format!("rsi, [{} + {at:#x}]", &views[1]);
+        if ins[asks..].iter().any(|y| y.mnemonic == "lea" && y.op_str == of) { out.push(f); }
+    }
+    out
+}
+
+/// A hash map's `contains_key(rdi: &map, rsi: &key) -> bool`: false for an empty map (its count is at + 0x18).
+fn is_lookup(ins: &[Ins]) -> bool {
+    let is = |k: usize, m: &str, o: &str| ins.get(k).is_some_and(|x| x.mnemonic == m && (o.is_empty() || x.op_str == o));
+    is(0, "cmp", "qword ptr [rdi + 0x18], 0") && is(1, "je", "")
+        && (2..ins.len()).any(|k| is(k, "xor", "eax, eax") && is(k + 1, "ret", ""))
+}
+
+/// Where the previous page is that `ins` compares the current one (its operand ends with `tail`) with:
+/// `mov r, byte ptr [state + page]` and, within three instructions, `cmp r, byte ptr [state + previous]`.
+fn previous_page(ins: &[Ins], tail: &str) -> BTreeSet<u64> {
+    let mut prev = BTreeSet::new();
+    for (k, y) in ins.iter().enumerate() {
+        if !((y.mnemonic == "mov" || y.mnemonic == "movzx") && y.op_str.ends_with(tail)) { continue; }
+        let lead = format!("{}, ", y.op_str.split(',').next().unwrap());
+        for z in ins[k + 1..].iter().take(3).filter(|z| z.mnemonic == "cmp") {
+            let Some(rhs) = z.op_str.strip_prefix(&lead) else { continue };
+            if let Some(m) = rmatch(r"byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", rhs) { prev.insert(parse_int(&m[2]).unwrap() as u64); }
+        }
+    }
+    prev
+}
+
+/// A leaf that gives a page's name: `movzx eax, dil` in its head, a jump table, no calls.
+fn is_name_of_page(ins: &[Ins]) -> bool {
+    ins.iter().take(3).any(|x| x.mnemonic == "movzx" && x.op_str == "eax, dil")
+        && ins.iter().any(|x| x.mnemonic == "movsxd") && !ins.iter().any(|x| x.mnemonic == "call")
 }
 
 fn search(s: &Scan) -> R<Settings> {
@@ -304,22 +377,17 @@ fn search(s: &Scan) -> R<Settings> {
 
     // on_page_changed(state, cx): reads the page and compares it with the previous one.
     let (mut changed, mut prev) = (BTreeSet::new(), BTreeSet::new());
-    for (f, _) in s.funcs_referencing("account_paneldata_and_privacy_panel")? {
-        let (yb, ye) = s.func_of(f)?;
-        let ys = s.disasm(yb, ye)?;
-        for k in 0..ys.len().saturating_sub(3) {
-            let y = &ys[k];
-            if !((y.mnemonic == "mov" || y.mnemonic == "movzx") && y.op_str.ends_with(&tail)) { continue; }
-            let reg = y.op_str.split(',').next().unwrap();
-            let lead = format!("{reg},");
-            for z in &ys[k + 1..k + 4] {
-                if z.mnemonic == "cmp" && z.op_str.starts_with(&lead) {
-                    let Some((_, rhs)) = z.op_str.split_once(", ") else { continue };
-                    if let Some(m) = rmatch(r"byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", rhs) {
-                        changed.insert(f);
-                        prev.insert(parse_int(&m[2]).unwrap() as u64);
-                    }
-                }
+    let named: Vec<u64> = s.funcs_referencing("account_paneldata_and_privacy_panel")?.into_iter().map(|f| f.0).collect();
+    for &f in &named {
+        for p in previous_page(&s.lx_body(f, None)?, &tail) { changed.insert(f); prev.insert(p); }
+    }
+    // 2.0.102218 has the names of the panels in a function of their own, `name(page) -> &str`: on_page_changed
+    // is the one of its callers that compares the pages.
+    if changed.is_empty() {
+        for &f in &named {
+            if !is_name_of_page(&s.lx_body(f, None)?) { continue; }
+            for (g, _) in s.lx_callers(f).into_iter().filter_map(|c| s.lx_fn(c)).collect::<BTreeSet<_>>() {
+                for p in previous_page(&s.lx_body(g, None)?, &tail) { changed.insert(g); prev.insert(p); }
             }
         }
     }
@@ -331,6 +399,7 @@ fn search(s: &Scan) -> R<Settings> {
     Ok(Settings {
         title, visible, header, icons, dispatch, changed,
         page_off: off, prev_off: prev, category_table: table, jump_table: jump.unwrap_or(0), keep_page: keep[0],
+        staff: staff.clone(),
         jump_raised: std::sync::atomic::AtomicBool::new(false),
     })
 }
@@ -360,4 +429,64 @@ fn inline_icons(s: &Scan, sidebar: u64, title: u64) -> R<BTreeSet<Option<u64>>> 
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(lines: &str) -> Vec<Ins> {
+        lines.lines().enumerate().map(|(k, l)| {
+            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap_or((l.trim(), ""));
+            Ins { address: k as u64, size: 1, mnemonic: mnemonic.into(), op_str: op_str.into() }
+        }).collect()
+    }
+
+    #[test]
+    fn the_previous_page_is_what_the_page_is_compared_with() {
+        let tail = "[r12 + 0x3c8]";
+        // 2.0.102218's on_page_changed.
+        let ins = "call 0x100\nmov bl, byte ptr [r12 + 0x3c8]\ncmp bl, byte ptr [r12 + 0x1e0]\nje 0x200";
+        assert_eq!(previous_page(&code(ins), tail), BTreeSet::from([0x1e0]));
+        assert!(previous_page(&code(&ins.replace("cmp bl", "cmp cl")), tail).is_empty());
+        assert!(previous_page(&code(&ins.replace("byte ptr [r12 + 0x1e0]", "0x12")), tail).is_empty());
+        assert!(previous_page(&code(&ins.replace("+ 0x3c8", "+ 0x3d0")), tail).is_empty());
+    }
+
+    #[test]
+    fn the_names_of_the_pages_come_from_a_leaf() {
+        let leaf = "mov edx, 0xd\nmovzx eax, dil\nlea rcx, [rip - 0x9a71985]\nmovsxd rax, dword ptr [rcx + rax*4]\nadd rax, rcx\njmp rax";
+        assert!(is_name_of_page(&code(leaf)));
+        assert!(is_name_of_page(&code(leaf.split_once('\n').unwrap().1)));
+        assert!(!is_name_of_page(&code(&format!("{leaf}\ncall 0x100"))));
+        assert!(!is_name_of_page(&code(&leaf.replace("eax, dil", "eax, byte ptr [rdi]"))));
+    }
+
+    // 2.0.102218: the function that draws User Settings.
+    const BODY: &str = "mov al, byte ptr [rsp + 0x491]\nlea rsi, [rsp + 0x60]\nmov byte ptr [rsi], al\n\
+        lea rdi, [rbx + 0xe8]\ncall 0x700\ntest al, al\nje 0x900\nmov rcx, qword ptr [rbx + 0x138]\n\
+        movzx esi, byte ptr [rsp + 0x491]\ncall qword ptr [rcx + 0x38]\ntest al, al\nje 0x980\n\
+        lea rsi, [rbx + 0xa0]\ncall 0x800";
+
+    #[test]
+    fn user_settings_ask_whether_a_page_has_a_view() {
+        assert_eq!(asked_for_a_view(&code(BODY)), [0x700]);
+        for (what, with) in [
+            ("mov byte ptr [rsi], al\n", ""),                       // not a page
+            ("[rcx + 0x38]", "[rcx + 0x40]"),                       // something else is asked
+            ("lea rsi, [rbx + 0xa0]", "lea rsi, [rbx + 0xa8]"),     // not the same views
+            ("test al, al\nje 0x900", "mov rdi, rax\nje 0x900"),    // no yes or no
+        ] {
+            assert!(BODY.contains(what));
+            assert!(asked_for_a_view(&code(&BODY.replace(what, with))).is_empty(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_lookup_says_no_for_an_empty_map() {
+        let f = "cmp qword ptr [rdi + 0x18], 0\nje 0x100\npush rbp\ncall 0x200\nret\nxor eax, eax\nret";
+        assert!(is_lookup(&code(f)));
+        assert!(!is_lookup(&code(&f.replace("+ 0x18", "+ 0x10"))));
+        assert!(!is_lookup(&code(&f.replace("xor eax, eax\n", ""))));
+    }
 }

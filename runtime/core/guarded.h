@@ -4,8 +4,7 @@
 //
 // Not std::string::assign inside a SEH_TRY: MSVC's string takes on the new size before it copies, so
 // a copy that faults leaves a string that claims a buffer it does not have. Its destructor, outside
-// the guard, then faults again (from 4 KiB on). And a length that is far too big makes it throw, which
-// the guard does not stop on Linux. Here the memory is made first, then plain bytes are copied.
+// the guard, then faults again (from 4 KiB on). Here the memory is made first, then plain bytes are copied.
 #include <windows.h>
 #include <cstdint>
 #include <cstring>

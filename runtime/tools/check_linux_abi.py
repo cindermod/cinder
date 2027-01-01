@@ -4,7 +4,7 @@ libcinder.so's debug data is beside it and not in it, and which version it was b
   python3 runtime/tools/check_linux_abi.py [runtime/out/libcinder.so]     (with libcinder.so.debug beside it)
 
 libcinder.so is preloaded into Phoenix, so it must load on every system Phoenix runs on. Phoenix
-2.0.101989 needs at most GLIBC_2.35 and GLIBCXX_3.4.30 (Ubuntu 22.04, gcc 12); a lib built on a
+2.0.101989 needs at most GLIBC_2.35 and GLIBCXX_3.4.30 (Ubuntu 22.04, whose libstdc++ is GCC 12's); a lib built on a
 newer system binds some symbols to newer versions (glibc 2.44's cosh/sinh, 2.38's
 __isoc23_strtol...) and then the dynamic loader refuses it, so Discord does not start at all.
 tools/build_linux_release.sh builds it against that floor and runs this check, as do
@@ -21,8 +21,8 @@ FLOOR = {"GLIBC": (2, 35), "GLIBCXX": (3, 4, 30), "CXXABI": (1, 3, 13)}
 # libcurl, it opens while it runs.
 LIBRARIES = {"libstdc++.so.6", "libm.so.6", "libgcc_s.so.1", "libc.so.6", "ld-linux-x86-64.so.2"}
 # The functions that libcinder.so gives to the whole program. It is preloaded, so its names come before everybody
-# else's: these four of libc's on purpose (platform/linux/relaunch.cpp and win32.cpp), anything else by mistake.
-EXPORTS = {"execvp", "posix_spawnp", "sigaction", "signal", "vp_init"}
+# else's: these five of libc's on purpose (platform/linux/exit.cpp, relaunch.cpp and win32.cpp), anything else by mistake.
+EXPORTS = {"_exit", "execvp", "posix_spawnp", "sigaction", "signal", "vp_init"}
 
 
 def sections(data):

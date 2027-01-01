@@ -77,8 +77,18 @@ bool read_file(const fs::path& path, std::string& out) {
 }
 
 bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {
-    std::wstring tmp = path.wstring() + L".tmp";
-    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    // A neighbouring .tmp can be a file in its own right. Only write a file we created.
+    GUID id{};
+    if (FAILED(CoCreateGuid(&id))) return false;
+    std::wstring name = L".cinder-save-";
+    constexpr wchar_t hex[] = L"0123456789abcdef";
+    const auto* bytes = reinterpret_cast<const unsigned char*>(&id);
+    for (size_t i = 0; i < sizeof id; ++i) {
+        name += hex[bytes[i] >> 4];
+        name += hex[bytes[i] & 15];
+    }
+    const auto tmp = path.parent_path() / (name + L".tmp");
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD w = 0;
     bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &w, nullptr) && w == data.size() && FlushFileBuffers(h);
