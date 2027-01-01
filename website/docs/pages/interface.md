@@ -509,7 +509,7 @@ const box = (
 
 - `Heading`: a title. `tag` goes from `h1` to `h6`.
 
-## `@components/Icons` {since: 1.1.0}
+## `@components/Icons` {since: 1.2.0}
 
 Vencord's icons, as in `<CopyIcon width={16} height={16} color="var(--text-muted)" />`. They are 24 pixels wide and take the colour of the text around them. In a menu, you see the icon of Discord's own that comes closest.
 
@@ -517,7 +517,7 @@ Vencord's icons, as in `<CopyIcon width={16} height={16} color="var(--text-muted
 - `AtIcon`, `AttachmentIcon`, `BookCheckIcon`, `BookmarkIcon`, `CheckmarkLargeBoldIcon`, `ChevronSmallDownIcon`, `ChevronSmallLeftIcon`, `ChevronSmallRightIcon`, `ChevronSmallUpIcon`, `ColorPaletteIcon`, `DoubleCheckmarkIcon`, `EyeSlashIcon`, `FireIcon`, `GifIcon`, `HeadphonesIcon`, `LogsIcon`, `MagnifyingGlassIcon`, `PinIcon`, `QrCodeIcon`, `RemixIcon`, `ResetIcon`, `RobotIcon`, `ShieldIcon`, `StickerIcon`, `TextIcon`, `TrashIcon`, `UserIcon`, `VideoIcon`, `WarningIcon`, `WindowTopOutlineIcon`, `XLargeBoldIcon`, `XSmallIcon`: from Equicord, a fork of Vencord.
 - `DiscordIconSizes`: how many pixels each size has.
 
-## `@api/Styles` {since: 1.1.0}
+## `@api/Styles` {since: 1.2.0}
 
 Vencord turns a plugin's style sheets on and off with this. Cinder can't use them, because there is no web page, so nothing here changes anything. Use the `style` of an [element](#which-styles-work).
 
