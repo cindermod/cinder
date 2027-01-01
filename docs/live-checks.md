@@ -333,7 +333,8 @@ say so instead.
 
 ## OverrideForumDefaults
 
-Windows, 2.0.101989 or 2.0.102170 (the builds the getters were compared on). Needs a server with a forum
+Windows, 2.0.101989 or 2.0.102170, or Linux, 2.0.101989, 2.0.102170 or 2.0.102204 (the builds the getters were compared on).
+Needs a server with a forum
 channel whose own default layout is List and sort is Recently Active (the channel settings), and
 ideally a media channel.
 - Plugin on, Default Layout "Gallery", Default Sort Order "Date Posted": open the forum. Posts show

@@ -532,6 +532,14 @@
     "rust_panic_cleanup": {
       "rva": 447661850,
       "head": "554889e5415653ff15c112a6004889c3"
+    },
+    "forum_default_layout": {
+      "rva": 437188912,
+      "head": "4156534883ec184889fb488974240848"
+    },
+    "forum_default_sort": {
+      "rva": 437193344,
+      "head": "534883ec104889fb48897424084881c7"
     }
   },
   "fields": {

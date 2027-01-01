@@ -334,8 +334,8 @@ GROUPS = [
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
-        ("forum_default_layout", "w", ""),             # overrideForumDefaults
-        ("forum_default_sort", "w", ""),
+        ("forum_default_layout", "wl", ""),            # overrideForumDefaults
+        ("forum_default_sort", "wl", ""),
         ("quick_reactions_list", "w", ""),             # moreQuickReactions
         ("quick_reactions_take", "w", ""),
         ("quick_reactions_ret", "w", ""),              # a return address, not a function
@@ -434,6 +434,8 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "forum_default_layout",
+    "forum_default_sort",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

@@ -35,6 +35,15 @@ getter_t g_layout_orig = nullptr, g_sort_orig = nullptr;
 
 constexpr const char* kPlugin = "OverrideForumDefaults";
 
+// Linux: the same two getters with the same answers (0x1a0f8c00 and 0x1a0f9d50 on 2.0.102204;
+// scanner/src/finders/forum.rs), called from the same places: the forum's view and its state, the post
+// list and its query, and the add-media dialog. Compared instruction by instruction on these three.
+constexpr const char* kLinuxBuilds[] = {
+    "linux-e2779f8468c8",   // 2.0.101989
+    "linux-3c7b1c35f689",   // 2.0.102170
+    "linux-7d70c30ec215",   // 2.0.102204
+};
+
 // The settings as Phoenix's getters answer them: layout 1 list / 2 gallery, sort 0 recently
 // active / 1 date posted. Unset or anything else: Vencord's defaults (list, recently active).
 // Re-read only when the settings change (the getters run while forums are drawn).
@@ -71,7 +80,7 @@ u64 __fastcall sort_hook(u64 store, u64 channel, u64 a3, u64 a4) {
 
 void start() {
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared(kLinuxBuilds)) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return; }
     uint8_t* layout = cinder_symbol_opt("forum_default_layout");
     uint8_t* sort = cinder_symbol_opt("forum_default_sort");
     if (!layout || !sort || layout == sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return; }
@@ -93,6 +102,6 @@ void start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build (2.0.101321, where Cinder's fixed
-// offsets were checked), but start() itself only hooks on the builds in core/compared_builds.h: it reads
+// offsets were checked), but start() itself only hooks on the builds in core/compared_builds.h and kLinuxBuilds: it reads
 // no struct offsets, and those are the builds its two getters were compared on.
 static NativePatch reg{"OverrideForumDefaults", start, true};
