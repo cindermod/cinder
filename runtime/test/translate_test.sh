@@ -25,6 +25,6 @@ fi
 # rebuilds them itself when the sources change).
 [ "$qjs" = out/mac/qjs ] && { python3 tools/qjs_stamp.py current "$qjs" --ext .o || exit 2; }
 # shellcheck disable=SC2086
-$cxx -O1 -std=c++20 -w $SAN_FLAGS -I. -Ithird_party/quickjs -Ithird_party/json test/translate_test.cpp \
+$cxx -O1 -std=c++20 -w $SAN_FLAGS -I. -Ithird_party/quickjs -Ithird_party/json test/translate_test.cpp core/zip_read.cpp out/gen/js_bundle.cpp \
   "$qjs/quickjs.o" "$qjs/libregexp.o" "$qjs/libunicode.o" "$qjs/dtoa.o" $libs -o out/translate_test
 exec out/translate_test .

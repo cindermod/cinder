@@ -1158,9 +1158,9 @@
         learnFile();
         const old = byName.get(name);
         const newer = !!staged && olds.has(name) && !staged.some(([s]) => s.name === name);
-        const instead = !!old && !newer && !reloading && !fromUser.has(name) && replaces.has(name) && replaces.get(name) === p.version;
+        const instead = !!old && !newer && !reloading && !fromUser.has(name) && replaces.has(name);
         if ((old && !reloading && !instead && !newer) || staged?.some(([s]) => s.name === name)) throw mistake(fromUser.has(name) || !usersOnly ? `definePlugin: duplicate plugin ${p.name}`
-            : `definePlugin: duplicate plugin ${p.name}: Cinder has its own. To replace it, name and version have to stand in definePlugin as plain text, with a higher version`);
+            : `definePlugin: duplicate plugin ${p.name}: Cinder has its own. To replace it, its name has to stand in definePlugin as plain text`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
@@ -3257,7 +3257,7 @@
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
-        // may: { name: version } of Cinder's own plugins that it replaces. before: [name] of what it defined with its files
+        // may: { name: version } of Cinder's own plugins that it replaces (the version decides nothing). before: [name] of what it defined with its files
         // from before, which runs until endUser("1"). After endUser("") it goes on as if nothing had been.
         beginUser(may, before, names) {
             declaredNative = new Set(JSON.parse(names || "[]"));

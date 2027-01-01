@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
         export default definePlugin({ name: "AwaitFirst", description: "first", authors: [] });
         await new Promise(() => {});
     )JS") || !write_module(files / "Empty.js", "export const empty = true;") || !write_module(files / "Older.js", R"JS(
-        export default definePlugin({ name: "ViewRaw", version: "0.0.1", description: "Cinder's is newer", authors: [] });
+        export default definePlugin({ name: "ViewRaw", version: "0.0.1", description: "the user's", authors: [] });
     )JS")) return 2;
 
     cinder_settings_init(dir / "settings.json");
@@ -71,9 +71,10 @@ int main(int argc, char** argv) {
     CHECK(waiting && waiting->note && !std::strcmp(waiting->note,
         "Waiting.js can't start: a top-level await is still pending before definePlugin. Call definePlugin first and wait in start()."));
     CHECK(empty && empty->file_name && !empty->part && !empty->note);
-    const auto older = plugin("Older.js");
-    CHECK(older && older->file_name && older->off);
-    CHECK(!cinder_plugin_blocked("Older.js"));   // it may run once its version is higher, without a restart
+    // One with the name of a plugin of Cinder's is used in its place, whatever its version is.
+    const auto older = plugin("ViewRaw");
+    CHECK(!plugin("Older.js") && older && !older->off && !older->note && older->description && !std::strcmp(older->description, "the user's"));
+    CHECK(!cinder_plugin_blocked("ViewRaw"));
     CHECK(!plugin("Ready.js") && !plugin("First.js"));
     std::printf("%d/%d checks passed, user plugin await\n", checks - failed, checks);
     std::fflush(stdout);
