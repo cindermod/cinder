@@ -415,11 +415,53 @@ cols() {
 banner() {
    [ -n "$tty_out" ] || { say "Cinder installer for Discord plugins"; return; }
    printf '\n'
-   printf '   %s    )%s\n' "$c_flame" "$c_reset"
-   printf '   %s   ) \\%s    %sCinder%s\n' "$c_flame" "$c_reset" "$c_bold$c_ember" "$c_reset"
-   printf '   %s  / ) (%s   %splugins for Discord'"'"'s new desktop app%s\n' "$c_ember" "$c_reset" "$c_dim" "$c_reset"
-   printf '   %s  \\(_)/%s   %s%s%s\n' "$c_ember" "$c_reset" "$c_dim" "$1" "$c_reset"
+   if [ -n "$color" ] && [ -n "$unicode" ]; then
+      logo "$1"
+   else
+      printf '   %s     (  .%s\n' "$c_flame" "$c_reset"
+      printf '   %s   . )\\%s\n' "$c_flame" "$c_reset"
+      printf '   %s  (\\/  )%s     %sCinder%s\n' "$c_ember" "$c_reset" "$c_bold$c_ember" "$c_reset"
+      printf '   %s / /\\ \\ \\%s   %splugins for Discord'"'"'s new desktop app%s\n' "$c_ember" "$c_reset" "$c_dim" "$c_reset"
+      printf '   %s \\ \\_/ /%s    %s%s%s\n' "$c_ember" "$c_reset" "$c_dim" "$1" "$c_reset"
+      printf '   %s  `---`%s\n' "$c_bad" "$c_reset"
+   fi
    printf '\n'
+}
+
+# Cinder's ember (install/linux-pkg/dev.inimi.Cinder.svg), with the text beside it: two rows of the grid in one line, the upper one
+# as the color of a half block and the lower one as the color behind it. install.ps1 has the same grid.
+logo() {
+   lg_sub=$1 lg_n=0
+   set -- ........f... .....e...... .....ee..... .....eee.... .....eeee..e ..d..eeedd.. .ddd.eedddd. .ddd.dddddd. \
+      ccddddfdddcc cccdddffdccc ccccfdfffccc bccffffffccb bccggggggccb .bcgghhggcb. .abcghhgcba. ..aabccbaa..
+   while [ $# -ge 2 ]; do
+      lg_up=$1 lg_low=$2 lg_line='   '
+      shift 2
+      while [ -n "$lg_up" ]; do
+         logo_color "${lg_up%"${lg_up#?}"}"; lg_a=$lg_c
+         logo_color "${lg_low%"${lg_low#?}"}"; lg_b=$lg_c
+         case "$lg_a,$lg_b" in
+            ,) lg_line="$lg_line " ;;
+            *,) lg_line="$lg_line${esc}[38;5;${lg_a}m▀$c_reset" ;;
+            ,*) lg_line="$lg_line${esc}[38;5;${lg_b}m▄$c_reset" ;;
+            *) lg_line="$lg_line${esc}[38;5;${lg_a};48;5;${lg_b}m▀$c_reset" ;;
+         esac
+         lg_up=${lg_up#?} lg_low=${lg_low#?}
+      done
+      case $lg_n in
+         3) lg_line="$lg_line   $c_bold${c_ember}Cinder$c_reset" ;;
+         4) lg_line="$lg_line   plugins for Discord's new desktop app" ;;
+         5) lg_line="$lg_line   $c_dim$lg_sub$c_reset" ;;
+      esac
+      printf '%s\n' "$lg_line"
+      lg_n=$((lg_n + 1))
+   done
+}
+logo_color() {
+   case $1 in
+      a) lg_c=124 ;; b) lg_c=160 ;; c) lg_c=202 ;; d) lg_c=208 ;; e) lg_c=214 ;; f) lg_c=220 ;; g) lg_c=228 ;; h) lg_c=230 ;;
+      *) lg_c= ;;
+   esac
 }
 
 # cinder_cmd: what starts Cinder in this user's terminal (Linux): `cinder`, or its full path when the folder

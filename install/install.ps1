@@ -151,10 +151,54 @@ $script:RunArgs = (@($Bound.Keys | Sort-Object | ForEach-Object { if ($Bound[$_]
 function Get-Width { try { $w = [Console]::WindowWidth; if ($w -gt 20) { return [Math]::Min($w, 120) } } catch { }; return 80 }
 function Set-Cursor([bool]$Visible) { try { [Console]::CursorVisible = $Visible } catch { } }
 function W([string]$Text, [string]$Fg = '', [switch]$NoNewline) {
+    if ($null -ne $script:Frame) {
+        $sgr = if ($script:Color -and $Fg) { $script:Sgr[$Fg] }
+        $esc = [string][char]27
+        [void]$script:Frame.Append($(if ($sgr) { "$esc[${sgr}m$Text$esc[0m" } else { $Text }))
+        $script:FrameCol += $Text.Length
+        if (-not $NoNewline) { [void]$script:Frame.Append("`r`n"); $script:FrameRow++; $script:FrameCol = 0 }
+        return
+    }
     if ($script:Color -and $Fg) { Write-Host $Text -ForegroundColor $Fg -NoNewline:$NoNewline }
     else { Write-Host $Text -NoNewline:$NoNewline }
 }
 function Say([string]$Text) { W $Text }
+
+# One redraw of the live list, put together and written in one go. While somebody has scrolled up, Windows Terminal before 1.25
+# keeps about a megabyte for every single write until they scroll down again (microsoft/terminal#20342): 13 GB in a first build.
+$script:Frame = $null; $script:FrameRow = 0; $script:FrameCol = 0
+$script:Sgr = @{ DarkRed = 31; DarkYellow = 33; Gray = 37; DarkGray = 90; Red = 91; Green = 92; Yellow = 93; White = 97 }
+function In-Frame([scriptblock]$Draw) {
+    # (escape codes only move inside the window, so a list that begins above it is drawn the old way)
+    $one = $null -eq $script:Frame -and $script:PlanTop -ge 0 -and (Can-Move)
+    if ($one) { try { $script:FrameRow = [Console]::CursorTop; $one = [Console]::WindowTop -le $script:PlanTop } catch { $one = $false } }
+    if (-not $one) { & $Draw; return }
+    $script:FrameCol = 0
+    $script:Frame = New-Object Text.StringBuilder
+    try { & $Draw } finally { $text = $script:Frame.ToString(); $script:Frame = $null }
+    if ($text) { $Host.UI.Write($text) }
+}
+# Whether the console follows escape codes. Windows Terminal doesn't always say that it is one (WT_SESSION), but PowerShell knows.
+function Can-Move {
+    if ([Console]::IsOutputRedirected) { return $false }
+    try { return [bool]$Host.UI.SupportsVirtualTerminal } catch { return $false }
+}
+# How long a redraw waits for the one before, in ms: longer where a Windows Terminal with that fault runs.
+$script:Pace = 100
+function Get-Pace {
+    foreach ($p in @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue)) {
+        try { $v = $p.MainModule.FileVersionInfo; if ($v.FileMajorPart -eq 1 -and $v.FileMinorPart -lt 25) { return 500 } } catch { return 500 }
+    }
+    return 100
+}
+# The cursor to the start of a line of the console.
+function Go-To([int]$Row) {
+    if ($null -eq $script:Frame) { [Console]::SetCursorPosition(0, $Row); return }
+    $by = $Row - $script:FrameRow
+    if ($by) { [void]$script:Frame.Append([string][char]27 + '[' + [Math]::Abs($by) + $(if ($by -lt 0) { 'A' } else { 'B' })) }
+    [void]$script:Frame.Append("`r")
+    $script:FrameRow = $Row; $script:FrameCol = 0
+}
 # A path with the user's local app data folder shown as %LOCALAPPDATA% (summaries stay narrow).
 function Short([string]$Path) {
     if ($Path -and $script:LocalAppData -and $Path.StartsWith($script:LocalAppData, [StringComparison]::OrdinalIgnoreCase)) {
@@ -314,11 +358,45 @@ function Keep-Log([string]$Result) {
 function Banner([string]$Sub) {
     if ([Console]::IsOutputRedirected) { Say "Cinder installer ($Sub)"; return }
     W ''
-    W '       )' 'Yellow'
-    W '      ) \    ' 'Yellow' -NoNewline; W 'Cinder' 'DarkYellow'
-    W '     / ) (   ' 'DarkYellow' -NoNewline; W "plugins for Discord's new desktop app" 'DarkGray'
-    W '     \(_)/   ' 'DarkYellow' -NoNewline; W $Sub 'DarkGray'
+    if ($script:Color -and (Can-Move)) {   # (the logo's half blocks are in every console font)
+        $n = 0
+        foreach ($line in Logo) {
+            W $line -NoNewline
+            if ($n -eq 3) { W '   Cinder' 'DarkYellow' }
+            elseif ($n -eq 4) { W "   plugins for Discord's new desktop app" 'Gray' }
+            elseif ($n -eq 5) { W "   $Sub" 'DarkGray' }
+            else { W '' }
+            $n++
+        }
+    } else {
+        W '        (  .' 'Yellow'
+        W '      . )\' 'Yellow'
+        W '     (\/  )     ' 'DarkYellow' -NoNewline; W 'Cinder' 'DarkYellow'
+        W '    / ' 'Red' -NoNewline; W '/\ ' 'Yellow' -NoNewline; W '\ \   ' 'Red' -NoNewline; W "plugins for Discord's new desktop app" 'Gray'
+        W '    \ ' 'Red' -NoNewline; W '\_/ ' 'Yellow' -NoNewline; W '/    ' 'Red' -NoNewline; W $Sub 'DarkGray'
+        W '     `---`' 'DarkRed'
+    }
     W ''
+}
+
+# Cinder's ember (install/linux-pkg/dev.inimi.Cinder.svg) as lines of text: two rows of the grid in one line, the upper one as the
+# color of a half block and the lower one as the color behind it. install.sh has the same grid.
+function Logo {
+    $grid = '........f...', '.....e......', '.....ee.....', '.....eee....', '.....eeee..e', '..d..eeedd..', '.ddd.eedddd.', '.ddd.dddddd.',
+        'ccddddfdddcc', 'cccdddffdccc', 'ccccfdfffccc', 'bccffffffccb', 'bccggggggccb', '.bcgghhggcb.', '.abcghhgcba.', '..aabccbaa..'
+    $colors = @{ a = 124; b = 160; c = 202; d = 208; e = 214; f = 220; g = 228; h = 230 }
+    $esc = [string][char]27; $up = [string][char]0x2580; $low = [string][char]0x2584
+    for ($y = 0; $y -lt $grid.Count; $y += 2) {
+        $line = '   '
+        for ($x = 0; $x -lt $grid[$y].Length; $x++) {
+            $a = $colors[[string]$grid[$y][$x]]; $b = $colors[[string]$grid[$y + 1][$x]]
+            if ($a -and $b) { $line += "$esc[38;5;${a};48;5;${b}m$up$esc[0m" }
+            elseif ($a) { $line += "$esc[38;5;${a}m$up$esc[0m" }
+            elseif ($b) { $line += "$esc[38;5;${b}m$low$esc[0m" }
+            else { $line += ' ' }
+        }
+        $line
+    }
 }
 
 function Box([string[]]$Lines) {
@@ -386,8 +464,8 @@ function Draw-Step([int]$I, [string]$Frame = '') {
     }
     $line = $null
     if ($script:PlanTop -ge 0) {
-        $save = [Console]::CursorTop
-        [Console]::SetCursorPosition(0, $script:PlanTop + $I)
+        $save = if ($null -ne $script:Frame) { $script:FrameRow } else { [Console]::CursorTop }
+        Go-To ($script:PlanTop + $I)
     }
     switch ($s.state) {
         'wait' { W ("  $($G.wait) " + $s.title) 'DarkGray' -NoNewline }
@@ -397,24 +475,25 @@ function Draw-Step([int]$I, [string]$Frame = '') {
         'fail' { W ("  $($G.bad) " + $s.title) 'Red' -NoNewline; W (' ' + $s.time) 'DarkGray' -NoNewline }
     }
     if ($script:PlanTop -ge 0) {
-        $pad = (Get-Width) - [Console]::CursorLeft - 1
+        $pad = (Get-Width) - $(if ($null -ne $script:Frame) { $script:FrameCol } else { [Console]::CursorLeft }) - 1
         if ($pad -gt 0) { W (' ' * $pad) -NoNewline }
-        [Console]::SetCursorPosition(0, $save)
+        Go-To $save
     } else { W '' }
 }
 
 function Status-Line([string]$Text) {
     if ($script:PlanTop -lt 0) { return }
-    [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count)
+    Go-To ($script:PlanTop + $script:Steps.Count)
     $max = (Get-Width) - 5
     if ($Text.Length -gt $max) { $Text = $Text.Substring(0, $max) }
     W ('    ' + $Text.PadRight($max)) 'DarkGray' -NoNewline
-    [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count)
+    Go-To ($script:PlanTop + $script:Steps.Count)
 }
 
 function Draw-Plan([string]$Title) {
     Section $Title
     if ($script:Fancy) {
+        $script:Pace = Get-Pace
         # room for the list and the status line, so the console does not scroll under it
         for ($i = 0; $i -le $script:Steps.Count; $i++) { W '' }
         $script:PlanTop = [Console]::CursorTop - $script:Steps.Count - 1
@@ -428,7 +507,8 @@ function Draw-Plan([string]$Title) {
 function End-Plan {
     if ($script:PlanTop -ge 0) {
         Status-Line ''
-        [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count + 1 + $script:PlanExtra)
+        Go-To ($script:PlanTop + $script:Steps.Count + $script:PlanExtra)
+        W ''   # (the list can end on the console's last line)
         Set-Cursor $true
     }
     $script:PlanTop = -1
@@ -449,13 +529,13 @@ function Plan-Rows([int]$N) {
         for ($i = $N; $i -lt $script:PlanExtra; $i++) { Plan-Row ($i + 1) }
         $script:PlanExtra = $N
     }
-    [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count)
+    Go-To ($script:PlanTop + $script:Steps.Count)
 }
 
 # Plan-Row K PARTS: line K (from 1) under the status line, from (text, colour) pairs, cut to the width.
 function Plan-Row([int]$K, [string[]]$Parts = @()) {
     if ($script:PlanTop -lt 0 -or $K -gt $script:PlanExtra) { return }
-    [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count + $K)
+    Go-To ($script:PlanTop + $script:Steps.Count + $K)
     $room = (Get-Width) - 1
     for ($i = 0; $i + 1 -lt $Parts.Count -and $room -gt 0; $i += 2) {
         $t = $Parts[$i]
@@ -464,7 +544,7 @@ function Plan-Row([int]$K, [string[]]$Parts = @()) {
         $room -= $t.Length
     }
     if ($room -gt 0) { W (' ' * $room) -NoNewline }
-    [Console]::SetCursorPosition(0, $script:PlanTop + $script:Steps.Count)
+    Go-To ($script:PlanTop + $script:Steps.Count)
 }
 
 # ---- the scan's live list: which of Discord's functions the patcher looks for and finds. The
@@ -560,13 +640,23 @@ function Scan-Push([string]$Glyph, [string]$GlyphFg, [string]$Text, [string]$Tex
 function Scan-Draw {
     $sc = $script:Scan
     if (-not $script:Fancy -or $script:PlanTop -lt 0 -or -not $sc.shown) { return }
-    Plan-Rows ($script:ScanRows + 1)
-    Plan-Row 1 @('    ', '', (Scan-Headline), 'White')
-    for ($i = 0; $i -lt $script:ScanRows; $i++) {
-        if ($i -lt $sc.list.Count) { $e = $sc.list[$i]; Plan-Row ($i + 2) @('      ', '', ($e[0] + ' '), $e[1], $e[2], $e[3]) }
-        else { Plan-Row ($i + 2) }
+    if ($script:PlanExtra -ne $script:ScanRows + 1) { Plan-Rows ($script:ScanRows + 1) }
+    if ($script:Pace -gt 100) { $script:ListWaits = $true; return }   # (Tick draws it, in one go with the spinner)
+    In-Frame { Scan-List }
+}
+
+$script:ListWaits = $false
+function Scan-List {
+    $sc = $script:Scan
+    $script:ListWaits = $false
+    if ($sc) {
+        Plan-Row 1 @('    ', '', (Scan-Headline), 'White')
+        for ($i = 0; $i -lt $script:ScanRows; $i++) {
+            if ($i -lt $sc.list.Count) { $e = $sc.list[$i]; Plan-Row ($i + 2) @('      ', '', ($e[0] + ' '), $e[1], $e[2], $e[3]) }
+            else { Plan-Row ($i + 2) }
+        }
+        if ($sc.look -and $sc.status) { Status-Line $sc.look }   # a real build: progress.txt's line (with %) owns it
     }
-    if ($sc.look -and $sc.status) { Status-Line $sc.look }   # a real build: progress.txt's line (with %) owns it
 }
 
 # After the build: the list gives way to how many were found and which are missing.
@@ -574,7 +664,7 @@ function Scan-End {
     $sc = $script:Scan
     if (-not $sc) { return }
     Scan-Poll
-    $script:Scan = $null
+    $script:Scan = $null; $script:ListWaits = $false
     if (-not $sc.done) { if ($script:Fancy) { Plan-Rows 0 }; return }
     $rows = @()
     $head = "found $($sc.found) of $($sc.total) Discord functions"
@@ -665,16 +755,19 @@ function Skip-Step([int]$I, [string]$Why) {
     if ($script:Fancy) { Draw-Step $I } else { W ("  $($G.skip) " + $script:Steps[$I].title + " ($Why)") 'DarkGray' }
 }
 
-# Called from long work: moves the spinner of the running step (at most every 100 ms).
+# Called from long work: moves the spinner of the running step (at most every $script:Pace ms).
 $script:LastTick = 0
 function Tick([string]$StatusText = $null) {
     if (-not $script:Fancy) { return }
     $ms = $script:TickWatch.ElapsedMilliseconds
-    if ($ms - $script:LastTick -lt 100) { return }
+    if ($ms - $script:LastTick -lt $script:Pace) { return }
     $script:LastTick = $ms
     $frame = $G.spin[[int]($ms / 100) % $G.spin.Count]
-    Draw-Step $script:TickIndex $frame
-    if ($null -ne $StatusText) { Status-Line $StatusText }
+    In-Frame {
+        Draw-Step $script:TickIndex $frame
+        if ($null -ne $StatusText) { Status-Line $StatusText }
+        if ($script:ListWaits) { Scan-List }
+    }
 }
 
 # ===================================================================== system
@@ -1348,7 +1441,11 @@ function Can-SshVerify([string]$Exe) {
     $i = New-Object Diagnostics.ProcessStartInfo $Exe, '-Y x'
     $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.RedirectStandardError = $true
     try { $proc = [Diagnostics.Process]::Start($i) } catch { Log "ssh-keygen doesn't start: $($_.Exception.Message)"; return $false }
-    try { return $proc.StandardError.ReadToEnd() -notmatch "option -- '?Y" } finally { $proc.Dispose() }
+    try {
+        $said = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit(15000)) { $proc.Kill(); Log "ssh-keygen doesn't answer"; return $false }   # (in an SSH session on Windows 11 it never ends)
+        return $said.Result -notmatch "option -- '?Y"
+    } finally { $proc.Dispose() }
 }
 
 function Get-VerifiedManifest {
