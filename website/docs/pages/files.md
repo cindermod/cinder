@@ -55,7 +55,7 @@ Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Wi
 
 If there are several plugins, you pick one from a list. **Add Plugin** shows the same list for a zip. Use that for a zip from GitLab or another site.
 
-Cinder looks for files that call `definePlugin`. From a repository it saves only the files that the plugin's index file imports, and `native.ts`, as one zip with the plugin's name. The window lists all of them, and so does the question in **Plugins**, up to 40.
+Cinder looks for files that call `definePlugin`. From a repository it saves only the files that the plugin's index file imports, with their [text files](#text-files), and `native.ts`, as one zip with the plugin's name. The window lists all of them, and so does the question in **Plugins**, up to 40.
 
 - A file outside the plugin's own folder isn't added. The window tells you if the plugin asks for one, or imports one that isn't there.
 - The window and the question name the branch, tag or commit that is in the address. If a branch and a tag have the same name, Cinder takes the branch.
@@ -137,11 +137,36 @@ The second line creates the plugin and a test for it. The chapter on [your first
 
 ### Libraries from npm
 
-A built-in plugin can import a library from npm, and the build puts it inside. Add it with `npm install` in `runtime/tools`.
+Every plugin can import these two {since: 1.2.0}:
 
-For a user plugin, put the library's file beside `index.tsx`. Then `import … from "gifenc"` finds `gifenc.js` or `gifenc\index.js` in the plugin's own folder. The build looks there first too, so the code is the same in both places.
+- `fflate` packs and unpacks zip, gzip, zlib and deflate. It has no workers here, so `zip(files, callback)` and the others with a callback do their work on the plugins' own thread, and the classes with `Async` in their name are missing. Use it for files of a few MB at most, because other plugins wait meanwhile.
+- `gifenc` writes GIF files.
 
-Choose an ES module with `import` and `export`. For example, save the library's ES module as `gifenc.js` beside `index.tsx`. Cinder's user plugin loader does not resolve `.mjs` files.
+```ts
+import { strToU8, zipSync } from "fflate";
+
+const zip = zipSync({ "notes/monday.txt": strToU8("Buy tea") });
+```
+
+For any other library, put its file beside `index.tsx`. Then `import … from "purr"` finds `purr.js` or `purr\index.js` in the plugin's own folder. Your own copy of `fflate` or `gifenc` goes before Cinder's in the same way.
+
+Choose an ES module with `import` and `export`. For example, save the library's ES module as `purr.js` beside `index.tsx`. Cinder's user plugin loader does not resolve `.mjs` files.
+
+A built-in plugin can import any library from npm, and the build puts it inside. Add it with `npm install` in `runtime/tools`.
+
+### Text files {since: 1.2.0}
+
+`file://` gives you the text of a file in your plugin's folder, as in Vencord. The path starts at the file that imports it.
+
+```ts
+import quotes from "file://quotes.txt";
+
+const lines = quotes.split("\n");
+```
+
+- The empty lines and spaces at the end are left out. `"file://quotes.txt?trim=false"` keeps them, and `"file://cat.png?base64"` gives the bytes of any file as base64. `?minify` changes nothing here.
+- It can only be a file in the plugin's own folder or zip, also when a link is there. A plugin in a single file has none.
+- Cinder asks again when the text has changed, as it does for code.
 
 ## Reload while Discord runs
 

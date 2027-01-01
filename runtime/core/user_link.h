@@ -160,7 +160,10 @@ inline Got take(const std::string& url, const std::string& name, const FetchResu
     }
     g.bytes = r.body;
     const std::string key = g.key(), own = "/u/" + key.substr(0, key.find('/') + 1);
-    g.missing = user_pick::missing(as_installed(g, g.bytes), [&](const std::string& path) {
+    const userplugins::Plugin p = as_installed(g, g.bytes);
+    for (const auto& [path, text] : p.files)   // what of the other files is read as text
+        if (userplugins::text_file(path)) g.files.emplace(path.substr(own.size(), path.size() - own.size() - strlen(userplugins::kText)), text);
+    g.missing = user_pick::missing(p, [&](const std::string& path) {
         return path.compare(0, own.size(), own) == 0 && g.files.count(zip ? userplugins::lower_name(path.substr(own.size())) : path.substr(own.size())) > 0;
     });
     return g;

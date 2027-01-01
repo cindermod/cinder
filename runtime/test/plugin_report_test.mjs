@@ -220,7 +220,7 @@ check("no name twice", ["gateway", "globals", "constants", "fields", "asks"].fla
 {
     const copy = mkdtempSync(join(tmpdir(), "cinder-plugin-report-"));
     for (const name of ["tools", "js", "core/js.cpp", "core/user_plugins.h"]) cpSync(join(R, name), join(copy, name), { recursive: true, filter: from => !from.includes("node_modules") });
-    for (const name of ["esbuild", "@esbuild", "sucrase"]) cpSync(realpathSync(join(R, "tools/node_modules", name)), join(copy, "tools/node_modules", name), { recursive: true });
+    for (const name of ["esbuild", "@esbuild", "sucrase", "fflate", "gifenc"]) cpSync(realpathSync(join(R, "tools/node_modules", name)), join(copy, "tools/node_modules", name), { recursive: true });
     mkdirSync(join(copy, "plugins"));
     const build = () => { const r = spawnSync(process.execPath, [join(copy, "tools/build_plugins.mjs")], { encoding: "utf8" }); return [r.status, r.stderr.trim()]; };
     check("the build works in a copy", build(), [0, ""]);

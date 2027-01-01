@@ -24,13 +24,16 @@ public:
     const std::string& index() const { return index_; }
     // The code in it, by the paths read() takes, in lower case.
     std::vector<std::string> names() const;
-    // A file of the plugin, by its path in there. As on Windows and macOS, "Utils.ts" is "utils.ts" too. False: there is
+    // A file of the plugin, by its path in there, or any other file when "?text" stands behind it (core/user_plugins.h
+    // text_path()). As on Windows and macOS, "Utils.ts" is "utils.ts" too. False: there is
     // none, or it can't be unpacked (problem()).
     bool read(const std::string& path, std::string& out);
     // Several: every file with code as it is written there, whether one is, and whether its name is there twice.
     std::vector<std::string> written() const;
     bool has(const std::string& path) const;
     bool twice(const std::string& path) const;
+    // Several: how any other file is written there, by its path in lower case, or "".
+    std::string other(const std::string& path) const;
     // What stands behind the list of files: in a repository's zip from GitHub, the commit it was made of.
     const std::string& comment() const { return comment_; }
     void allow(size_t max_bytes) { left_ = max_bytes; }   // from now on, over every read()
@@ -42,6 +45,7 @@ private:
     std::string bytes_, problem_, index_, root_, comment_;
     size_t left_;
     std::map<std::string, Entry> files_;   // the code in it, by its path in lower case
+    std::map<std::string, std::pair<std::string, Entry>> others_;   // what isn't code: its path in lower case -> as written, and it
     std::map<std::string, std::string> written_;   // Several: that path -> as it is written there
     std::set<std::string> twice_;
 };

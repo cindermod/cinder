@@ -268,5 +268,103 @@ declare const VERSION: string;
 
 // ---- modules without types of their own -------------------------------------------------------------
 
-/** Writes GIF files. Only for the plugins that come with Cinder. */
-declare module "gifenc";
+/** The text of a file in the plugin's own folder: `import words from "file://words.txt"`. `?base64` gives its bytes as base64. */
+declare module "file://*" {
+    const text: string;
+    export default text;
+}
+/** Writes GIF files. */
+declare module "gifenc" {
+    type Palette = number[][];
+    type Format = "rgb565" | "rgb444" | "rgba4444";
+    interface FrameOptions {
+        palette?: Palette;
+        first?: boolean;
+        transparent?: boolean;
+        transparentIndex?: number;
+        /** How long the frame is shown, in milliseconds. */
+        delay?: number;
+        /** 0: for ever, -1: once. */
+        repeat?: number;
+        dispose?: number;
+        colorDepth?: number;
+    }
+    interface Encoder {
+        writeFrame(index: Uint8Array, width: number, height: number, options?: FrameOptions): void;
+        finish(): void;
+        /** A copy of the file's bytes. */
+        bytes(): Uint8Array<ArrayBuffer>;
+        bytesView(): Uint8Array<ArrayBuffer>;
+        writeHeader(): void;
+        reset(): void;
+        readonly buffer: ArrayBuffer;
+        readonly stream: any;
+    }
+    export function GIFEncoder(options?: { auto?: boolean; initialCapacity?: number; }): Encoder;
+    export default GIFEncoder;
+    /** The colours that fit a picture best. rgba: 4 bytes for each pixel. */
+    export function quantize(rgba: Uint8Array | Uint8ClampedArray, maxColors: number, options?: { format?: Format; clearAlpha?: boolean; clearAlphaColor?: number; clearAlphaThreshold?: number; oneBitAlpha?: boolean | number; }): Palette;
+    /** For each pixel the place of its colour in the palette. */
+    export function applyPalette(rgba: Uint8Array | Uint8ClampedArray, palette: Palette, format?: Format): Uint8Array<ArrayBuffer>;
+    export function nearestColorIndex(palette: Palette, pixel: number[], distance?: (a: number[], b: number[]) => number): number;
+    export function nearestColorIndexWithDistance(palette: Palette, pixel: number[], distance?: (a: number[], b: number[]) => number): [number, number];
+    export function nearestColor(palette: Palette, pixel: number[], distance?: (a: number[], b: number[]) => number): number[];
+    export function snapColorsToPalette(palette: Palette, known: Palette, threshold?: number): void;
+    export function prequantize(rgba: Uint8Array | Uint8ClampedArray, options?: { roundRGB?: number; roundAlpha?: number; oneBitAlpha?: boolean | number | null; }): void;
+}
+/** Packs and unpacks zip, gzip, zlib and deflate. */
+declare module "fflate" {
+    type Bytes = Uint8Array<ArrayBuffer>;
+    interface PackOptions { level?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9; mem?: number; dictionary?: Uint8Array; [option: string]: any; }
+    interface UnpackOptions { out?: Uint8Array; dictionary?: Uint8Array; }
+    interface ZipOptions extends PackOptions { mtime?: Date | string | number; comment?: string; }
+    interface FileInZip { name: string; size: number; originalSize: number; compression: number; }
+    interface UnzipOptions { filter?(file: FileInZip): boolean; }
+    /** A file's bytes, its bytes with options, or a folder. */
+    interface Zippable { [name: string]: Uint8Array | [Uint8Array | Zippable, ZipOptions] | Zippable; }
+    interface FlateError extends Error { code: number; }
+    type Callback<T> = (error: FlateError | null, data: T) => void;
+    /** Gives a function that stops it. */
+    interface Later<O> { (data: Uint8Array, options: O, callback: Callback<Bytes>): () => void; (data: Uint8Array, callback: Callback<Bytes>): () => void; }
+
+    export function zipSync(files: Zippable, options?: ZipOptions): Bytes;
+    export function unzipSync(zip: Uint8Array, options?: UnzipOptions): Record<string, Bytes>;
+    export function zip(files: Zippable, options: ZipOptions, callback: Callback<Bytes>): () => void;
+    export function zip(files: Zippable, callback: Callback<Bytes>): () => void;
+    export function unzip(zip: Uint8Array, options: UnzipOptions, callback: Callback<Record<string, Bytes>>): () => void;
+    export function unzip(zip: Uint8Array, callback: Callback<Record<string, Bytes>>): () => void;
+    export function deflateSync(data: Uint8Array, options?: PackOptions): Bytes;
+    export function inflateSync(data: Uint8Array, options?: UnpackOptions): Bytes;
+    export function gzipSync(data: Uint8Array, options?: PackOptions & { filename?: string; mtime?: Date | string | number; }): Bytes;
+    export function gunzipSync(data: Uint8Array, options?: UnpackOptions): Bytes;
+    export function zlibSync(data: Uint8Array, options?: PackOptions): Bytes;
+    export function unzlibSync(data: Uint8Array, options?: UnpackOptions): Bytes;
+    export function compressSync(data: Uint8Array, options?: PackOptions): Bytes;
+    /** Of gzip, zlib or deflate, whichever it is. */
+    export function decompressSync(data: Uint8Array, options?: UnpackOptions): Bytes;
+    export const deflate: Later<PackOptions>, inflate: Later<UnpackOptions>, gzip: Later<PackOptions>, gunzip: Later<UnpackOptions>, zlib: Later<PackOptions>,
+        unzlib: Later<UnpackOptions>, compress: Later<PackOptions>, decompress: Later<UnpackOptions>;
+    export function strToU8(text: string, latin1?: boolean): Bytes;
+    export function strFromU8(bytes: Uint8Array, latin1?: boolean): string;
+    export const FlateErrorCode: Record<string, number>;
+
+    type Chunk = (data: Uint8Array, final: boolean) => void;
+    class Stream { constructor(options?: any, ondata?: Chunk); ondata: Chunk; push(chunk: Uint8Array, final?: boolean): void; [member: string]: any; }
+    export class Deflate extends Stream { }
+    export class Inflate extends Stream { }
+    export class Gzip extends Stream { }
+    export class Gunzip extends Stream { }
+    export class Compress extends Stream { }
+    export class Zlib extends Stream { }
+    export class Unzlib extends Stream { }
+    export class Decompress extends Stream { }
+    export class DecodeUTF8 { constructor(ondata?: (text: string, final: boolean) => void); ondata: (text: string, final: boolean) => void; push(chunk: Uint8Array, final?: boolean): void; }
+    export class EncodeUTF8 { constructor(ondata?: Chunk); ondata: Chunk; push(text: string, final?: boolean): void; }
+    export class ZipPassThrough extends Stream { constructor(filename: string); filename: string; }
+    export class ZipDeflate extends Stream { constructor(filename: string, options?: PackOptions); filename: string; }
+    export class Zip { constructor(ondata?: (error: FlateError | null, data: Uint8Array, final: boolean) => void); ondata: (error: FlateError | null, data: Uint8Array, final: boolean) => void; add(file: any): void; end(): void; terminate(): void; }
+    interface UnzipFile { name: string; size?: number; originalSize?: number; compression: number; ondata: (error: FlateError | null, data: Uint8Array, final: boolean) => void; start(): void; terminate(): void; }
+    export class Unzip { constructor(onfile?: (file: UnzipFile) => void); onfile: (file: UnzipFile) => void; push(chunk: Uint8Array, final?: boolean): void; register(decoder: any): void; }
+    export class UnzipInflate { static compression: number; [member: string]: any; }
+    export class UnzipPassThrough { static compression: number; [member: string]: any; }
+}

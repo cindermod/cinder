@@ -70,10 +70,16 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
             out = f.empty() && userplugins::style_sheet(n) ? "js/cinder/styleSheet.js" : modules.name(f.empty() ? p : f);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
     } else out = n;
-    if (std::string text; b.rfind("user:", 0) == 0 && out == n) {
+    if (b.rfind("user:", 0) != 0) out = out == n && !userplugins::shared_library(n).empty() ? userplugins::shared_library(n) : out;
+    else if (n.rfind("file://", 0) == 0) {
+        const std::string own = modules.own_folder(b.substr(5)), text = userplugins::text_path(own, b.substr(5, b.find_last_of('/') - 4), n);
+        if (text.empty() || !user_files.count(text)) { JS_ThrowReferenceError(ctx, "%s", userplugins::text_missing(own, n).c_str()); return nullptr; }
+        out = modules.name(text + userplugins::text_kind(n));
+    } else if (out == n) {
         const std::string own = modules.own_folder(b.substr(5)), f = userplugins::library(own, n, [](const std::string& x) { return user_files.count(x) > 0; });
-        if (f.empty() && !userplugins::style_sheet(n)) { JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str()); return nullptr; }
-        out = f.empty() ? "js/cinder/styleSheet.js" : modules.name(f);
+        if (f.empty() && !userplugins::shared_library(n).empty()) out = userplugins::shared_library(n);
+        else if (f.empty() && !userplugins::style_sheet(n)) { JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str()); return nullptr; }
+        else out = f.empty() ? "js/cinder/styleSheet.js" : modules.name(f);
     }
     char* r = (char*)js_malloc(ctx, out.size() + 1);
     memcpy(r, out.c_str(), out.size() + 1);
@@ -82,9 +88,10 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
 static JSModuleDef* loader(JSContext* ctx, const char* name, void*) {
     std::string src;
     const std::string* p = modules.path(name);
-    if (p && user_files.count(*p)) src = user_files[*p];
+    if (const size_t text = p ? p->find(userplugins::kText) : std::string::npos; text != std::string::npos) src = userplugins::text_module(user_files[p->substr(0, text + 5)], p->substr(text + 5));
+    else if (p && user_files.count(*p)) src = user_files[*p];
     else if (!strcmp(name, "js/cinder/version.js")) src = "export const version = \"0.0.0\"; export const gitHash = \"test\";";
-    else if (p || !read_file(root + name, src)) { JS_ThrowReferenceError(ctx, "no module '%s'", name); return nullptr; }
+    else if (p || !read_file(root + (strncmp(name, "lib/", 4) ? "" : "out/gen/") + name, src)) { JS_ThrowReferenceError(ctx, "no module '%s'", name); return nullptr; }
     JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
     if (JS_IsException(v)) return nullptr;
     JSModuleDef* m = (JSModuleDef*)JS_VALUE_GET_PTR(v);
@@ -320,12 +327,75 @@ int main(int argc, char** argv) {
         same += valid && a == b;
     }
     {
-        // ... and without that file
+        // ... and without that file: Cinder's own. Any other library has to be there.
         Engine e;
         const std::string petpet = dir + "/petpet/index.ts";
         user_files.erase(dir + "/petpet/gifenc.js");
         const std::string err = e.module(modules.name(petpet), user_files[petpet]);
-        check("a library that isn't there: its name, and where it belongs", err.find("the library \"gifenc\"") != std::string::npos && err.find("into the plugin's folder as gifenc.js") != std::string::npos, err);
+        check("a library that Cinder has", err.empty(), err);
+        const std::string other = e.module(modules.name(dir + "/petpet/other.ts"), "import purr from 'purr';");
+        check("one that isn't there: its name, and where it belongs", other.find("the library \"purr\"") != std::string::npos && other.find("into the plugin's folder as purr.js") != std::string::npos, other);
+    }
+    {
+        // What the libraries do in this engine, without Node, for a plugin in a folder and for one in a single file.
+        Engine e;
+        for (const std::string& file : {dir + "/petpet/lib/index.ts", std::string("/elsewhere/one.ts")}) {
+            const std::string err = e.module(modules.name(file), R"JS(
+                import * as fflate from "fflate"; import encoder, { GIFEncoder, applyPalette, quantize } from "gifenc";
+                const text = "Good morning! ".repeat(500) + "\u00e9\u{1f43e}", bytes = fflate.strToU8(text), back = b => fflate.strFromU8(b) === text;
+                const packed = fflate.zipSync({ "a/b.txt": bytes, "empty": new Uint8Array() }), out = fflate.unzipSync(packed);
+                const only = fflate.unzipSync(packed, { filter: f => f.name === "empty" });
+                const all = [packed.length < 400, back(out["a/b.txt"]), out.empty.length === 0, Object.keys(only).join()];
+                for (const kind of ["deflate inflate", "gzip gunzip", "zlib unzlib", "compress decompress"]) {
+                    const [pack, unpack] = kind.split(" ");
+                    all.push(back(fflate[unpack + "Sync"](fflate[pack + "Sync"](bytes, { level: 9 }))));
+                }
+                let wrong = ""; try { fflate.inflateSync(new Uint8Array([255, 255, 255])); } catch (e) { wrong = typeof e.code; }
+                globalThis.__later = [];
+                fflate.zip({ x: bytes }, { level: 1 }, (e, zip) => fflate.unzip(zip, (e2, files) => __later.push(e === null && e2 === null && back(files.x))));
+                fflate.unzip(new Uint8Array(30), (e, files) => __later.push(e instanceof Error && files === null));
+                fflate.gzip(bytes, () => __later.push("stopped"))();
+                const rgba = new Uint8Array(4 * 16); for (let i = 0; i < 16; i++) rgba.set(i % 2 ? [255, 0, 0, 255] : [0, 0, 255, 255], i * 4);
+                const gif = GIFEncoder(), palette = quantize(rgba, 256);
+                gif.writeFrame(applyPalette(rgba, palette), 4, 4, { palette }); gif.finish();
+                const g = gif.bytes();
+                globalThis.__libs = JSON.stringify([all, wrong, encoder === GIFEncoder, palette.length, fflate.strFromU8(g.slice(0, 6)), g[6], g[8], g[g.length - 1]]);
+            )JS");
+            check("the libraries load", err.empty(), err);
+            e.eval("for (let i = 0; i < 5; i++) { globalThis.__clock = (globalThis.__clock ?? 1000) + 1000; __native.now = () => __clock; __cinder.tick(); }");
+            const std::string libs = e.eval("__libs"), later = e.eval("JSON.stringify(__later)");
+            check("what was packed comes out again, and a GIF is one", libs == R"([[true,true,true,"empty",true,true,true,true],"number",true,2,"GIF89a",4,4,59])", libs);
+            check("... with a callback, a moment later", later == "[true,true]", later);
+        }
+        user_files[dir + "/petpet/fflate.js"] = "export const zipSync = 'its own';";
+        const std::string err = e.module(modules.name(dir + "/petpet/lib/own.ts"), "import { zipSync } from 'fflate'; globalThis.__own = zipSync;");
+        check("a plugin's own copy goes before Cinder's", err.empty() && e.eval("__own") == "its own", err + e.eval("__own"));
+        user_files.erase(dir + "/petpet/fflate.js");
+        const std::string speed = e.eval("1") == "1" ? e.module("plugins/speed/index.js", R"JS(import { inflateSync, deflateSync } from "fflate";
+            const b = new Uint8Array(1 << 20); let x = 1; for (let i = 0; i < b.length; i++) { x = (x * 48271) % 2147483647; b[i] = x % 97 < 60 ? 32 + i % 64 : x & 255; }
+            globalThis.__b = b; globalThis.__d = deflateSync(b); globalThis.__i = () => inflateSync(__d).length;)JS") : "";
+        const auto t0 = Clock::now();
+        check("... and Cinder's own plugins have the same one", speed.empty() && e.eval("__i()") == "1048576", speed);
+        printf("fflate: 1 MB unpacked in %.0f ms\n", ms(t0));
+    }
+    {
+        // Text files (file://): in the folder of the file that asks, in the plugin's own folder.
+        Engine e;
+        const std::string main = dir + "/petpet/texts/index.ts";
+        user_files[dir + "/petpet/texts/words.txt?text"] = "one\ntwo \"2\" \u2028 \xf0\x9f\x90\xbe\n\n";
+        user_files[dir + "/petpet/data.bin?text"] = std::string("\0\xff\x10", 3);
+        user_files[main] = "import a from 'file://words.txt'; import b from 'file://./words.txt?trim=false'; import c from 'file://../data.bin?base64'; import d from \"file://words.txt?minify\";"
+                           "globalThis.__texts = JSON.stringify([a === 'one\\ntwo \"2\" \\u2028 \\u{1f43e}', b === a + '\\n\\n', c, d === a]);";
+        const std::string err = e.module(modules.name(main), user_files[main]);
+        check("a plugin with text files loads", err.empty(), err);
+        const std::string got = e.eval("__texts");
+        check("the text, without the empty end, whole, and as base64", got == "[true,true,\"AP8Q\",true]", got);
+        for (const char* name : {"file://gone.txt", "file://../../purr/words.txt", "file:///etc/hostname"}) {
+            const std::string no = e.module(modules.name(main + "." + std::to_string(strlen(name)) + ".ts"), std::string("import x from '") + name + "';");
+            check(std::string("not there: ") + name, no.find("isn't in the plugin's folder") != std::string::npos, no);
+        }
+        const std::string no = e.module(modules.name("/elsewhere/two.ts"), "import x from 'file://words.txt';");
+        check("a plugin in a single file has none, and is told why", no.find("only a plugin in a folder") != std::string::npos, no);
     }
     {
         // A plugin with style sheets, written for Vencord: each import gives a name and nothing else, and code called like one stays code.

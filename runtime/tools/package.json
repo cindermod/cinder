@@ -6,6 +6,7 @@
     "esbuild": "^0.28.2"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "gifenc": "^1.0.3",
     "sucrase": "3.35.1"
   }

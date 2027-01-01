@@ -34,6 +34,7 @@ static bool read_file(const std::string& p, std::string& out) {
 static char* normalize(JSContext* ctx, const char* base, const char* name, void*) {   // core/js.cpp's module_normalize
     std::string out = name;
     if (out[0] == '@' || out.rfind("cinder", 0) == 0) out = "js/" + out;
+    else if (out == "fflate" || out == "gifenc") out = "out/gen/lib/" + out;   // (userplugins::shared_library())
     else if (out[0] == '.') out = (std::filesystem::path(base).parent_path() / out).lexically_normal().generic_string();
     if (out.size() < 3 || out.compare(out.size() - 3, 3, ".js") != 0) out += ".js";
     return js_strdup(ctx, out.c_str());

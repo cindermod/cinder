@@ -52,7 +52,7 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
         }
         for (size_t k = 0; k < parts.size(); k++) out += (k ? "/" : "") + parts[k];
     } else {
-        out = n;
+        out = n == "fflate" || n == "gifenc" ? "out/gen/lib/" + n + ".js" : n;   // (userplugins::shared_library())
     }
     char* r = (char*)js_malloc(ctx, out.size() + 1);
     memcpy(r, out.c_str(), out.size() + 1);

@@ -159,7 +159,7 @@ std::string Zip::open(Kind kind) {
         } else if (is_code(path) && !of_macos(path)) {
             files_.emplace(path, e);
             if (several) written_.emplace(path, name);
-        }
+        } else if (!of_macos(path)) others_.emplace(path, std::make_pair(std::string(name), e));
     }
     if (at != stop) return kDamaged;
 
@@ -202,13 +202,20 @@ std::vector<std::string> Zip::written() const {
     return out;
 }
 bool Zip::has(const std::string& path) const { return files_.count(root_ + lower(path)) > 0; }
+std::string Zip::other(const std::string& path) const {
+    const auto it = others_.find(lower(path));
+    return it == others_.end() ? "" : it->second.first;
+}
 bool Zip::twice(const std::string& path) const { return twice_.count(lower(path)) > 0; }
 
 bool Zip::read(const std::string& path, std::string& out) {
     if (!problem_.empty()) return false;
-    const auto it = files_.find(root_ + lower(path));
-    if (it == files_.end()) return false;
-    problem_ = unpack(it->first, it->second, out);
+    const bool text = path.size() > 5 && path.compare(path.size() - 5, 5, "?text") == 0;
+    const std::string name = root_ + lower(text ? path.substr(0, path.size() - 5) : path);
+    const auto it = files_.find(name);
+    const auto other = text && it == files_.end() ? others_.find(name) : others_.end();
+    if (it == files_.end() && other == others_.end()) return false;
+    problem_ = unpack(name, it != files_.end() ? it->second : other->second.second, out);
     if (!problem_.empty()) out.clear();
     return problem_.empty();
 }

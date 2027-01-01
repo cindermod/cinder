@@ -160,11 +160,53 @@ inline std::string own_folder(const std::string& folder, const std::string& entr
     return "index" + ending_of(file) == file && file != "index" ? entry.substr(0, slash) : "";
 }
 // The file of a library that a plugin imports by its name, or "": it lies beside the plugin's index file, as gifenc.js or
-// gifenc/index.js. Cinder has none of its own for people's plugins. (tools/plugin_syntax.mjs does the same for the build)
+// gifenc/index.js. (tools/plugin_syntax.mjs does the same for the build)
 inline std::string library(const std::string& own, const std::string& name, const std::function<bool(const std::string&)>& is_file) {
     if (own.empty() || name.empty()) return "";
     const std::string path = collapse(own + "/" + name);
     return path.rfind(own + "/", 0) == 0 ? resolve(path, is_file) : "";
+}
+// The libraries that Cinder has for everybody's plugins (tools/libraries). One beside the plugin's index file goes first.
+inline std::string shared_library(const std::string& name) {
+    for (const char* n : {"fflate", "gifenc"}) if (name == n) return "lib/" + name + ".js";
+    return "";
+}
+// `import words from "file://words.txt"`: not the file's code but its text, as in Vencord's build. Any file of the plugin's own
+// folder can be meant, and none outside of it. Among the plugin's files it has this behind its path, which no file's name has,
+// so the same file can be imported as code too.
+inline constexpr const char* kText = "?text";
+inline bool text_file(const std::string& path) { return path.size() > 5 && path.compare(path.size() - 5, 5, kText) == 0; }
+// The path of that text, or "". own: the plugin's folder; dir: of the file that imports it, with its slash.
+inline std::string text_path(const std::string& own, const std::string& dir, const std::string& name) {
+    if (own.empty() || name.compare(0, 7, "file://") != 0) return "";
+    const std::string path = collapse(dir + name.substr(7, name.find('?') - 7));
+    return path.compare(0, own.size() + 1, own + "/") == 0 && path.size() > own.size() + 1 ? path + kText : "";
+}
+// What such an import is in the engine. name: with what Vencord's build knows there: "?base64", "?trim=false"; "?minify" changes
+// nothing here.
+inline std::string text_kind(const std::string& name) {
+    const size_t q = name.find('?');
+    const std::string with = q == std::string::npos ? "&" : "&" + name.substr(q + 1) + "&";
+    return with.find("&base64&") != std::string::npos || with.find("&base64=") != std::string::npos ? "base64" : with.find("&trim=false&") != std::string::npos ? "whole" : "";
+}
+inline std::string text_module(const std::string& text, const std::string& kind) {
+    std::string out;
+    if (kind == "base64") {
+        static constexpr char k[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        out.reserve(text.size() / 3 * 4 + 4);
+        for (size_t i = 0; i < text.size(); i += 3) {
+            const size_t n = std::min<size_t>(text.size() - i, 3);
+            uint32_t v = 0;
+            for (size_t j = 0; j < 3; j++) v = v << 8 | (j < n ? (uint8_t)text[i + j] : 0);
+            for (size_t j = 0; j < 4; j++) out += j <= n ? k[v >> (18 - 6 * j) & 63] : '=';
+        }
+    } else out = kind == "whole" ? text : text.substr(0, text.find_last_not_of(" \t\r\n\v\f") + 1);
+    return "export default " + nlohmann::json(out).dump(-1, ' ', true, nlohmann::json::error_handler_t::replace) + ";";
+}
+inline std::string text_missing(const std::string& own, const std::string& name) {
+    const std::string file = name.substr(7, name.find('?') - 7);
+    return own.empty() ? "it needs the file \"" + file + "\", and only a plugin in a folder of its own can have such files. Make a folder for it with its file as index.tsx."
+                       : "it needs the file \"" + file + "\", which isn't in the plugin's folder.";
 }
 // "./styles.css", "./styles.css?managed": a style sheet. Discord has no web page here that could use one, so the import
 // gives js/cinder/styleSheet.js instead, unless the plugin has code of that name (styles.css.ts).
@@ -338,7 +380,7 @@ inline bool higher(const std::string& a, const std::string& b) {
 inline constexpr size_t kMaxFiles = 4000, kMaxBytes = 64u << 20;
 
 // Reads the plugin's files once. They run from here and not from the disk again: what was hashed is
-// what runs.
+// what runs. read: of "<path>?text" it gives the file itself, whatever is in it.
 inline Plugin collect(const std::string& folder, const std::string& key, const Reader& read) {
     Plugin p{key, folder + "/" + key, {}, ""};
     std::vector<std::string> todo;
@@ -368,10 +410,15 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
         bytes += src.size();
         if (p.files.size() >= kMaxFiles || bytes > kMaxBytes) return p;
         std::string dir = path.substr(0, path.rfind('/') + 1);
-        const std::vector<std::string> names = relative_names(src), libraries = library_names(src);
+        const bool code = !text_file(path);
+        const std::vector<std::string> names = code ? relative_names(src) : std::vector<std::string>(), libraries = code ? library_names(src) : names;
         p.files.emplace(path, std::move(src));
         for (const std::string& n : names) resolve(neighbour(dir, n), is_file);
-        for (const std::string& n : libraries) library(own_folder(folder, p.entry), n, is_file);
+        for (const std::string& n : libraries) {
+            const std::string own = own_folder(folder, p.entry);
+            if (const std::string text = text_path(own, dir, n); !text.empty()) is_file(text);
+            else library(own, n, is_file);
+        }
     }
     if (!p.files.count(p.entry)) return p;
     std::string all;
@@ -710,7 +757,7 @@ struct Question {
 inline std::vector<std::string> written_names(const Plugin& p) {
     std::vector<std::string> out;
     for (const auto& [path, src] : p.files)
-        for (size_t at = src.find("name"); at != std::string::npos; at = src.find("name", at + 4)) {
+        for (size_t at = text_file(path) ? std::string::npos : src.find("name"); at != std::string::npos; at = src.find("name", at + 4)) {
             auto skip = [&](size_t i) { return std::min(src.find_first_not_of(" \t\r\n", i), src.size()); };
             size_t i = at + 4;
             if (i < src.size() && (src[i] == '"' || src[i] == '\'')) i++;   // "name": "Text"
@@ -1511,7 +1558,7 @@ private:
     }
     // Which of Cinder's plugins the file would replace, and whether it may.
     void look_for_ours(Item& u, bool asks) {
-        for (const auto& [path, src] : u.files.files) for (const Written& w : written_plugins(src)) {
+        for (const auto& [path, src] : u.files.files) if (!text_file(path)) for (const Written& w : written_plugins(src)) {
             if (!own.count(w.name)) continue;
             const std::string who = plugin_notes::short_name(w.name), ours = own_version(w.name);
             if (fixed.count(w.name)) u.loses = who + " is a part of Cinder that no other plugin can replace.";

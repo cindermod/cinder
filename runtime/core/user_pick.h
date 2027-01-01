@@ -93,15 +93,19 @@ inline std::set<std::string> imported(const std::string& src) {
     return out;
 }
 // What a plugin imports that doesn't lead to a file with code. A style sheet isn't one of them, no plugin stops without it, and
-// neither is a file that only has types.
+// neither is a file that only has types. A text that it wants (file://) is one.
 inline std::vector<std::string> missing(const userplugins::Plugin& p, const std::function<bool(const std::string&)>& is_file) {
     std::set<std::string> out;
-    for (const auto& [path, src] : p.files)
+    const std::string own = p.key.find('/') == std::string::npos ? "" : p.entry.substr(0, p.entry.rfind('/'));
+    for (const auto& [path, src] : p.files) if (!userplugins::text_file(path)) {
+        for (const std::string& name : userplugins::library_names(src))
+            if (name.compare(0, 7, "file://") == 0 && !p.files.count(userplugins::text_path(own, path.substr(0, path.rfind('/') + 1), name))) out.insert(name.substr(7, name.find('?') - 7));
         for (const std::string& name : imported(src)) {
             if (userplugins::lower_name(name.substr(0, name.find('?'))).ends_with(".css")) continue;
             const std::string to = userplugins::neighbour(path.substr(0, path.rfind('/') + 1), name);
             if (userplugins::resolve(to, is_file).empty() && !is_file(to + ".d.ts")) out.insert(name);
         }
+    }
     return {out.begin(), out.end()};
 }
 
@@ -211,12 +215,12 @@ public:
         const userplugins::Plugin p = userplugins::collect(root, entry.substr(root.size() + 1), [&](const std::string& asked, std::string& src) {
             const std::string path = userplugins::lower_name(asked);
             if (path.compare(0, all.size(), all) != 0) return false;
-            const auto it = paths_.find(path.substr(all.size()));
-            if (it == paths_.end()) return false;
-            if (it->first.compare(0, dir.size(), dir) != 0) { outside.insert(it->second); return false; }
-            used.insert(it->first);
-            twice = twice || zip_.twice(userplugins::lower_name(top_) + it->first);
-            src = source(it->first);
+            const std::string place = path.substr(all.size()), file = plain(place), there = written(file, userplugins::text_file(place));
+            if (there.empty()) return false;
+            if (file.compare(0, dir.size(), dir) != 0) { outside.insert(there); return false; }
+            used.insert(place);
+            twice = twice || zip_.twice(userplugins::lower_name(top_) + file);
+            src = source(place);
             return problem().empty();
         });
         if (!problem().empty()) return no("Cinder can't use these files: " + problem());
@@ -225,10 +229,12 @@ public:
         const std::string ending = userplugins::ending_of(main);
         const bool alone = !one.folder && used.size() == 1 && (installed.empty() || !userplugins::zip_file(installed));
         for (const std::string& path : used) {
-            std::string name = paths_.at(path).substr(dir.size());
+            const bool text = userplugins::text_file(path);
+            std::string name = written(plain(path), text).substr(dir.size());
+            if (text && used.count(plain(path))) continue;   // (it is code too, and in there already)
             if (!alone && path == main) name = "index" + ending;
             // (a file that leads back to the main one by its old name would not find it)
-            const bool back = !alone && !one.folder && path != main && imports(path).count(main);
+            const bool back = !text && !alone && !one.folder && path != main && imports(path).count(main);
             if (back || !out.files.emplace(name, source(path)).second) return no("This plugin has files whose names Cinder can't put together. Copy its files into your plugins folder yourself.");
             bytes += out.files[name].size();
         }
@@ -265,6 +271,14 @@ public:
     static constexpr const char* kOtherShape = "This plugin is made of other files now, so it can't take the place of the old one. Remove it on its page under Plugins, then add it again.";
 
 private:
+    static std::string plain(const std::string& path) { return userplugins::text_file(path) ? path.substr(0, path.size() - strlen(userplugins::kText)) : path; }
+    // A file's path as it is written there, "" when there is none. text: any file, not only code.
+    std::string written(const std::string& path, bool text) const {
+        const auto it = paths_.find(path);
+        if (it != paths_.end()) return it->second;
+        const std::string other = text ? zip_.other(top_ + path) : "";
+        return other.empty() ? "" : other.substr(top_.size());
+    }
     std::string stem_of(const One& one) const {
         for (const std::string& name : {one.name, last_of(one.at()), name_}) if (const std::string s = file_stem(name); !s.empty()) return s;
         return "plugin";

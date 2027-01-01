@@ -58,7 +58,10 @@ check("Cinder's build: js/ modules stay imports", /from\s*"@api\//.test(code) ||
 const own = tempDir();
 fs.writeFileSync(path.join(own, "index.ts"), 'import { GIFEncoder } from "gifenc"; console.log(GIFEncoder);');
 const withLib = async () => (await build({ ...pluginBuildOptions(R, path.join(own, "index.ts"), path.join(own, "out.js")), write: false, logLevel: "error" })).outputFiles[0].text;
-check("Cinder's build: a library from npm", (await withLib()).includes("beside the plugin"), false);
+check("Cinder's build: a library that Cinder has for everybody stays an import", /from\s*"gifenc"/.test(await withLib()), true);
+fs.writeFileSync(path.join(own, "index.ts"), 'import { transform } from "sucrase"; console.log(transform);');
+check("Cinder's build: any other one from npm is put in", /from\s*"sucrase"/.test(await withLib()), false);
+fs.writeFileSync(path.join(own, "index.ts"), 'import { GIFEncoder } from "gifenc"; console.log(GIFEncoder);');
 fs.writeFileSync(path.join(own, "gifenc.js"), 'export const GIFEncoder = "beside the plugin";');
 check("Cinder's build: a library's file beside the plugin goes first", (await withLib()).includes("beside the plugin"), true);
 

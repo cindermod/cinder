@@ -364,8 +364,10 @@ you can change your plugin and just restart.
 
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. Cinder translates user plugins itself
 when it loads them (`runtime/core/translate.h`, with Sucrase), so the source is the same for both. Imports find the same files:
-`./x` is `x.tsx`, `.ts`, `.jsx`, `.js` or the index file of the folder `x`. A library (`"gifenc"`) is a file of that name
-beside the plugin's index file, an ES module; the build looks there first too, then in `tools/node_modules`. Types are only removed, not checked. A plugin
+`./x` is `x.tsx`, `.ts`, `.jsx`, `.js` or the index file of the folder `x`. A library (`"purr"`) is a file of that name
+beside the plugin's index file, an ES module; the build looks there first too, then in `tools/node_modules`. Cinder has `fflate` and
+`gifenc` for every plugin (`runtime/tools/libraries`). `"file://words.txt"` gives a user plugin the text of a file in its folder; the
+build of a built-in plugin doesn't know that. Types are only removed, not checked. A plugin
 that can't start says on its page in which file and line, and what is wrong. `patches` for Discord's web app do nothing;
 the page says that too. Translating takes about 70 ms for 1,000 lines, once per start and only for plugins that are on. After
 tens of thousands of lines in one go it gets slower, up to about 180 ms. It never holds Discord's window up: at the start

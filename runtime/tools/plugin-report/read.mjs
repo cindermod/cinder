@@ -110,7 +110,7 @@ function statements(top) {
     return out.filter(s => s.length);
 }
 
-// As core/user_plugins.h finds a file: collapse(), neighbour(), resolve(), library().
+// As core/user_plugins.h finds a file: collapse(), neighbour(), resolve(), library(), text_path().
 export const ENDS = [".tsx", ".ts", ".jsx", ".js"];
 export const collapse = path => {
     const parts = [];
@@ -128,6 +128,10 @@ export function resolve(path, has) {
 }
 // The file a name in "from" leads to when it is one of the plugin's own, or "".
 export function ownFile(from, spec, own, has) {
+    if (spec.startsWith("file://")) {
+        const text = own && collapse(from.slice(0, from.lastIndexOf("/") + 1) + spec.slice(7).replace(/\?.*$/s, "")) + "?text";
+        return text && text.startsWith(own + "/") && has(text) ? text : "";
+    }
     if (isRelative(spec)) {
         const last = spec.slice(spec.lastIndexOf("/") + 1);
         return resolve(collapse(from.slice(0, from.lastIndexOf("/") + 1) + spec + (["", ".", ".."].includes(last) ? "/index" : "")), has);
@@ -403,7 +407,8 @@ export function reader(given) {
             if (targets.has(id)) return targets.get(id);
             let to;
             const plain = spec.replace(/\.js$/, "");
-            if (!isRelative(spec) && Object.hasOwn(members, plain)) to = { api: plain };
+            if (facts.libraries?.includes(spec)) to = ownFile(from, spec, own, has) ? { file: ownFile(from, spec, own, has) } : { api: spec };
+            else if (!isRelative(spec) && Object.hasOwn(members, plain)) to = { api: plain };
             else if (spec === "electron") to = { api: "cinder/electron" };
             else if (ownFile(from, spec, own, has)) to = { file: ownFile(from, spec, own, has) };
             to ??= { miss: /\.(css|scss|sass|less|styl)(\?.*)?$/i.test(spec) || /[?&]managed\b/.test(spec) ? "style"

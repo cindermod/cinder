@@ -29,13 +29,20 @@ function entryOptions(entry) {
     };
 }
 
+// The npm libraries that Cinder has for everybody's plugins (build_libraries.mjs). core/user_plugins.h shared_library() has the
+// same names.
+export const LIBRARIES = ["fflate", "gifenc"];
+// A library's file beside a plugin's index file.
+const beside = (dir, name) => ["", "/index"].some(more => [".tsx", ".ts", ".jsx", ".js"].some(e => existsSync(join(dir, name + more + e))));
+
 // root: runtime/; entry: the plugin's index file; outfile: where its bundle goes.
 export function pluginBuildOptions(root, entry, outfile) {
     // Cinder's API modules are the js/@* entries (folders, and @webpack.js); only they and cinder/*
     // stay imports, resolved at runtime from the embedded js/ folder. Any other import, a scoped npm
     // package included, is bundled, or fails the build when it isn't installed, instead of becoming
     // an import nothing provides at runtime.
-    const external = ["cinder/*"];
+    // So do the libraries that Cinder has for everybody's plugins (build_libraries.mjs), unless the plugin has its own.
+    const external = ["cinder/*", ...LIBRARIES.filter(name => !entry || !beside(dirname(entry), name))];
     for (const e of readdirSync(join(root, "js"))) if (e.startsWith("@")) external.push(e.replace(/\.js$/, ""), `${e.replace(/\.js$/, "")}/*`);
     return {
         absWorkingDir: root,   // the path comments in the bundle are relative to runtime/, from any folder

@@ -277,6 +277,34 @@ int main() {
         if (!ec) check("a link goes, not what it leads to", move_away(me, "link") && !fs::exists(from / "link") && at(dir / "linked" / "index.js") == "l");
     }
 
+    // Reading a plugin's files. A text can be anything, so no link leads to one outside of the plugin.
+    {
+        const fs::path in = dir / "Reads";
+        fs::create_directories(in / "cat" / "data", ec);
+        save(in / "cat" / "index.ts", "code"); save(in / "cat" / "data" / "words.txt", "words"); save(dir / "Reads secret.txt", "secret");
+        auto get = [&](const std::string& path) {
+            std::string out = "none";
+            return userplugins::read_from(in, "/u", path, [](const fs::path& p, std::string& all) { all = at(p); return true; }, out) ? out : "no";
+        };
+        check("code and text", get("/u/cat/index.ts") == "no" && get(in.string() + "/cat/index.ts") == "code");
+        auto text = [&](const std::string& path) {
+            std::string out;
+            return userplugins::read_from(in, in.string(), in.string() + path + "?text", [](const fs::path& p, std::string& all) { all = at(p); return true; }, out) ? out : "no";
+        };
+        check("a text, also of code", text("/cat/data/words.txt") == "words" && text("/cat/index.ts") == "code");
+        check("a folder and a file that isn't there are none", text("/cat/data") == "no" && text("/cat/gone.txt") == "no");
+        fs::create_symlink(dir / "Reads secret.txt", in / "cat" / "link.txt", ec);
+        if (!ec) {
+            check("a link out of the plugin gives nothing", text("/cat/link.txt") == "no");
+            fs::create_symlink("data/words.txt", in / "cat" / "near.txt", ec);
+            check("one that stays in it does", text("/cat/near.txt") == "words");
+            fs::create_directory_symlink(dir, in / "cat" / "out", ec);
+            check("nor does a folder that is a link", text("/cat/out/Reads secret.txt") == "no");
+            fs::create_directory_symlink(in / "cat", in / "dog", ec);
+            check("a plugin whose whole folder is a link has its texts", text("/dog/data/words.txt") == "words" && text("/dog/link.txt") == "no");
+        }
+    }
+
     // What is in the plugins folder, and what a link that leads nowhere does to the rest of it: nothing.
     {
         const fs::path in = dir / "Look";

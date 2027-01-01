@@ -205,6 +205,14 @@ static void packs() {
     same("imports that lead to nothing that is saved", list(fish.missing), "./both ./data.json ./deeper ./gone ./kind ./l ./late ./old.js ./typed");
     same("... of a file from anywhere", list(asked("https://example.com/cat.ts", "import \"./a\";\nimport \"purr\";").got.missing), "./a");
     same("... of a zip that is kept as it came: only of what the plugin runs", list(asked("https://example.com/cat.zip", zip({{"cat/index.ts", plugin("Cat", "import \"./Paw\"; import \"./gone\";")}, {"cat/Paw.ts", "import { D } from \"./Shapes\";"}, {"cat/shapes.d.ts", ""}, {"cat/test/a.ts", "import \"./other\";"}})).got.missing), "./gone");
+    // texts that it imports (file://) come with it, and others don't
+    const Got owl = asked("github.com/alice/pets", repository({{"owl/index.ts", plugin("Owl", "import w from \"file://data/Words.txt\"; import \"./deep/night\"; import n from 'file://deep/night.ts?minify'; import z from \"file://../../LICENSE\"; import g from 'file://gone.txt?base64';")},
+        {"owl/deep/night.ts", "import h from \"file://../hoot.json\";"}, {"owl/data/Words.txt", "hoo"}, {"owl/hoot.json", "{}"}, {"owl/README.md", "r"}, {"LICENSE", "l"}, {"dog/index.ts", plugin("Dog")}})).several.make(1);
+    same("a plugin with text files", names(owl) + owl.problem, "data/Words.txt deep/night.ts hoot.json index.ts");
+    same("... one outside of its folder isn't added", list(owl.outside) + " | " + list(owl.missing), " | ../../LICENSE gone.txt");
+    check("... and the saved zip has what the list says", as_installed(owl, owl.bytes).files.size() == 5 && as_installed(owl, owl.bytes).files.count("/u/Owl/deep/night.ts?text"));
+    const Got wren = asked("https://example.com/wren.zip", zip({{"wren/index.ts", plugin("Wren", "import w from \"file://words.txt\";")}, {"wren/Words.txt", "tea"}, {"wren/other.txt", ""}})).got;
+    same("... of a zip that is kept as it came", names(wren) + wren.problem + list(wren.missing), "index.ts words.txt");
     const auto t0 = std::chrono::steady_clock::now();
     std::string lots;
     for (int i = 0; lots.size() < 4u << 20; i++) lots += "import a from\"./a" + std::to_string(i) + "\";";

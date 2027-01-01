@@ -69,7 +69,7 @@ struct Folder {   // the user plugins folder
         d.record_exists = !record.empty();
         d.record = record;
         for (const auto& [p, src] : files) if (p.find("/index.") != std::string::npos) d.keys.push_back(p.substr(3));
-        d.read = [this](const std::string& p, std::string& out) { auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
+        d.read = [this](const std::string& p, std::string& out) { auto it = files.find(text_file(p) ? p.substr(0, p.size() - 5) : p); if (it == files.end()) return false; out = it->second; return true; };
         Zips z;
         for (const auto& [name, bytes] : zips) z.add(d, name, true, bytes);
         z.into(d);
@@ -219,6 +219,32 @@ int main() {
     both.files.clear(); both.zips = {{"foo.zip", zip({{"index.tsx", src}})}}; both.start();
     check("the folder as a zip with the same files: not asked again", both.ran.size() == 1);
     both.zips.clear(); both.zips["my.plugin.zip"] = zip({{"index.js", ""}}); both.start();
+    {
+        // Text files: the same plugin as a folder and as a zip, with the same checksum, and a changed text is a changed plugin.
+        const std::string main = "import words from 'file://data/Words.txt'; import all from \"file://index.tsx\"; import x from 'file://../out.txt';" + src, words = "definePlugin({ name: \"Cats\" })";
+        Folder t;
+        t.files = {{"/u/foo/index.tsx", main}, {"/u/foo/data/Words.txt", words}, {"/u/foo/other.txt", "o"}, {"/u/out.txt", "out"}};
+        t.start(); t.yes(); t.start();
+        check("a plugin with a text file", t.ran.size() == 1 && t.l.items[0].files.files.size() == 3 && t.l.items[0].files.files.count("/u/foo/data/Words.txt?text") && t.l.items[0].files.files.at("/u/foo/index.tsx?text") == main);
+        check("... whose words define nothing", t.l.items[0].files.replaces.empty() && written_names(t.l.items[0].files) == std::vector<std::string>{"A"});
+        const std::string hash = t.l.items[0].files.hash;
+        t.files["/u/foo/other.txt"] = "changed"; t.start();
+        check("a file that it doesn't ask for doesn't matter", t.ran.size() == 1);
+        const auto folder = t.files;
+        t.files.clear();
+        t.zips["foo.zip"] = zip({{"foo/data/", ""}, {"foo/index.tsx", main}, {"foo/data/Words.txt", words}, {"foo/picture.png", "p"}}); t.start();
+        check("the same as a zip: not asked again", t.ran.size() == 1 && t.l.items[0].files.hash == hash, t.card("foo.zip"));
+        t.zips["foo.zip"] = zip({{"index.tsx", main}, {"data/Words.txt", "other"}}); t.start();
+        check("another text: asked again", t.ran.empty() && t.l.questions().size() == 1);
+        t.zips["foo.zip"] = zip({{"index.tsx", main}, {"data/Words.txt", "x", 0, -1, 1, 0, 0, true}}); t.start();
+        check("a damaged text: nothing runs", t.ran.empty() && t.card("foo.zip").find("damaged") != std::string::npos, t.card("foo.zip"));
+        t.zips.clear(); t.files = folder; t.files.erase("/u/foo/data/Words.txt"); t.start();
+        check("one that is gone is another plugin", t.ran.empty() && t.l.questions().size() == 1);
+        Zip several(zip({{"cat/index.ts", "a"}, {"cat/Words.TXT", "w"}, {"__MACOSX/cat/Words.TXT", ""}}), kMaxBytes, Zip::Kind::Several);
+        std::string out;
+        check("in a zip with several the list has only code", several.written() == std::vector<std::string>{"cat/index.ts"} && several.other("cat/words.txt") == "cat/Words.TXT" && several.other("cat/index.ts").empty());
+        check("... and a text is read when it is asked for as one", !several.read("cat/words.txt", out) && several.read("cat/words.txt?text", out) && out == "w" && several.read("cat/index.ts?text", out) && out == "a");
+    }
     check("a dot in its name", both.l.items.size() == 1 && both.l.items[0].files.key == "my.plugin/index.js");
     check("which files are zips", zip_file("a.zip") && zip_file("a.ZIP") && !zip_file(".zip") && !zip_file("a.zip.txt") && !zip_file("zip"));
     printf("%d/%d passed\n", all - bad, all);

@@ -20,6 +20,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pluginBuildOptions } from "./plugin_syntax.mjs";
 import { buildTranslator } from "./build_translator.mjs";
+import { buildLibraries } from "./build_libraries.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const outRoot = join(root, "out", "gen", "plugins");
@@ -107,6 +108,7 @@ for (const [name, entry] of entries) {
         failed++;
     }
 }
+if (!only) await buildLibraries(root).catch(e => { console.error(`could not build the libraries: ${e.message}`); failed++; });   // out/gen/lib
 if (!only) await buildTranslator(root).catch(e => { console.error(`could not build the translator: ${e.message}`); failed++; });   // out/gen/translator.js
 console.log(`bundled ${n} JS plugin(s)` + (skipped ? `, ${skipped} unchanged` : "") + (failed ? `, ${failed} FAILED` : ""));
 // Written last, and only when every build worked, so a reload never picks up a half-written file.

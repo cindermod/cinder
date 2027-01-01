@@ -80,7 +80,7 @@ test('exports and members come from the code', () => {
 
 test('the examples import only what exists', () => {
   const root = path.join(here, '../../runtime/js');
-  const exports = allExports(root);
+  const exports = { ...allExports(root), fflate: exportsOf(readFileSync(path.join(root, '../tools/libraries/fflate.js'), 'utf8')) };
   const wrong = [];
   for (const page of PAGES) {
     const source = readFileSync(path.join(here, '../docs/pages', `${page || 'start'}.md`), 'utf8');

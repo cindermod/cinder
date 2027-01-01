@@ -1472,11 +1472,22 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     } else {
         out = n;
     }
+    if (b.rfind("user:", 0) == 0 && n.rfind("file://", 0) == 0) {
+        const std::string own = g_user_modules.own_folder(b.substr(5)), path = userplugins::text_path(own, b.substr(5, b.find_last_of('/') - 4), n);
+        if (path.empty() || !g_user_files.count(path)) {
+            JS_ThrowReferenceError(ctx, "%s", userplugins::text_missing(own, n).c_str());
+            return nullptr;
+        }
+        out = "user:" + path + userplugins::text_kind(n);
+    }
+    if (out == n && b.rfind("user:", 0) != 0 && !userplugins::shared_library(n).empty()) out = userplugins::shared_library(n);
     // One of the user's names a library, or something with a name like a module of Cinder's that Cinder doesn't have.
     if (std::string text; b.rfind("user:", 0) == 0 && out.rfind("user:", 0) != 0 && (out == n || !source_of(out, text))) {
         const std::string own = g_user_modules.own_folder(b.substr(5));
         const std::string file = userplugins::library(own, n, [](const std::string& f) { return g_user_files.count(f) > 0; });
-        if (file.empty() && n == "electron") out = "js/cinder/electron.js";
+        const std::string shared = file.empty() ? userplugins::shared_library(n) : "";
+        if (!shared.empty()) out = shared;
+        else if (file.empty() && n == "electron") out = "js/cinder/electron.js";
         else if (file.empty() && userplugins::style_sheet(n)) out = kStyleSheet;
         else if (file.empty()) {
             if (out != n) JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
@@ -1510,6 +1521,9 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
             return nullptr;
         }
         src.replace(src.find(mark), mark.size(), json(key).dump(-1, ' ', true, json::error_handler_t::replace));
+    } else if (const size_t text = p ? p->rfind(userplugins::kText) : std::string::npos; text != std::string::npos && g_user_files.count(p->substr(0, text + strlen(userplugins::kText)))) {
+        const size_t end = text + strlen(userplugins::kText);
+        src = userplugins::text_module(g_user_files.at(p->substr(0, end)), p->substr(end));
     } else if (p) {
         auto it = g_user_files.find(*p);
         if (it == g_user_files.end()) {   // (name: the engine's, without the path)
@@ -1774,7 +1788,7 @@ userplugins::Host user_plugin_host() {
         // A module may read its helpers before definePlugin. Identify the literal names it declares.
         json declared = json::array();
         if (!p.native.empty()) {
-            for (const auto& file : p.files)
+            for (const auto& file : p.files) if (!userplugins::text_file(file.first))
                 for (const auto& plugin : userplugins::written_plugins(file.second)) declared.push_back(plugin.name);
         }
         call_cinder("beginUser", {json(p.replaces).dump(-1, ' ', false, json::error_handler_t::replace),
@@ -1889,9 +1903,8 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
         d.note_unreadable = !!ec || (present && (!std::filesystem::is_regular_file(path, ec) || !read_file(path, d.note)));
     }
     d.ask = g_dev_dir.empty();   // whoever works on Cinder's own JavaScript changes files all the time
-    d.read = [](const std::string& p, std::string& out) {
-        // A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
-        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+    d.read = [dir, folder = d.folder](const std::string& p, std::string& out) {
+        return userplugins::read_from(dir, folder, p, [](const std::filesystem::path& file, std::string& all) { return read_file(file, all); }, out);
     };
     if (!all.empty()) all.into(d);
     return d;

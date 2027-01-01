@@ -37,12 +37,14 @@ const ask = `(() => {
 export async function facts(root) {
     const js = join(root, "js"), core = readFileSync(join(js, "cinder.js"), "utf8");
     const ids = readdirSync(js, { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js") && f !== "cinder.js").map(f => f.slice(0, -3)).sort();
+    const libraries = readdirSync(join(root, "tools", "libraries")).map(f => f.slice(0, -3)).sort();   // what Cinder has of npm for everybody
     const bundled = await build({
-        stdin: { contents: [...BOOT_IMPORTS.map(id => `import "${id}";`), ...ids.map((id, i) => `import * as m${i} from "${id}";`),
-            `globalThis.__modules = { ${ids.map((id, i) => `"${id}": m${i}`)} };`].join("\n"), resolveDir: js },
-        bundle: true, write: false, platform: "neutral", format: "iife", target: "es2023", logLevel: "silent",
+        stdin: { contents: [...BOOT_IMPORTS.map(id => `import "${id}";`), ...[...ids, ...libraries].map((id, i) => `import * as m${i} from "${id}";`),
+            `globalThis.__modules = { ${[...ids, ...libraries].map((id, i) => `"${id}": m${i}`)} };`].join("\n"), resolveDir: js },
+        bundle: true, write: false, platform: "neutral", mainFields: ["module", "main"], format: "iife", target: "es2023", logLevel: "silent",
         plugins: [{ name: "cinder's modules", setup(b) {
-            b.onResolve({ filter: /^[^.]/ }, ({ path }) => path === "cinder/version" ? { path, namespace: "version" } : { path: join(js, path.replace(/\.js$/, "") + ".js") });
+            b.onResolve({ filter: new RegExp(`^(${libraries.join("|")})$`) }, ({ path, importer }) => importer === "<stdin>" || importer === "" ? { path: join(root, "tools", "libraries", path + ".js") } : undefined);
+            b.onResolve({ filter: /^[^.]/ }, ({ path, importer }) => libraries.includes(path) ? undefined : path === "cinder/version" ? { path, namespace: "version" } : { path: join(js, path.replace(/\.js$/, "") + ".js") });
             b.onLoad({ filter: /.*/, namespace: "version" }, () => ({ contents: 'export const version = "", gitHash = "";' }));
         } }],
     });
@@ -62,7 +64,7 @@ export async function facts(root) {
     const node = [...own.matchAll(/first == "([\w-]+)"/g), ...(own.match(/for \(const char\* n : \{([^}]*)\}/)?.[1] ?? "").matchAll(/"(\w+)"/g)].map(m => m[1]);
     if (node.length < 20) throw new Error("plugin-report: could not read node_module() in core/user_plugins.h");
     return {
-        modules, node, does: known.does, answers: known.answers, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
+        modules, libraries, node, does: known.does, answers: known.answers, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
         empty: JSON.parse(run("JSON.stringify(Object.entries(__modules).flatMap(([id, m]) => Object.keys(m).filter(k => m[k] === undefined).map(k => id + '/' + k)))")),
         features: Object.fromEntries(Object.entries(table(core, "FEATURES")).map(([id, f]) => [id, f.what[0].toLowerCase() + f.what.slice(1)])),
         fields: table(core, "FIELD_FEATURES"), menus: table(core, "MENU_FEATURES"),

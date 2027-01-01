@@ -22,6 +22,10 @@ for top, base in (("js", root), (os.path.join("out", "gen", "plugins"), os.path.
 for name in ("translator.js", "plugin_report.js"):
     files.append((name, open(os.path.join(root, "out", "gen", name), "rb").read()))
 
+# The npm libraries for people's own plugins and Cinder's (tools/build_libraries.mjs): "lib/gifenc.js".
+for name in sorted(os.listdir(os.path.join(root, "out", "gen", "lib"))):
+    files.append(("lib/" + name, open(os.path.join(root, "out", "gen", "lib", name), "rb").read()))
+
 # What Cinder writes for the editor of a plugin's author (core/dev_files.h): the types of all that a plugin can import, a
 # tsconfig.json and a first plugin. Not under js/ either.
 types = os.path.join(root, "types")

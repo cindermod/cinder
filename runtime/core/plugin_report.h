@@ -112,7 +112,8 @@ template <class T> Report read(T& t, const Plugin& p, const std::string& host, i
     for (const auto& [path, source] : p.files) {
         std::string about = "null";
         if (std::chrono::steady_clock::now() < end) {
-            const auto js = t.file(source, path);
+            const bool text = path.size() > 5 && path.compare(path.size() - 5, 5, "?text") == 0;   // (no code: userplugins::text_file())
+            const auto js = text ? t.file("export default \"\";", "text.js") : t.file(source, path);
             if (js.ok) if (auto r = t.needs(js.code); r.ok && r.code.size() <= kNeedsBytes) about = std::move(r.code);
         }
         add(path, about);

@@ -1,7 +1,10 @@
 #pragma once
 // What is in the user plugins folder: the main files of the plugins, and the zips. core/user_plugins.h takes it from there.
 // No Phoenix and no JS in here: test/dev_files_test.cpp runs it.
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -86,6 +89,31 @@ inline Folder look_into(const std::filesystem::path& dir, const std::string& nam
     }
     if (ec) out.listed = false;
     return out;
+}
+
+// Reads a file of the folder for collect(). dir: the user plugins folder.
+// A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
+inline bool read_from(const std::filesystem::path& dir, const std::string& name_of_dir, const std::string& path, const std::function<bool(const std::filesystem::path&, std::string&)>& read, std::string& out) {
+    namespace fs = std::filesystem;
+    try {
+        auto from_utf8 = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };
+        const bool text = text_file(path);
+        const fs::path file = from_utf8(text ? path.substr(0, path.size() - strlen(kText)) : path);
+        std::error_code ec;
+        if (!fs::is_regular_file(file, ec)) return false;
+        // The text can be anything, so a link must not lead it out of the plugin's own folder: somebody else's repository can
+        // have one to a file of this computer. (The plugin's whole folder can be a link, as people do who work on one.)
+        if (text) {
+            if (path.compare(0, name_of_dir.size() + 1, name_of_dir + "/") != 0) return false;
+            const std::string rest = path.substr(name_of_dir.size() + 1);
+            const fs::path own = fs::canonical(dir / from_utf8(rest.substr(0, rest.find('/'))), ec);
+            if (ec) return false;
+            const fs::path real = fs::canonical(file, ec);
+            if (ec || std::mismatch(own.begin(), own.end(), real.begin(), real.end()).first != own.end()) return false;
+            if (fs::file_size(file, ec) > kMaxBytes || ec) return false;
+        }
+        return read(file, out);
+    } catch (const std::exception&) { return false; }
 }
 
 }  // namespace userplugins

@@ -106,7 +106,7 @@ if errorlevel 1 (
 rem The QuickJS commit, for core\js.cpp's log line and tools\release.py's check.
 python tools\qjs_stamp.py header out\gen\qjs_commit.h --objects %O%\qjs --ext .obj || exit /b 1
 set NEEDNPM=
-for %%m in (esbuild sucrase) do if not exist tools\node_modules\%%m set NEEDNPM=1
+for %%m in (esbuild sucrase fflate) do if not exist tools\node_modules\%%m set NEEDNPM=1
 if defined NEEDNPM (pushd tools & call npm install --silent & popd)
 node tools\build_plugins.mjs || exit /b 1
 python tools\embed_js.py || exit /b 1
