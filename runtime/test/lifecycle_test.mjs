@@ -152,6 +152,11 @@ file("User", "2", ["User"]); call(() => C.endUser("1", ""));
 sync("User"); tick();
 check("a newer file while the old one's cut off start waits for its clean-up: only the new one runs",
     [user().version, state(user()), state(old), P.said, ticksIn3(), notices.size], ["2", "running", "off", ["User stop", "User start"], 3, 0]);
+reset(); P.hang = "User stop";
+file("User", "3", ["User"]); call(() => C.endUser("1", ""));
+check("a newer file, and the old one's stop() is cut off: endUser goes on where it was", [user().version, !!JSON.parse(C.endUser("1", "")).find(p => p.name === "User"), user().version], ["2", true, "3"]);
+P.hang = ""; sync("User"); tick();
+check("... the new one runs, and its timer alone", [state(user()), P.said, ticksIn3(), sent()], ["running", ["User stop", "User start"], 3, "hi?!"]);
 reset(); P.throws = true; turnOff("User"); turnOn("User"); sync("User");
 check("a file that failed has its notice", [state(user()), notices.size], ["failed", 1]);
 P.throws = false; file("User", "4", ["User"]); C.endUser("1", ""); sync("User");

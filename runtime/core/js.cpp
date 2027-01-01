@@ -416,6 +416,16 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
     return out;
 }
 
+// The same with a time budget of its own, for a call that stops plugins of the user's: one whose stop() is cut off ends the
+// call, and the next try goes on behind it.
+std::string call_through(const char* fn, std::initializer_list<std::string> args, size_t plugins) {
+    for (;;) {
+        JsScope one(3000);
+        std::string out = call_cinder(fn, args);
+        if (!g_interrupted || !plugins--) return out;
+    }
+}
+
 // call_cinder with a binary last argument (an ArrayBuffer).
 void call_cinder_bin(const char* fn, std::initializer_list<std::string> args, const std::string& bytes) {
     if (g_mu.dead()) return;
@@ -1817,7 +1827,7 @@ userplugins::Host user_plugin_host() {
         bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
         bool waiting = false;
         ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting);
-        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : "", waiting ? "1" : ""})), nullptr, false);
+        about = json::parse(json_from_js(call_through("endUser", {ok ? "1" : "", waiting ? "1" : ""}, p.before.size() + p.replaces.size())), nullptr, false);
         // endUser discarded a pending load with no definitions, keeping any previously loaded version.
         if (ok && waiting && (!about.is_array() || about.empty())) {
             problem = "a top-level await is still pending before definePlugin. Call definePlugin first and wait in start().";
@@ -1846,8 +1856,7 @@ userplugins::Host user_plugin_host() {
     };
     h.changed = [] { user_questions_changed(); };
     h.unload = [](const std::vector<std::string>& names) {
-        JsScope one(3000);
-        call_cinder("removeUsers", {json(names).dump(-1, ' ', false, json::error_handler_t::replace)});
+        call_through("removeUsers", {json(names).dump(-1, ' ', false, json::error_handler_t::replace)}, names.size());
     };
     h.work = user_plugins_work;
     h.clock = [] { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); };

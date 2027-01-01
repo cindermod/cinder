@@ -542,6 +542,7 @@
     // What a file of the user's registers while it loads belongs to no plugin yet. When its plugin is taken away, or a newer
     // file takes its place, that goes too.
     let loadingFile = null;            // { fns, timers, load } between beginUser and endUser
+    let ending = null;                 // what endUser still has to do: { file, next, gone, commit }
     const fileOf = new Map();          // plugin -> { fns: WeakSet, timers }
     const isOf = (fn, name) => (ownerOf(fn) === name || !!fileOf.get(name)?.fns.has(fn));
     // A badge or an override can be added without a callback, or with a
@@ -3481,19 +3482,21 @@
             nativeLoad++;
             nativeOfFile = null;
             loadingFile = { fns: [], timers: [], load: nativeLoad };
+            ending = null;
         },
+        // The stop() of a plugin from before can use up the time for this. Called again then, it goes on from there.
         endUser(ok = "1", pending = "") {
-            const { fns, timers: ids, load } = loadingFile ?? { fns: [], timers: [] };
+            ending ??= { file: loadingFile ?? { fns: [], timers: [] }, next: staged, gone: [...olds] };
+            const { file: { fns, timers: ids, load }, next, gone } = ending;
             loadingFile = null;
-            const next = staged;
             staged = null;
             // An empty staged list is a valid result only when evaluation has finished. Decide before
             // replacing the old version, so a failed load uses the same cleanup as an exception.
-            const commit = ok === "1" && !(pending === "1" && next?.length === 0);
+            const commit = ending.commit ??= ok === "1" && !(pending === "1" && next?.length === 0);
             if (next && commit) {
-                for (const name of olds) if (next.some(([p]) => p.name === name)) forget(name, true); else removeUser(name);
-                for (const [p, hides] of next) {
-                    const known = olds.has(p.name);
+                for (; gone.length; gone.shift()) if (next.some(([p]) => p.name === gone[0])) forget(gone[0], true); else removeUser(gone[0]);
+                for (; next.length; next.shift()) {
+                    const [p, hides] = next[0], known = olds.has(p.name);
                     place(p, hides, !known && byName.has(p.name));
                     if (known) defining.push(p.name);
                 }
@@ -3510,7 +3513,7 @@
                 fileOf.set(nobody, file);
                 forget(nobody);
             }
-            defining = null;
+            defining = ending = null;
             declaredNative.clear();
             replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
