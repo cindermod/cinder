@@ -784,24 +784,24 @@ def test_the_sources_in_the_linux_bundle_are_this_commits(tmp_path):
     name = "cinder-linux-x86_64.tar.gz"
     path = str(tmp_path / name)
 
-    def warns(head=HEAD, **changed):
+    def warns(head=HEAD, changed=()):
         with tarfile.open(path, "w:gz") as t:
-            for n, data in (linux_sources() | {"VERSION": b"", **changed}).items():
+            for n, data in (linux_sources() | {"VERSION": b""} | dict(changed)).items():
                 info = tarfile.TarInfo(n)
                 info.size = len(data)
                 t.addfile(info, io.BytesIO(data))
         return release.linux_source_warnings({name: path}, head)
 
-    assert warns() == [] and warns(head=None) == [] and release.linux_source_warnings({}, HEAD) == []
+    assert warns() == [] and release.linux_source_warnings({name: path}, None) == [] and release.linux_source_warnings({}, HEAD) == []
     for n in ("patcher/linux.py", "patcher/updater.py", "LICENSE", "THIRD_PARTY_NOTICES.md"):
-        [w] = warns(**{n: linux_sources()[n] + b"\n"})
+        [w] = warns(changed={n: linux_sources()[n] + b"\n"})
         assert w.startswith(f"{name}: not the files of commit {HEAD[:12]}: {n} ("), w
     [w] = warns(head="0" * 40)      # (a commit that isn't here)
     assert "patcher/linux.py" in w
     # such a bundle stops a draft: the plan has it among its warnings
     dist, compat = fake_dist(str(tmp_path / "a"), names=[LINUX])
     with tarfile.open(os.path.join(dist, LINUX)) as t:
-        files = {m.name: t.extractfile(m).read() for m in t.getmembers()}
+        files = {m.name: (t.extractfile(m) or io.BytesIO()).read() for m in t.getmembers()}
     with tarfile.open(os.path.join(dist, LINUX), "w:gz") as t:
         for n, data in (files | {"patcher/linux.py": b"# made up\n"}).items():
             info = tarfile.TarInfo(n)
