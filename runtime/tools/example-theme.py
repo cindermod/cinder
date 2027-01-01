@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws an example theme with icons ("Embers"): a folder, and the same as a .ctheme. Everything in it is made here.
+"""Makes an example theme with icons and sounds ("Embers"): a folder, and the same as a .ctheme. Everything in it is made here.
 
     python runtime/tools/example-theme.py OUT-FOLDER
 """
@@ -57,17 +57,47 @@ def dot(color):
     return png(lambda x, y: (*color, max(0, min(255, round((0.95 - math.hypot(x, y)) * 128 * 4)))))
 
 
+RATE = 48000
+
+
+def wav(seconds, notes):
+    """A sound from notes (start in seconds, pitch in Hz, length in seconds, strength): bells that fade out."""
+    samples = [0.0] * int(RATE * seconds)
+    for start, pitch, length, strength in notes:
+        first = int(start * RATE)
+        for i in range(min(int(length * RATE), len(samples) - first)):
+            t = i / RATE
+            fade = min(1, t / 0.004) * math.exp(-5 * t / length) * min(1, (length - t) / 0.01)
+            samples[first + i] += strength * fade * (math.sin(2 * math.pi * pitch * t) + 0.3 * math.sin(4 * math.pi * pitch * t))
+    data = b"".join(struct.pack("<h", round(max(-1, min(1, x)) * 32767)) for x in samples)
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(data), b"WAVE", b"fmt ", 16, 1, 1, RATE, RATE * 2, 2, 16, b"data", len(data)) + data
+
+
+def sounds():
+    low, mid, high = 392.0, 523.25, 784.0
+    return {
+        "message": wav(0.5, [(0, mid, 0.4, 0.3), (0.08, high, 0.4, 0.3)]),
+        "ring": wav(2, [(k * 0.25, p, 0.5, 0.3) for k, p in enumerate((low, mid, high, mid, low, mid, high))]),
+        "join": wav(0.6, [(0, low, 0.3, 0.3), (0.12, high, 0.45, 0.3)]), "leave": wav(0.6, [(0, high, 0.3, 0.3), (0.12, low, 0.45, 0.3)]),
+        "mute": wav(0.3, [(0, low, 0.28, 0.35)]), "unmute": wav(0.3, [(0, mid, 0.28, 0.35)]),
+        "deafen": wav(0.4, [(0, mid, 0.2, 0.3), (0.1, low / 2, 0.28, 0.4)]), "undeafen": wav(0.4, [(0, low / 2, 0.2, 0.4), (0.1, mid, 0.28, 0.3)]),
+        "ptt": wav(0.08, [(0, high, 0.07, 0.3)]), "ptt-release": wav(0.08, [(0, low, 0.07, 0.3)]),
+    }
+
+
 def files():
     warm, gold = (255, 196, 64), (226, 62, 24)
+    made = sounds()
     icons = {
         "taskbar": ember(warm, gold), "badge": dot((255, 138, 30)),
         "tray": ember(warm, gold), "tray-unread": ember(warm, gold, (255, 255, 255)),
         "tray-call": ember((180, 255, 150), (20, 150, 70)), "tray-speaking": ember((235, 255, 170), (110, 220, 60)),
         "tray-muted": ember((205, 205, 210), (105, 105, 115)), "tray-deafened": ember((255, 130, 130), (150, 20, 40)),
     }
-    theme = {"format": 1, "name": "Embers", "author": "Cinder", "description": "An example: icons for the taskbar and the tray.",
-             "icons": {name: f"icons/{name}.png" for name in icons}}
-    return {"theme.json": json.dumps(theme, indent=2).encode() + b"\n", **{f"icons/{n}.png": data for n, data in icons.items()}}
+    theme = {"format": 1, "name": "Embers", "author": "Cinder", "description": "An example: icons for the taskbar and the tray, and sounds.",
+             "icons": {name: f"icons/{name}.png" for name in icons}, "sounds": {name: f"sounds/{name}.wav" for name in made}}
+    return {"theme.json": json.dumps(theme, indent=2).encode() + b"\n", **{f"icons/{n}.png": data for n, data in icons.items()},
+            **{f"sounds/{n}.wav": data for n, data in made.items()}}
 
 
 def main():
@@ -82,7 +112,7 @@ def main():
     with zipfile.ZipFile(out / "Embers.ctheme", "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in made.items():
             z.writestr(name, data)
-    print(f"{out / 'Embers'} and {out / 'Embers.ctheme'}: {len(made) - 1} pictures, {sum(map(len, made.values()))} bytes")
+    print(f"{out / 'Embers'} and {out / 'Embers.ctheme'}: {len(made) - 1} pictures and sounds, {sum(map(len, made.values()))} bytes")
 
 
 if __name__ == "__main__":
