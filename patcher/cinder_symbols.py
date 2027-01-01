@@ -349,12 +349,12 @@ GROUPS = [
         ("voice_sound_play", "w", ""),
         ("voice_sound_loop", "w", ""),
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
-        ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
-        ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
-        ("masked_link_domain_trusted_ret2", "w", ""),  # a return address, not a function (2.0.101989)
-        ("masked_link_download_warning", "w", ""),     # alwaysTrust
-        ("masked_link_download_ret", "w", ""),         # a return address, not a function
-        ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
+        ("masked_link_domain_trusted", "wl", ""),      # alwaysTrust
+        ("masked_link_domain_trusted_ret", "wl", ""),  # a return address, not a function
+        ("masked_link_domain_trusted_ret2", "wl", ""),  # a return address, not a function (2.0.101989)
+        ("masked_link_download_warning", "wl", ""),    # alwaysTrust
+        ("masked_link_download_ret", "wl", ""),        # a return address, not a function
+        ("masked_link_download_attachment_ret", "wl", ""),  # a return address, not a function
         ("pending_friends_row", "w", ""),              # noPendingCount
         ("pending_home_total", "w", ""),
         ("message_requests_count", "w", ""),
@@ -434,6 +434,12 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "masked_link_domain_trusted",
+    "masked_link_domain_trusted_ret",
+    "masked_link_domain_trusted_ret2",
+    "masked_link_download_warning",
+    "masked_link_download_ret",
+    "masked_link_download_attachment_ret",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

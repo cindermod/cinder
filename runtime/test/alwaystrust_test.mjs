@@ -28,7 +28,7 @@ check("native side registered and gated under the plugin's name and its settings
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 for (const sym of ["masked_link_domain_trusted", "masked_link_download_warning"])
     check(`${sym}: hooked by the plugin and declared for the patcher (optional)`,
-        [native.includes(`cinder_hook("${sym}", `), decls.includes(`("${sym}", "w", "")`)], [true, true]);
+        [native.includes(`cinder_hook("${sym}", `), decls.includes(`("${sym}", "wl", "")`)], [true, true]);
 // The dialog's "trust this domain" asks the same check before saving the domain: only getOnClick's
 // calls (their return addresses; a second one on 2.0.101989) are answered, and the hook needs the
 // first to be installed. The trusted-protocol check is not hooked (Vencord leaves it alone).
@@ -36,7 +36,7 @@ check("domain: only getOnClick's calls of the domain check are answered",
     [native.includes(`g_domain_ret = cinder_symbol_opt("masked_link_domain_trusted_ret");`),
         native.includes(`g_domain_ret2 = cinder_symbol_opt("masked_link_domain_trusted_ret2");`),
         /if \(g_domain_ret\)\s*cinder_hook\("masked_link_domain_trusted"/.test(native),
-        decls.includes(`("masked_link_domain_trusted_ret", "w", "")`), decls.includes(`("masked_link_domain_trusted_ret2", "w", "")`),
+        decls.includes(`("masked_link_domain_trusted_ret", "wl", "")`), decls.includes(`("masked_link_domain_trusted_ret2", "wl", "")`),
         native.includes(`return g_orig_trusted(ctx, url, url_len, key);`), /cinder_hook\("masked_link_trusted"/.test(native)],
     [true, true, true, true, true, true, false]);
 // file: as in Vencord, getOnClick's and the attachment classifier's calls of the download check are
@@ -44,9 +44,9 @@ check("domain: only getOnClick's calls of the domain check are answered",
 // other callers keep Phoenix's answer. Without either return address the hook is not installed.
 check("file: getOnClick's and the attachment classifier's calls of the download check are answered, nothing else",
     [native.includes(`g_download_ret = cinder_symbol_opt("masked_link_download_ret");`),
-        decls.includes(`("masked_link_download_ret", "w", "")`)
+        decls.includes(`("masked_link_download_ret", "wl", "")`)
             && native.includes(`g_download_attachment_ret = cinder_symbol_opt("masked_link_download_attachment_ret");`)
-            && decls.includes(`("masked_link_download_attachment_ret", "w", "")`),
+            && decls.includes(`("masked_link_download_attachment_ret", "wl", "")`),
         /bool attachment = g_download_attachment_ret && from == g_download_attachment_ret;\s*if \(from == g_download_ret \|\| attachment\) \{\s*if \(settings\(\) & kFile\) \{[\s\S]*?\);\s*uint64_t\* o = \(uint64_t\*\)out;[^\n]*\n\s*o\[0\] = ~0ull;\s*o\[1\] = 0;\s*o\[2\] = 0;\s*return out;/.test(native),
         /if \(g_download_ret \|\| g_download_attachment_ret\)\s*cinder_hook\("masked_link_download_warning"/.test(native),
         /RtlCaptureStackBackTrace|frame_above|click_classify_ret|attachment_click_ret/.test(native + decls)],
