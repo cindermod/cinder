@@ -197,6 +197,58 @@ static void chat_bar() {
     CHECK(!ui_inject_site_on("chatbar") && !ui_inject_can_write_draft());
 }
 
+// A thread open beside its channel: both panes go through the gift button's hook each time the window is drawn.
+static std::vector<std::pair<uint64_t, bool>> g_told;
+static void two_panes() {
+    static uint8_t type[16], panes[2][0x2000];
+    const uint64_t ids[] = {1400000000000000001ull, 1400000000000000002ull};
+    memset(type, 0xab, sizeof type);
+    for (int i = 0; i < 2; i++) {
+        panes[i][0] = 1;
+        memcpy(panes[i] + 8, &ids[i], 8);
+        memcpy(panes[i] + g_pane_composer + kHandleTypeId, type, 16);
+    }
+    g_composer_type = type;
+    g_entity_read = nullptr;
+    g_pane_layout_bad = false;
+    g_panes = {};
+    g_chat_orig[0] = (ChatFn)&button_stub;
+    alignas(16) uint8_t out[0x40];
+    const auto draw = [&](int i) { ((ChatFn)chat_hook_for(0))(out, panes[i], nullptr, nullptr, 0); };
+    ui_inject_set_channel_listener([](uint64_t id, bool pointed) { g_told.push_back({id, pointed}); });
+    g_told.clear();
+    using Told = std::vector<std::pair<uint64_t, bool>>;
+    for (int n = 0; n < 500; n++) { draw(0); draw(1); }
+    CHECK((g_told == Told{{ids[0], false}, {ids[1], false}}));   // each as it opens, and nothing in 1000 draws
+    const int channel = g_panes.find(ids[0]), thread = g_panes.find(ids[1]);
+    CHECK(channel >= 0 && thread >= 0 && channel != thread);
+    g_told.clear();
+    g_clicks.clear();
+    for (int n = 0; n < 10; n++) { kHoverIn[channel](7, true); draw(0); draw(1); kHoverIn[channel](7, false); }
+    CHECK((g_told == Told{{ids[0], true}}));                     // pointed at a button of the channel's ten times
+    kPressIn[channel](7, 0, 1);
+    kPressIn[channel](7, 0, 1);
+    CHECK((g_told == Told{{ids[0], true}, {ids[0], false}}));    // a click counts for the open channel, once
+    ui_inject_channel_again();
+    draw(1);
+    draw(0);
+    CHECK(g_told.size() == 3 && g_told.back() == (std::pair<uint64_t, bool>{ids[0], false}));   // asked again: the one in use
+    // A text waits for its own pane, whichever is drawn first.
+    CHECK(ui_inject_append_draft("x", std::to_string(ids[1])) && ui_inject_append_draft("y", "") && !ui_inject_append_draft("z", "15"));
+    CHECK(g_pending.size() == 2 && g_pending[0].pane == panes[1] && g_pending[1].pane == panes[0]);
+    draw(0);
+    CHECK(g_pending.size() == 1 && g_pending[0].text == "x");
+    draw(1);
+    CHECK(g_pending.empty());
+    ui_inject_set_channel_listener(nullptr);
+    g_panes = {};
+    g_pane_channel = 0;
+    g_composer_type = nullptr;
+    g_chat_orig[0] = nullptr;
+    g_clicks.clear();
+    g_logs.clear();
+}
+
 // The message box's text: where RichTextState keeps it is read from set_text's own code. The bytes are Discord's.
 static uint8_t g_state[0x100];
 static uint8_t* state_stub(const void*, void*) { return g_state; }
@@ -376,6 +428,7 @@ int main() {
 
     node_places();
     chat_bar();
+    two_panes();
     message_box();
 
     printf("accountpanel_native_test: %d checks, %d failed\n", g_checks, g_bad);
