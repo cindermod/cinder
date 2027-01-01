@@ -90,6 +90,7 @@ MsgLogStats g_stats;
 std::string g_self_id;
 std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (msglog_mark_own_delete)
 std::unordered_set<std::string> g_own_gone;      // those of them Phoenix has dropped its copy of (msglog_keep_own)
+std::unordered_set<std::string> g_own_early;     // the gateway's MESSAGE_DELETE came before the answer (msglog_own_answered)
 bool g_keeps_own = false;                        // msglog_set_keeps_own
 // Channel id -> its parent (a channel's category, a thread's channel), from READY and the channel
 // events: Vencord's ignoreChannels also ignores a channel whose parent is listed.
@@ -649,6 +650,10 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     g_stats.deletes_logged++;
     if (c->full.value("_cinder_deleted", false)) return {};
     json d = deleted_message(id, c);
+    if (own && !g_keeps_own) {
+        if (g_own_early.size() > 500) g_own_early.clear();
+        g_own_early.insert(id);
+    }
     json out = {{"t", gone ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
     if (frame.contains("s")) out["s"] = frame["s"];
     g_stats.frames_rewritten++;
@@ -1299,6 +1304,16 @@ void msglog_mark_own_delete(const std::string& id) {
     g_own_deletes.insert(id);
 }
 
+std::string msglog_own_answered(const std::string& id) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_own_early.erase(id) || g_keeps_own) return {};
+    Cached* c = find(id);
+    if (!c || !c->full.value("_cinder_deleted", false)) return {};   // cleared meanwhile
+    json d = clean(c->full);
+    d["content"] = content_for(id, c, c->full.value("_cinder_marked", false) && !c->full.value("_cinder_hl_off", false));
+    return dump_frame("MESSAGE_CREATE", d);
+}
+
 void msglog_set_keeps_own(bool on) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_keeps_own = on;
@@ -1342,6 +1357,8 @@ json h_version(const json& args) { return msglog_entries_version(arg_id(args)); 
 json h_remember(const json& args) { if (args.is_array() && !args.empty()) msglog_remember(args[0], args.size() > 1 && args[1] == true); return nullptr; }
 // ownDelete(messageId): the user is deleting the message (index.tsx's httpRequest).
 json h_own_delete(const json& args) { msglog_mark_own_delete(arg_id(args)); return nullptr; }
+// ownDeleted(messageId): Discord's answer to that came, and Phoenix has dropped its copy.
+json h_own_deleted(const json& args) { send(msglog_own_answered(arg_id(args))); return nullptr; }
 // guardOutgoing(method, path, body): the body without Cinder's history text, or null if unchanged.
 json h_guard(const json& args) {
     if (!args.is_array() || args.size() < 3 || !args[0].is_string() || !args[1].is_string()) return nullptr;
@@ -1357,6 +1374,7 @@ NativeHelper h4{"MessageLogger", "entries", h_entries, true};
 NativeHelper h8{"MessageLogger", "entriesVersion", h_version, true};
 NativeHelper h5{"MessageLogger", "remember", h_remember, true};
 NativeHelper h6{"MessageLogger", "ownDelete", h_own_delete, true};
+NativeHelper h9{"MessageLogger", "ownDeleted", h_own_deleted, true};
 NativeHelper h7{"MessageLogger", "guardOutgoing", h_guard, true};
 } // namespace
 
