@@ -84,6 +84,8 @@ function rulesFrom(data: ClearUrlsData) {
     return made;
 }
 
+const siteOf = (url: URL) => `${url.protocol}//${url.username}:${url.password}@${url.host}`;
+
 const settings = definePluginSettings({
     status: {
         type: OptionType.COMPONENT,
@@ -181,7 +183,8 @@ export default definePlugin({
         // Cheap way to check if there are any search params
         if (url.searchParams.entries().next().done) return match;
 
-        const before = url.href;
+        const before = url.href, site = siteOf(url);
+        let broken = false;
         // Check rules for each provider that matches
         this.rules.forEach(({ urlPattern, exceptions, rawRules, rules }) => {
             if (!urlPattern.test(url.href) || exceptions?.some(ex => ex.test(url.href))) return;
@@ -205,8 +208,12 @@ export default definePlugin({
             rawRules?.forEach(rawRule => {
                 cleanedUrl = cleanedUrl.replace(rawRule, "");
             });
-            url = new URL(cleanedUrl);
+            const cleaned = URL.canParse(cleanedUrl) ? new URL(cleanedUrl) : null;
+            if (cleaned) url = cleaned; else broken = true;
         });
+
+        // Cinder: a cleaned link goes to the same site, or it stays as it was typed.
+        if (broken || siteOf(url) !== site) return match;
 
         // Nothing to remove: the link stays as it was typed, in whatever form.
         return url.href === before ? match : url.toString();

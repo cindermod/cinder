@@ -79,6 +79,16 @@ answer = () => ["200", "", JSON.stringify({ providers: {
 await start(); await wait(0);
 check("only those with a pattern, without blank rules, and none without its exceptions", [send("https://example.test/?page=2&gone=1&keep=3"), await line()], ["https://example.test/?page=2&keep=3", false]);
 
+// ---- a cleaned link goes to the same site ----
+answer = () => ["200", "", JSON.stringify({ providers: {
+    host: { urlPattern: "shop\\.example", rawRules: ["\\.example(?=\\.)", "/r(?=/)"] }, port: { urlPattern: "port\\.test", rawRules: [":8080"] },
+    scheme: { urlPattern: "secure\\.test", rawRules: ["(?<=^http)s"] }, all: { urlPattern: "nothing\\.test", rawRules: ["https?://"] }, rest: { urlPattern: ".*", rules: ["utm_[a-z]+"] },
+} })];
+await start(); await wait(0);
+const SAME = ["https://shop.example.test/a?b=1&utm_x=2", "https://port.test:8080/?b=1&utm_x=2", "https://secure.test/?b=1&utm_x=2", "https://nothing.test/?b=1&utm_x=2"];
+check("a rule that would change where a link goes: the link stays as it was typed", SAME.map(send), SAME);
+check("... and in the path it is used", send("https://www.shop.example/r/a?b=1&utm_x=2"), "https://www.shop.example/a?b=1");
+
 // ---- when Discord is connected again, and when a link is sent ----
 for (const [name, does] of [["RESUMED", () => C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} }))], ["READY", () => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [], users: [], private_channels: [] } }))], ["a link is sent", () => send(DIRTY)]]) {
     answer = offline;
