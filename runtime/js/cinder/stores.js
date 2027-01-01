@@ -1277,6 +1277,8 @@ let besideChannelId = undefined;   // that thread or post
 C.paneChannel = id => {
     const first = !paneKnown, before = [paneChannelId, besideChannelId];
     paneKnown = true;
+    pageOnly = false;
+    if (id !== paneChannelId) paneAt = Date.now();
     paneChannelId = id;
     if (!openKnown) { selectOpen(id, first); return; }
     if (id !== selectedChannelId) besideChannelId = id;
@@ -1300,10 +1302,52 @@ const selectOpen = (id, first) => {
     C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
     C.uiSchedule?.(true);   // it is on screen already
 };
+// On Windows the window's title says what is open (core/page_title.cpp), also where that has no chat pane:
+// "#general | server", "@name", "Friends", each with " - Discord" after it, or "Discord" alone. How the title of a group
+// DM looks is not known for certain, so a pane that has just opened, or whose channel the title names, is believed first.
+let pageTitle = null;
+let pageOnly = false;   // a page without a channel is open
+let paneAt = -Infinity;   // when the pane last changed its channel
+const PANE_FIRST_MS = 250;
+const personNames = id => { const u = users.get(id); return [nicknames.get(id), u?.global_name, u?.username]; };
+function titleNames(title, id) {
+    const c = channels.get(id);
+    if (!c) return false;
+    const guild = guilds.get(c.guild_id);
+    if (guild) return title === `#${c.name} | ${guild.name}` || (!!c.parent_id && !!c.isThread?.() && titleNames(title, c.parent_id));
+    const people = (c.recipients ?? []).flatMap(personNames).filter(Boolean);
+    if (c.type === 1) return people.some(name => title === `@${name}`);
+    return c.name ? title === c.name : title.split(", ").some(name => people.includes(name));
+}
+function channelOfTitle(title) {
+    const found = [];
+    for (const g of guilds.values()) {
+        if (!title.endsWith(` | ${g.name}`)) continue;
+        for (const c of guildChannels.get(g.id)?.values() ?? []) if (title === `#${c.name} | ${g.name}`) found.push(c.id);
+    }
+    return found.length === 1 ? found[0] : undefined;
+}
+C.pageTitle = full => {
+    const title = /^(?:\(\d+\+?\) |[•●*] ?)?(?:(.*) - )?Discord$/s.exec(full);
+    if (!title || openKnown || (title[1] ?? "") === pageTitle) return;
+    pageTitle = title[1] ?? "";
+    const channel = /^[#@]/.test(pageTitle) || pageTitle.includes(" | ");
+    if (Date.now() - paneAt < PANE_FIRST_MS || titleNames(pageTitle, selectedChannelId)) return;
+    if (!channel && !titleNames(pageTitle, paneChannelId)) {
+        pageOnly = true;
+        selectOpen(undefined, false);
+        return;
+    }
+    pageOnly = false;
+    // (a channel not found by its name is told by its pane)
+    const id = channelOfTitle(pageTitle) ?? (titleNames(pageTitle, paneChannelId) ? paneChannelId : undefined);
+    if (id !== undefined) selectOpen(id, false);
+};
 // Once the pane has said which channel is open, traffic no longer moves the selection, but it can
 // still name the guild: the pane reports its cached channel before READY, when the channel's guild
 // isn't known yet.
 const selectFromTraffic = (channelId, guildId) => {
+    if (pageOnly) return;
     if (!paneKnown && !openKnown) C.setSelected(channelId, guildId);
     else if (guildId && !selectedGuildId && String(channelId) === String(selectedChannelId)) { selectedGuildId = guildId; currentGuildId(); }
 };

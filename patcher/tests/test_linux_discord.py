@@ -853,6 +853,34 @@ def test_a_broken_or_wicked_package():
             assert not os.path.exists(os.path.join(h.t, "evil"))
 
 
+def test_links_of_a_package_are_followed_before_something_is_written():
+    def link(name, to):
+        info = tarfile.TarInfo("files/" + name)
+        info.type, info.linkname = tarfile.SYMTYPE, to
+        return info
+
+    def unpacked(t, *extra):
+        with open(os.path.join(t, "p"), "wb") as f:
+            f.write(package(b"program", extra=extra))
+        LD.unpack(os.path.join(t, "p"), ["cat"], os.path.join(t, "a", "new"))
+        return os.path.join(t, "a", "new")
+    up, out = link("d/e/up", ".."), link("out", "d/e/up/../..")
+    for extra in ([up, out, tarfile.TarInfo("files/out/evil")], [up, out, tarfile.TarInfo("files/out/evil/x")], [up, out], [out, up]):
+        with tempfile.TemporaryDirectory() as t:
+            try:
+                unpacked(t, *extra)
+            except LD.BadPackage as e:
+                assert "out of its folder" in str(e) or "outside its folder" in str(e), e
+            else:
+                raise AssertionError([m.name for m in extra])
+            assert os.listdir(os.path.join(t, "a")) == ["new"]
+    with tempfile.TemporaryDirectory() as t:   # links that stay inside are kept, also below a folder that is a link itself
+        os.mkdir(os.path.join(t, "real"))
+        os.symlink("real", os.path.join(t, "a"))
+        new = unpacked(t, link("lib/x.so", "x.so.1"), tarfile.TarInfo("files/lib/x.so.1"), link("lib64", "lib"), tarfile.TarInfo("files/lib64/y"))
+        assert os.readlink(os.path.join(new, "lib/x.so")) == "x.so.1" and sorted(os.listdir(os.path.join(new, "lib"))) == ["x.so", "x.so.1", "y"]
+
+
 def test_a_decoder_that_fails():
     with home(mode="auto") as h, mock.patch.object(LD, "decoder", lambda folder: ["sh", "-c", "cat; exit 3"]):
         h.server.offer(NEW, fresh(NEW))
@@ -2081,6 +2109,7 @@ def launch(h, state=None, end=None, age=0, discord="exit 0", wait=None, **consts
         launcher = linux.write_launcher(conf, h.root)
     h.put("data/runtime/stamp", linux.stamp(conf["phoenix"], conf["runtime"]))
     h.put("data/runtime/libcinder.so", "")
+    h.put("data/runtime/vp-symbols.json", "{}")
     if state is not None:
         t = time.time() - age
         os.utime(h.put("data/discord.json", json.dumps({"state": state}, indent=1)), (t, t))

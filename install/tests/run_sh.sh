@@ -115,6 +115,10 @@ lacks linux-no-phoenix "privacy notes"   # nobody is there to ask
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
 has linux-no-phoenix "Discord shows \"No Access\" after you log in"
+has linux-no-phoenix "Cinder lets you in there where it can. To keep that page: cinder --app-access off"
+lacks linux-no-phoenix "Cinder can't grant access"
+has macos-no-phoenix "Cinder can't grant access. Your regular Discord keeps working either way."
+lacks macos-no-phoenix "--app-access"
 has linux-no-phoenix "can put your account at risk"
 lacks linux-no-phoenix "DiscordPhoenixPatcher"
 has linux-no-phoenix "Open Discord from your app menu."
@@ -468,7 +472,7 @@ for np_n in 1 2 3; do
    mkdir -p "$np_venv/bin" "$np_bin"
    echo 0 >"$np_bin/probes"
    printf '#!/bin/sh\necho used >>"%s/marker"\n' "$np_venv" >"$np_venv/bin/python"
-   printf '#!/bin/sh\nif [ "$*" = "-c import brotli" ]; then\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit\nfi\nexec "%s" "$@"\n' \
+   printf '#!/bin/sh\ncase "$*" in "-c "*"; import brotli")\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit ;;\nesac\nexec "%s" "$@"\n' \
       "$np_bin" "$np_bin" "$np_n" "$np_real" >"$np_bin/python3"
    chmod +x "$np_venv/bin/python" "$np_bin/python3"
    echo untouched >"$np_venv/marker"

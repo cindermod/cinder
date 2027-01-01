@@ -62,14 +62,14 @@ Use this format for a new theme. This one has a dark and a light part:
     {
       "base": "dark",
       "colors": {
-        "chat-background": "#2b2430",
+        "background-base-lower": "#2b2430",
         "text-default": "#f0e6ea"
       }
     },
     {
       "base": "light",
       "colors": {
-        "chat-background": "#fff8f2",
+        "background-base-lower": "#fff8f2",
         "text-default": "#3b2c33"
       }
     }
@@ -116,7 +116,7 @@ Cinder can also read Vencord theme files. It uses the colour variables and ignor
 }
 
 .theme-dark {
-  --chat-background: #2b2430;
+  --background-base-lower: #2b2430;
   --text-default: #f0e6ea;
 }
 ```
@@ -141,7 +141,9 @@ These names work in a .json theme too. `--brand-experiment` and `--brand-500` bo
 
 Discord has more than 700 colour names. These are the most useful ones.
 
-**Checked** means that Cinder's own code uses this colour, so we know what it does. We've described the others based on their names. If one does something else, please [open an issue on GitHub](https://github.com/cindermod/cinder/issues).
+**Checked** means that Cinder's own code uses this colour, so we know what it does.
+
+We looked at the large backgrounds in Discord on Linux. We've described the others based on their names. If one does something else, please [open an issue on GitHub](https://github.com/cindermod/cinder/issues).
 
 [names]
 
@@ -173,6 +175,10 @@ The Themes page shows how many colours each theme has and what Cinder couldn't u
 ### My theme isn't in the list
 
 The file name has to end in `.json` or `.css`. Put the file directly in the themes folder, because Cinder doesn't look in subfolders.
+
+### The large areas keep Discord's colours
+
+You may have one of Nitro's colour themes on. Discord then draws its gradient over the server list, the channels and the chat. Choose a plain theme, such as Dark, in Discord's Appearance settings.
 
 ### Two themes at once
 

@@ -131,7 +131,9 @@ std::string Zip::open(Kind kind) {
             if (of_macos(path)) continue;
             const bool image = path == "preview.png" || (path.starts_with("icons/") && path.ends_with(".png"));
             const bool sound = path.starts_with("sounds/") && (path.ends_with(".wav") || path.ends_with(".mp3"));
-            if (path != "theme.json" && !image && !sound) return "unexpected file in the theme.";
+            const bool art = path.starts_with("art/") && (path.ends_with(".json") || path.ends_with(".png"));
+            const bool behind = path.starts_with("assets/") && (path.ends_with(".png") || path.ends_with(".jpg") || path.ends_with(".jpeg") || path.ends_with(".gif"));
+            if (path != "theme.json" && !image && !sound && !art && !behind) return "unexpected file in the theme.";
             const size_t limit = path == "theme.json" ? 256 * 1024 : 2 * 1024 * 1024;
             if (e.size > limit) return kTooBig;
             files_.emplace(path, e);
@@ -178,6 +180,16 @@ bool Zip::read(const std::string& path, std::string& out) {
     problem_ = unpack(it->first, it->second, out);
     if (!problem_.empty()) out.clear();
     return problem_.empty();
+}
+
+std::string Zip::read_one(const std::string& path, size_t max, std::string& out) {
+    if (!problem_.empty()) return "could not be read";
+    const auto it = files_.find(root_ + lower(path));
+    if (it == files_.end()) return "the file isn't there";
+    if (it->second.size > max || it->second.size > left_) return "too big";
+    if (unpack(it->first, it->second, out).empty()) return "";
+    out.clear();
+    return "damaged in the zip";
 }
 
 std::string Zip::unpack(const std::string& name, const Entry& e, std::string& out) {

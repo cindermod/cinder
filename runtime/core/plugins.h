@@ -88,6 +88,12 @@ struct PluginDef {
     std::shared_ptr<const std::string> removal;
     const char* siblings = nullptr;   // names shown on the removal prompt
     const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
+    // The user's plugins folder has this plugin of Cinder's too, whole or in part: which one is used, in a sentence; the
+    // button for the other one, or null; the rest, in lines. swap_mine: the user's is used.
+    const char* swap = nullptr;
+    const char* swap_button = nullptr;
+    const char* swap_details = nullptr;
+    bool swap_mine = false;
     const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
     const char* cpp_button = nullptr;
     bool cpp_bad = false, cpp_ask = false;   // cpp_ask: cpp is the question before a build
@@ -207,6 +213,8 @@ inline PluginList cinder_plugins() { return {}; }
 const char* cinder_plugin_text(const std::string& s);
 // The plugin of that name is this one from now on, or it is new.
 void cinder_plugin_put(const PluginDef& def);
+// Another number after each change of the list above, for a window that draws it only when something is new. Any thread.
+uint64_t cinder_plugins_generation();
 // Adds a plugin defined at runtime (JS plugins).
 void cinder_register_plugin(const PluginDef& def);
 // What the hooks that went in mean for a registered plugin (js/cinder.js hostReady): its off, or its part and note.

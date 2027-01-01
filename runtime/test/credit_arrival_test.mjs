@@ -36,8 +36,34 @@ await bundle("cinder/credits", { plugins: [{
 }] });
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-const show = () => provider().get("credit:0:name")?.().user.username;
+const name = () => provider().get("credit:0:name")?.().user.username;
+// ---- a start asks nobody: only the open page does
 C.prepareCredits(id);
+check("at a start: nobody is asked", [name(), calls], [undefined, 0]);
+now += 3_601_000;
+changed();
+check("nor later, while the page stays closed", [name(), calls], [undefined, 0]);
+globalThis.creditStubs.local = { id, username: "known", avatar: "a" };
+check("somebody who is known already is ready without a request", [name(), calls], ["known", 0]);
+globalThis.creditStubs.local = undefined;
+generation++;
+scheduled = 0;
+C.creditsShown();
+check("the page opens: the cards are made again at once", scheduled, 1);
+check("... and who is missing is asked for, once", [name(), name(), calls], [undefined, undefined, 1]);
+C.creditsShown();
+check("drawing the page again changes nothing", [scheduled, calls], [1, 1]);
+generation++;
+check("another account: nobody is asked until the page is seen again", [name(), calls], [undefined, 1]);
+scheduled = calls = 0;
+
+// ---- the page is open from here on
+const show = () => {
+    const before = scheduled;
+    C.creditsShown();
+    scheduled = before;
+    return name();
+};
 show();
 certain = false;
 answer({ id, username: "late" });

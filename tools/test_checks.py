@@ -109,15 +109,14 @@ def planned(*files, gone=()):
 
 
 def test_only_independent_github_files_skip_the_workers():
-    for path in (".github/workflows/discord-events.yml", ".github/workflows/discord-push.yml", ".github/dependabot.yml",
-                 ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/new.yaml", ".github/pull_request_template.md"):
+    for path in (".github/dependabot.yml", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/new.yaml", ".github/pull_request_template.md"):
         assert not planned(path) and not planned(gone=[path]), path
-    notify = ".github/workflows/discord-push.yml"
-    for path in (notify + ".old", ".github/actions/run/action.yml", ".github/ISSUE_TEMPLATE/test.py", ".github/workflows/new.yml"):
-        assert set(picked(path, gone=[notify])) == set(checks.tests()), path
-    assert set(picked(notify, gone=["launcher/gone.py"])) == set(checks.tests())
-    assert planned("launcher/cinder.py", notify) == planned("launcher/cinder.py")
-    assert planned("website/app/page.tsx", gone=[notify]) == {"website", "lint"}
+    form = ".github/ISSUE_TEMPLATE/bug.yml"
+    for path in (form + ".old", ".github/actions/run/action.yml", ".github/ISSUE_TEMPLATE/test.py", ".github/workflows/new.yml"):
+        assert set(picked(path, gone=[form])) == set(checks.tests()), path
+    assert set(picked(form, gone=["launcher/gone.py"])) == set(checks.tests())
+    assert planned("launcher/cinder.py", form) == planned("launcher/cinder.py")
+    assert planned("website/app/page.tsx", gone=[form]) == {"website", "lint"}
     assert planned(".github/workflows/website.yml") == {"website"}
 
 
@@ -812,14 +811,54 @@ def test_sh_tests_run_side_by_side(monkeypatch, capsys):
     most.clear()
     monkeypatch.setattr(checks, "start", lambda *a: start(*a, meet=False))
     checks.run(shell, 1)
-    checks.run(["tools/test_checks.py", "tools/test_version.py"], 1, at_once=3)      # only sh tests
+    checks.run(["tools/test_checks.py", "tools/test_version.py"], 1)
     assert set(most) == {1}
     assert len(checks.run(shell, 1, within=-1, at_once=3)[0]) == 6 and len(most) == 8      # the time was over
     capsys.readouterr()
 
 
-def test_after_ctrl_c_no_other_test_starts(monkeypatch, capsys):
-    shell = [t for t, kind in checks.tests().items() if kind == "sh"][:20]
+def test_python_files_run_side_by_side(monkeypatch, capsys):
+    """Three at once really overlap, those in ALONE run with nothing beside them at the end, and each file runs once."""
+    alone = sorted(checks.ALONE)
+    others = [t for t, kind in checks.tests().items() if kind == "py" and t not in checks.ALONE and t not in checks.SLOWEST][:5]
+    picked, bad_one = [*alone, *others, checks.SLOWEST[0]], others[1]
+    together, busy, seen = threading.Barrier(3, timeout=20), [], []
+
+    def start(command, folder, seconds):
+        t = command[-1]
+        busy.append(t)
+        seen.append((t, len(busy)))
+        if t not in checks.ALONE:
+            together.wait()
+        busy.remove(t)
+        return (1, "why it failed\n1 failed in 0.1s") if t == bad_one else (0, "1 passed in 0.1s")
+
+    monkeypatch.setattr(checks, "why_not", lambda *args: None)
+    monkeypatch.setattr(checks, "start", start)
+    assert checks.run(picked, 1, at_once=3) == ([bad_one], [])
+    lines = capsys.readouterr().out.splitlines()
+    assert sorted(x.split()[3] for x in lines if x.startswith(("ok ", "FAILED "))) == sorted(picked) and "why it failed" in lines
+    assert sorted(t for t, _ in seen) == sorted(picked) and max(n for _, n in seen) == 3
+    assert seen[-len(alone):] == [(t, 1) for t in alone]
+
+
+def test_every_python_file_has_one_turn():
+    """Also one that no list knows, which is what a new file is. The slowest start first."""
+    new = "tools/test_that_is_new.py"
+    every = [*(t for t, kind in checks.tests().items() if kind == "py"), new]
+    (shared, side_by_side), (alone, one) = checks.turns("py", every, 3)
+    assert sorted([*shared, *alone]) == sorted(every) and (side_by_side, one) == (3, 1)
+    assert shared[:len(checks.SLOWEST)] == checks.SLOWEST and new in shared and set(alone) == checks.ALONE
+    assert checks.turns("py", every, 1) == [(every, 1)]           # one after another: nothing changes its place
+    assert checks.turns("py", [new], 3) == [([new], 3)] and checks.turns("py", alone, 3) == [(alone, 1)] and checks.turns("py", [], 3) == []
+    assert checks.turns("js", ["a"], 3) == [(["a"], 1)] and checks.turns("sh", ["a"], 3) == [(["a"], 3)]
+    assert not set(checks.SLOWEST) & checks.ALONE and {*checks.SLOWEST, *checks.ALONE} <= set(every)      # no entry outlives its test
+    assert len(set(checks.SLOWEST)) == len(checks.SLOWEST)
+
+
+@pytest.mark.parametrize("kind", ["sh", "py"])
+def test_after_ctrl_c_no_other_test_starts(monkeypatch, capsys, kind):
+    shell = [t for t, k in checks.tests().items() if k == kind][:20]
     started = []
 
     def start(command, folder, seconds):

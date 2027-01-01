@@ -2,6 +2,7 @@
 // unchanged into a userplugins folder. There it has to define the same as the one the build made: the same description
 // (__cinder.describe()), and the same fields, commands, menus and settings. In Cinder's real JS engine, with its limits.
 // Build and run: test\translate_test.cmd (after build.cmd), test/translate_test.sh (after build.sh). It opens nothing.
+#include "core/plugin_sources.h"
 #include "core/translate.h"
 #include "core/user_modules.h"
 #include "core/user_plugins.h"
@@ -258,6 +259,41 @@ int main(int argc, char** argv) {
         at = at > 60 ? at - 60 : 0;
         check(name + ": the copy defines the same", valid && a == b, "built " + a.substr(at, 200) + "\n     copy  " + b.substr(at, 200));
         same += valid && a == b;
+    }
+    {
+        // The same files as the build packed them (tools/embed_js.py). A folder with only one of them gets the others from there:
+        // the same files as the copy above, which defines the same.
+        userplugins::PluginSources sources(cinder_js_files);
+        check("the sources of every plugin are there", sources.size() == names.size(), std::to_string(sources.size()));
+        size_t parts = 0;
+        for (const std::string& name : names) {
+            const userplugins::Ours* ours = sources.in(name);
+            check(name + ": its source is there", ours && ours->folder == name);
+            if (!ours) continue;
+            bool same_files = true;
+            std::string plugin;
+            for (const auto& [file, text] : ours->files) {
+                std::string disk;
+                same_files = same_files && read(dir + "/" + name + "/" + file, disk) && userplugins::same_text(disk, text);
+                if (file.rfind("index.", 0) == 0) for (const auto& w : userplugins::written_plugins(text)) plugin = w.name;
+            }
+            check(name + ": ... the same as in plugins/", same_files);
+            check(name + ": ... under the plugin's name", ours->name == plugin && sources.named(plugin) == ours, ours->name + " and " + plugin);
+            const auto entry = std::find_if(entries.begin(), entries.end(), [&](const std::string& e) { return e.rfind(dir + "/" + name + "/", 0) == 0; });
+            const std::string key = entry->substr(dir.size() + 1), index = key.substr(name.size() + 1);
+            const userplugins::Plugin whole = userplugins::collect(dir, key, read);
+            for (const auto& [path, text] : whole.files) {
+                const std::string file = userplugins::path_in(whole, path);
+                const auto only = [&, one = path](const std::string& p, std::string& out) { return p == one && read(p, out); };
+                const userplugins::Plugin part = userplugins::collect(dir, key, only, ours, file != index);
+                bool all_there = part.files.size() == whole.files.size() && part.filled.size() + 1 == part.files.size() && !part.filled.count(file) && part.native == whole.native;
+                for (const auto& [p, t] : whole.files) all_there = all_there && part.files.count(p) && userplugins::same_text(part.files.at(p), t);
+                check(name + ": only " + file + " in the folder, and the rest is Cinder's", all_there);
+                parts++;
+            }
+        }
+        check("no such plugin", !sources.in("nobody") && !sources.named("Nobody") && sources.in("MESSAGELOGGER") == sources.named("MessageLogger"));
+        printf("single files: %zu\n", parts);
     }
     {
         // ... and without that file

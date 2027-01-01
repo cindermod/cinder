@@ -1,7 +1,7 @@
 #pragma once
 // Asset overrides: another file in place of one of Phoenix's embedded assets (its icons, lottie
 // animations, illustrations: "mana/status-idle.svg"), by path (core/asset_overrides.cpp,
-// js/@api/Assets.js). Windows only for now.
+// js/@api/Assets.js). On Linux only for a theme's login page for now: plugins' own (js/@api/Assets.js) aren't tried there.
 //
 // Phoenix rasterises an SVG once per path and size and keeps it, so an override reaches what is
 // loaded after it is in: plugins that change icons Phoenix draws from its first frame register
@@ -18,11 +18,16 @@ struct AssetOverride {
 };
 
 // Hooks the embedded asset lookup (patcher: sym_asset_embedded_get) with the native overrides.
-// Windows: before Phoenix's first frames (vpcore.cpp early_hooks).
+// Before Phoenix's first frames (vpcore.cpp: early_hooks on Windows, vp_main on Linux).
 void asset_overrides_install();
 // The overrides of JS plugins, as JSON {"<path>": {"path": "<embedded path>"} | {"data": "<file
 // contents>"}}, every one at once (they replace the JS ones before; the native ones stay). True
 // when the hook is on and took every one (a left-out one is logged with the reason).
 bool asset_overrides_set(const std::string& json);
+// A theme's own file for `path` (ui/theme_pages.cpp), or "" for none. A plugin's override of the same path goes before it.
+// Any thread. False when the hook isn't on or the change could not be applied.
+bool asset_overrides_theme(const std::string& path, const std::string& data);
+// Whether a file of Discord's is read from somewhere else now. Any thread, takes no lock.
+bool asset_overridden(const char* path, size_t len);
 // Whether the hook is on.
 bool asset_overrides_active();

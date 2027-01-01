@@ -66,6 +66,7 @@ std::vector<const Table*> g_retired;
 constexpr size_t kMaxRetired = 16;
 std::vector<Entry> g_js;                    // the JS overrides, as last set
 std::vector<Entry> g_native;                // the native ones whose plugin was on at install
+std::vector<Entry> g_theme;                 // those of the themes that are on
 
 const Entry* find(const Table* t, std::string_view path) {
     auto it = std::lower_bound(t->entries.begin(), t->entries.end(), path,
@@ -119,14 +120,15 @@ bool path_ok(const std::string& p) {
     return !p.empty() && p.size() <= kMaxPath && p.find('\0') == std::string::npos;
 }
 
-// The JS overrides and the native ones (a JS one wins for a path both name).
+// The JS overrides, the native ones and the themes' (for a path that two name, the one first in this order wins).
 const Table* make_table() {
     auto* t = new Table();
     for (const Entry& e : g_js) t->entries.push_back(e);
-    for (const Entry& n : g_native) {
-        bool taken = std::any_of(t->entries.begin(), t->entries.end(), [&](const Entry& e) { return e.path == n.path; });
-        if (!taken) t->entries.push_back(n);
-    }
+    for (const auto* more : {&g_native, &g_theme})
+        for (const Entry& n : *more) {
+            bool taken = std::any_of(t->entries.begin(), t->entries.end(), [&](const Entry& e) { return e.path == n.path; });
+            if (!taken) t->entries.push_back(n);
+        }
     std::sort(t->entries.begin(), t->entries.end(), [](const Entry& a, const Entry& b) { return a.path < b.path; });
     return t;
 }
@@ -194,6 +196,23 @@ bool asset_overrides_set(const std::string& json) {
     g_js = std::move(js);
     if (!g_on) return false;
     return publish() && dropped == 0;
+}
+
+bool asset_overrides_theme(const std::string& path, const std::string& data) {
+    if (!path_ok(path) || data.size() > kMaxData || !g_alloc) return false;
+    std::lock_guard<std::mutex> lk(g_set_mu);
+    std::erase_if(g_theme, [&](const Entry& e) { return e.path == path; });
+    if (!data.empty()) g_theme.push_back({path, "", data});
+    return g_on && publish();
+}
+
+bool asset_overridden(const char* path, size_t len) {
+    if (!g_any.load(std::memory_order_relaxed) || !path) return false;
+    g_readers.fetch_add(1);      // (as hook_get: the table stays for as long as this reads it)
+    const Table* t = g_table.load();
+    const bool there = t && find(t, std::string_view(path, len));
+    g_readers.fetch_sub(1);
+    return there;
 }
 
 bool asset_overrides_active() { return g_on; }

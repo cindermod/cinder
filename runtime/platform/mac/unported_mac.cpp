@@ -43,6 +43,8 @@ void modal_set_closed_listener(void (*)(const std::string&)) {}
 void modal_set_drawn_listener(void (*)(const std::string&)) {}
 // ui/themes.cpp (the Themes page is not borrowed on macOS)
 bool themes_ready() { return false; }
+bool themes_under_gradient(void*) { return false; }
+namespace theme_pages { bool server_open(bool) { return false; } }
 uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }
 bool themes_colour(const std::string&, uint32_t*) { return false; }
 void themes_on_colours(void (*)()) {}
@@ -53,7 +55,14 @@ std::vector<ThemeInfo> themes_list() { return {}; }
 void themes_set_enabled(const std::string&, bool) {}
 std::wstring themes_dir() { return {}; }
 std::string themes_defaults_json() { return {}; }
-int themes_set_plugin_colors(const std::string&, const std::vector<std::pair<std::string, uint32_t>>&, const std::vector<std::pair<std::string, uint32_t>>&) { return -1; }
+int themes_set_plugin_colors(const std::string&, const std::vector<std::pair<std::string, uint32_t>>&, const std::vector<std::pair<std::string, uint32_t>>&,
+                             const std::vector<std::pair<std::string, uint32_t>>&) { return -1; }
+void theme_icons_install() {}   // ui/theme_icons.cpp
+void theme_boost_install() {}   // ui/theme_boost.cpp
+const char* theme_boost_note(bool, bool) { return ""; }
+void theme_home_install() {}    // ui/theme_home.cpp
+const char* theme_home_note() { return ""; }
+void theme_sounds_install() {}
 // ui/spoilers.cpp
 bool spoilers_reveal(const std::vector<uint64_t>&) { return false; }
 // ui/click_actions.cpp

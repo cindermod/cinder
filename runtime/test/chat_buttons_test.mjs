@@ -62,6 +62,7 @@ await settle();
 ok("missing parent", !button());
 
 ok("normal text channel", await visible("100"));
+check("a button is as big as Phoenix's own, with room for a 24 px icon", (({ w, h, size }) => [w, h, size])(button().st), [32, 32, 24]);
 const auto = () => plugin.settings.store.autoTranslate;
 const dialogs = () => [...slots].filter(([key, json]) => key.startsWith("modal:") && json).map(([, json]) => json);
 C.uiClick(button().click, 0);

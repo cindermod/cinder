@@ -31,7 +31,7 @@ The addresses come from `patcher/phxpatch.py`:
 - **Discord's own elements for people** (`patcher/look_elements.py`: `look_*`, Windows): the avatar and the display name that
   `runtime/ui/user_look.cpp` puts into Cinder's trees. The runtime writes fields into them, so an address alone isn't enough: the
   whole constructor, the setters and what the render reads have to be those of one known layout. The map gets the size of the struct
-  (`look_avatar_size`, `look_name_size`), and `runtime/ui/user_look_layout.h` has the offsets for each size. After an update that changed
+  (`look_avatar_size`, `look_name_size`; a second layout of the same size has a 1 above it, 0x10118), and `runtime/ui/user_look_layout.h` has the offsets for each size. After an update that changed
   one of them the finder refuses it, people stand still in Cinder's windows, and nothing else is lost. For a new layout, add its
   constructor and offsets to both files (`patcher/tests/test_look_elements.py` compares them).
 
@@ -313,9 +313,13 @@ own check before they ship.
 - RenderImage's fields all sit 8 bytes later: it starts with a new field, an Arc of nothing (0x10
   bytes, counts 1 and 1) that RenderImage::new (inlined; 0xb813d80, 0xea4de15) always sets. The
   patcher reads the shift from those constructors (field `render_image_shift`, 0 before) and
-  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, its own
-  never-freed Arc first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0,
-  plus the shift). Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
+  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, an Arc of its
+  own first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0, plus the shift).
+  Linux has the same layout on 2.0.101686, 101989, 102170 and 102204 (scanner/src/finders/pictures.rs reads it).
+  The Arc says whether the image is alive: a window keeps a Weak of it with the image's id, and takes
+  the image out of its sprite atlas once the Arc is gone. So each image has its own, and Cinder ends it
+  when it gives the image's memory back. One that is shared and never ends leaves every picture in the
+  atlas for as long as the window is open. Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
   themes) and several plugin helpers have no finder on this build yet. The window's redraw token
   is not found in the new window procedure, so a plugin element changes on Phoenix's next redraw.
 - The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
@@ -451,6 +455,36 @@ names and files that finders go by are gone.
   eight arguments and has the same three callers.
 - **GIF picker.** The handler uses the insert flag's register for something else after the callback has the flag, on a path that never
   gets to the flag's test.
+
+## What changes on Windows in canary 2.0.102335
+
+- **Emoji autocomplete.** The search takes what to search for, (0, channel id) or (1, server id), where it took a channel's id, so all
+  arguments behind it are one further: the row limit is the 11th. `emoji_query` passes a channel. The second caller (since 2.0.102318)
+  passes a server and is left alone. The older hook would clear the wrong argument, so this form is `emoji_search_scoped`.
+- **Emoji menu.** The picker's menu is made of the server menu's records, as since 2.0.101989 (`menu_emoji_open`, `menu_emoji_click`).
+  The older chain (`menu_emoji_build`, `menu_chain_*`) is not found any more, and isn't needed there.
+- **The author's name.** What makes the name above a message gets the name and its colour in other structs. The colour and plugins'
+  author names stay off there (`kComparedNameColor` in `runtime/core/compared_builds.h`).
+- **Avatar and DisplayName.** An Avatar is 0x1c8 bytes, 8 more from +0x88 on. A DisplayName still has 0x118, but the last flags are in
+  other places, so its key in the map is 0x10118 and a Cinder that knows only the older layout leaves it alone. There is a second
+  `into_any` of the Avatar, which leaves the element in `out` instead of boxing it; the finder takes only the one that boxes it.
+- **Styled names.** The canvas and the effect painter are one function now (0x109227a1), so the letters of a styled name can't be reached
+  where they were: `display_name_*`, `paint_glyph*` and `window_content_masks` are absent, and icons in styled names stay off.
+- **PinDMs.** The order of the DM list is one large function now, which works on the whole state, for an event. The key of a channel is made
+  the same way (0xdfde3a0). No function was found that sorts the list again and says whether it changed
+  (`dm_order_rebuild`), so after a pin nothing would move the channel. `dm_sort_key`, `dm_order_update` and `dm_order_rebuild` are
+  absent and the plugin stays off.
+
+## What changes on Windows in canary 2.0.102344
+
+Nearly all of it is 2.0.102335's code: of the 240 functions in both maps, 194 are the same to the instruction. What finders had to learn:
+
+- **Message menu.** `message_menu_collect_direct` reads the menu's context once before the first entry, not for each one.
+- **Quick reactions.** One of the functions on the way to the hover bar's selector has 141 instructions (90 before).
+- **PinDMs.** `dm_order_rebuild` and `dm_order_update` are functions of their own again, with 2.0.102170's arguments, key and way to
+  say that the order changed, so the plugin works there.
+- **Friend requests.** The cached counts are used only after one more check, else they are counted as before, in the same way.
+- **Author's name, styled names.** As on 2.0.102335.
 
 ## Discord's own updates
 

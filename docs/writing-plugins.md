@@ -275,17 +275,46 @@ about every file again.
 
 **`await` at the top of a file.** A plugin file is a module. You can use `await` before `definePlugin` when the result is available immediately, for example `await DataStore.get("key")`. If the file is still waiting for a timer or request and has defined no plugins when loading ends, Cinder explains why the load failed. A failed reload keeps the previous version. Define the plugin first and do longer work in `start()`. Cinder keeps plugins defined before a pending `await`.
 
+### Change a built-in plugin
+
+**If you said yes to your file, yours is used. Everything else is Cinder's.**
+
+For example, to change how the preview of ShikiCodeblocks looks:
+
+1. Make the folder `shikiCodeblocks` in `userplugins`. It has the name of the plugin's folder in
+   [`runtime/plugins`](../runtime/plugins).
+2. Copy only `preview.tsx` from there into it, and change it.
+3. Cinder asks: "This replaces a plugin that comes with Cinder. Use yours?" Choose **Use Mine**.
+
+The plugin now runs with your `preview.tsx` and Cinder's other files. After an update of Cinder it still does, with the new
+version of the other files. If the update changed `preview.tsx` too, Cinder tells you once and keeps using yours.
+
+The plugin's page says which one is used and has a button for the other one: **Use Cinder's** or **Use Mine**. Your files stay
+where they are. The two share the plugin's settings and its switch.
+
+Details:
+
+- The same goes for `index.tsx` and every other TypeScript file, for several of them, and for a copy of the whole folder. A file
+  belongs to the one of Cinder's with the same name and place, also with another ending (`data.js` for `data.ts`).
+- A folder with another name, a single file (`<name>.tsx`) or a ZIP has to be a whole plugin. It replaces the built-in plugin
+  whose name stands in its `definePlugin({ name: "..." })` as plain text.
+- Versions decide nothing. The page shows them.
+- Your answer is for exactly your files. A changed file is asked about again, and until then the plugin runs as before. A file
+  that is the same as Cinder's is no change, and taking one away needs no answer.
+- If yours can't be used, the whole plugin is Cinder's, never a mix: when a file imports something that isn't there any more,
+  calls a function that the plugin's C++ doesn't have, or stops with an error while it loads. The page says why, and Cinder tries
+  again at the next start.
+- The plugin's C++ stays Cinder's, unless your folder is a whole plugin with C++ of its own. A folder with nothing but
+  `native.cpp` does nothing.
+- Settings, Updater, NoTrack and required plugins can't be replaced.
+
 ### How Cinder handles user plugins
 
 - A user plugin needs your approval to run. It cannot turn itself on with `enabledByDefault`, `required` or `hidden`.
 - Cinder skips disabled plugins. Enabling a plugin loads it. Disabling it stops the plugin. Restart Discord to unload the code.
 - A plugin can import files that it names in quotes (`"./helper"`). A path put together while it runs
   (`import("./" + name)`) is refused because the new file was never approved.
-- A user plugin can replace a built-in plugin only when its version is higher. Cinder compares numbers in order and treats a
-  built-in plugin without a version as `1.0.0`. Use a literal name and version like `version: "1.2.0"` in `definePlugin({ ... })`.
-  The approval question names the plugin it replaces. Settings, Updater, NoTrack and required plugins cannot be replaced.
-  The two versions share settings. The Plugins page shows which one runs. The built-in plugin returns when its version
-  catches up or passes yours. Its C++ stays active unless your plugin supplies its own.
+- A user plugin can replace a built-in plugin, in whole or in part: [Change a built-in plugin](#change-a-built-in-plugin).
 - User plugins can use C++ on Windows x64. Keep `native.cpp` in the plugin folder. Cinder asks before building on your computer and
   requires both "Development mode" and "Native code (C++)". It loads approved code on the next start (`core/user_native.h`).
   The table in `runtime/native/api.h` describes the Cinder API. It provides no sandbox. C++ runs with your desktop account's
@@ -470,7 +499,7 @@ Imports use Vencord's paths. What exists:
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`; a file that cannot be read is renamed to `datastore.json.bad-<time>` and logged before anything is saved. Changes are saved a quarter of a second later, on a thread that Discord doesn't wait for) |
 | `@api/Notifications` | `showNotification({ title, body, onClick, onClose })`, `getNotificationLog()`: as Vencord, the "Notification Style" setting (Cinder settings page, `Settings.notifications.useNative`) picks a system notification or an in-app one; in-app is Phoenix's toast ("title: body"), which can't be clicked, so `onClick` only runs for system notifications |
 | `@api/Notices` | `showNotice({ message, buttonText, color, callback })` (or Vencord's older `showNotice(message, buttonText, onOkClick)`), `popNotice`, `NoticeColors`: Phoenix's own notice bar across the top of the window, one notice at a time and the rest queued, as in Vencord. `callback({ dismiss })` runs on the button; Phoenix's Dismiss button closes it. It stays until then, also when another server or page is opened (not on macOS yet); it goes when your plugin is switched off, and with a log out or another account's sign-in. The message is shown as plain text |
-| `@api/MessageAccessories` | `addMessageAccessory(id, props => element, position?)` / `removeMessageAccessory`, or `renderMessageAccessory(props)` in `definePlugin`: elements under a message, lined up with its text (props: `{ message, channel }`). Drawn for the open channel's newest 80 messages. Asked again within 250 ms after events about its messages and events in the plugin's `flux`, otherwise once a second; `__cinder.uiSchedule()` asks sooner |
+| `@api/MessageAccessories` | `addMessageAccessory(id, props => element, position?)` / `removeMessageAccessory`, or `renderMessageAccessory(props)` in `definePlugin`: elements under a message, lined up with its text (props: `{ message, channel }`). Drawn for 80 messages of the open channel: those Discord drew last (up to 50), and its newest. Asked again within 250 ms after events about its messages and events in the plugin's `flux`, otherwise once a second; `__cinder.uiSchedule()` asks sooner |
 | `@api/ChatButtons` | `addChatBarButton(id, props => element, icon)` / `removeChatBarButton(id)`, or `chatBarButton: { icon, render }` in `definePlugin`, and the `ChatBarButton` component (`tooltip`, `onClick`, `onContextMenu` for a right-click, `children` = the icon): buttons in the chat bar, left of Phoenix's gift button, as in Vencord. Only the main message box has them (`isMainChat` and `isAnyChat` are always true; not the edit box), none when you can't send in the channel. `props` = `{ channel, disabled, isEmpty, type, isMainChat, isAnyChat }` (`isEmpty` follows the message box; the buttons are rebuilt when it becomes empty or not). A button can be hidden with `Settings.uiElements.chatBarButtons[id].enabled = false`. The `tooltip` shows above the button on hover; icons are one colour (see "Icons in text"). |
 | `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
 | `@components/ErrorBoundary` | `ErrorBoundary` (`noop`, `fallback`, `onError`) and `ErrorBoundary.wrap(Component, opts)`: a render error is reported and nothing (or the fallback) is shown |
@@ -619,7 +648,7 @@ row when their children flow inline and a column when they stack (`display: flex
 `fontWeight` (`<strong>`/`<b>` are bold), `padding*`, `margin*`, `width` (px or `"100%"`),
 `height`, `maxHeight` (px, or `"100vh"`: as high as Discord's window leaves room for, for a modal's root), `position` (`"absolute"`/`"relative"`) with `top`/`right`/`bottom`/`left`
 in px, `overflow`/`overflowY` (`"auto"`/`"scroll"` scroll vertically, with the
-offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
+offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `whiteSpace: "nowrap"`, `borderRadius`, `gap`, `zIndex`
 (any positive value: the element is painted after the rest of the window, so it can overlap
 Phoenix's own elements, e.g. with a negative margin; it keeps its place in the layout). Colours must
 be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables, see
@@ -698,6 +727,7 @@ if (look) console.log(look.displayName, look.avatarURL, look.displayNameStyles?.
 - **Requests:** through Discord's own client, one at a time for all plugins together. An answer is remembered for 10 minutes, and after a
   refusal nobody is looked up for a minute or longer (it gives `undefined` then). Nobody is stored on disk, and the person isn't told.
   Don't call it again and again by yourself: once when something opens is enough.
+  If a person just clicked for it, `fetchUserProfile(id, options, { clicked: true })` may still ask once after such a refusal.
 - **`UserAvatar`** (`user`, `size`, `decoration`, `fallback`) draws the avatar with its decoration, and a letter until the picture is there.
   **`StyledName`** (`user`, `name`, `style`) draws the name in its colours, font and effect. Give it a `fontSize`: without one it is 16.
 - **What moves:** on Windows Discord draws both itself, as in its own profile popout: moving avatars and decorations, name fonts, moving
@@ -1011,10 +1041,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `{ cancel: true }` keeps the message from being sent. On Windows at Enter it stays in the box
   (the text, files and reply), with the note "Not sent: <plugin> cancelled it". A message that a
   listener cancels on the request (it reached the request without that Enter, or a listener cancels
-  only there) is refused: the desktop core makes
-  the request's body `{}`, which Discord turns down, so Phoenix shows the message as failed and none
-  of it leaves; the note "Not sent: <plugin> ..." says why. A refused edit isn't saved (Discord
-  answers it as if nothing changed), and the note says so. A refused message's files are at Discord
+  only there) is refused: Phoenix shows
+  it as failed and none of it leaves. On Windows no request is made at all; on Linux (and on a Discord
+  build Cinder doesn't know there yet) the request goes with the body `{}`, which Discord turns down.
+  The note "Not sent: <plugin> ..." says why. A refused edit isn't saved, and the note says so. A refused message's files are at Discord
   already by then (uploaded first, with the names the upload gave them), but no message shows them.
   Where the host can stop a request (a phone), it isn't sent.
   A plugin that protects something runs first (`definePlugin({ protects: ["file names"] })`, with one or more of
@@ -1051,9 +1081,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
   As in Vencord, a send listener is called once per message. On Windows it runs at Enter, on what
-  was typed, and its answer goes into the request. Enter can't see the reply target, stickers or
-  files yet, so there `options.messageReference` and `options.stickerIds` read as none and
-  `hasAttachments`/`hasStickers` as false. If the message turns out to have what a listener read
+  was typed, and its answer goes into the request. Enter can't see the reply target or stickers
+  yet, so there `options.messageReference` and `options.stickerIds` read as none and `hasStickers` as
+  false. `hasAttachments` is right at Enter, so a cancel because of files keeps the text and the files in
+  the box; on a Discord build where Cinder can't tell, it reads as false too. If the message turns out to have what a listener read
   there, that listener is asked again on the request, which knows it; a `{ cancel: true }` given
   only there refuses the message (above). Setting the reply target or
   the stickers can't be done at Enter either: such a listener is asked again on the request. Every

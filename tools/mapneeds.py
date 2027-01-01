@@ -100,6 +100,7 @@ NEEDS = {
         "modals": f"{MODALS} window_request_frame",
         # routes build their request themselves there, so its future's size stands for rest_request
         "requests": "rest_future_poll rest_future_drop bytes_static_clone tokio_enter #tokio_context #rest_future_size #rest_opts_size",
+        "events": EVENTS,
     },
     ("osx", "arm64"): {
         "settings": f"{ENTRY} settings_set_page settings_category_table settings_page_dispatch_table #settings_page_off",
@@ -115,7 +116,7 @@ NEEDS = {
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get", "events": "gateway_ws_next"},
+NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get"},
            ("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
 # limits of the sizes are the runtime's own buffers (win_dims and lx_dims in ui/native_page.cpp).
@@ -161,6 +162,11 @@ AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_siz
 
 # What the same source files ask for and can do without: names -> what is lost
 NICE = {
+    "settings_body settings_body_background": "a theme's own background for the settings",
+    "chat_column": "a theme's own background for channels and direct messages",
+    "friends_page": "a theme's own background for the Friends page",
+    "chat_column_background": "a theme's own background for channels, direct messages and the Friends page",
+    "paint_quad": "a theme's pictures behind pages",
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",
@@ -189,7 +195,7 @@ NICE = {
     "#footer_text_bytes #footer_text_colour #footer_text_colour_off #footer_text_loc #footer_text_variant #footer_text_size":
         "the version line stands lower or has another colour",
     "text_align_x": "icons in text that isn't left-aligned",
-    "paint_image #render_image_shift": "pictures in text",
+    "paint_image #render_image_shift": "pictures in plugins' windows, cards and pages, and in text",
     "#text_paint_app": "nothing: the runtime has another way",
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",

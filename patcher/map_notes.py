@@ -1,7 +1,8 @@
 """What a patch map says for people: why a symbol isn't in it (its "not_in_this_build"), and the one-line
 notes of the commented debug copy (<name>.debug.jsonc).
 
-Only the tools that make, sign and publish maps read this; the installer and the runtime never do. Sources:
+The tools that make, sign and publish maps read this, and update.py for what it says about a map from before Cinder
+looked for a function. What is installed never depends on it. Sources:
 runtime/ (what stands in for a symbol), docs/phoenix-binary-analysis.md (patches), docs/discord-updates.md,
 fields.py and phxpatch.py (fields), progress_text.DESCRIPTIONS (symbols).
 """
@@ -97,6 +98,7 @@ FIELDS = {
     "ui_button_variant": "mana Button: offset of the variant byte",
     "ui_select_size": "leyline Select: size of a Select",
     "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
+    "voice_sound_bytes": "call sounds: how voice_sound_play gets a sound's bytes, 1 a Cow<[u8]>*, 2 pointer and length (a theme's sounds)",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
     "ui_text_area_rows": "leyline TextArea: its least and most number of rows (two Option<u8>)",
@@ -117,6 +119,7 @@ FIELDS = {
     "app_propagate": "gpui App: offset of the propagate-event byte",
     "window_modifiers": "gpui Window: offset of the keyboard modifiers (Shift is bit 0x10)",
     "window_content_masks": "gpui Window: offset of the content mask stack's pointer (its length is 8 after it)",
+    "window_view_stack": "gpui Window: offset of the pointer of the stack of views being drawn (its length is 8 after it)",
     "spotify_poll_state": "Spotify auto-pause poll future: offset of its state byte",
     "text_run_size": "sizeof(ShapedRun) in a LineLayout",
     "text_paint_app": "text_paint: 0 when it has no App argument (Cinder passes the App it captured)",
@@ -134,7 +137,7 @@ TOP = {
     "fields": "struct offsets and sizes the runtime reads (vp-symbols.json fields)",
     "missing": "optional symbols the scan did not find on this build; what needs them stays off "
                "(a symbol in none of symbols, missing and not_in_this_build wasn't looked for)",
-    "not_in_this_build": "symbols the scan did not find either, but Cinder doesn't need them on this build, and why",
+    "not_in_this_build": "what the scan did not find either, but Cinder works without it on this build, and why",
     "made": "when the map was made (seconds since 1970): a client never takes an older map over a newer one",
     "checks": "who checked this map, and how",
     "signature": "Ed25519 over the map without this key; null until signed",
@@ -170,6 +173,13 @@ INSTEAD = {("win", "x64"): {
     "gif_tab_new_cx6": [("gif_tab_new",)],
     "typing_dots_anim": [("typing_dots_anim_r9",)],                                     # noTypingAnimation
     "typing_dots_anim_r9": [("typing_dots_anim",)],
+    "emoji_search": [("emoji_search_scoped",)],                                         # noServerEmojis
+    "emoji_search_scoped": [("emoji_search",)],
+    "menu_emoji_build": [("menu_emoji_open", "menu_emoji_click")],                      # nav_menus.cpp, list
+    "menu_chain_icon": [("menu_emoji_open", "menu_emoji_click")],
+    "menu_chain_item_new": [("menu_emoji_open", "menu_emoji_click")],
+    "menu_chain_push": [("menu_emoji_open", "menu_emoji_click")],
+    "menu_chain_set_click": [("menu_emoji_open", "menu_emoji_click")],
     "rail_render": [("rail_render_direct",)],                                           # rail_heights.cpp
     "rail_render_direct": [("rail_render",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
@@ -194,6 +204,10 @@ INSTEAD = {("win", "x64"): {
 HELPER = "only helps the scanner check other functions, Cinder itself never uses it"
 GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as many as it has
 FEWER = "this build has fewer of these places, and Cinder uses every one it has"
+# cinder_symbols.LINUX_EXTRA_FIELDS: what a map without one says.
+EXTRAS = {"listeners_mouse_move": "Cinder can not see what the mouse is over, so hover effects from plugins and keybind commands are off",
+          "render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank",
+          "window_view_stack": "Cinder can not tell which part of a window is being drawn, so moving pictures in themes stand still"}
 MAX_REASON = 200
 
 
@@ -206,7 +220,9 @@ def _has(m, name):
 
 def reason(name, m):
     """Why Cinder doesn't need the symbol `name`, which isn't in the map m, in one sentence; None when it is
-    really missing. It goes only by what is in m."""
+    really missing. It goes only by what is in m. Also for the fields Cinder can do without (EXTRAS): what is off."""
+    if name in EXTRAS and m["discord"]["platform"] == "linux":
+        return None if name in m["fields"] else EXTRAS[name]
     if name in m["symbols"] or name in (m.get("removed") or ()):          # removed: wrong, so it is missed
         return None
     system = (m["discord"]["platform"], m["discord"]["arch"])
@@ -238,6 +254,12 @@ def explain(m):
     return out
 
 
+def extras_off(m):
+    """A sentence for each field of EXTRAS that was looked for and isn't in the map m, for the report of a map run."""
+    why = m.get("not_in_this_build")
+    return [f"{n} was not found: {why[n]}. The map is made without it." for n in EXTRAS if isinstance(why, dict) and n in why]
+
+
 def odd(m):
     """What is wrong with the form of m's "not_in_this_build", or None. For signing and publishing: the
     installer takes a map whatever it says there."""
@@ -249,7 +271,7 @@ def odd(m):
     for n, text in why.items():
         if not re.fullmatch(r"[a-z0-9_]{1,64}", n) or not isinstance(text, str) or not re.fullmatch(r"[ -~]{1,%d}" % MAX_REASON, text):
             return "not_in_this_build has a strange entry"
-        if n in (m.get("symbols") or {}) or n in (m.get("missing") or ()):
+        if n in (m.get("symbols") or {}) or n in (m.get("fields") or {}) or n in (m.get("missing") or ()):
             return f"{n} is in not_in_this_build and somewhere else, too"
     return None
 

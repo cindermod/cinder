@@ -40,6 +40,7 @@ std::wstring still_paused() { return L"!paused"; }
 int set_icons(const Choice&, bool) { say(L"icons"); return 0; }
 std::wstring setup_said(DWORD code, bool, bool, bool, int = 0) { return code ? L"!failed" : L"+ready"; }
 std::string setup_news() { return ""; }
+std::string file_text(const std::wstring&) { return ""; }
 bool read_progress(int&, std::wstring&) { return false; }
 void post_percent(int) {}
 void post_status(const std::wstring&) {}

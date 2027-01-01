@@ -1,4 +1,4 @@
-"""phxpatch.sym_ui_app_notify and sym_member_list_view (runtime/ui/modal.cpp, runtime/ui/member_row.cpp): how the
+"""phxpatch.sym_ui_app_notify, sym_member_list_view and sym_member_list_rows (runtime/ui/modal.cpp, runtime/ui/member_row.cpp): how the
 member list is drawn anew when a plugin changes. On code made up here in the shape of 2.0.102170's. Run with
 `python -m pytest patcher/tests` or `python patcher/tests/test_win_notify.py`.
 """
@@ -99,6 +99,44 @@ def test_member_list_view():
     assert "found 2" in find_view(VIEW, VIEW)
     assert "found 0" in find_view(but("mov rax, qword ptr [r13 + 0x608]", "mov rax, qword ptr [r13 + 0x610]"))   # not one Rc<dyn>
     assert "found 0" in find_view(but("mov rdx, qword ptr [rsi]", "mov rdx, qword ptr [rdi]"))   # not the Context's App
+
+
+# The list's maker as the list's view calls it, and canary 2.0.102310's other use of the same text.
+TEXT, MAKER, IDS = 0x9000, 0x20000, 0x30000
+MAKES = ["lea rdx, [rip + 0x99]", "lea rcx, [rbp + 0x690]", "mov r8d, 0x10", "mov r9, rdi", f"call {MAKER:#x}", "ret"]
+COPIES = ["mov rdi, r9", "mov rsi, rcx", "lea rcx, [rbp + 8]", "call 0x99", "mov r8, rax", "ret"]
+
+
+class RowsImage(Image):
+    def strings(self, text):
+        return [TEXT] if text == "member-list-rows" else []
+
+    def refs(self, at):
+        return [0x10000, 0x40000] if at == TEXT else []
+
+
+def find_rows(calls=MAKES, maker=COPIES, sites=1, args=5):
+    img = RowsImage({0x10000: calls, 0x40000: [*MAKES[:4], f"call {IDS:#x}"], MAKER: maker, IDS: COPIES})
+    fakes = {"_call_sites": lambda img, f: range(sites if f == MAKER else 2443), "_stack_args": lambda img, f: args if f == MAKER else 4}
+    old = {n: getattr(P, n) for n in fakes}
+    for n, fake in fakes.items():
+        setattr(P, n, fake)
+    try:
+        return P.sym_member_list_rows(img)
+    except P.PatchError as e:
+        return str(e)
+    finally:
+        for n, real in old.items():
+            setattr(P, n, real)
+
+
+def test_member_list_rows():
+    assert find_rows() == MAKER
+    assert "found 0" in find_rows(sites=2)   # another list's as well
+    assert "found 0" in find_rows(args=6)
+    assert "found 0" in find_rows([x.replace("0x10", "0x11") for x in MAKES])   # a longer text that begins like it
+    assert "found 0" in find_rows([x.replace("lea rdx", "lea rcx") for x in MAKES])
+    assert "found 0" in find_rows(maker=["mov rdx, r9", *COPIES])   # the key goes nowhere
 
 
 if __name__ == "__main__":

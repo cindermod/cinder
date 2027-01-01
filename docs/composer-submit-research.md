@@ -121,6 +121,15 @@ The index is `tag-3` when `(int)tag >= 3`, otherwise 5. The jump table is at `0x
 
 Tag 4 carries no payload: `compose` writes only the tag. (high)
 
+### The message's files
+
+Right after `submit_classify`, `pane_send` asks a small function of `ops-forums/src/forum_post_media.rs` (`0x11523b53` on
+2.0.102170) whether a post in a media channel lacks its picture. Its first call is `list(&vec, client, channel)`
+(`0xc29e1f0`): a copy of the files that wait in the message box, `{capacity, pointer, length}`, 0x418 bytes each. Callers
+that only count them compare the length with 0 and call `drop(&vec)` (`0x2c8ccb0`). The client is the one
+`submit_classify` gets, so `ui/composer.cpp` can ask at Enter (symbols `staged_files` and `staged_files_drop`, #381).
+2.0.102154, 2.0.102335 and 2.0.102344 have the same shapes. (high)
+
 ## 4. Clearing the composer and "handled"
 
 - **`reset_composer` `0x6dfd637`**: `void(ChatPaneView* self, Window* window /*unused*/, Context<ChatPaneView>* cx)`.
@@ -328,6 +337,9 @@ pane is the same pointer `pane_send` gets as `self` (checked live), and `*(App**
 - **Read:** `Entity::read` `0x6d5b72a(&pane+0x1830, App*)` returns the `RichTextState`; its text is the
   `String {cap, ptr, len}` at `+0x30`. The chat bar is rebuilt as the text changes, so the copy kept
   there is current; a change between empty and not empty triggers a redraw so `isEmpty` follows.
+  From canary 2.0.102318 on it is at `+0x50`, so Cinder takes the place from `set_text`, which
+  compares the new text with the old one first (`state_text_at`). On a later build where that code
+  isn't recognized, the message box stays off and the log's list of missing features names `composer.text`.
 - **Write:** `App::update_entity` `0x9b8cef0(App*, &pane+0x1830, "mana_gpui::components::rich_text::state::RichTextState",
   0x36, env, vtable)` with Cinder's own FnMut vtable. Its `call_mut(env, state, any_entity, App*)` does what
   Phoenix's clear closure `0x6c2c380` (vtable `0x142f3718`, from `reset_composer`) does: build

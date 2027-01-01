@@ -78,8 +78,13 @@ extern char** environ;
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/theme_boost.h"
+#include "ui/theme_home.h"
+#include "ui/theme_icons.h"
+#include "ui/theme_sounds.h"
 #include "ui/text_pool.h"
 #include "ui/tree_window.h"
+#include "ui/ui_scale.h"
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
@@ -279,7 +284,7 @@ struct Capture {
     uint64_t action, revision;
     constexpr Capture(uint64_t a, uint64_t r = 0) : action(a), revision(r) {}
 };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_ADD, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_SWAP, K_ADD, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD, K_TAB };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -412,8 +417,10 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         std::vector<ThemeInfo> list = themes_list();
         size_t i = plugin_of(a);
         if (const auto* theme = theme_for_switch(list, self->revision, i)) {
-            themes_set_enabled(theme->file, checked != 0);
-            vp_log("native page: theme %zu of %zu -> %d", i + 1, list.size(), (int)checked);
+            const bool sounds = opt_of(a) == 1;
+            if (sounds) themes_set_sounds(theme->file, checked != 0);
+            else themes_set_enabled(theme->file, checked != 0);
+            vp_log("native page: theme %zu of %zu%s -> %d", i + 1, list.size(), sounds ? ", its sounds" : "", (int)checked);
             themes_apply(app);
         }
         native_page_request_redraw();
@@ -447,9 +454,8 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 // ------------------------------------------------------------------ backup & restore
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
-// ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
-// Of a Vencord backup the page first shows what it would change (slot "import:vencord",
-// js/cinder/vencordImport.js). The file dialogs run on their own thread.
+// ({"settings": {...}}) plus "cinder": 1. Of a backup, Cinder's or Vencord's, the page first shows what
+// it would change (slot "import:vencord", js/cinder/vencordImport.js). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
 std::string g_backup_status;
@@ -545,14 +551,8 @@ DWORD WINAPI backup_thread(LPVOID param) {
             else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
-            else if (d.contains("cinder")) {
-                if (cinder_settings_import(d)) {
-                    cinder_refresh_decorations();
-                    set_backup_status("Settings imported.");
-                } else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
-            } else {
-                set_backup_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
-            }
+            else set_backup_status(cinder_js_preview_vencord(text, false, "", d.contains("cinder") ? kBackupFileMax : kVencordFileMax)
+                ? "" : "Could not show what the file would change: Cinder's plugins are off. Nothing was changed.");
         }
     }
 #ifdef _WIN32
@@ -1142,6 +1142,11 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         else if (p && p->file) g_cpp_ask = opt_of(a) == 0 ? plat::now_ms() : g_cpp_ask, cinder_user_plugin_native(p->name, opt_of(a) == 3 ? NativeClick::yes : opt_of(a) == 2 ? NativeClick::no : NativeClick::build);
         return;
     }
+    if (kind_of(a) == K_SWAP) {   // opt 1: the user's. Only what the button said when it was drawn
+        if (!p || p->gone || !p->swap_button || self->revision != p->revision || p->swap_mine == (opt_of(a) == 1)) return;
+        cinder_user_plugin_swap(p->name, opt_of(a) == 1);
+        return;
+    }
     if (kind_of(a) == K_REMOVE) {
         if (!p || !p->removal || p->gone) return;
         if (opt_of(a) == 0) {
@@ -1313,6 +1318,9 @@ float viewport_height(const void* window) {
 }
 
 void put_len(uint8_t* p, uint32_t tag, float v) { memcpy(p, &tag, 4); memcpy(p + 4, &v, 4); }
+// A length Cinder chose, in px at Discord's zoom of 100%. One that was measured (the window's height, a scrollbar) is
+// already as it is on the screen: put_len.
+void put_px(uint8_t* p, float v) { put_len(p, 0, v * ui_scale()); }
 // 0xRRGGBBAA -> gpui Hsla (h, s, l, a in 0..1).
 void put_hsla(uint8_t* p, uint32_t rgba) {
     float r = (rgba >> 24 & 255) / 255.f, g = (rgba >> 16 & 255) / 255.f, b = (rgba >> 8 & 255) / 255.f, a = (rgba & 255) / 255.f;
@@ -1581,7 +1589,7 @@ uint8_t* style_of(DivBuf& d) {
 void st_text(DivBuf& d, float size, float weight, uint32_t color) {
     uint8_t* S = text_style_of(d);
     if (!S) return;
-    if (size > 0) put_len(S + kFontSize, 0, size);
+    if (size > 0) put_px(S + kFontSize, size);
     if (weight > 0 && style_of(d)) put_len(S + kFontWeight, 1, weight);
     uint32_t one = 1;
     memcpy(S + kTextColor, &one, 4);
@@ -1593,13 +1601,13 @@ void st_box(DivBuf& d, uint32_t bg, float radius, float py, float px) {
     if (!S) return;
     if (style_of(d)) {
         if (bg) { memset(S + kBackground, 0, 0x48); put_hsla(S + kBackground + 8, bg); }
-        if (radius > 0) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, radius);
+        if (radius > 0) for (int i = 0; i < 4; i++) put_px(S + kRadius + i * 8, radius);
     }
-    if (py >= 0) { put_len(S + kPadding, 0, py); put_len(S + kPadding + 16, 0, py); }
-    if (px >= 0) { put_len(S + kPadding + 8, 0, px); put_len(S + kPadding + 24, 0, px); }
+    if (py >= 0) { put_px(S + kPadding, py); put_px(S + kPadding + 16, py); }
+    if (px >= 0) { put_px(S + kPadding + 8, px); put_px(S + kPadding + 24, px); }
 }
 // Width: px, or a fraction of the parent (frac = true).
-void st_width(DivBuf& d, float v, bool frac) { if (uint8_t* S = style_of(d)) put_len(S + kWidth, frac ? 2 : 0, v); }
+void st_width(DivBuf& d, float v, bool frac) { if (uint8_t* S = style_of(d)) put_len(S + kWidth, frac ? 2 : 0, frac ? v : v * ui_scale()); }
 void st_justify_between(DivBuf& d) { if (uint8_t* S = style_of(d)) S[kJustify] = 6; }
 // StyleRefinement on 2.0.101321 (docs/native-settings-plan.md): flex_grow Option<f32> at 0xf0,
 // flex_shrink at 0xf8, border_widths Edges<Option<AbsoluteLength>> at 0x110, min_size at 0x1f8,
@@ -1628,14 +1636,17 @@ void st_no_shrink(DivBuf& d) { if (uint8_t* S = style_of(d)) put_len(S + kFlexSh
 // Normal 0, Nowrap 1) at 0xcd (docs/native-settings-plan.md); macOS checks it in the map
 // (style_text_white_space).
 constexpr size_t kWhiteSpace = 0xcd;
-void st_one_line(DivBuf& d) {
+bool st_nowrap(uint8_t* S) {
 #ifdef __APPLE__
     static const bool ok = cinder_field("style_text_white_space", -1) == (int64_t)kWhiteSpace;
-    if (!ok) return;
+    if (!ok) return false;
 #endif
+    if (S) S[kWhiteSpace] = 1;
+    return S != nullptr;
+}
+void st_one_line(DivBuf& d) {
     uint8_t* S = style_of(d);
-    if (!S) return;
-    S[kWhiteSpace] = 1;
+    if (!st_nowrap(S)) return;
     S[kOverflowX] = 2;   // Overflow::Hidden
     S[kOverflowY] = 2;
 }
@@ -1754,8 +1765,8 @@ void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_colo
     if (uint8_t* S = style_of(thumb)) {
         S[kPosition] = 1;
         put_len(S + kInset, 0, t.top);
-        put_len(S + kInset + 8, 0, right);
-        put_len(S + kWidth, 0, width);
+        put_px(S + kInset + 8, right);
+        put_px(S + kWidth, width);
         put_len(S + kHeight, 0, t.length);
     }
     add_div(area, thumb);
@@ -1763,7 +1774,7 @@ void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_colo
 
 void gap_px(DivBuf& d, float px) {
     DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, d.b, px);
+    fn<DivGap>(F_GAP)(t.b, d.b, px * ui_scale());
     memcpy(d.b, t.b, kDiv);
 }
 // A vertical stack with a fixed gap (px).
@@ -1782,7 +1793,7 @@ void hrow(DivBuf& out, float gap) {
 void space(DivBuf& parent, float px) {
     DivBuf d;
     fn<DivNew>(F_DIV)(d.b, &kLoc);
-    if (uint8_t* S = style_of(d)) put_len(S + kHeight, 0, px);
+    if (uint8_t* S = style_of(d)) put_px(S + kHeight, px);
     add_div(parent, d);
 }
 
@@ -1877,11 +1888,11 @@ void icon_action(DivBuf& parent, const char* id, const char* icon, const char* f
     st_no_shrink(box);
     st_width(box, 26, false);
     if (uint8_t* S = style_of(box)) {
-        put_len(S + kHeight, 0, 26.0f);
+        put_px(S + kHeight, 26.0f);
         S[kJustify] = 4;
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
-        for (int k = 0; k < 4; k++) put_len(S + kRadius + k * 8, 0, 6.0f);
+        for (int k = 0; k < 4; k++) put_px(S + kRadius + k * 8, 6.0f);
     }
     add_button(box, id, "", act, st);
     add_div(parent, box);
@@ -1898,7 +1909,7 @@ void add_switch_only(DivBuf& parent, const char* id, bool checked, Capture actio
     // Phoenix's switch keeps room for its label even when there is none. The row is made wider
     // than needed (the toggle sits at its right end) and shown through a toggle-sized box that
     // clips the rest; clipped parts take no clicks either.
-    if (uint8_t* S = style_of(row)) put_len(S + kWidth, 0, 120.0f);
+    if (uint8_t* S = style_of(row)) put_px(S + kWidth, 120.0f);
     column(box, 0);
     st_no_shrink(box);
     st_width(box, 46, false);
@@ -1967,10 +1978,10 @@ bool add_track(DivBuf& row, const PluginDef& p, size_t pi, const PluginOption& o
         st_grow(hit);
         fn<DivNew>(F_DIV)(bar.b, &kLoc);
         st_width(bar, 1.0f, true);
-        if (uint8_t* S = style_of(bar)) put_len(S + kHeight, 0, i == handle ? 20.0f : 6.0f);
+        if (uint8_t* S = style_of(bar)) put_px(S + kHeight, i == handle ? 20.0f : 6.0f);
         st_box(bar, i == handle ? 0xffffffff : i < handle ? filled : 0x97979f55, i == handle ? 3.0f : 0, -1, -1);
         add_div(hit, bar);
-        if (uint8_t* S = style_of(hit)) { put_len(S + kHeight, 0, 24); S[kCursor] = 5; }   // pointer
+        if (uint8_t* S = style_of(hit)) { put_px(S + kHeight, 24); S[kCursor] = 5; }   // pointer
         const uint64_t id = kPressTag | slider_track::id(pi, oi, (size_t)i);
         ui_inject_add_press(hit.b, id);
         ui_inject_add_hover(hit.b, id);
@@ -2224,11 +2235,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     }
     memcpy(root.b, t.b, kDiv);
     if (numeric && f->invalid) {
-        std::string hint = "Enter a number";
-        if (o.minimum && o.maximum) hint += " between " + nlohmann::json(*o.minimum).dump() + " and " + nlohmann::json(*o.maximum).dump();
-        else if (o.minimum) hint += " of " + nlohmann::json(*o.minimum).dump() + " or more";
-        else if (o.maximum) hint += " of " + nlohmann::json(*o.maximum).dump() + " or less";
-        add_label(root, pooled(hint + ". Current value " + f->stored + "."), 14, 0, g_look.text);
+        add_label(root, pooled(option_number_hint(o.minimum, o.maximum) + ". Current value " + f->stored + "."), 14, 0, g_look.text);
     }
     return true;
 }
@@ -2322,7 +2329,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
     else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
-    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what it would change first.",
+    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what a file would change first.",
               14, 0, g_look.muted);
     space(sec, 4);
     add_label(sec, "Settings Export contains:", 14, 600, g_look.text);
@@ -2334,6 +2341,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
         add_label(l, "\xE2\x80\x94 Notification Style", 14, 0, g_look.text);
         add_div(sec, l);
     }
+    add_label(sec, "The file also has the keys that you saved for Translate and Last.fm in it, so don't share it.", 14, 0, g_look.text);
     space(sec, 4);
     DivBuf b;
     hrow(b, 8);
@@ -2489,7 +2497,7 @@ void cinder_mark(DivBuf& parent) {
     uint8_t* S = style_of(disc);
     if (!S) return;   // not reached: Div::new always gives a style
     st_width(disc, 96, false);
-    put_len(S + kHeight, 0, 96.0f);
+    put_px(S + kHeight, 96.0f);
     st_box(disc, 0x1e1f22ff, 48, -1, -1);
     S[kPosition] = 0;   // relative: the layers are placed against it
     for (int i = 0; i < 3; i++) {
@@ -2569,7 +2577,7 @@ void cinder_modal(DivBuf& root, const std::string& key, const char* title, uint6
     if (uint8_t* S = style_of(root)) {
         float vh = viewport_height(g_window);
         float h = vh > 0 ? (std::max)(240.0f, vh - 96.0f) : 640.0f;
-        if (tall) put_len(S + kHeight, 0, (std::min)(h, 760.0f));
+        if (tall) put_len(S + kHeight, 0, (std::min)(h, 760.0f * ui_scale()));
         else put_len(S + kMaxHeight, 0, h);
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
@@ -2720,7 +2728,7 @@ void credit_modal(DivBuf& root, size_t i) {
         if (!avatar) hrow(disc, 0);
         st_no_shrink(disc);
         st_width(disc, 56, false);
-        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); if (!avatar) S[kJustify] = 4; }
+        if (uint8_t* S = style_of(disc)) { put_px(S + kHeight, 56.0f); if (!avatar) S[kJustify] = 4; }
         if (!avatar) {   // the initial in a flame-coloured disc
             st_box(disc, card::kBack, 28, -1, -1);
             add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
@@ -2741,7 +2749,11 @@ void credit_modal(DivBuf& root, size_t i) {
     }, buttons, false);
 }
 
+std::atomic<void (*)()> g_credits_cb{nullptr};
 void cinder_banner(DivBuf& root) {
+    static uint64_t told = 0;   // (the page is drawn again and again while it is open)
+    if (const uint64_t now = plat::now_ms(); now - told >= 1000)
+        if (auto* fn = g_credits_cb.load()) told = now, fn();
     DivBuf box, main;
     hrow(box, 16);
     st_box(box, card::kBack, 8, 16, 24);
@@ -2898,6 +2910,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
+    if (p.swap) add_label(c, p.swap, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
@@ -2961,6 +2974,20 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
     if (p.note) {
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
+    }
+    if (p.swap) {
+        DivBuf box;
+        stack(box, 8);
+        add_label(box, p.swap, 14, 600, g_look.text);
+        if (p.swap_button) {
+            DivBuf row;
+            hrow(row, 8);
+            add_button(row, pooled(std::string("cinder-swap-") + p.name), p.swap_button, {action(K_SWAP, i, p.swap_mine ? 0 : 1), p.revision}, {BV_SECONDARY, BS_SMALL});
+            add_div(box, row);
+        }
+        std::istringstream lines(p.swap_details ? p.swap_details : "");
+        for (std::string line; std::getline(lines, line);) add_label(box, pooled(line), 13, 0, g_look.muted);
+        add_div(c, box);
     }
     if (p.live >= 0)
         add_switch(c, pooled(std::string("cinder-live-") + p.name), p.live > 0, "I'm working on this plugin",
@@ -3148,8 +3175,8 @@ void user_questions(DivBuf& root) {
         add_label(c, pooled(q.trust), 14, 0, g_look.text);
         DivBuf row;
         hrow(row, 8);
-        add_button(row, pooled("cinder-ask-no-" + id), "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
-        add_button(row, pooled("cinder-ask-yes-" + id), "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
+        add_button(row, pooled("cinder-ask-no-" + id), q.replaces ? "Use Cinder's" : "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
+        add_button(row, pooled("cinder-ask-yes-" + id), q.replaces ? "Use Mine" : "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
         add_div(c, row);
         add_div(root, c);
         space(root, 12);
@@ -3236,12 +3263,17 @@ void build_themes(DivBuf& root) {
     safe_mode_card(root);
     info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
                                     "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});
+    std::vector<ThemeInfo> list = themes_list();
+    if (themes_under_gradient(g_app) && std::any_of(list.begin(), list.end(), [](const ThemeInfo& t) { return t.enabled; })) {
+        space(root, 12);
+        info_card(root, "A Nitro theme is on", {"Discord draws its gradient over the server list, the channels and the chat, so your theme doesn't show there.",
+                                                "To see all of your theme, choose a plain one, such as Dark, in Discord's Appearance settings."});
+    }
     space(root, 20);
     DivBuf sec;
     section(sec, "Local Themes");
     quick_actions(sec, {{"cinder-open-themes", "Open Themes Folder", "Folder", action(K_OPEN, 0, 2)},
                         {"cinder-reload-themes", "Reload Themes", "Refresh", action(K_THEME_RELOAD)}});
-    std::vector<ThemeInfo> list = themes_list();
     if (list.empty()) add_label(sec, "No themes yet.", 14, 0, g_look.muted);
     DivBuf grid;
     stack(grid, 12);
@@ -3263,9 +3295,33 @@ void build_themes(DivBuf& root) {
             add_div(c, head);
             if (!t.description.empty()) add_label(c, pooled(t.description), 13, 0, g_look.muted);
             std::string info = t.author.empty() ? "" : "by " + t.author + " \xC2\xB7 ";
-            info += std::to_string(t.colours) + (t.colours == 1 ? " colour" : " colours");
+            bool first = true;
+            auto has = [&](int n, const char* one, const char* more) {
+                info += (first ? "" : ", ") + std::to_string(n) + (n == 1 ? one : more);
+                first = false;
+            };
+            if (t.colours || (!t.icons && !t.sounds && !t.peek && !t.boost_row)) has(t.colours, " colour", " colours");
+            if (t.icons) has(t.icons, " icon", " icons");
+            if (t.sounds) has(t.sounds, " sound", " sounds");
+            for (const auto& [there, what] : {std::pair{t.peek, "a boost character"}, {t.boost_row, "a boost row"}})
+                if (there) info += (first ? "" : ", ") + std::string(what), first = false;
             for (const std::string& n : t.notes) info += ", " + n;
+            if (const char* n = t.enabled ? theme_boost_note(t.peek, t.boost_row) : ""; *n) info += std::string(", ") + n;
+            if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
+            if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
+            const char* no_sounds = t.sounds ? theme_sounds_note() : "";
+            if (*no_sounds) info += std::string(", ") + no_sounds;
             add_label(c, pooled(info), 12, 0, g_look.muted);
+            if (t.sounds && !*no_sounds) {
+                DivBuf row, text;
+                hrow(row, 8);
+                stack(text, 0);
+                st_grow(text);
+                add_label(text, "Use this theme's sounds", 13, 0, g_look.text);
+                add_div(row, text);
+                add_switch_only(row, pooled("cinder-theme-sounds-" + t.file), t.sounds_on, {action(K_THEME, k + j, 1), t.revision});
+                add_div(c, row);
+            }
             add_div(r, c);
         }
         add_div(grid, r);
@@ -3437,7 +3493,7 @@ void* sw_row_built(void* out, void* sw) {
     fn<DivNew>(F_DIV)(row.b, &kLoc);
     if (uint8_t* S = style_of(row)) S[kPosition] = 0;
 #ifdef __linux__
-    st_box(row, 0, 0, spacing(12), -1);
+    st_box(row, 0, 0, 12, -1);
 #endif
     st_width(row, 1.0f, true);
     g_child_switch(out, row.b, sw);
@@ -3661,7 +3717,7 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_SW_DESC && (g_sw_inner_desc = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_description"))) {
             p = (uint8_t*)&sw_desc_inlined;
         } else if (i == F_SPACING) {
-            vp_log("native page: spacing not found, using 4px steps");
+            vp_log("native page: spacing not found, using 4px steps, and Cinder's parts don't follow the zoom");
         } else if (i == F_DEFERRED_ANY) {
             vp_log("native page: deferred not found, zIndex ignored");
         } else if (i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL) {
@@ -3768,6 +3824,7 @@ bool native_page_init(uint8_t* exe) {
 #endif
     user_look_init(fn<Alloc>(F_ALLOC));
     plat::start_thread(512 << 10, notif_preload);
+    g_ui_spacing = (Spacing)g_fn[F_SPACING];
     g_ready = true;
     return true;
 }
@@ -3804,7 +3861,7 @@ bool native_page_init(uint8_t* exe) {
             g_fn[i] = (void*)&sw_desc_inlined;
             continue;
         } else if (i == F_SPACING) {
-            vp_log("native page: spacing not found, using 4px steps");
+            vp_log("native page: spacing not found, using 4px steps, and Cinder's parts don't follow the zoom");
             continue;
         } else if (i == F_DEFERRED_ANY) {
             vp_log("native page: deferred not found, zIndex ignored");
@@ -3836,6 +3893,7 @@ bool native_page_init(uint8_t* exe) {
     if (!button_styles()) vp_log("native page: button style fields not in the map, text buttons");
     vp_log("native page: ready (redraw %s)", mac_redraw_init() ? "through App::notify" : "off: ui_app_notify not found");
     plat::start_thread(512 << 10, notif_preload);
+    g_ui_spacing = (Spacing)g_fn[F_SPACING];
     g_ready = true;
     return true;
 }
@@ -3860,6 +3918,12 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     return true;
 }
 
+void native_hsla(uint8_t* p, uint32_t rgba) { put_hsla(p, rgba); }
+uint8_t* native_div_background_at(uint8_t* div) {
+    uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    return S ? S + kBackground : nullptr;
+}
 bool native_div_background(uint8_t* div, uint32_t rgba) {
     uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
     uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
@@ -3910,7 +3974,7 @@ bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t
     if (!S) return false;
     S[kPosition] = 1;
     for (int e = 1; e < 4; e++) put_len(S + kInset + 8 * e, 0, 0.0f);   // right, bottom, left
-    put_len(S + kHeight, 0, height);
+    put_px(S + kHeight, height);
     decorate(o.b, ctx);
     fn<DivChild>(F_CHILD_DIV)(t.b, div, o.b);
     memcpy(div, t.b, kDiv);
@@ -3929,7 +3993,7 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
     len(0x1c8 + 8, 0);    // right
     len(0x1c8 + 16, 0);   // bottom
     len(0x1c8 + 24, 0);   // left
-    len(0x1f0, height);
+    len(0x1f0, height * ui_scale());
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     if (decorate) {
         DivBuf o;
@@ -4327,7 +4391,7 @@ void bare_row(DivBuf& out) {
 
 void set_gap(DivBuf& d, float px) {
     DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, d.b, px);
+    fn<DivGap>(F_GAP)(t.b, d.b, px * ui_scale());
     memcpy(d.b, t.b, kDiv);
 }
 
@@ -4341,11 +4405,23 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // is drawn as text. "rows": the fewest lines of a box of several lines (native_tree_large_text; else one line).
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener; std::deque<std::string> sent; };
+// "id" is the one it was drawn with last.
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener, id; std::deque<std::string> sent; };
 std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
+void* g_tree_app_last = nullptr;   // the App of the last render; it stays where it is
 void (*g_tree_input_cb)(const std::string& id, const std::string& text) = nullptr;
+
+// The field has this text now: the listener is told if that is new to it.
+bool tree_input_report(TreeInput& f, const std::string& cur) {
+    if (cur == f.synced) return false;
+    f.synced = cur;
+    f.sent.push_back(cur);
+    if (f.sent.size() > 8) f.sent.pop_front();
+    if (g_tree_input_cb) g_tree_input_cb(f.id, cur);
+    return true;
+}
 
 void tree_input(DivBuf& out, const nlohmann::json& n) {
     static const nlohmann::json kEmpty = nlohmann::json::object();
@@ -4382,17 +4458,15 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
             return;
         }
         if (!field.empty()) f->listener = id;
+        f->id = id;
         f->synced = f->pushed = v;
     } else {
         std::string cur;
         if (entity_field_text(app, f->entity, cur)) {
             bool echo = has_v && std::find(f->sent.begin(), f->sent.end(), v) != f->sent.end();
             if (has_v && !f->sent.empty() && v == f->sent.back()) f->sent.clear();   // JS caught up
-            if (cur != f->synced) {
-                f->synced = cur;
-                f->sent.push_back(cur);
-                if (f->sent.size() > 8) f->sent.pop_front();
-                if (g_tree_input_cb) g_tree_input_cb(id, cur);
+            f->id = id;
+            if (tree_input_report(*f, cur)) {
                 if (has_v) f->pushed = v;
             } else if (has_v && v != f->pushed && v != cur && !echo) {
                 entity_field_set(app, f->entity, v);
@@ -4543,7 +4617,7 @@ bool num(const nlohmann::json& st, const char* k, float& out) {
 void edges(uint8_t* S, size_t off, const nlohmann::json& st, const char* k) {
     auto it = st.find(k);
     if (it == st.end() || !it->is_array() || it->size() != 4) return;
-    for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + off + i * 8, 0, (*it)[i].get<float>());
+    for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_px(S + off + i * 8, (*it)[i].get<float>());
 }
 
 void tree_style(DivBuf& d, const nlohmann::json& st) {
@@ -4562,18 +4636,18 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (!S) return;
     float v;
     if (num(st, "color", v)) { uint32_t one = 1; memcpy(S + kTextColor, &one, 4); put_hsla(S + kTextColor + 4, st["color"].get<uint32_t>()); }
-    if (num(st, "size", v)) put_len(S + kFontSize, 0, v);
+    if (num(st, "size", v)) put_px(S + kFontSize, v);
     if (num(st, "weight", v)) put_len(S + kFontWeight, 1, v);   // Option<f32>: tag 1 = Some
     edges(S, kPadding, st, "p");
     edges(S, kMargin, st, "m");
     if (st.value("fullWidth", 0)) put_len(S + kWidth, 2, 1.0f);
-    else if (num(st, "w", v)) put_len(S + kWidth, 0, v);
-    if (num(st, "h", v)) put_len(S + kHeight, 0, v);
+    else if (num(st, "w", v)) put_px(S + kWidth, v);
+    if (num(st, "h", v)) put_px(S + kHeight, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
         put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
     }
-    if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
+    if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_px(S + kRadius + i * 8, v);
     if (st.value("center", 0)) {
         S[kJustify] = 4;
         S[kAlignItems] = 4;
@@ -4587,14 +4661,15 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "justify", jv) && jv >= 0 && jv <= 8) S[kJustify] = (uint8_t)jv;
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
-    if (num(st, "minh", v)) put_len(S + kMinSize + 8, 0, v);
-    if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
+    if (num(st, "minh", v)) put_px(S + kMinSize + 8, v);
+    if (num(st, "maxh", v)) put_px(S + kMaxHeight, v);
     if (st.value("fit", 0))
         if (const float most = window_max_height(viewport_height(g_tree_window)); most > 0) put_len(S + kMaxHeight, 0, most);
     if (st.value("fixed", 0)) put_len(S + kFlexShrink, 1, 0.0f);   // keeps its size where there is too little room
     if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
     if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
-        for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + kInset + i * 8, 0, (*it)[i].get<float>());
+        for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_px(S + kInset + i * 8, (*it)[i].get<float>());
+    if (st.value("nowrap", 0)) st_nowrap(S);
     if (st.value("clip", 0)) { S[kOverflowX] = 2; S[kOverflowY] = 2; }   // Overflow::Hidden
     // Scrolling (Overflow::Scroll on y) needs an element id; "sid" is a stable one from cinder/ui.js
     // (at most 23 bytes, so the SmolStr is inline and nothing needs freeing).
@@ -4656,6 +4731,7 @@ std::string native_page_credit_ids() {
 #endif
     return ids;
 }
+void native_page_set_credits_listener(void (*fn)()) { g_credits_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
 void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }
@@ -4682,7 +4758,20 @@ bool native_page_debug_expand(const std::string& plugin, bool open) {
     }
     return false;
 }
-void native_tree_set_context(void* app, void* window) { g_tree_app = app; g_tree_window = window; }
+void native_tree_set_context(void* app, void* window) {
+    g_tree_app = app;
+    g_tree_window = window;
+    if (app) g_tree_app_last = app;
+}
+// A window of Cinder's isn't built again for every key (modal.cpp), and fields are read when it is. So a click on Save
+// right after typing came before the last letters: what is clicked asks for them first. UI thread, in an event.
+void native_tree_report_typing() {
+    if (!g_tree_app_last) return;
+    for (auto& [key, f] : g_tree_inputs) {
+        std::string cur;
+        if (f && !f->id.empty() && entity_field_text(g_tree_app_last, f->entity, cur)) tree_input_report(*f, cur);
+    }
+}
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree_input_cb = fn; }
 
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {

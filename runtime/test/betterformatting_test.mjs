@@ -5,12 +5,12 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
-let draft = "", canWrite = true, now = 1000, menus = "yes";
+let draft = "", canWrite = true, now = 1000, menus = "yes", box = "yes";
 const slots = new Map();
 const replaced = [], copied = [], toasts = [], opened = [];
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, uiSet: (name, json) => { slots.set(name, json); },
-    hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64", states: { "menu.element": menus } }),
+    hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64", states: { "menu.element": menus, "composer.text": box } }),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     draftText: () => draft,
     replaceDraftText: (expected, text, id) => { check("current destination", id, "200"); if (!canWrite) return canWrite; replaced.push([expected, text]); if (draft === expected) draft = text; return true; },
@@ -142,8 +142,17 @@ const shown = () => {
     return (slots.get("chatbar-buttons") ?? "").includes("Format message");
 };
 check("the button, where its menu can open", shown(), true);
+box = "no"; C.hostChanged();
+draft = "";
+M.default.settings.store.smallcapsFormat = true;
+C.openContextMenu(undefined, () => FormatMenu());
+const small = items().find(i => i.label.startsWith("Smallcaps"));
+check("box can't be read (Linux for now): the formats are on all the same", small.disabled ?? false, false);
+C.menuAction("Cinder", `${opened.at(-1)}|${small.id}`);
+check("and one is copied, with a toast", [copied.at(-1), toasts.length], ["%%text%%", 2]);
+check("the button is there", shown(), true);
 menus = "no"; C.hostChanged();
-check("none where it can't (Linux for now)", shown(), false);
+check("none where it can't", shown(), false);
 check("the wrappers work there too", format("##hi##", on), wide("hi"));
 
 done();

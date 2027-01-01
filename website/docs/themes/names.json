@@ -4,10 +4,11 @@
     {
       "title": "Backgrounds",
       "names": [
-        { "name": "app-frame-background", "what": "The window frame and your server list.", "dark": "#25262a", "light": "#e4e5ea" },
-        { "name": "background-base-lowest", "what": "The channel list.", "dark": "#2c2d32", "light": "#eeeff3" },
-        { "name": "background-base-lower", "what": "The large area next to the channel list. In Discord’s dark theme it’s the same colour as the chat, so change both.", "dark": "#323339", "light": "#fafafc" },
-        { "name": "chat-background", "what": "The chat.", "dark": "#323339", "light": "#fafafc" },
+        { "name": "app-frame-background", "what": "Sounds like the window frame, but we haven’t seen it on any large area. The frame uses background-base-lowest.", "dark": "#25262a", "light": "#e4e5ea" },
+        { "name": "background-base-lowest", "what": "The window frame, your server list and the channel list.", "dark": "#2c2d32", "light": "#eeeff3" },
+        { "name": "background-base-lower", "what": "The chat, the member list, direct messages, Friends and Discover.", "dark": "#323339", "light": "#fafafc" },
+        { "name": "background-base-low", "what": "The page beside the settings menu, your account panel and many cards.", "dark": "#36373e", "light": "#fafafc" },
+        { "name": "chat-background", "what": "Sounds like the chat, but Discord draws that with background-base-lower. Set both to the same colour.", "dark": "#323339", "light": "#fafafc" },
         { "name": "background-surface-high", "what": "Windows and cards that appear on top.", "checked": true, "dark": "#393a41", "light": "#ffffff" },
         { "name": "background-surface-higher", "what": "The next layer up, such as menus.", "dark": "#3c3d45", "light": "#ffffff" },
         { "name": "background-surface-highest", "what": "The top layer.", "dark": "#3f4048", "light": "#ffffff" },

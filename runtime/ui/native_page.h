@@ -31,6 +31,10 @@ void* native_alloc(size_t align, size_t size);
 bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 // For `decorate`: fills the div with a colour (0xRRGGBBAA). False: this build's style is not known.
 bool native_div_background(uint8_t* div, uint32_t rgba);
+// Where a div keeps its background: the 0x48 bytes of gpui's Background. Null: this build's style is not known.
+uint8_t* native_div_background_at(uint8_t* div);
+// 0xRRGGBBAA as gpui's Hsla: 16 bytes at p.
+void native_hsla(uint8_t* p, uint32_t rgba);
 // Same for an absolutely positioned element: the wrapper is absolute at the bottom of the parent,
 // full width and `height` tall (see native_page.cpp).
 // Phoenix's Div size, and wrapping one of its Divs in place in a column (to append under it).
@@ -53,6 +57,7 @@ bool native_page_layers();
 // Inputs in element trees: the App and Window of the render that builds them (set before
 // native_tree_build), and who hears typing (id, text).
 void native_tree_set_context(void* app, void* window);
+void native_tree_report_typing();   // before a click: text typed since the last frame goes to the input listener
 // The key of the plugin's window that is built next (null: none is), for the scrollbars of its scrolling boxes.
 void native_tree_set_window(const std::string* key);
 // Whether an input with "rows" is a box of several lines on this build; else it has one line and keeps no line breaks.

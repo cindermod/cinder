@@ -84,7 +84,7 @@ struct {
     int hover = -1;
     std::optional<Hit> pressed;
     unsigned gen = 0;
-    uint64_t option_gen = 0;
+    uint64_t option_gen = 0, plugins_gen = 0;
     bool write_failed = false, tracking = false;
     // inline editor (String/Number): at most one, for plugins[edit_plugin].options[edit_option]
     HWND edit{};
@@ -329,6 +329,7 @@ bool edit_current(const PluginList& plugins) {
 void draw(HDC dc, int W, int H) {
     S.gen = cinder_settings_generation();
     S.option_gen = option_states::generation();
+    S.plugins_gen = cinder_plugins_generation();   // (before the list is read)
     S.hits.clear();
     HBRUSH bg = CreateSolidBrush(kBg);
     RECT all{0, 0, W, H};
@@ -368,6 +369,7 @@ void draw(HDC dc, int W, int H) {
         if (p.unchecked) says += std::string(p.unchecked) + "\n";
         std::wstring name = widen(plugin_notes::short_name(p.name)), desc = widen(says + p.description), meta = L"by ";
         if (!p.off && p.note) desc += L"\n" + widen(p.note);
+        if (p.swap) desc += L"\n" + widen(p.swap);
         for (const char* t : p.security) desc += L"\n" + widen(t);
         if (cinder_setting_bool("Cinder", "privacyNotes", true))
             for (const char* t : p.privacy) desc += L"\n" + widen(t);
@@ -687,8 +689,8 @@ LRESULT wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         SetWindowPos(w, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
-    case WM_TIMER:   // settings or option rules changed elsewhere -> repaint
-        if (cinder_settings_generation() != S.gen || option_states::generation() != S.option_gen) InvalidateRect(w, nullptr, FALSE);
+    case WM_TIMER:   // settings, option rules or plugins changed elsewhere -> repaint
+        if (cinder_settings_generation() != S.gen || option_states::generation() != S.option_gen || cinder_plugins_generation() != S.plugins_gen) InvalidateRect(w, nullptr, FALSE);
         return 0;
     case WM_MOUSEMOVE: {
         if (!S.tracking) {

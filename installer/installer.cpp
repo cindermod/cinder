@@ -128,6 +128,9 @@ struct State {
     std::wstring status, installed, version;
     std::wstring phoenix, phoenix_dir;   // "2.0.7 (Cinder's own copy)", empty: none; and its folder
     std::wstring phoenix_version;        // "2.0.7"
+    std::wstring newer;                  // Discord's own version, when Cinder uses an older copy of its own; else empty
+    bool unfinished = false;             // the last setup of Cinder didn't get to its end (kUnfinished)
+    bool paused = false;                 // Cinder waits for a release that supports the Discord it would use: that one opens without it
     std::wstring sign_in;                // that Discord will ask for that (sign_in.h), empty: nothing to say
     bool status_error = false, status_ok = false;
     bool access = true;       // let the user in where Discord shows "No Access" (launcher.json app_access)
@@ -1758,7 +1761,7 @@ std::wstring install_app(bool desktop) {
         if (ended && !GetExitCodeProcess(pi.hProcess, &code)) code = 1;
         state = wait.look(GetTickCount64(), setup_news(), ended, code);
         if (read_progress(pct, step) && pct != last_pct) post_percent(last_pct = pct);
-        if (std::wstring says = wait.says(step, pct); state == setup::Now::kWait && says != last) post_status(last = says);
+        if (std::wstring says = wait.says(step, pct, setup::scans(file_text(cinder_home() + L"\\progress-detail.txt"))); state == setup::Now::kWait && says != last) post_status(last = says);
     } while (state == setup::Now::kWait);
     post_percent(-1);
     if (state == setup::Now::kBackground) {
@@ -2719,6 +2722,20 @@ bool has_leftover(int ch) {
     return false;
 }
 
+// Discord's own version when it is newer than the copy of Cinder's that is used (p), else empty. A copy that only stands in for
+// Discord's own app says nothing: the launcher goes back to that one by itself.
+std::wstring newer_discord(int ch, const Phoenix& p) {
+    if (p.version.empty() || same_folder(p.dir, discord_dir(ch)) || !exists(p.dir + L"\\.cinder-phoenix")) return {};
+    const std::wstring own = newest_phoenix(discord_dir(ch), L"");
+    auto numbers = [](const std::wstring& v) {
+        unsigned long long a = 0, b = 0, c = 0;
+        swscanf_s(v.c_str(), L"%llu.%llu.%llu", &a, &b, &c);
+        return std::make_tuple(a, b, c);
+    };
+    if (own.empty() || numbers(own) <= numbers(p.version) || kept::stands_in(cinder_home(ch), settings(ch), true)) return {};
+    return own;
+}
+
 void refresh() {
     // Offer the channels whose Discord is installed, and any with a Cinder to repair or remove.
     for (int c = 0; c < kChannels; c++) S.offered[c] = !find_phoenix(c).version.empty() || !installed_version(c).empty() || has_leftover(c);
@@ -2733,7 +2750,10 @@ void refresh() {
     S.phoenix_version = p.version;
     S.phoenix_dir = p.dir;
     S.can_access = can_change_access(S.phoenix_version);
+    S.newer = newer_discord(S.channel, p);
     S.installed = installed_version(S.channel);
+    S.unfinished = exists(app_dir() + L"\\" + kUnfinished);
+    S.paused = !S.installed.empty() && !p.version.empty() && json_string(settings(S.channel), "paused") == p.version;   // (as launcher/cinder.py is_paused)
     // (only whether these are there: nothing in them is looked at)
     const std::wstring copy = std::wstring(L"\\") + kCopyData[S.channel], own = local_app() + L"\\" + kDiscordDir[S.channel];
     S.sign_in = p.version.empty() || !home_known() ? L"" : sign_in::note(!S.installed.empty(), exists(local_app() + copy) || exists(env(L"APPDATA") + copy),
@@ -2883,8 +2903,24 @@ bool enabled(int b) {
     if (b == kAccess) return S.can_access != State::kNo;
     if (b >= kChStable && b <= kChCanary) return S.offered[b - kChStable];
     if (b == kUninstall || b == kPurge) return !S.installed.empty() || S.registered || S.leftover;
-    if (b == kLaunch) return !S.installed.empty() && exists(app_dir() + L"\\Cinder.exe");
+    if (b == kLaunch) return !S.installed.empty() && !S.unfinished && exists(app_dir() + L"\\Cinder.exe");
     return true;
+}
+
+std::wstring install_label() { return S.installed.empty() ? L"Install" : L"Repair / Update"; }
+
+// The row about the Cinder that is there.
+std::wstring cinder_row() {
+    return (S.installed.empty() ? L"not installed" : display_version(S.installed)) + (S.unfinished ? L" (setup isn't finished)" : L"");
+}
+
+// What to know about this PC before anything else, empty when there is nothing.
+std::wstring state_note() {
+    std::wstring s;
+    if (S.unfinished) s = L"Setup isn't finished. Select " + install_label() + L" to finish it. ";
+    else if (S.paused) s = L"Cinder is paused for Discord " + S.phoenix_version + L", so Discord opens without it until an update supports that version. ";
+    if (!S.newer.empty()) s += L"Discord has a newer version, " + S.newer + L". Cinder keeps using its own copy, " + S.phoenix_version + L". ";
+    return s;
 }
 
 void draw_button(Gdiplus::Graphics& g, HDC dc, int b, const std::wstring& label, COLORREF base, COLORREF hot) {
@@ -3044,7 +3080,7 @@ void paint(HWND w) {
             cy += px(22);
         };
         row(L"Discord's new app", S.phoenix.empty() ? L"not found in Discord's folder" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
-        row(L"Cinder on this PC", S.installed.empty() ? L"not installed" : display_version(S.installed), kText);
+        row(L"Cinder on this PC", cinder_row(), S.unfinished ? kDangerHot : kText);
         row(L"This installer", display_version(S.version), kText);
         S.btn[kThisOne] = {};
         if (newest::offered()) {
@@ -3057,7 +3093,7 @@ void paint(HWND w) {
         S.btn[kInstall] = {m, y, m + bw, y + bh};
         S.btn[kUninstall] = {m + bw + px(12), y, m + 2 * bw + px(12), y + bh};
         S.btn[kLaunch] = {m + 2 * bw + px(24), y, rc.right - m, y + bh};
-        draw_button(g, dc, kInstall, newest::offered() ? L"Get Cinder " + newest::shown() : S.installed.empty() ? L"Install" : L"Repair / Update", kAccent, kAccentHot);
+        draw_button(g, dc, kInstall, newest::offered() ? L"Get Cinder " + newest::shown() : install_label(), kAccent, kAccentHot);
         draw_button(g, dc, kUninstall, L"Uninstall", kDanger, kDangerHot);
         draw_button(g, dc, kLaunch, L"Start Cinder", kButton, kButtonHot);
         y += bh + px(14);
@@ -3083,7 +3119,7 @@ void paint(HWND w) {
         std::wstring st = S.busy ? S.status + L"" : S.status;
         if (st.empty())
             st = S.uninstall_mode ? L"Click Uninstall to remove Cinder. Discord itself is never changed."
-                                  : (newest::offered() ? newest::note() + L" " : L"") + kRiskNote + (S.sign_in.empty() ? L"" : S.sign_in + L" ") + kGateNote;
+                                  : (newest::offered() ? newest::note() + L" " : L"") + state_note() + kRiskNote + (S.sign_in.empty() ? L"" : S.sign_in + L" ") + kGateNote;
         if (S.busy && S.pct >= 0) {   // known progress: the track fills up
             RECT track{m, y, rc.right - m, y + px(6)};
             round_rect(g, kBox, track, px(3));

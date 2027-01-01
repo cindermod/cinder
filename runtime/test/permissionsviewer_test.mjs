@@ -14,7 +14,7 @@ const C = bootCinder({
     rest: (id, method, url) => { requests.push({ id, method, url }); return true; },
     toast: t => notices.push(t) > 0, notify: (title, body) => notices.push(body),
 });
-const [{ default: plugin }, { renderAll }] = await bundle(["plugins/permissionsViewer/index.tsx", "cinder/ui"], { imports: BOOT_IMPORTS });
+const [{ default: plugin }, { renderAll }, { Timestamp }] = await bundle(["plugins/permissionsViewer/index.tsx", "cinder/ui", "@webpack/common"], { imports: BOOT_IMPORTS });
 C.sync();
 ok("PermissionsViewer started", plugin.started);
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
@@ -49,6 +49,10 @@ check("lowest role first for a member", labels(), ["@everyone", "Trail", "Pilot"
 click("10", "guild-context");
 await settle();
 check("server order is unchanged", labels(), ["Pilot", "Trail", "Creek", "@everyone"]);
+const titles = words(modal()).filter(s => /^[A-Z][a-z]/.test(s));
+check("permissions in Discord's own order, as Vencord lists them",
+    titles.slice(titles.indexOf("Create Invite")).filter((_, i) => [0, 5, 6, 12, 13, 27, 39, 52].includes(i)),
+    ["Create Invite", "Manage Server", "Change Nickname", "View Audit Log", "View Channels", "Add Reactions", "Connect", "Create Events"]);
 click("90", "channel-context");
 await settle();
 ok("unknown overwrites are retained", shown().includes("Unknown Role") && shown().includes("Unknown User"));
@@ -178,4 +182,10 @@ for (const row of rows()) {
 }
 check("each selected row keeps its own override", marks, ["-", "+", "-", "+", "-"]);
 check("no extra profile calls", requests, []);
+
+// ---- a time reads as above Discord's messages
+const at = (days, h, m) => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate() - days, h, m); };
+const time = (t, compact) => [Timestamp({ timestamp: t, compact }).props.children].flat().join("");
+check("times: today, yesterday, compact", [time(at(0, 0, 5)), time(at(1, 22, 8)), time(at(9, 7, 52), true)], ["12:05 AM", "Yesterday at 10:08 PM", "7:52 AM"]);
+check("a date has two digits for its year and a comma", time(new Date(2025, 11, 14, 12, 6)), "12/14/25, 12:06 PM");
 done();

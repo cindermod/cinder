@@ -498,6 +498,8 @@ def shell_home(t):
     with open(runtime, "wb") as f:
         f.write(b"\x7fELF")
     shutil.copy2(runtime, os.path.join(root, "runtime", "libcinder.so"))
+    with open(os.path.join(root, "runtime", "vp-symbols.json"), "w") as f:
+        f.write("{}")
     with open(os.path.join(root, "runtime", "stamp"), "w") as f:
         f.write(linux.stamp(phoenix, runtime))
     conf = {"launcher": os.path.join(t, "cinder"), "python": sys.executable, "cli": os.path.join(PATCHER, "linux.py"),
@@ -766,6 +768,8 @@ with open(os.path.join(os.environ["T"], "calls"), "a") as f:
 if sys.argv[1] == "--scan-only":
     so = os.path.join(app, "libcinder.so")
     shutil.copy2(so, os.path.join(root, "runtime", "libcinder.so"))
+    with open(os.path.join(root, "runtime", "vp-symbols.json"), "w") as f:
+        f.write("{{}}")
     with open(os.path.join(root, "runtime", "stamp"), "w") as f:
         f.write(linux.stamp(os.path.join(os.environ["T"], "discord"), so))
     sys.exit(0)
@@ -790,7 +794,7 @@ def release_home(t, lib="abort"):
     linux.write_launcher(conf, s.root)
     for name, text in (("install.sh", "exit 0\n"), ("install.conf", "version=1.1.0+def\ndiscord_build=2.0.5\n"),
                        ("launcher.json", '{"updates": "off"}'), ("update.json", '{"schema": 1, "state": "idle", "latest": "1.1.0", "current": "1.1.0+def"}'),
-                       ("runtime/libcinder.so", lib)):
+                       ("runtime/libcinder.so", lib), ("runtime/vp-symbols.json", "{}")):
         with open(os.path.join(s.root, name), "w") as f:
             f.write(text)
     s.key = linux.stamp(conf["phoenix"], conf["runtime"])

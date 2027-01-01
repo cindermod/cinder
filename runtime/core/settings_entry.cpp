@@ -35,6 +35,8 @@
 #include "core/context_menu.h"
 #include "core/settings_entry.h"
 #include "ui/native_page.h"
+#include "ui/theme_pages.h"
+#include "ui/themes.h"
 #include "core/settings.h"
 #include "core/hook_batch.h"
 #include "core/symbols.h"
@@ -285,18 +287,16 @@ void hook_changed(uint8_t* state, void* cx) {
 // the original runs and the jump-table patch gives the borrowed page an empty body.
 #ifdef _WIN32
 void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
-    if (ours() && native_page_widgets()) {
-        int i = index_of(state[g_page_off]);
-        if (i >= 0 && native_page_build(i, out, window, cx)) return out;
-    }
+    const int i = ours() ? index_of(state[g_page_off]) : -1;
+    theme_pages::SettingsColour colour(i);   // the bar that stays at the top of the page has the page's colour
+    if (i >= 0 && native_page_widgets() && native_page_build(i, out, window, cx)) return out;
     return g_dispatch(out, state, data, vt, window, cx);
 }
 #endif
 void* hook_dispatch_closure(void* out, uint32_t id, void** caps) {
-    if (ours() && native_page_widgets()) {
-        int i = index_of(((uint8_t*)caps[0])[g_page_off]);
-        if (i >= 0 && native_page_build(i, out, caps[3], caps[4])) return out;
-    }
+    const int i = ours() ? index_of(((uint8_t*)caps[0])[g_page_off]) : -1;
+    theme_pages::SettingsColour colour(i);   // the bar that stays at the top of the page has the page's colour
+    if (i >= 0 && native_page_widgets() && native_page_build(i, out, caps[3], caps[4])) return out;
     return g_dispatch_closure(out, id, caps);
 }
 
@@ -517,4 +517,5 @@ void settings_entry_install() {
         vp_log("settings entry: sub-entries hook failed, Discord's own show under Cinder's page");
     g_active = true;
 }
+int settings_entry_shown() { return g_shown; }
 bool settings_entry_on() { return g_active && g_body && native_page_widgets(); }

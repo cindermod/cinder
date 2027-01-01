@@ -33,6 +33,14 @@ linux-3eca16cabb13.json, where the right one was picked).
 
 `theme_def_id` (0xc24) was added by hand to the first two, when the finder came. The scan gives it on both builds.
 
+The six places of themes' page backgrounds and pictures (`settings_body` to `asset_embedded_get`), `paint_quad`, what a theme's
+sounds, boost animations, tray icons and Home button need (`voice_sound_play` to `paint_svg_inner`, field `voice_sound_bytes`)
+and `app_access_answer` are only in the map of 2.0.102204:
+the other programs weren't at hand when their finders came. `cinder-scan` may find them there too, so those maps need them
+before the next check.
+`window_view_stack` is only in the map of 2.0.102204: the other programs weren't at hand when its finder came. `cinder-scan`
+may find it there too, so those maps need it before the next check.
+
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
 counts): the map has to equal the reference at each, and the errors (`--errors`) have to be the same

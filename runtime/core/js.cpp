@@ -40,6 +40,7 @@
 #include "ui/ui_inject.h"
 #include "ui/tooltip.h"
 #include "ui/native_page.h"
+#include "ui/theme_pages.h"
 #include "ui/themes.h"
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
@@ -71,6 +72,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
+#include "core/js_bytes.h"
 #include "core/json_parts.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
@@ -89,9 +91,11 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_zips.h"
 #include "core/user_remove.h"
 #include "core/user_add.h"
+#include "core/plugin_sources.h"
 #include "core/user_folder.h"
 #include "core/user_link.h"
 #include "core/dev_files.h"
+#include "core/drawn_messages.h"
 #include "core/features.h"
 #include "core/plugin_data.h"
 #include "core/plugin_notes.h"
@@ -124,10 +128,12 @@ using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
 void native_page_request_page_redraw();   // ui/native_page.cpp
+void role_colors_guild_open();       // ui/role_colors.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
 #elif defined(_WIN32)
 bool modal_refresh_views();          // ui/modal.cpp
+void member_rows_changed();          // ui/member_row.cpp
 bool channel_list_changed();         // ui/channel_list.cpp
 void message_popover_want(bool on);  // ui/message_popover.cpp
 bool message_popover_on();
@@ -143,6 +149,7 @@ void native_page_plugin_gone(const std::string& name);   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
 std::string native_page_credit_ids();   // ui/native_page.cpp
+void native_page_set_credits_listener(void (*fn)());   // ui/native_page.cpp
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled);   // ui/native_page.cpp
 
@@ -633,10 +640,10 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 // toast(text, kind): Phoenix's own toast (0 message, 1 success, 2 failure); false if unavailable.
 // themeTokens(): Phoenix's theme token names and default colours, JSON {names, dark, light?,
-// current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
+// darker?, current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
 // are ready.
-// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...}}
-// (dark for dark, midnight and darker), "{}" to clear; returns how many tokens were known, -1 when
+// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...},
+// darker?: {...}} (dark for dark, midnight and, without its own, darker), "{}" to clear; returns how many tokens were known, -1 when
 // themes are off (ui/themes.cpp).
 JSValue n_theme_tokens(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = themes_defaults_json();
@@ -656,15 +663,15 @@ JSValue n_theme_plugin_colors(JSContext* ctx, JSValueConst, int argc, JSValueCon
     std::string plugin = arg_str(ctx, argv[0]);
     json j = arg_json(ctx, argv[1]);
     if (plugin.empty() || !j.is_object()) return JS_NewInt32(ctx, -1);
-    std::vector<std::pair<std::string, uint32_t>> colours[2];
-    const char* keys[2] = {"dark", "light"};
-    for (int k = 0; k < 2; k++) {
+    std::vector<std::pair<std::string, uint32_t>> colours[3];
+    const char* keys[3] = {"dark", "light", "darker"};
+    for (int k = 0; k < 3; k++) {
         auto it = j.find(keys[k]);
         if (it == j.end() || !it->is_object()) continue;
         for (auto& [name, v] : it->items())
             if (v.is_number_unsigned() || v.is_number_integer()) colours[k].emplace_back(name, (uint32_t)v.get<int64_t>());
     }
-    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1]));
+    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1], colours[2]));
 }
 JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !toast_available()) return JS_FALSE;
@@ -781,10 +788,20 @@ JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueCons
 // MessageAccessories puts { top: true } accessories there.
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
+// drawnMessages() -> the ids of the messages that Discord drew last, the newest drawn first (core/drawn_messages.h). From the
+// first call on, Cinder.messagesDrawn() says when there are others.
+std::atomic<bool> g_drawn_wanted{false};
+JSValue n_drawn_messages(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    g_drawn_wanted = true;
+    JSValue out = JS_NewArray(ctx);
+    uint32_t i = 0;
+    for (uint64_t id : g_drawn_messages.last()) JS_SetPropertyUint32(ctx, out, i++, JS_NewString(ctx, std::to_string(id).c_str()));
+    return out;
+}
 #ifdef _WIN32
 // messagePopoverWant(on?) -> whether the hover bar of messages takes plugins' buttons on this build
-// (ui/message_popover.cpp). on: whether a plugin has one; while it is, Cinder.messagePopoverShown(id) says which message
-// has the bar. Only where there is such a hook (Windows for now).
+// (ui/message_popover.cpp). on: whether a plugin has one; while it is, Cinder.messagePopoverShown(id) and
+// messagePopoverGone(id) say which messages have the bar. Only where there is such a hook (Windows for now).
 JSValue n_message_popover_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc > 0 && !JS_IsUndefined(argv[0])) message_popover_want(JS_ToBool(ctx, argv[0]) > 0);
     return message_popover_on() ? JS_TRUE : JS_FALSE;
@@ -802,7 +819,7 @@ JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_NewBool(ctx, asset_overrides_set(arg_json_text(ctx, argv[0])));
 }
 // assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
-// only for now: the patcher finds asset_embedded_get only in the Windows build).
+// only for now: on Linux the hook is there for a theme's login page, and plugins' overrides aren't tried yet).
 JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*) {
 #if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
     return JS_TRUE;
@@ -956,9 +973,9 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 // Work for the disk that JavaScript waits for: work runs on a thread of its own, without the JS lock (menus, clicks and
 // the gateway wait for that one), and then __cinder.settingsDone(id, its answer) on the JS thread. "": it failed.
-JSValue settings_job(JSContext* ctx, int argc, JSValueConst* argv, std::string (*work)()) {
+JSValue settings_job(JSContext* ctx, int argc, JSValueConst* argv, std::function<std::string()> work) {
     if (argc < 1) return JS_FALSE;
-    plat::start_thread(512 << 10, [id = arg_str(ctx, argv[0]), work] {
+    plat::start_thread(512 << 10, [id = arg_str(ctx, argv[0]), work = std::move(work)] {
         std::string answer;
         cinder_no_throw("settings: a copy", [&] { answer = work(); });
         post([id, answer] { call_cinder("settingsDone", {id, answer}); });
@@ -997,6 +1014,16 @@ JSValue n_settings_backup(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 JSValue n_settings_flush(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return settings_job(ctx, argc, argv, [] { return std::string(cinder_settings_flush() ? "1" : ""); });
 }
+// settingsImport(id, text): a Cinder backup takes the place of all settings. The answer: "1".
+JSValue n_settings_import(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_FALSE;
+    return settings_job(ctx, argc, argv, [text = arg_str(ctx, argv[1])] {
+        const bool ok = cinder_settings_import(json_file(text));
+        if (ok) cinder_refresh_decorations();
+        vp_log("settings: a backup was %s", ok ? "imported" : "not imported");
+        return std::string(ok ? "1" : "");
+    });
+}
 // Not written here: this runs under the JS lock, which menus, clicks and the gateway wait for. When the file can't be
 // written, core/file_writer.cpp says so and goes on trying.
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1018,21 +1045,10 @@ JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // fetch(id, method, url, headersJson, body): runs on a worker thread, then calls
 // __cinder.fetchDone(id, status, error, headers, body) on the JS thread.
-// Bytes of an ArrayBuffer or typed array (a Uint8Array, a DataView...), else the value as UTF-8 text.
+// Bytes of an ArrayBuffer or typed array (a Uint8Array...), else the value as UTF-8 text.
 std::string arg_bytes(JSContext* ctx, JSValueConst v) {
-    size_t n = 0;
-    if (uint8_t* p = JS_GetArrayBuffer(ctx, &n, v)) return std::string((const char*)p, n);
-    JS_FreeValue(ctx, JS_GetException(ctx));   // not an ArrayBuffer: clear the TypeError
-    size_t off = 0, len = 0, per = 0;
-    JSValue buf = JS_GetTypedArrayBuffer(ctx, v, &off, &len, &per);
-    if (!JS_IsException(buf)) {
-        uint8_t* p = JS_GetArrayBuffer(ctx, &n, buf);
-        std::string out = p && off + len <= n ? std::string((const char*)p + off, len) : std::string();
-        JS_FreeValue(ctx, buf);
-        return out;
-    }
-    JS_FreeValue(ctx, JS_GetException(ctx));
-    return arg_str(ctx, v);
+    std::string out;
+    return js_with_bytes(ctx, v, [&](const char* p, size_t n) { out.assign(p, n); }) ? out : arg_str(ctx, v);
 }
 
 JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1146,7 +1162,9 @@ JSValue n_decode_image(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 // paints while the JS runtime is busy (ui/name_colors.h).
 std::atomic<uint64_t> g_open_guild{0};
 JSValue n_guild_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    g_open_guild = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    const uint64_t id = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    if (g_open_guild.exchange(id) != id) role_colors_guild_open();
+    if (theme_pages::server_open(id != 0)) native_page_request_redraw();
     return JS_UNDEFINED;
 }
 
@@ -1392,12 +1410,13 @@ void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
-        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
+        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0}, {"utf8Text", n_utf8_text, 1},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"channelNamesChanged", n_channel_names_changed, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"drawnMessages", n_drawn_messages, 0},
 #ifdef _WIN32
         {"messagePopoverWant", n_message_popover_want, 1},
 #endif
@@ -1413,6 +1432,7 @@ void install_native() {
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
+        {"settingsImport", n_settings_import, 2},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginReview", n_user_plugin_review, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
@@ -1726,6 +1746,11 @@ std::unique_ptr<translate::Translator> new_translator() {
 }
 // Files translated ahead of their plugin's turn (translate_ahead), by path: the source and what came of it.
 std::map<std::string, std::pair<std::string, translate::Result>> g_translated;
+// Cinder's own plugins as files, for whoever replaces one of them in whole or in part.
+userplugins::PluginSources& plugin_sources() {
+    static userplugins::PluginSources& all = *new userplugins::PluginSources(cinder_js_files);
+    return all;
+}
 // The plugin's files into g_user_files. Only what the user allowed gets here (userplugins::Loader).
 bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
     std::unique_ptr<translate::Translator> own;
@@ -1817,6 +1842,11 @@ userplugins::Host user_plugin_host() {
     h.dev = cinder_dev_mode;
     h.safe = cinder_safe_start();
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
+    h.ours = [](const std::string& name) { return plugin_sources().named(name); };
+    h.helper = [](const std::string& name, const std::string& fn) {
+        const auto all = cinder_native_helper_names(name);
+        return std::find(all.begin(), all.end(), fn) != all.end();
+    };
     return h;
 }
 userplugins::Loader g_user_plugins{user_plugin_host()};   // on the JS thread or, before it starts, at startup
@@ -1855,7 +1885,9 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     userplugins::Disk d;
     std::error_code ec;
     d.folder = ustr(dir);
-    userplugins::Folder in = userplugins::look_into(dir, d.folder);
+    d.ours = [](const std::string& folder) { return plugin_sources().in(folder); };
+    userplugins::Folder in = userplugins::look_into(dir, d.folder, d.ours);
+    d.parts = std::move(in.parts);
     std::vector<std::string>&files = in.files, &zips = in.zips;
     d.listed = in.listed, d.unseen = std::move(in.unseen), d.away = std::move(in.away), d.broken = std::move(in.shut), failed += in.left_out;
     userplugins::Zips all;
@@ -1913,6 +1945,15 @@ void user_questions_changed() {
             return it == g_own_protects.end() ? std::string() : it->second;
         })) refresh_plugin_pages();
 }
+// An update of Cinder's changed a plugin that the user changed too. Said once, and there is nothing to answer.
+void updated_notice() {
+    const auto names = std::exchange(g_user_plugins.updated, {});
+    if (names.empty()) return;
+    std::string title;
+    for (size_t i = 0; i < names.size() && i < 3; i++) title += (i ? ", " : "") + plugin_notes::short_name(names[i]);
+    if (names.size() > 3) title += " and " + std::to_string(names.size() - 3) + " more";
+    cinder_notify(title, names.size() == 1 ? "A plugin you changed was updated. Yours is still used." : "Plugins you changed were updated. Yours are still used.", nullptr);
+}
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
 constexpr uint64_t kAskNotice = UINT64_MAX - 1;   // (a plugin's ids end at 2^53-1)
@@ -1922,12 +1963,25 @@ std::function<void()> g_ask_next;   // the plugins' notice that waits
 uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
+    updated_notice();
+    bool over = false;
     {
         std::lock_guard<std::mutex> lk(g_ask_mu);
-        if (g_ask_up) return;
+        if (g_ask_up && !(over = g_user_questions.settled())) return;
     }
     const std::string text = g_user_questions.news();
-    if (text.empty()) return;
+    if (text.empty()) {
+        if (!over) return;
+        notice_clear(kAskNotice);   // each question has its answer, or its file is gone
+        std::function<void()> next;
+        {
+            std::lock_guard<std::mutex> lk(g_ask_mu);
+            g_ask_up = false;
+            next = std::exchange(g_ask_next, nullptr);
+        }
+        if (next) next();
+        return;
+    }
     if (!notice_available()) return cinder_notify("Cinder", text, nullptr);
     { std::lock_guard<std::mutex> lk(g_ask_mu); g_ask_up = true; }
     notice_show(kAskNotice, text, "", 2, NoticeStay::each_account);
@@ -2059,6 +2113,8 @@ void register_plugins() {
     });
     // Prepare all the cards on the JS queue, before a click can open a modal.
     post([] { call_cinder("prepareCredits", {native_page_credit_ids()}); });
+    // Somebody sees the credits: only now is Discord asked for those who aren't known yet.
+    native_page_set_credits_listener([] { post([] { call_cinder("creditsShown", {}); }); });
     // A plugin option changed on the settings page: its onChange and hidden() run in JS.
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });
@@ -2093,12 +2149,13 @@ void list_plugins(bool start) {
         // A placeholder for a file that never defined a plugin is not a plugin name.
         if (p.value("user", false) && !p.value("loaded", true) && !p.value("fileName", false)) saved_options.push_back(name);
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
-        const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
+        const userplugins::Loader::Swap swap = g_user_plugins.swap_of(name);   // (also Cinder's own, while it is used and the user's is there)
+        const std::string file = p.value("user", true) || !swap.says.empty() ? g_user_plugins.item_of(name) : "";
         const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
-        const native_plugins::View cpp = file.empty() ? native_plugins::View{} : native_plugins::view(file);
+        const native_plugins::View cpp = file.empty() || !p.value("user", true) ? native_plugins::View{} : native_plugins::view(file);
         std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link + "\n" + cpp.text + "\n" + cpp.button;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
-        all += char(10) + removal;
+        all += char(10) + removal + "\n" + swap.says + "\n" + swap.button + "\n" + swap.details;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
@@ -2114,6 +2171,8 @@ void list_plugins(bool start) {
             }
             if (!siblings.empty()) d.siblings = keep(siblings);
         }
+        if (!swap.says.empty()) d.swap = keep(swap.says), d.swap_details = keep(plugin_notes::short_text(swap.details, 4000, 40)), d.swap_mine = swap.mine;
+        if (!swap.button.empty()) d.swap_button = keep(swap.button);
         if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad, d.cpp_ask = cpp.asking;
         if (!cpp.button.empty()) d.cpp_button = keep(cpp.button);
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
@@ -2461,6 +2520,7 @@ bool loading_quotes_active() { return false; }
 // core/asset_overrides.cpp is not in the macOS build either (no asset_embedded_get there yet).
 AssetOverride::AssetOverride(const char*, const char*, const char*) {}
 bool asset_overrides_set(const std::string&) { return false; }
+bool asset_overrides_theme(const std::string&, const std::string&) { return false; }
 bool asset_overrides_active() { return false; }
 #endif
 
@@ -2471,9 +2531,14 @@ void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
 }
 
-// From ui/message_popover.cpp (Windows, UI thread): the hover bar is shown on another message now.
-void cinder_message_popover_shown(uint64_t id) {
-    post([id] { call_cinder("messagePopoverShown", {std::to_string(id)}); });
+// From a message row's render (UI thread).
+void cinder_message_drawn(uint64_t id) {
+    if (g_drawn_wanted.load(std::memory_order_relaxed) && g_drawn_messages.seen(id)) post([] { call_cinder("messagesDrawn", {}); });
+}
+
+// From ui/message_popover.cpp (Windows, UI thread): Phoenix draws the bar of another message now, or one's no more.
+void cinder_message_popover_shown(uint64_t id, bool shown) {
+    post([id, shown] { call_cinder(shown ? "messagePopoverShown" : "messagePopoverGone", {std::to_string(id)}); });
 }
 
 // From ui/channel_list.cpp: which channel list rows take plugin names now (see channelListRows).
@@ -2617,6 +2682,12 @@ void cinder_user_plugin_native(const std::string& name, NativeClick what) {
         const std::string item = g_user_plugins.item_of(name);
         if (what == NativeClick::build) native_plugins::ask(item);
         else native_plugins::answer(item, what == NativeClick::yes);
+    });
+}
+void cinder_user_plugin_swap(const std::string& name, bool mine) {
+    post([name, mine] {
+        if (!g_user_plugins.use(name, mine)) tell_user("Your choice could not be saved. Check if your disk is full.");
+        user_plugins_work();
     });
 }
 void cinder_user_native_start() {
@@ -2881,7 +2952,7 @@ void cinder_user_answer(uint64_t id, bool yes) {
         userplugins::Shown q;
         using Click = userplugins::Questions::Click;
         const Click c = g_user_questions.answer(id, yes, clicked, q);
-        if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
+        if (c == Click::Soon) return tell_user("That was quick. Read it first, then click again.");
         if (c != Click::Ok) return;
         const bool saved = g_user_plugins.answer(q.key, q.hash, yes);
         user_questions_changed();
@@ -2911,12 +2982,12 @@ static void say_unsaved(unsaved::What what, bool) {
     });
 }
 
-// A Vencord settings export to show on Cinder's page (js/cinder/vencordImport.js), which imports it
+// A Vencord settings export or a Cinder backup to show on Cinder's page (js/cinder/vencordImport.js), which imports it
 // only when the user says so there. problem: why there is no text ("big", "unreadable"), which the page
-// then says; a text that is too large becomes "big" here. False when JS is off: nothing can show or import it.
-bool cinder_js_preview_vencord(const std::string& text, bool from_file, const char* problem) {
+// then says; a text over max becomes "big" here. False when JS is off: nothing can show or import it.
+bool cinder_js_preview_vencord(const std::string& text, bool from_file, const char* problem, uintmax_t max) {
     if (!g_ctx) return false;
-    const std::string why = text.size() > kVencordFileMax ? "big" : problem;
+    const std::string why = text.size() > max ? "big" : problem;
     post([text = why.empty() ? text : std::string(), from_file, why] { call_cinder("previewVencordImport", {text, from_file ? "file" : "page", why}); });
     return true;
 }
@@ -3043,6 +3114,12 @@ void cinder_js_start() {
         std::string s = std::to_string(id);
         post([s] { call_cinder("paneChannel", {s}); });
     });
+#ifdef _WIN32
+    // The window's title says what is open also when that has no chat (core/page_title.cpp). After the pane's listener.
+    { extern void page_title_listen(void (*)(const std::string&)); page_title_listen([](const std::string& t) {
+        post([t] { call_cinder("pageTitle", {t}); });
+    }); }
+#endif
 #ifdef __linux__
     // Where Phoenix says you are, also when that has no chat (platform/linux/open_channel.cpp).
     { extern void open_channel_listen(void (*)(uint64_t)); open_channel_listen([](uint64_t id) {
@@ -3114,7 +3191,10 @@ void cinder_refresh_decorations(bool can_wait) {
     if (can_wait) { modal_redraw_later(); return; }
 #elif defined(_WIN32)
     // Phoenix draws a row again itself for what can wait (a presence). For the rest its cached lists have to be built again.
-    if (!can_wait && modal_refresh_views()) return;
+    if (!can_wait) {
+        member_rows_changed();
+        if (modal_refresh_views()) return;
+    }
 #else
     (void)can_wait;
 #endif
@@ -3126,6 +3206,7 @@ void cinder_deco_missed(uint32_t had) {
     if (!g_deco_retry.missed(had)) return;
     vp_log("rows: plugins were busy when a row asked what to show, drawing again");
 #ifdef _WIN32
+    member_rows_changed();
     if (modal_refresh_views()) return;
 #endif
     native_page_request_redraw();
@@ -3227,7 +3308,8 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
 // the listeners run on the request as on a core without this hook.
 // 0: send; 1: kept in the box (a listener cancelled, or a protecting one failed); 2: kept in the box
 // while a protecting listener is still checking (preSend's "HOLD").
-int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+// files: whether the message has files (1, 0), -1 when that isn't known.
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id, int files) {
     if (!g_ctx) return 0;
     if (!enter_lock()) return enter_no_answer(text) ? 1 : 0;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
@@ -3236,7 +3318,7 @@ int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
         // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
         // the budget), then the run goes on in the background with the message kept in the box.
         JsScope js(100);
-        std::string r = call_cinder("preSend", {text, std::to_string(channel_id)}, &threw);
+        std::string r = call_cinder("preSend", {text, std::to_string(channel_id), files < 0 ? "" : files ? "1" : "0"}, &threw);
         if (r == "CANCEL") return 1;
         if (r == "HOLD") return 2;
     }

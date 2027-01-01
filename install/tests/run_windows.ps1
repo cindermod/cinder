@@ -5,6 +5,7 @@
 # empty folder). Nothing is deleted: any folder may be named here by mistake.
 # -Only: just these runs, and no look at what they show.
 # -Quiet (GitHub, whose logs are public): one line per run, and of the checks only the wrong ones.
+# A run with a wrong check also shows all it said: its screen and its log, cleaned as install.ps1 does it.
 param([Parameter(Mandatory)][string]$Fixtures, [string]$Shell = 'pwsh', [string]$Out, [switch]$Quiet, [string[]]$Only)
 foreach ($f in 'scan-detail.txt', 'release', 'fixtures', 'home-windows') {
     if (-not (Test-Path -LiteralPath (Join-Path $Fixtures $f))) { "$Fixtures is not a folder make_fixtures.py filled (it has no $f)"; exit 2 }
@@ -286,13 +287,51 @@ $workFolders = Join-Path ([IO.Path]::GetTempPath()) 'cinder-install-*'
 # A run that doesn't end: what it started, and the last lines of its log, cleaned as install.ps1 does it (Clean-Log)
 $clean = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null).Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Clean-Log' }, $true)
 . ([scriptblock]::Create($clean.Extent.Text))
+# A check that is wrong: what is wrong, and which run it was, so that its output is shown too ('': no run of this script).
+$script:wrongRuns = @()
+function Write-Wrong([string]$Name, [string]$What) {
+    "{0,-18} {1}" -f $Name, $What
+    $script:fail++
+    if ($Name -and $script:wrongRuns -notcontains $Name) { $script:wrongRuns += $Name }
+}
+# All that a run said (each run once)
+function Write-Output-Of([string]$Name) {
+    foreach ($f in @('screen', "$Name.$shellName.screen.txt"), @('log', "$Name.$shellName.log")) {
+        $path = Join-Path $Out $f[1]
+        "  ---- $Name, its $($f[0])$(if (-not (Test-Path -LiteralPath $path)) { ': none' })"
+        Get-Content -LiteralPath $path -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | ForEach-Object { "  | $(Clean-Log $_)" }
+    }
+    "  ---- the end of $Name"
+}
+function Write-WrongRuns { foreach ($n in $script:wrongRuns) { Write-Output-Of $n }; $script:wrongRuns = @() }
 function Write-Hanging($P, [string[]]$Before) {
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$($P.Id)" | ForEach-Object { "  | it started $($_.Name)" }
     foreach ($d in Get-Item -Path $workFolders | Where-Object { $_.FullName -notin $Before }) {
         Get-Content -LiteralPath (Join-Path $d.FullName 'install.log') -Tail 14 -ErrorAction SilentlyContinue | ForEach-Object { "  | $(Clean-Log $_)" }
     }
 }
-foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
+# A run whose process crashed (exit code 0xC0000005 and the like, not an answer of install.ps1).
+function Test-Crash([int]$Code) { $Code -lt 0 -and ('{0:X8}' -f $Code) -match '^C' }
+# Whether install.ps1 can't have been what crashed: .NET recorded the crash with what was running, no native call of
+# install.ps1 is in any record, and the run had not made its folder yet. Anything else counts as install.ps1's.
+function Test-ShellCrash([string[]]$Records, [int]$Folders) {
+    [bool](-not $Folders -and ($Records -match 'CoreCLR Version|Framework Version') -and -not ($Records -match 'CinderInstall|CinderRemover'))
+}
+# What Windows wrote down about the crash of that process (it can take a few seconds)
+function Get-CrashRecords([int]$Id, [datetime]$Since) {
+    for ($i = 0; $i -lt 10; $i++) {
+        $all = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', '.NET Runtime'; StartTime = $Since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -eq '.NET Runtime' -or $_.Message -match "(?i)\b0x0*$('{0:x}' -f $Id)\b" })   # (.NET's don't name the process)
+        if ($all.ProviderName -contains '.NET Runtime') { break }
+        Start-Sleep -Seconds 1
+    }
+    $all | ForEach-Object { $_.Message }
+}
+$again = @{}
+$queue = New-Object Collections.Generic.Queue[string]
+foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) { $queue.Enqueue($name) }
+while ($queue.Count) {
+    $name = $queue.Dequeue()
     $there = @(Get-Item -Path $workFolders | ForEach-Object FullName)
     $screen = Join-Path $Out "$name.$shellName.screen.txt"
     $env:CINDER_TEST_SCREEN = $screen
@@ -304,6 +343,7 @@ foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
     # Windows' own PowerShell must not get PowerShell 7's module folders: it can't load those modules (no Get-FileHash). A person's doesn't
     $modules = $env:PSModulePath
     if ($shellName -like 'powershell*') { Remove-Item env:PSModulePath }
+    $since = Get-Date
     $p = Start-Process $shellExe -ArgumentList $argv -PassThru -WindowStyle Minimized -ErrorAction Stop
     $env:PSModulePath = $modules
     # back to how it was (CINDER_TEST_SCAN is set for every run)
@@ -313,7 +353,25 @@ foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
     $limit = if ($name -eq 'win-live') { 600000 } else { 180000 }
     if (-not $p.WaitForExit($limit)) { Write-Hanging $p $there; $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
     "{0,-18} exit {1}{2}" -f $name, $p.ExitCode, $(if (-not $Quiet) { "  $screen" })
-    if ($p.ExitCode -ne [int]$wantExit[$name]) { $fail++ }
+    if (Test-Crash $p.ExitCode) {
+        $records = @(Get-CrashRecords $p.Id $since)
+        $left = @(Get-Item -Path $workFolders | Where-Object { $_.FullName -notin $there })
+        "  | the process crashed (0x{0:X8}). Windows' records of it: {1}, folders it had made: {2}" -f $p.ExitCode, $records.Count, $left.Count
+        $records -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 40 | ForEach-Object { "  | $(Clean-Log $_)" }
+        Write-Hanging $p $there   # the end of its log
+        # $shellName itself crashed before install.ps1 did anything: once more, so that the tests say something about install.ps1
+        if (-not $again[$name] -and (Test-ShellCrash $records $left.Count)) {
+            $again[$name] = $true
+            "::warning::$shellName crashed by itself before install.ps1 began ($name). That run is made once more."
+            $first = New-Object Collections.Generic.Queue[string]
+            $first.Enqueue($name)
+            foreach ($n in $queue) { $first.Enqueue($n) }   # (now: a later run may need what this one leaves)
+            $queue = $first
+            continue
+        }
+    }
+    # (shown now: a later run of the same name writes over it)
+    if ($p.ExitCode -ne [int]$wantExit[$name]) { Write-Wrong $name "ended with $($p.ExitCode), not $([int]$wantExit[$name])"; Write-WrongRuns }
 }
 if ($Only) { exit $fail }
 # Has NAME TEXT... / Lacks NAME TEXT...: the screen a person saw (FILE: another file of the run).
@@ -327,14 +385,14 @@ function Screen-Text([string]$Name, [string]$File = 'screen') {
 function Has([string]$Name, [string[]]$Want, [string]$File = 'screen') {
     $t = Screen-Text $Name $File
     foreach ($w in $Want) {
-        if ($t.Contains($w) -or $t.Replace(' ', '').Contains(($w -replace '\s+'))) { Write-Right ("{0,-18} has '{1}'" -f $Name, $w) } else { "{0,-18} LACKS '{1}'" -f $Name, $w; $script:fail++ }
+        if ($t.Contains($w) -or $t.Replace(' ', '').Contains(($w -replace '\s+'))) { Write-Right ("{0,-18} has '{1}'" -f $Name, $w) } else { Write-Wrong $Name "$File LACKS '$w'" }
     }
 }
 function Lacks([string]$Name, [string[]]$Want, [string]$File = 'screen') {
     $t = Screen-Text $Name $File
     foreach ($w in $Want) {
-        if (-not $t) { "{0,-18} has no screen" -f $Name; $script:fail++; return }
-        if ($t.Contains($w)) { "{0,-18} HAS '{1}'" -f $Name, $w; $script:fail++ } else { Write-Right ("{0,-18} lacks '{1}'" -f $Name, $w) }
+        if (-not $t) { Write-Wrong $Name "has no $File"; return }
+        if ($t.Contains($w)) { Write-Wrong $Name "$File HAS '$w'" } else { Write-Right ("{0,-18} lacks '{1}'" -f $Name, $w) }
     }
 }
 $total = [int]((Get-Content -LiteralPath (Join-Path $Fixtures 'scan-detail.txt') -TotalCount 1) -split "`t")[1]   # the fixtures' scan
@@ -407,7 +465,7 @@ Has 'win-gone-silent' @('Discord gave no Canary build. Try again later.', '-Chan
 Lacks 'win-gone-silent' @('does not support a current Canary build', "Download Discord's new app from Discord")
 # (these runs can't answer, so they never see the menu -Detailed brings: the line itself is read)
 if (-not [IO.File]::ReadAllText($script).Contains('if ($gone -and ($Update -or -not ($script:Detailed -and $script:Interactive)))')) {
-    '-Update -Detailed with a PTB or canary app that is gone could take a stable build'; $fail++
+    Write-Wrong '' '-Update -Detailed with a PTB or canary app that is gone could take a stable build'
 }
 foreach ($name in 'win-gone-again', 'win-gone-stable') { Has $name @("Download Discord's new app from Discord") }
 foreach ($name in 'win-check-canary', 'win-check-ptb') { Has $name @("Download Discord's new app from Discord"); Lacks $name @('Up to date') }
@@ -439,13 +497,13 @@ Has 'win-detailed' @('This system', 'CINDER_BASE_URL, for this run only (not sav
 Lacks 'win-detailed' @('Gate', 'access gate')
 Has 'win-gui' @('0.8.0 (not installed by this script)')
 # The live scan: the headline, the line naming the function being looked for, found ones under it.
-Has 'win-live' @("Looking for $total Discord functions", 'Locating ', ') at 0x', 'Get Cinder ready for your Discord') 'mid'
+Has 'win-live' @("Cinder doesn't know this Discord version yet", "Looking for $total Discord functions", 'Locating ', ') at 0x', 'Get Cinder ready for your Discord') 'mid'
 Has 'win-live' @($works)
 # The web path ran (a GET for Discord's API and its package), and the download checked out. The log names only the server.
 $log = Join-Path $Out "win-web.$shellName.log"
 foreach ($want in 'GET https://discord.com', 'GET https://stable.dl2.discordapp.net', 'verified ') {
     if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { Write-Right ("{0,-18} log has '{1}'" -f 'win-web', $want) }
-    else { "{0,-18} log LACKS '{1}'" -f 'win-web', $want; $fail++ }
+    else { Write-Wrong 'win-web' "log LACKS '$want'" }
 }
 Lacks 'win-web' @('/api/updates/', '/distro/') 'log'
 # discord:// goes back to the handler from before Cinder wherever it points into Cinder's folder:
@@ -476,7 +534,7 @@ $logWant = [ordered]@{
 }
 foreach ($name in 'win-update-old', 'win-no-phoenix') {
     $log = Join-Path $Out "$name.$shellName.log"
-    if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains('Phoenix build: Phoenix 2.0.101680')) { "{0,-18} log HAS 2.0.101680" -f $name; $fail++ }
+    if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains('Phoenix build: Phoenix 2.0.101680')) { Write-Wrong $name 'log HAS 2.0.101680' }
     else { Write-Right ("{0,-18} log lacks 'Phoenix build: Phoenix 2.0.101680'" -f $name) }
 }
 
@@ -485,7 +543,7 @@ foreach ($name in $logWant.Keys) {
     $log = Join-Path $Out "$name.$shellName.log"
     foreach ($want in $logWant[$name]) {
         if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { Write-Right ("{0,-18} log has '{1}'" -f $name, $want) }
-        else { "{0,-18} log LACKS '{1}'" -f $name, $want; $fail++ }
+        else { Write-Wrong $name "log LACKS '$want'" }
     }
 }
 # install.json holds a takeover before it is made: a run that stops halfway can still be put back.
@@ -495,7 +553,7 @@ foreach ($name in 'win-replace', 'win-update') {
     $set = $t.IndexOf('would: set HKCU:\Software\Classes\discord\shell\open\command')
     $rec = if ($set -gt 0) { $t.LastIndexOf('install.json:', $set) } else { -1 }
     if ($rec -ge 0 -and $t.Substring($rec, $set - $rec).Contains('"protocol"')) { Write-Right ("{0,-18} log records discord:// before setting it" -f $name) }
-    else { "{0,-18} log LACKS install.json with discord:// before setting it" -f $name; $fail++ }
+    else { Write-Wrong $name 'log LACKS install.json with discord:// before setting it' }
 }
 # Cinder gets ready before anything that opens it is changed (what a failure there does: test_entry_points_last.ps1).
 foreach ($name in 'win-replace', 'win-update') {
@@ -503,7 +561,7 @@ foreach ($name in 'win-replace', 'win-update') {
     $t = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw } else { '' }
     $at = @('Cinder.exe" --build-only', 'would: shortcut ', 'would: set HKCU:', 'would: Apps & Features entry' | ForEach-Object { $t.IndexOf($_) })
     if ($at -notcontains -1 -and "$at" -eq "$($at | Sort-Object)") { Write-Right ("{0,-18} log has the first build before the shortcuts and entries" -f $name) }
-    else { "{0,-18} log has another order: {1}" -f $name, "$at"; $fail++ }
+    else { Write-Wrong $name "log has another order: $at" }
 }
 # The same for each Discord shortcut taken over: install.json names it before it is rewritten.
 foreach ($name in 'win-replace', 'win-gate') {
@@ -515,9 +573,9 @@ foreach ($name in 'win-replace', 'win-gate') {
         $at = $m.Index; $lnk = $m.Groups[1].Value
         $rec = $t.LastIndexOf('install.json:', $at)
         if ($rec -ge 0 -and $t.Substring($rec, $at - $rec).Contains($lnk.Replace('\', '\\'))) { Write-Right ("{0,-18} log records {1} before rewriting it" -f $name, (Split-Path -Leaf (Split-Path $lnk))) }
-        else { "{0,-18} log LACKS install.json with {1} before rewriting it" -f $name, $lnk; $fail++ }
+        else { Write-Wrong $name "log LACKS install.json with $lnk before rewriting it" }
     }
-    if ($n -eq 0) { "{0,-18} log has no Discord shortcut taken over" -f $name; $fail++ }
+    if ($n -eq 0) { Write-Wrong $name 'log has no Discord shortcut taken over' }
 }
 
 # The shortcuts a real run writes: the Discord shortcuts taken over (Cinder.exe, keeping Discord's icon), and none of Cinder's own.
@@ -531,8 +589,9 @@ foreach ($n in $want.Keys) {
     $l = Join-Path $progs $n
     $got = if (Test-Path -LiteralPath $l) { $s = $wsh.CreateShortcut($l); @($s.TargetPath, $s.Arguments, $s.IconLocation) } else { @('(missing)', '', '') }
     if (($got -join '|') -eq ($want[$n] -join '|')) { Write-Right ("{0,-18} {1}: ok" -f 'win-lnk', $n) }
-    else { "{0,-18} {1}: got '{2}', want '{3}'" -f 'win-lnk', $n, ($got -join '|'), ($want[$n] -join '|'); $fail++ }
+    else { Write-Wrong 'win-lnk' "${n}: got '$($got -join '|')', want '$($want[$n] -join '|')'" }
 }
-if (Test-Path -LiteralPath (Join-Path $progs 'Cinder (access gate only).lnk')) { "{0,-18} makes a shortcut for the access gate only" -f 'win-lnk'; $fail++ }
+if (Test-Path -LiteralPath (Join-Path $progs 'Cinder (access gate only).lnk')) { Write-Wrong 'win-lnk' 'makes a shortcut for the access gate only' }
+Write-WrongRuns
 if ($Quiet) { "{0}: {1} runs, {2} checks right, {3} wrong" -f $shellName, $runs.Count, $right, $fail }
 exit $fail
