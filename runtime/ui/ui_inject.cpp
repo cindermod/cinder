@@ -829,23 +829,23 @@ uint64_t __fastcall member_list_child_node(uint64_t panel, void* list) { return 
 bool node_place_install(uint8_t* exe, uint8_t* at, uint8_t* child, NodeChildFn* original, NodeChildFn hook, NodeSlot& slot) {
     if (!at || !child) return false;
     if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
-        vp_log("ui: the %s's call at +%#llx is not the one in the map, %s off", slot.what, (unsigned long long)(at - exe), slot.prefix);
+        vp_log("ui: the call at +%#llx is not the one in the map, no slot goes in there", (unsigned long long)(at - exe));
         return false;
     }
     if (!node_slots_ready(slot.what)) return false;
     *original = (NodeChildFn)child;
     if (!redirect_call(at, (void*)hook, slot.what)) {
-        vp_log("ui: %s off", slot.prefix);
+        vp_log("ui: no slot goes in at +%#llx", (unsigned long long)(at - exe));
         return false;
     }
-    vp_log("ui: %s goes into the %s's nodes (call at +%#llx)", slot.prefix, slot.what, (unsigned long long)(at - exe));
+    vp_log("ui: a slot goes into the nodes at +%#llx", (unsigned long long)(at - exe));
     return true;
 }
 
 bool user_panels_install(uint8_t* exe) {
     if (node_place_install(exe, cinder_symbol_opt("user_panels_child_node_call"), cinder_symbol_opt("user_panels_child_node"),
                            &g_cards_node, &user_panels_child_node, g_cards_slot)) {
-        vp_log("ui: the account panel has no right-click layer on this build");
+        vp_log("ui: accountpanel-above goes into nodes, the account panel has no right-click layer on this build");
         return true;
     }
     uint8_t* at = cinder_symbol_opt("user_panels_child_call");
