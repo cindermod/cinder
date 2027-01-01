@@ -76,7 +76,7 @@ for (const [name, f] of [["CustomIdle", "hook.CustomIdle"], ["VolumeBooster", "h
     const notes = [
         ["BetterFormatting", part, "**BetterFormatting** has no button in the chat bar: all it does is open a menu, and Linux's map doesn't have the function for that yet (`context_menu_open`). Text between the wrappers (`^^like this^^`) is changed when you send it."],
         ["JumpToTop", part, "**JumpToTop** works: its button is in the chat bar instead."],
-        ["KeepCurrentChannel", full, "JumpToTop and **KeepCurrentChannel** (below) go to a channel through Cinder's own launcher, so the regular Discord isn't opened for it."],
+        ["KeepCurrentChannel", full, "JumpToTop and **KeepCurrentChannel** (below) go to a channel through Discord's own link handler, so the regular Discord isn't opened for it."],
     ].filter(([name, list]) => list.includes(name));
     const cell = t => t.replaceAll("|", "\\|");
     const doc = `# Plugins on Linux

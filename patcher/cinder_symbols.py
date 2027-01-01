@@ -202,7 +202,7 @@ GROUPS = [
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
     ]),
     ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
-        ("deep_link_open", "w", ""),
+        ("deep_link_open", "wl", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
         ("click_row_render", "wlm", ""),
@@ -447,6 +447,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "deep_link_open",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
