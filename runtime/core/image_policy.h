@@ -43,8 +43,10 @@ struct FetchState {
     bool loading = false;
     Clock::time_point retry_at = (Clock::time_point::min)();
 
+    bool may_begin(Clock::time_point now = Clock::now()) const { return !loading && now >= retry_at; }
+
     bool begin(bool loaded, Clock::time_point now = Clock::now()) {
-        if (loaded || loading || now < retry_at) return false;
+        if (loaded || !may_begin(now)) return false;
         loading = true;
         return true;
     }
