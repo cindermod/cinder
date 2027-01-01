@@ -537,11 +537,48 @@ std::vector<std::string> enabled_list() {
     return out;
 }
 
-// g_over from plugins' colours (their dark ones for dark, midnight and darker, their light ones for
-// light) and the enabled theme files after them, so a theme file wins (g_mu held).
+// The large backgrounds of Discord's pages, each with the ones whose colour it takes when the themes that are on leave it
+// out, the nearest first. In "midnight" they are all black and in "darker" nearly so: one that a theme forgot is a dark hole
+// next to its colours, as the page beside the settings menu was.
+struct Backdrop { const char* name; const char* like[4]; };
+const Backdrop kBackdrops[] = {
+    {"app-frame-background", {"background-base-lowest", "background-base-lower", "background-base-low", "chat-background"}},
+    {"background-base-lowest", {"background-base-lower", "app-frame-background", "background-base-low", "chat-background"}},
+    {"background-base-lower", {"chat-background", "background-base-low", "background-base-lowest", "app-frame-background"}},
+    {"background-base-low", {"background-base-lower", "chat-background", "background-base-lowest", "app-frame-background"}},
+    {"chat-background", {"background-base-lower", "background-base-low", "background-base-lowest", "app-frame-background"}},
+};
+
+// The colours for the large backgrounds that `set` (the theme files' colours for one base) has none for. Nothing when it has
+// fewer than two of them: a theme that changes one place only means that place. One that can be seen through isn't copied.
+std::vector<std::pair<int, uint32_t>> forgotten(const std::vector<std::pair<int, uint32_t>>& set) {
+    std::map<std::string, uint32_t> has;
+    for (const Backdrop& b : kBackdrops) {
+        auto at = g_token_idx.find(b.name);
+        if (at == g_token_idx.end()) continue;
+        for (auto& [idx, rgba] : set) if (idx == at->second) has[b.name] = rgba;   // the last one counts
+    }
+    std::vector<std::pair<int, uint32_t>> out;
+    if (has.size() < 2) return out;
+    for (const Backdrop& b : kBackdrops) {
+        auto at = g_token_idx.find(b.name);
+        if (at == g_token_idx.end() || has.count(b.name)) continue;
+        for (const char* like : b.like) {
+            auto from = has.find(like);
+            if (from == has.end() || (from->second & 0xff) != 0xff) continue;
+            out.emplace_back(at->second, from->second);
+            break;
+        }
+    }
+    return out;
+}
+
+// g_over from what the enabled theme files forgot, plugins' colours (their dark ones for dark, midnight and darker, their light
+// ones for light) and the theme files' own after them: a theme file wins, and what it forgot only counts where nobody says
+// anything (g_mu held).
 void compose() {
     for (int b = 0; b < kBases; b++) {
-        g_over[b].clear();
+        g_over[b] = forgotten(g_file_over[b]);
         for (auto& [plugin, over] : g_plugin_over) g_over[b].insert(g_over[b].end(), over[b == 1].begin(), over[b == 1].end());
         g_over[b].insert(g_over[b].end(), g_file_over[b].begin(), g_file_over[b].end());
     }

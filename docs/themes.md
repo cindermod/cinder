@@ -17,6 +17,16 @@ Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it
 works inside: [themes-research.md](themes-research.md).
 
+## Large backgrounds a theme forgot
+
+Five colours fill most of the window: `app-frame-background`, `background-base-lowest`, `background-base-lower`,
+`background-base-low` and `chat-background`. If the themes that are on set at least two of them, Cinder gives each of the others
+the colour of the nearest one. Otherwise they keep Discord's colour, which is black in midnight: that is how the page beside
+the settings menu (`background-base-low`) stayed black with many themes.
+
+Nothing that a theme or a plugin sets is changed, and a colour that can be seen through isn't copied. To keep one of the five in
+Discord's colour, set it to that colour. Which page uses which one: [the list](themes-research.md#7-the-large-background-of-each-page).
+
 ## Sharing the colours of a theme
 
 On builds with package support, put a folder such as `Dusk` in the themes folder and save
