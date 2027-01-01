@@ -11,8 +11,9 @@ const rest = [];
 let heldCovers = null;
 let held = null;      // while a list, the settings answers wait in it
 let remote = null, linksFail = false;   // the settings GET answers with; whether Discord takes a link
+let later = 0, twoConnected = false;
 const C = bootCinder({
-    now: () => Date.now(), pluginEnabled: name => on.has(name),
+    now: () => Date.now() + later, changesHeld: () => twoConnected, pluginEnabled: name => on.has(name),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
         rest.push(`${method} ${url}`);
@@ -398,6 +399,8 @@ await flush();
 
 // ---- Every event in every state ----
 await sharingTable({
+    two: on => { twoConnected = on; },
+    wait: ms => { later += ms; C.tick(); },
     C, check, flush,
     answers: { get value() { return remote; }, set value(v) { remote = v; }, get held() { return held; }, set held(v) { held = v; } },
     added: status => send([], status).length === 1,

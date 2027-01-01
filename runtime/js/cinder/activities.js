@@ -4,6 +4,7 @@
 // What plugins need that add an activity of their own to the presence Discord sends (CustomRPC,
 // MusicRichPresence): Discord's asset lookup and its "Share your detected activities" setting.
 import { isPluginEnabled, plugins } from "@api/PluginManager";
+import { onAccountsChange, twoAccounts } from "cinder/accounts";
 import { RestAPI } from "cinder/rest";
 import { currentLogin } from "cinder/stores";
 
@@ -135,6 +136,8 @@ export function showCurrentGameOf(base64) {
     } catch { return null; }
 }
 
+const ANSWER_MS = 10_000;   // so long an answer to this client's own change is waited for
+
 // "Share your detected activities" (status.showCurrentGame) of the account that is logged in. An
 // activity may only be added while allowed() is true; whatever isn't certain counts as off.
 //
@@ -147,12 +150,15 @@ export function showCurrentGameOf(base64) {
 //   resumed                                    | no, until Discord has answered: the session may be
 //                                              |   another account's, and changes may have been missed
 //   the plugin was turned on while logged in   | no, until Discord has answered
+//   two accounts are connected, or one of them | no: a setting, a question and its answer may be the
+//   just left (twoAccounts)                    |   other one's. Discord is asked once that is over
 //
 // While logged in, an update that has the setting decides. A broken one, or a full one that leaves it
 // out while it isn't on, makes it unknown, and Discord is asked. When this client itself turns it off,
 // that counts from the moment it is sent; after that "on" is only taken from Discord's own answer to a
-// question. Every login, resume and logout forgets all of it. runtime/test/activity_sharing_table.mjs
-// goes through every event in every state.
+// question. It is asked once that change is answered, or 10 s after it was sent last: a change that failed
+// gets no answer here, and one that Phoenix sent twice gets a single one. Every login, resume and logout
+// forgets all of it. runtime/test/activity_sharing_table.mjs goes through every event in every state.
 //
 // The plugin passes on what it gets: { flux, httpRequest, httpResponse, gatewaySend } are handlers for
 // its fields of the same names, start() and stop() belong into its own. changed(allowed) runs after
@@ -165,32 +171,49 @@ export function activitySharing(changed = () => { }) {
     let saving = 0;          // this client's own changes of the settings that Discord hasn't answered
     let turnedOff = false;   // one of them turns it off, or can't be read
     let wasOff = false;      // so an update that says on may be older than that: Discord is asked
+    let waiting = 0;         // the timer that gives up on those answers
+    let gaveUp = false;      // it did: an answer that still comes means to ask again
+    let unwatch = null;
 
     // Looked at where it counts: a value from before a login never passes, whoever set it.
     const loggedIn = () => session !== null && session === currentLogin();
-    const allowed = () => loggedIn() && !turnedOff && known?.session === session && known.on === true;
+    const certain = () => loggedIn() && !twoAccounts();
+    const allowed = () => certain() && !turnedOff && known?.session === session && known.on === true;
 
     function set(on) {
-        known = session !== null && typeof on === "boolean" ? { session, on } : null;
+        known = typeof on === "boolean" && certain() ? { session, on } : null;
         changes++;
         changed(allowed());
     }
     // Asks Discord if it isn't known. A question that failed is asked again with the next call.
     function ask() {
-        if (!loggedIn() || known || turnedOff || asking === changes) return;
+        if (!certain() || known || turnedOff || asking === changes) return;
         const mine = asking = changes;
         const over = () => { if (asking === mine) asking = -1; };
         RestAPI.get({ url: "/users/@me/settings-proto/1" }).then(r => {
             over();
-            if (mine !== changes) return;
+            if (mine !== changes || !certain()) return;
             const on = showCurrentGameOf(r?.body?.settings);
             if (on !== null) set(on ?? true);   // all of the settings, without it: Discord's default
         }, over);
     }
+    // This client's own changes are through, or nobody will say so any more.
+    function settled() {
+        clearTimeout(waiting);
+        turnedOff = false;
+        set(null);
+        ask();
+    }
+    function accountsChanged() {
+        changes++;   // the answer on its way may be another account's
+        if (known && !certain()) set(null);
+        ask();
+    }
     function follow(next, on = null) {
         session = next;
         saving = 0;
-        turnedOff = wasOff = false;
+        turnedOff = wasOff = gaveUp = false;
+        clearTimeout(waiting);
         set(null);
         if (session === null) return;
         if (on !== null) set(on);
@@ -202,8 +225,15 @@ export function activitySharing(changed = () => { }) {
     return {
         allowed, ask,
         isKnown: () => known !== null,
-        start() { follow(currentLogin()); },
-        stop: leave,
+        start() {
+            unwatch ??= onAccountsChange(accountsChanged);
+            follow(currentLogin());
+        },
+        stop() {
+            unwatch?.();
+            unwatch = null;
+            leave();
+        },
         flux: {
             READY(e) {
                 const on = showCurrentGameOf(e?.userSettingsProto);
@@ -215,6 +245,7 @@ export function activitySharing(changed = () => { }) {
                 if (!loggedIn() || turnedOff) return;   // turnedOff: asked for once Discord has answered
                 const type = e?.settings?.type;
                 if (typeof type === "number" && type !== 1) return;   // other settings
+                if (!certain()) return set(null);
                 const on = showCurrentGameOf(e?.settings?.proto);
                 if (on === false || on && !wasOff) set(on);
                 else if (on || on === null || e.partial !== true && !allowed()) { set(null); ask(); }
@@ -226,17 +257,22 @@ export function activitySharing(changed = () => { }) {
                 if (!loggedIn() || !mainSettings(req)) return;
                 saving++;
                 const on = showCurrentGameOf(body?.settings);
-                if (on !== false && on !== null) return;   // on counts once Discord says so
-                turnedOff = wasOff = true;
-                set(false);
+                if (on === false || on === null) {   // on counts once Discord says so
+                    turnedOff = wasOff = true;
+                    set(false);
+                }
+                if (!turnedOff) return;
+                clearTimeout(waiting);
+                waiting = setTimeout(() => { saving = 0; gaveUp = true; settled(); }, ANSWER_MS);
             },
         },
         httpResponse: {
             "PATCH /users/@me/settings-proto/:id"(_body, req) {
-                if (!saving || !mainSettings(req) || --saving || !turnedOff) return;
-                turnedOff = false;
-                set(null);
-                ask();
+                if (!mainSettings(req)) return;
+                if (saving) saving--;
+                if (saving || !turnedOff && !gaveUp) return;
+                gaveUp = false;
+                settled();
             },
         },
         gatewaySend: { IDENTIFY: () => leave(), RESUME: () => leave() },

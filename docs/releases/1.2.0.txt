@@ -24,7 +24,7 @@ Themes can now change much more, and making your own plugins is easier. If you h
 - Security fixes.
 
 # Good to know
-- Discord Canary: channels and Friends keep Discord's own background for now.
+- Discord Canary: the version from 1 January (2.0.102350) doesn't work with Cinder on Windows yet.
 - After you change a theme, some channel names keep the old color until you point at them or open them.
 - With a Nitro color theme on, Discord's gradient covers part of a Cinder theme.
 
