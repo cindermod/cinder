@@ -287,6 +287,20 @@ int main() {
         save(in / "one.tsx", "1"); save(in / "one.d.ts", "1"); save(in / "Two" / "index.ts", "2"); save(in / "three.zip", "3"); save(in / "notes" / "a.md", "4");
         const std::vector<std::string> both = {"/u/Two/index.ts", "/u/one.tsx"};
         check("plugins and zips", look().listed && look().files == both && look().zips == std::vector<std::string>{"three.zip"});
+        {   // single files of one of Cinder's plugins: a folder with its name, and no index file
+            const userplugins::Ours theirs{"petpet", "petpet", {{"index.ts", "i"}, {"ui/hand.tsx", "h"}}};
+            const auto ours = [&](const std::string& f) { return f == "petpet" || f == "notes" ? &theirs : nullptr; };
+            auto parts = [&] { auto f = userplugins::look_into(in, "/u", ours); std::sort(f.files.begin(), f.files.end()); return f; };
+            fs::create_directories(in / "petpet" / "ui", ec);
+            save(in / "petpet" / "tsconfig.json", "{}"); save(in / "petpet" / "native.cpp", "c");
+            check("nothing of TypeScript in it: no plugin", parts().files == both && parts().parts.empty());
+            save(in / "petpet" / "ui" / "hand.tsx", "mine");
+            check("one file, also in a folder of it: Cinder's index file leads to it", parts().files == std::vector<std::string>{"/u/Two/index.ts", "/u/one.tsx", "/u/petpet/index.ts"} && parts().parts == std::set<std::string>{"petpet/index.ts"});
+            check("... only in a folder with the name of one of Cinder's", look().files == both);
+            save(in / "petpet" / "index.js", "mine");
+            check("with an index file of its own it is that one", parts().files.back() == "/u/petpet/index.js" && parts().parts.empty());
+            fs::remove_all(in / "petpet", ec);
+        }
         fs::create_symlink("nowhere", in / ".#one.tsx", ec);
         if (!ec) fs::create_directory_symlink(dir / "gone", in / "Moved", ec);
         if (!ec) {

@@ -89,6 +89,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_zips.h"
 #include "core/user_remove.h"
 #include "core/user_add.h"
+#include "core/plugin_sources.h"
 #include "core/user_folder.h"
 #include "core/user_link.h"
 #include "core/dev_files.h"
@@ -1750,6 +1751,11 @@ std::unique_ptr<translate::Translator> new_translator() {
 }
 // Files translated ahead of their plugin's turn (translate_ahead), by path: the source and what came of it.
 std::map<std::string, std::pair<std::string, translate::Result>> g_translated;
+// Cinder's own plugins as files, for whoever replaces one of them in whole or in part.
+userplugins::PluginSources& plugin_sources() {
+    static userplugins::PluginSources& all = *new userplugins::PluginSources(cinder_js_files);
+    return all;
+}
 // The plugin's files into g_user_files. Only what the user allowed gets here (userplugins::Loader).
 bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
     std::unique_ptr<translate::Translator> own;
@@ -1841,6 +1847,11 @@ userplugins::Host user_plugin_host() {
     h.dev = cinder_dev_mode;
     h.safe = cinder_safe_start();
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
+    h.ours = [](const std::string& name) { return plugin_sources().named(name); };
+    h.helper = [](const std::string& name, const std::string& fn) {
+        const auto all = cinder_native_helper_names(name);
+        return std::find(all.begin(), all.end(), fn) != all.end();
+    };
     return h;
 }
 userplugins::Loader g_user_plugins{user_plugin_host()};   // on the JS thread or, before it starts, at startup
@@ -1879,7 +1890,9 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     userplugins::Disk d;
     std::error_code ec;
     d.folder = ustr(dir);
-    userplugins::Folder in = userplugins::look_into(dir, d.folder);
+    d.ours = [](const std::string& folder) { return plugin_sources().in(folder); };
+    userplugins::Folder in = userplugins::look_into(dir, d.folder, d.ours);
+    d.parts = std::move(in.parts);
     std::vector<std::string>&files = in.files, &zips = in.zips;
     d.listed = in.listed, d.unseen = std::move(in.unseen), d.away = std::move(in.away), d.broken = std::move(in.shut), failed += in.left_out;
     userplugins::Zips all;
@@ -1937,6 +1950,15 @@ void user_questions_changed() {
             return it == g_own_protects.end() ? std::string() : it->second;
         })) refresh_plugin_pages();
 }
+// An update of Cinder's changed a plugin that the user changed too. Said once, and there is nothing to answer.
+void updated_notice() {
+    const auto names = std::exchange(g_user_plugins.updated, {});
+    if (names.empty()) return;
+    std::string title;
+    for (size_t i = 0; i < names.size() && i < 3; i++) title += (i ? ", " : "") + plugin_notes::short_name(names[i]);
+    if (names.size() > 3) title += " and " + std::to_string(names.size() - 3) + " more";
+    cinder_notify(title, names.size() == 1 ? "A plugin you changed was updated. Yours is still used." : "Plugins you changed were updated. Yours are still used.", nullptr);
+}
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
 constexpr uint64_t kAskNotice = UINT64_MAX - 1;   // (a plugin's ids end at 2^53-1)
@@ -1946,6 +1968,7 @@ std::function<void()> g_ask_next;   // the plugins' notice that waits
 uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
+    updated_notice();
     {
         std::lock_guard<std::mutex> lk(g_ask_mu);
         if (g_ask_up) return;
@@ -2119,12 +2142,13 @@ void list_plugins(bool start) {
         // A placeholder for a file that never defined a plugin is not a plugin name.
         if (p.value("user", false) && !p.value("loaded", true) && !p.value("fileName", false)) saved_options.push_back(name);
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
-        const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
+        const userplugins::Loader::Swap swap = g_user_plugins.swap_of(name);   // (also Cinder's own, while it is used and the user's is there)
+        const std::string file = p.value("user", true) || !swap.says.empty() ? g_user_plugins.item_of(name) : "";
         const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
-        const native_plugins::View cpp = file.empty() ? native_plugins::View{} : native_plugins::view(file);
+        const native_plugins::View cpp = file.empty() || !p.value("user", true) ? native_plugins::View{} : native_plugins::view(file);
         std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link + "\n" + cpp.text + "\n" + cpp.button;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
-        all += char(10) + removal;
+        all += char(10) + removal + "\n" + swap.says + "\n" + swap.button + "\n" + swap.details;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
@@ -2140,6 +2164,8 @@ void list_plugins(bool start) {
             }
             if (!siblings.empty()) d.siblings = keep(siblings);
         }
+        if (!swap.says.empty()) d.swap = keep(swap.says), d.swap_details = keep(plugin_notes::short_text(swap.details, 4000, 40)), d.swap_mine = swap.mine;
+        if (!swap.button.empty()) d.swap_button = keep(swap.button);
         if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad, d.cpp_ask = cpp.asking;
         if (!cpp.button.empty()) d.cpp_button = keep(cpp.button);
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
@@ -2651,6 +2677,12 @@ void cinder_user_plugin_native(const std::string& name, NativeClick what) {
         else native_plugins::answer(item, what == NativeClick::yes);
     });
 }
+void cinder_user_plugin_swap(const std::string& name, bool mine) {
+    post([name, mine] {
+        if (!g_user_plugins.use(name, mine)) tell_user("Your choice could not be saved. Check if your disk is full.");
+        user_plugins_work();
+    });
+}
 void cinder_user_native_start() {
     if (!g_plugins_loaded) return;
     native_plugins::init(g_user_dir, cinder_safe_start(), [] { post([] { g_user_plugins.refreshed = true; user_plugins_work(); }); }, prepare_native_editor);
@@ -2913,7 +2945,7 @@ void cinder_user_answer(uint64_t id, bool yes) {
         userplugins::Shown q;
         using Click = userplugins::Questions::Click;
         const Click c = g_user_questions.answer(id, yes, clicked, q);
-        if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
+        if (c == Click::Soon) return tell_user("That was quick. Read it first, then click again.");
         if (c != Click::Ok) return;
         const bool saved = g_user_plugins.answer(q.key, q.hash, yes);
         user_questions_changed();

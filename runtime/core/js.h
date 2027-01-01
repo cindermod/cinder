@@ -30,6 +30,8 @@ void cinder_end_live_reload();
 void cinder_user_plugin_live(const std::string& name, bool on);
 // "Remove" on a user plugin's page: asks, then moves its files to userplugins-removed.
 void cinder_user_plugin_remove(const std::string& name, const std::string& expected);
+// "Use Mine" and "Use Cinder's" on the page of a plugin of Cinder's that the user replaced (userplugins::Loader::use).
+void cinder_user_plugin_swap(const std::string& name, bool mine);
 // The button of a user plugin with C++ on its page: asks there, and builds it after a yes (core/native_plugins.h).
 enum class NativeClick { build, yes, no };
 void cinder_user_plugin_native(const std::string& name, NativeClick what);

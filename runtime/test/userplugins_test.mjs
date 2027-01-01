@@ -125,13 +125,24 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
     ok("Cinder's own plugins are described before the user's files run", /describe_own_plugins\(\);\n\s*load_user_plugins\(user_dir/.test(core));
     ok("the loader makes the page, and an entry it doesn't mark counts as a user's", /list = g_user_plugins\.page\(g_own_plugins, now\);/.test(registers) && registers.includes('const bool user = p.value("user", true);') &&
         registers.includes("plugin_notes::read(p, user)") && registers.includes("read_authors(p, user)"));
-    ok("a file whose name has a control character is left out", /if \(!good_name\(name\)\) \{[^}]*continue;/.test(src("core/user_folder.h")) && core.includes("userplugins::look_into(dir, d.folder)"));
+    ok("a file whose name has a control character is left out", /if \(!good_name\(name\)\) \{[^}]*continue;/.test(src("core/user_folder.h")) && core.includes("userplugins::look_into(dir, d.folder, d.ours)"));
     ok("no note is read as text before it is known to be one", !/\["(?:privacy|security)"\]/.test(registers));
     const page = src("ui/native_page.cpp"), part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
     for (const [what, text] of [["card", part("void plugin_card(", "\n}\n")], ["open plugin", part("void plugin_head(", "\n}\n")]])
         ok(`${what}: the line stands above the description`, text.indexOf("p.unchecked") > 0 && text.indexOf("p.unchecked") < text.indexOf("p.description"));
     ok("the old window as well", /if \(p\.unchecked\) says \+=[^]*widen\(says \+ p\.description\)/.test(src("ui/settings_ui.cpp")));
     ok("a text that goes to Discord stays there: Discord keeps the pointer, not a copy", ![...page.matchAll(/add_(?:label|text)\(\w+, ([^;]*)/g)].some(m => /\bc_str\(\)/.test(m[1]) && !/^(?:pooled|intern)\(/.test(m[1])));
+    {
+        // A plugin of Cinder's that the user changed: one question, one button. The texts are the same whatever was changed or
+        // can't be used; names of files and reasons are on the plugin's page only.
+        const loader = src("core/user_plugins.h"), questions = src("core/user_questions.h"), notice = core.slice(core.indexOf("void updated_notice()"), core.indexOf("\n}\n", core.indexOf("void updated_notice()")));
+        for (const text of ["You changed parts of this plugin. Everything else is Cinder's.", "You replaced this plugin. Yours is used.", "Cinder's is used. Your files are still there.",
+            "Your version can't be used right now. Cinder's is used instead."]) ok(`the page can say: ${text}`, loader.includes(`"${text}"`));
+        ok("the question is one sentence", questions.includes('s.intro = {"This replaces a plugin that comes with Cinder. Use yours?"};'));
+        ok("the notice says that there is nothing to do", notice.includes('"A plugin you changed was updated. Yours is still used."') && !/details|files/.test(notice));
+        ok("the buttons", /q\.replaces \? "Use Cinder's" : "Keep It Off"/.test(page) && /q\.replaces \? "Use Mine" : "Allow"/.test(page) && loader.includes('"Use Cinder\'s" : "Use Mine"'));
+        ok("details are on the open page, not on the card", part("void plugin_body(", "\n}\n").includes("p.swap_details") && !part("void plugin_card(", "\n}\n").includes("swap_details"));
+    }
     const details = part("void plugin_body(", "\n}\n"), choices = details.slice(details.indexOf("p.removal &&"));
     ok("only the dialog passes its scroll handle", part("void plugin_modal(", "\n}\n").includes("plugin_body(body, p, i, s.h)") &&
         part("void plugin_settings(", "\n}\n").includes("plugin_body(c, p, i)"));
@@ -150,7 +161,7 @@ check("the code that runs is the code that was checked, under its number", [run.
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
     ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "g_user_modules.name(start)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
-// One that takes the place of Cinder's own: only with the name and the version that the question had.
+// One that takes the place of Cinder's own: only with the name that the question had. The version decides nothing.
 {
     const C = (await session()).C, tried = p => { try { C.definePlugin({ authors: [], ...p }); return "ok"; } catch (e) { return e.message; } };
     const runs = [];
@@ -162,11 +173,10 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     C.endUser("");
     check("a failed first replacement leaves the built-in running", runs, ["ours"]);
     C.beginUser(`{"Swap": "2.0.0"}`);
-    ok("another version is refused", tried({ name: "Swap", version: "3.0.0" }).includes("Cinder has its own"));
-    ok("... and another plugin of Cinder's", tried({ name: "BuiltIn", version: "2.0.0" }).includes("Cinder has its own"));
-    check("the one that was allowed takes over", tried({ name: "Swap", version: "2.0.0", start() { runs.push("theirs"); } }), "ok");
+    ok("another plugin of Cinder's", tried({ name: "BuiltIn", version: "2.0.0" }).includes("Cinder has its own"));
+    check("the one that was allowed takes over", tried({ name: "Swap", version: "1.0", start() { runs.push("theirs"); } }), "ok");
     ok("... once", tried({ name: "Swap", version: "2.0.0" }).includes("duplicate"));
-    check("it counts as the user's", JSON.parse(C.endUser()).map(p => [p.name, p.version, p.security.length]), [["Swap", "2.0.0", 1]]);
+    check("it counts as the user's", JSON.parse(C.endUser()).map(p => [p.name, p.version, p.security.length]), [["Swap", "1.0", 1]]);
     C.syncOne("Swap");
     check("Cinder's stopped, the user's runs", runs, ["ours", "ours stops", "theirs"]);
     C.beginUser();

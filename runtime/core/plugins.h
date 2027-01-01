@@ -88,6 +88,12 @@ struct PluginDef {
     std::shared_ptr<const std::string> removal;
     const char* siblings = nullptr;   // names shown on the removal prompt
     const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
+    // The user's plugins folder has this plugin of Cinder's too, whole or in part: which one is used, in a sentence; the
+    // button for the other one, or null; the rest, in lines. swap_mine: the user's is used.
+    const char* swap = nullptr;
+    const char* swap_button = nullptr;
+    const char* swap_details = nullptr;
+    bool swap_mine = false;
     const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
     const char* cpp_button = nullptr;
     bool cpp_bad = false, cpp_ask = false;   // cpp_ask: cpp is the question before a build

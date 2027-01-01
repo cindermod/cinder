@@ -106,6 +106,25 @@ off=$(sed -n 's/.*features: \([0-9]*\) plugin(s) can do nothing here.*/\1/p' "$l
 if [ "${off:-0}" -gt 0 ] && [ $((on + off)) = $((plugins + 1)) ]; then echo "PASS log: $on plugins started, $off can do nothing here"
 else fail "log: $on plugins started and ${off:-no word of any} can do nothing here, of $((plugins + 1))"; fi
 
+# One file of one of Cinder's plugins, with a line added: it runs with the rest of that plugin, which comes out of the library
+# (core/plugin_sources.h). replaced NAME LINE
+replaced() {
+  prepare "$1"
+  "$dir/phoenix" map > "$at/lib-ö/vp-symbols.json"
+  mkdir -m 700 "$data" "$data/userplugins" "$data/userplugins/unitConverter"
+  { cat plugins/unitConverter/converter.ts; echo "$2"; } > "$data/userplugins/unitConverter/converter.ts"
+  sha=$(allowed unitConverter/converter.ts | sed 's/.*"sha256": "\([^"]*\)".*/\1/')   # (only the user's file is in it)
+  echo "{\"format\": 1, \"plugins\": {\"unitConverter/index.tsx\": {\"sha256\": \"$sha\", \"allowed\": true, \"fresh\": true, \"replaces\": [\"UnitConverter\"], \"base\": {}}}}" > "$data/user-plugins.json"
+  echo '{"plugins": {"UnitConverter": {"enabled": true}}}' > "$data/settings.json"
+  start off "js: plugins started in "
+}
+replaced one-file 'console.log("the user has changed this file");'
+expect "js: $((plugins + 1)) plugin(s) loaded, 0 failed"
+expect "the user has changed this file"
+replaced one-file-with-an-error 'import { nothing } from "./none";'
+expect "js: $plugins plugin(s) loaded, 1 failed"
+if grep -qF "the user has changed this file" "$log"; then fail "a file that can't be used ran"; else echo "PASS nothing of it runs"; fi
+
 # Opened again while the last one still ends: that one has Cinder's lock, and Phoenix's own is free (platform/linux/first.cpp)
 held() {   # held COMMAND...: it holds the lock until it ends
   flock -F "$data/core.lock" "$@" &

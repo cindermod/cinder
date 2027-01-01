@@ -217,6 +217,9 @@ int main() {
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
         std::map<std::string, std::string> own_versions, may;   // Cinder's; what the file that ran last may replace
+        std::map<std::string, Ours> cinders;         // the files of Cinder's plugins, by their folder
+        std::set<std::string> helpers;               // what their C++ has: "Ours.fn"
+        std::map<std::string, std::string> ran_with; // the files of the one that ran last
         std::vector<std::string> before;             // ... and whose place it takes
         std::string note;                            // user-plugins-running.json
         bool note_unreadable = false, first_unreadable = false;
@@ -236,6 +239,8 @@ int main() {
                 log.push_back("run " + p.key);
                 notes_at_run.push_back(note);
                 may = p.replaces;
+                ran_with.clear();
+                for (const auto& [path, src] : p.files) ran_with[path_in(p, path)] = src;
                 before = p.before;
                 if (cut.count(p.key)) problem = "index.tsx, line 12: x is not defined";
                 if (dead) return false;
@@ -260,6 +265,8 @@ int main() {
             l.host.unload = [this](const std::vector<std::string>& names) { for (const std::string& n : names) log.push_back("unload " + n); };
             l.host.clock = [this] { return 1.8e9 + clock; };
             l.host.dev = [this] { return dev; };
+            l.host.ours = [this](const std::string& n) -> const Ours* { for (const auto& [f, o] : cinders) if (o.name == n) return &o; return nullptr; };
+            l.host.helper = [this](const std::string& n, const std::string& fn) { return helpers.count(n + "." + fn) > 0; };
             const Disk d = look();
             l.load(d, loaded, failed);
         }
@@ -267,7 +274,14 @@ int main() {
         Disk look() {
             Disk d;
             d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask; d.unseen = unseen; d.away = away; d.broken = cards;
-            for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
+            d.ours = [this](const std::string& f) -> const Ours* { const auto it = cinders.find(f); return it == cinders.end() ? nullptr : &it->second; };
+            for (const auto& [p, src] : files) {
+                const std::string key = p.substr(3), folder = key.substr(0, key.find('/'));
+                if (!cinders.count(folder)) { d.keys.push_back(key); continue; }   // (as core/user_folder.h: one key for such a folder)
+                const bool whole = files.count("/u/" + folder + "/index.tsx") > 0;
+                if (!whole) d.parts.insert(folder + "/index.tsx");
+                if (std::find(d.keys.begin(), d.keys.end(), folder + "/index.tsx") == d.keys.end()) d.keys.push_back(folder + "/index.tsx");
+            }
             d.read = [this](const std::string& p, std::string& out) { if (first_unreadable && p == "/u/a.js") return false; if (shut.count(p)) return false; auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
             return d;
         }
@@ -559,6 +573,7 @@ int main() {
         check("... not what stands inside something else", found("const x = { name: \"No\" }; definePlugin({ options: { name: \"No\", version: \"9\" }, commands: [{ name: \"No\" }], name: \"C\" })") == "C= ");
         check("... nor what is only part of a value", found("definePlugin({ name: \"C\" + x, version: \"1\" + y }); definePlugin({ name: x ? \"D\" : \"E\" }); definePlugin({ name, version: \"3\" }); definePlugin(p)").empty());
         check("... nor in a text or a comment", found("'definePlugin({ name: \"A\" })'; // definePlugin({ name: \"B\" })\n myDefinePlugin({ name: \"C\" })").empty());
+        check("an apostrophe in the text between JSX tags", found("const a = <p>Couldn't load it.</p>;\nconst b = <p>It isn't there, and aren't</p>;\ndefinePlugin({ name: \"A\", component: () => <p>\nCan't\n</p>, version: \"2\" })") == "A=2 ");
         check("two in one file", found("definePlugin({ name: \"A\", version: \"1\" }); definePlugin({ version: \"2\", name: \"B\" })") == "A=1 B=2 ");
         for (const char* odd : {"definePlugin({", "definePlugin({ name: \"", "definePlugin({ name: \"A", "definePlugin", "definePlugin(", "\\", "\"", "definePlugin({ name: \"\\", "/*", "//"}) check("cut off anywhere: it ends", found(odd).empty());
         check("compared number by number", higher("1.10.0", "1.9.9") && higher("2", "1.9.9") && higher("1.0.1", "1.0") && !higher("1.0.0", "1") && !higher("1.0.0", "1.0.0") && !higher("0.9", "1.0.0"));
@@ -571,33 +586,58 @@ int main() {
         t.disk = {{"Ours", false}};
         t.start();
         json q = t.l.questions();
-        check("a higher version: asked, and the question names what it replaces", t.asks("x.js") && q[0]["replaces"] == json::array({{{"name", "Ours"}, {"version", "1.3.0"}, {"ours", "1.2.0"}}}));
-        check("... until then Cinder's is used", t.l.is_own("Ours") && !t.stub("x.js").is_null() && t.l.page_note("Ours").empty());
+        check("asked, and the question names what it replaces", t.asks("x.js") && q[0]["replaces"] == json::array({"Ours"}) && q[0]["name"] == "Ours");
+        check("... until then Cinder's is used, and its page says it", t.l.is_own("Ours") && t.stub("x.js").is_null() && t.l.swap_of("Ours").says == "Cinder's is used. Your files are still there." && t.l.swap_of("Ours").button == "Use Mine");
         t.say("x.js", true); t.end(); t.start();
         check("allowed: it runs, is told what it may replace, and is on", t.ran("x.js") && t.may == std::map<std::string, std::string>{{"Ours", "1.3.0"}} && !t.l.is_own("Ours") && t.now["Ours"]);
-        check("... its page says it", t.l.page_note("Ours") == "This replaces Cinder's own plugin. Yours is 1.3.0, Cinder's is 1.2.0.");
+        check("... its page says it", t.l.page_note("Ours").empty() && t.l.swap_of("Ours").says == "You replaced this plugin. Yours is used." && t.l.swap_of("Ours").button == "Use Cinder's" &&
+              t.l.swap_of("Ours").details == "Your files: x.js\nYour version: 1.3.0. Cinder's: 1.2.0");
         const json ours = json::array({{{"name", "Ours"}, {"description", "Cinder's"}}, {{"name", "Plain"}}}), now = json::array({{{"name", "Ours"}, {"description", "mine"}}, {{"name", "Plain"}}});
         auto shows = [&](const json& list) { std::string s; for (const json& p : list) s += text_of(p, "name") + (flag_of(p, "user") ? "(user) " : " "); return s; };
         check("... and it is on the page once, as the user's", shows(t.l.page(ours, now)) == "Plain Ours(user) ");
         t.flip("Ours", false); t.end(); t.start();
-        check("off: not loaded, and still in its place", !t.ran("x.js") && !t.l.is_own("Ours") && shows(t.l.page(ours, ours)) == "Plain Ours(user) " && !t.l.page_note("Ours").empty());
+        check("off: not loaded, and still in its place", !t.ran("x.js") && !t.l.is_own("Ours") && shows(t.l.page(ours, ours)) == "Plain Ours(user) " && t.l.swap_of("Ours").mine);
         t.flip("Ours", true);
         check("... switched on: the user's runs", t.ran("x.js"));
         t.end(); t.cut = {"x.js"}; t.defines["x.js"] = {}; t.start();
-        check("it can't start: Cinder's is there again, and the file has a card with the reason", t.l.is_own("Ours") && shows(t.l.page(ours, ours)) == "Ours Plain x.js(user) " && t.l.page_note("x.js").find("can't start") != std::string::npos);
+        check("it can't start: Cinder's is there again, and its page has the reason", t.l.is_own("Ours") && shows(t.l.page(ours, ours)) == "Ours Plain " && t.now["Ours"] &&
+              t.l.swap_of("Ours").says == "Your version can't be used right now. Cinder's is used instead." && t.l.swap_of("Ours").button.empty() && t.l.swap_of("Ours").details.rfind("index.tsx, line 12: x is not defined\n", 0) == 0);
+        check("... and Remove still takes the file", t.l.item_of("Ours") == "x.js" && !t.l.removal_key("Ours").empty());
         t.cut.clear(); t.defines["x.js"] = {"Ours"}; t.end(); t.start();
         check("... repaired: it takes over again", !t.l.is_own("Ours") && t.now["Ours"]);
 
-        t.end(); t.own_versions["Ours"] = "1.3.0"; t.start();
-        check("an update of Cinder has the same version: Cinder's is used, nobody is asked", !t.ran("x.js") && !t.asks("x.js") && t.l.is_own("Ours") && t.now["Ours"]);
-        check("... the file's card says why, and has no switch", t.stub("x.js")["off"] == "Cinder's own Ours is used: it is 1.3.0, and this one is 1.3.0.");
-        t.end(); t.own_versions["Ours"] = "1.2.0"; t.start();
-        check("... back again: still allowed", t.ran("x.js") && !t.l.is_own("Ours"));
+        t.end(); t.own_versions["Ours"] = "9.0.0"; t.start();
+        check("an update of Cinder with a higher version: the user's stays", t.ran("x.js") && !t.l.is_own("Ours") && t.l.questions().empty());
+
+        // A record from before "base": the higher version won there.
+        auto legacy = [&](const char* ours_now, bool on = true) {
+            Machine o; o.own = {"Ours"}; o.files = t.files; o.defines = {{"x.js", {"Ours"}}}; o.own_versions = {{"Ours", ours_now}}; o.disk = {{"Ours", on}};
+            json rec = json::parse(t.record);
+            rec["plugins"]["x.js"].erase("base"); rec["plugins"]["x.js"].erase("files");
+            o.record = rec.dump(); o.has_record = true;
+            return o;   // (not started: its host knows it by its address)
+        };
+        Machine kept = legacy("1.2.0"); kept.start();
+        check("a copy that was in use before versions stopped counting goes on without a question", kept.ran("x.js") && !kept.asks("x.js") && kept.l.updated.empty() && json::parse(kept.record)["plugins"]["x.js"].contains("base"));
+        Machine kept_off = legacy("1.2.0", false); kept_off.start();
+        check("... also one that is off", !kept_off.l.is_own("Ours"));
+        Machine held = legacy("1.3.0"); held.start();
+        check("one that Cinder's version held back is a question, not switched on by itself", !held.ran("x.js") && held.asks("x.js") && held.l.is_own("Ours"));
+        held.say("x.js", true); held.l.step();
+        check("... and a yes is enough", held.ran("x.js") && !held.l.is_own("Ours"));
+        held.end(); held.start();
+        check("... for good", held.ran("x.js") && !held.asks("x.js"));
 
         auto off_for = [&](const char* src) { Machine o; o.own = t.own; o.own_versions = t.own_versions; o.files = {{"/u/x.js", src}}; o.defines = {{"x.js", {"Ours"}}}; o.start(); return o.asks("x.js") || o.ran("x.js") ? std::string("asks") : text_of(o.stub("x.js"), "off"); };
-        check("no version", off_for("definePlugin({ name: \"Ours\" })").find("higher than 1.2.0, as in: version: \"1.3.0\"") != std::string::npos);
+        for (const char* version : {"", ", version: \"0.1\"", ", version: VERSION", ", version: \"1.2.0\""})
+            check("any version can be used, and none", off_for(("definePlugin({ name: \"Ours\"" + std::string(version) + " })").c_str()) == "asks");
         check("a part of Cinder", off_for("definePlugin({ name: \"Settings\", version: \"9\" })").find("no other plugin can replace") != std::string::npos);
-        check("one of Cinder's without a version has 1.0.0", off_for("definePlugin({ name: \"Plain\", version: \"1.0.0\" })").find("it is 1.0.0") != std::string::npos && off_for("definePlugin({ name: \"Plain\", version: \"1.0.1\" })") == "asks");
+
+        Machine first;   // Discord crashes while it runs for the first time
+        first.own = {"Ours"}; first.files = t.files; first.defines = {{"x.js", {"Ours"}}}; first.start(); first.say("x.js", true);
+        first.left(R"({"running":"x.js"})"); first.start();
+        check("it crashed in its first run: Cinder's is used, on as before", !first.ran("x.js") && first.l.is_own("Ours") && first.l.swap_of("Ours").button == "Use Mine" && first.l.swap_of("Ours").details.rfind("Discord crashed", 0) == 0);
+        check("... and it can be tried again", first.l.use("Ours", true) && (first.now["Ours"] = true, true) && first.l.step().ok && first.ran("x.js") && !first.l.is_own("Ours"));
 
         Machine n;   // the name isn't Cinder's yet
         n.files = t.files; n.defines = t.defines; n.start(); n.say("x.js", true); n.end(); n.start();
@@ -611,6 +651,148 @@ int main() {
         check("an odd list of replacements: a damaged entry", parse(bent.dump()).plugins.empty());
         n.end(); n.files["/u/x.js"] = "const n = 'Ours'; definePlugin({ name: n })"; n.start(); n.say("x.js", true); n.end(); n.start();
         check("a name that isn't written there: it may replace nothing", n.ran("x.js") && n.may.empty() && n.l.is_own("Ours"));
+    }
+
+    {
+        // Single files of one of Cinder's plugins: what the user said yes to is used, everything else is Cinder's.
+        using Files = std::map<std::string, std::string>;
+        const std::string index = "import { a } from './preview'; import './ui/Row'; import 'lib'; definePlugin({ name: \"Ours\" })";
+        auto machine = [&](Files files) {
+            Machine t;
+            t.own = {"Ours", "Plain"};
+            t.cinders["ours"] = {"ours", "Ours", {{"index.tsx", index}, {"preview.tsx", "cinder's preview"}, {"ui/Row.tsx", "import '../util'"}, {"util.ts", "cinder's util"}, {"lib.js", "a library"}, {"unused.ts", "nobody's"}}};
+            t.files = std::move(files);
+            t.defines = {{"ours/index.tsx", {"Ours"}}};
+            t.disk = {{"Ours", true}};
+            return t;   // (not started: its host knows it by its address)
+        };
+        const char* key = "ours/index.tsx";
+        auto says = [](const Machine& t) { return t.l.swap_of("Ours").says; };
+        const std::string parts = "You changed parts of this plugin. Everything else is Cinder's.", whole = "You replaced this plugin. Yours is used.",
+            back = "Cinder's is used. Your files are still there.", cant = "Your version can't be used right now. Cinder's is used instead.";
+
+        Machine t = machine({{"/u/ours/preview.tsx", "mine"}}); t.start();
+        check("one file: asked about, and Cinder's goes on until then", t.asks(key) && !t.ran(key) && t.l.is_own("Ours") && t.now["Ours"]);
+        t.say(key, true);
+        check("... a yes: it runs with Cinder's other files", t.l.step().ok && t.ran_with == Files{{"index.tsx", index}, {"preview.tsx", "mine"}, {"ui/Row.tsx", "import '../util'"}, {"util.ts", "cinder's util"}, {"lib.js", "a library"}} && !t.l.is_own("Ours") && t.now["Ours"]);
+        check("... and the page says it", says(t) == parts && t.l.swap_of("Ours").details == "Your files: preview.tsx\nCinder's files: index.tsx, lib.js, ui/Row.tsx, util.ts");
+        t.end(); t.start();
+        check("... also at the next start, without a question", t.ran(key) && t.l.questions().empty() && t.l.updated.empty());
+
+        // An update of Cinder's.
+        t.end(); t.cinders["ours"].files["util.ts"] = "newer"; t.start();
+        check("Cinder's other files changed: no question, no notice, and the new ones are used", t.ran(key) && t.l.questions().empty() && t.l.updated.empty() && t.ran_with["util.ts"] == "newer" && t.ran_with["preview.tsx"] == "mine");
+        t.end(); t.cinders["ours"].files["preview.tsx"] = "cinder's newer preview"; t.start();
+        check("Cinder's file under the user's changed: the user's stays, and one notice", t.ran(key) && t.ran_with["preview.tsx"] == "mine" && t.l.questions().empty() && t.l.updated == std::vector<std::string>{"Ours"});
+        t.end(); t.start();
+        check("... said once", t.ran(key) && t.l.updated.empty());
+        t.flip("Ours", false); t.end(); t.cinders["ours"].files["preview.tsx"] = "newest"; t.start();
+        check("... not while it is off", t.l.updated.empty() && !t.ran(key) && says(t) == parts);
+        t.flip("Ours", true); t.end(); t.start();
+        check("... but once it is on again", t.ran(key) && t.l.updated.size() == 1);
+        t.end(); t.cinders["ours"].files["index.tsx"] = "import './ui/Row'; definePlugin({ name: \"Ours\" })"; t.start();
+        check("Cinder's plugin has no use for the file any more: all of it is Cinder's, and nobody is asked", !t.ran(key) && t.l.is_own("Ours") && t.l.questions().empty() && says(t) == cant && t.l.swap_of("Ours").details.find("none of your files") != std::string::npos);
+        t.end(); t.cinders["ours"].files["index.tsx"] = index; t.start();
+        check("... and back", t.ran(key) && t.l.questions().empty());
+
+        // Each file by itself.
+        t.end(); t.files["/u/ours/util.js"] = "my util"; t.start();
+        check("a second file of the user's: asked, and nothing of the user's runs until then", t.asks(key) && !t.ran(key) && t.l.is_own("Ours"));
+        t.say(key, true); t.end(); t.start();
+        check("... it stands in for Cinder's util.ts", t.ran(key) && t.ran_with.count("util.js") && !t.ran_with.count("util.ts") && t.ran_with["preview.tsx"] == "mine");
+        t.end(); t.files.erase("/u/ours/preview.tsx"); t.start();
+        check("one of them goes: Cinder's is back in its place, without a question", t.ran(key) && t.l.questions().empty() && t.ran_with["preview.tsx"] == "newest" && t.ran_with["util.js"] == "my util");
+        t.end(); t.files["/u/ours/preview.tsx"] = "other"; t.start();
+        check("another one in its place: asked", t.asks(key) && !t.ran(key));
+        t.files["/u/ours/unrelated.ts"] = "nobody imports it"; t.say(key, true); t.end(); t.start();
+        check("a file that nothing uses doesn't matter", t.ran(key) && !t.ran_with.count("unrelated.ts"));
+
+        // While Discord runs.
+        t = machine({}); t.start();
+        check("nothing there: nothing to say", says(t).empty() && t.l.items.empty());
+        t.change({{"/u/ours/preview.tsx", "mine"}}); t.say(key, true);
+        check("put there while Discord runs: a yes, and it takes over", t.l.step().ok && t.ran_with["preview.tsx"] == "mine" && !t.l.is_own("Ours"));
+        t.change({{"/u/ours/preview.tsx", "mine 2"}});
+        check("changed: asked again, and the one from before goes on", t.asks(key) && t.logged().empty() && says(t) == parts);
+        t.say(key, false);
+        check("... a no is Cinder's plugin, still on", t.logged() == "unload Ours" && t.l.is_own("Ours") && t.now["Ours"] && says(t) == back && t.l.swap_of("Ours").button == "Use Mine");
+        check("... and \"Use Mine\" asks: nothing runs without a yes", t.l.use("Ours", true) && t.asks(key) && !t.l.waits() && t.l.is_own("Ours"));
+        t.say(key, true);
+        check("... which is given", t.l.step().ok && t.ran_with["preview.tsx"] == "mine 2");
+        check("taken away: Cinder's", t.change({}) && t.logged() == "unload Ours" && t.l.is_own("Ours") && says(t).empty());
+
+        // The button.
+        t = machine({{"/u/ours/preview.tsx", "mine"}}); t.start();
+        t.say(key, true); t.l.step(); t.log.clear();
+        check("\"Use Cinder's\": at once, and the switch stays", t.l.use("Ours", false) && t.logged() == "unload Ours" && t.l.is_own("Ours") && t.now["Ours"] && says(t) == back && !t.l.waits() && t.l.questions().empty());
+        t.end(); t.start();
+        check("... remembered", !t.ran(key) && t.l.is_own("Ours") && says(t) == back && t.l.questions().empty());
+        t.change({{"/u/ours/preview.tsx", "mine, newer"}});
+        check("... also when the file changes", t.l.questions().empty() && says(t) == back);
+        t.change({{"/u/ours/preview.tsx", "mine"}});
+        check("\"Use Mine\": at once, without a question", t.l.use("Ours", true) && t.l.questions().empty() && t.l.step().ok && t.ran(key) && !t.l.is_own("Ours") && says(t) == parts);
+        t.record_full = true;
+        check("... not when it can't be saved", !t.l.use("Ours", false) && !t.l.is_own("Ours") && says(t) == parts);
+        t.record_full = false;
+        t.flip("Ours", false); t.l.use("Ours", false); t.l.use("Ours", true);
+        check("... and a plugin that is off stays off", !t.now["Ours"] && !t.l.waits() && says(t) == parts);
+
+        // Not different from Cinder's.
+        t = machine({{"/u/ours/index.tsx", index}, {"/u/ours/preview.tsx", "cinder's preview\r"}}); t.start();
+        check("a copy without a change: Cinder's is used and nobody is asked", t.l.questions().empty() && t.l.is_own("Ours") && says(t).empty());
+        t.change({{"/u/ours/index.tsx", index}, {"/u/ours/preview.tsx", "changed"}});
+        check("... until something in it changes", t.asks(key));
+
+        // A whole copy, as people have them now: allowed before "files" and "base" were written down.
+        Files copy;
+        for (const auto& [f, src] : t.cinders["ours"].files) copy["/u/ours/" + f] = src + (f == "index.tsx" ? "// version: \"9.0.0\"" : "");
+        copy["/u/ours/index.tsx"] = "import { a } from './preview'; import './ui/Row'; import 'lib'; definePlugin({ name: \"Ours\", version: \"9.0.0\" })";
+        const Reader from_copy = [&](const std::string& p, std::string& out) { auto it = copy.find(p); if (it == copy.end()) return false; out = it->second; return true; };
+        const std::string old_hash = collect("/u", key, from_copy).hash;
+        check("a whole copy has the checksum that it always had", collect("/u", key, from_copy, &t.cinders["ours"]).hash == old_hash && !old_hash.empty());
+        t = Machine(); t.own = {"Ours"}; t.defines = {{key, {"Ours"}}}; t.disk = {{"Ours", true}}; t.files = copy;
+        t.cinders["ours"] = machine({}).cinders["ours"];
+        t.record = json{{"format", 1}, {"plugins", {{key, {{"sha256", old_hash}, {"allowed", true}, {"replaces", {"Ours"}}, {"about", {{{"name", "Ours"}}}}}}}}}.dump(); t.has_record = true;
+        t.start();
+        check("... and goes on without a question", t.ran(key) && t.l.questions().empty() && says(t) == whole && t.l.updated.empty());
+        t.end(); t.cinders["ours"].files["util.ts"] = "newer"; t.start();
+        check("... an update of Cinder: the copy stays as it is, and one notice", t.ran(key) && t.ran_with["util.ts"] == "cinder's util" && t.l.updated.size() == 1);
+
+        // What can't fit is seen before anything runs.
+        auto fits = [&](const std::string& src, std::set<std::string> helpers = {}, const char* cinders = "") {
+            Machine f = machine({});
+            f.cinders["ours"].files["util.ts"] = cinders;
+            f.helpers = helpers;
+            f.files = {{"/u/ours/preview.tsx", src}};
+            f.start();
+            return f.asks(key) ? std::string("asks") : f.l.swap_of("Ours").says == cant && f.l.is_own("Ours") ? f.l.swap_of("Ours").details : "?";
+        };
+        const std::string native = "const Native = VencordNative.pluginHelpers.Ours as { go(): void } | undefined;\n";
+        check("a function of its C++ that isn't there: Cinder's whole plugin", fits(native + "Native!.go(1);").rfind("preview.tsx calls go(), which Ours's C++ doesn't have.", 0) == 0);
+        check("... one that is", fits(native + "Native.go(1);", {"Ours.go"}) == "asks");
+        check("... one that Cinder's own files call too, which only this system doesn't have", fits(native + "Native.go(1);", {}, "Native?.go()") == "asks");
+        check("... one that the file asks for first", fits(native + "if (Native.go) Native.go(1);") == "asks" && fits(native + "Native?.go(1);") == "asks" && fits(native + "Native.go?.(1);") == "asks");
+        check("... written in one piece", fits("VencordNative.pluginHelpers.Ours.go(1)").rfind("preview.tsx calls go()", 0) == 0 && fits("VencordNative.pluginHelpers[\"Ours\"].go(1)").rfind("preview.tsx calls go()", 0) == 0);
+        check("... of another plugin: not looked at", fits("VencordNative.pluginHelpers.Plain.go(1)") == "asks");
+        for (const char* odd : {"pluginHelpers", "pluginHelpers.", "pluginHelpers[\"", "pluginHelpers[\"Ours\"", "=pluginHelpers.Ours", "x = y.pluginHelpers.Ours", "x = y.pluginHelpers.Ours.", "x=pluginHelpers.Ours; x"}) { helper_calls(odd, "Ours"); check("cut off anywhere: it ends", true); }
+
+        // It stops with an error in the middle: Cinder's whole plugin, whatever of it had run.
+        t = machine({{"/u/ours/preview.tsx", "mine"}}); t.start();
+        t.cut = {key}; t.say(key, true);
+        check("it has an error: Cinder's whole plugin goes on", !t.l.step().ok && t.l.is_own("Ours") && t.now["Ours"] && says(t) == cant && t.l.stubs.empty());
+        t.cut.clear(); t.end(); t.start();
+        check("... and it is tried again at the next start", t.ran(key) && says(t) == parts);
+
+        // A folder with that name and a plugin of another name isn't for Cinder's.
+        t = machine({{"/u/ours/index.tsx", "definePlugin({ name: \"Other\" })"}}); t.start();
+        t.defines = {{key, {"Other"}}};
+        check("another plugin in a folder of that name: as any other", t.asks(key) && !t.stub(key).is_null() && t.l.is_own("Ours") && says(t).empty() && t.l.questions()[0]["replaces"].empty());
+
+        json bent = json::parse(t.record.empty() ? R"({"plugins":{}})" : t.record);
+        for (const char* odd : {R"({"files": 5})", R"({"files": {"a": 5}})", R"({"base": ["a"]})", R"({"ours": "yes"})"}) {
+            bent["plugins"] = {{key, json::parse(odd)}};
+            check("an odd entry is a damaged one", parse(bent.dump()).plugins.empty());
+        }
     }
 
     {
@@ -671,7 +853,7 @@ int main() {
         o.say("x.js", true); o.l.step();
         check("... allowed: in its place at once", o.may.count("Ours") && !o.l.is_own("Ours"));
         o.l.cut("Ours", "x");
-        check("... switched off after errors: the page says how Cinder's own comes back", o.l.page_note("Ours").find("Yours is 1.1.0") != std::string::npos && o.l.page_note("Ours").find("take the file out of the plugins folder") != std::string::npos);
+        check("... switched off after errors: the page says it, and has the way back to Cinder's", o.l.page_note("Ours").find("5 errors or timeouts") != std::string::npos && o.l.swap_of("Ours").button == "Use Cinder's");
         check("... gone: Cinder's is back", o.change({}) && o.logged() == "unload Ours" && o.l.is_own("Ours"));
 
         // The first question uses the file name, even for an archive with a single enclosing folder.
@@ -1283,15 +1465,17 @@ int main() {
         auto protects = [](const std::string& n) { return std::string(n == "Guard" ? "file names" : ""); };
         const json foo = {{"key", "foo.js"}, {"sha256", "11"}, {"file", "foo.js"}, {"name", "foo.js"}, {"changed", false}, {"count", 1}, {"problem", ""}};
         json bar = {{"key", "bar/index.js"}, {"sha256", "22"}, {"file", "bar"}, {"name", "Bar"}, {"changed", true}, {"count", 1}, {"problem", ""},
-                    {"replaces", json::array({{{"name", "Guard"}, {"version", "1.1.0"}, {"ours", "1.0.0"}}, {{"name", "Other"}, {"version", "2.0.0"}, {"ours", "1.0.0"}}})}};
+                    {"replaces", json::array({"Guard", "Other"})}};
+        json edited = bar;
+        edited.erase("replaces");
         json soon = foo;
         soon["key"] = "crash.js", soon["name"] = "Crash", soon["problem"] = "soon";
         check("question: something new", q.set(json::array({foo, bar}), protects) && !q.set(json::array({foo, bar}), protects));
         check("question: a yes before it was on the screen", q.answer(1, true, 99999, s) == Click::Soon);
         const auto shown = q.drawn(1000);
-        check("question: new and changed", shown.size() == 2 && shown[0].title == "Run foo.js?" && shown[1].title == "Bar has changed" && shown[0].important.empty() && shown[0].can.size() == 4 && !shown[0].trust.empty());
-        check("question: what it replaces, and which protection goes", shown.size() == 2 && shown[1].important == std::vector<std::string>{
-            "This replaces Cinder's own Guard (1.0.0) with 1.1.0. It protects file names. That protection then comes from this file.", "This replaces Cinder's own Other (1.0.0) with 2.0.0."});
+        check("question: new and changed", shown.size() == 2 && shown[0].title == "Run foo.js?" && shown[1].title == "Bar" && shown[0].important.empty() && shown[0].can.size() == 4 && !shown[0].trust.empty());
+        check("question: what it replaces, and which protection goes", shown.size() == 2 && shown[1].important == std::vector<std::string>{"Cinder's protects file names. That protection then comes from yours."} &&
+              shown[1].intro == std::vector<std::string>{"This replaces a plugin that comes with Cinder. Use yours?"} && shown[1].replaces && !shown[0].replaces && shown[1].can.size() == 4 && !shown[1].trust.empty());
         q.drawn(2000);
         check("question: a yes needs a moment, a no doesn't", q.answer(shown[0].id, true, 2499, s) == Click::Soon && q.answer(shown[0].id, false, 1001, s) == Click::Ok && q.answer(shown[0].id, true, 2500, s) == Click::Ok);
         check("question: the answer is about these files", s.key == "foo.js" && s.hash == "11" && q.answer(77, true, 9999, s) == Click::None);
@@ -1301,19 +1485,19 @@ int main() {
         check("question: the next one moved up under the click: no yes to it yet", q.answer(shown[1].id, true, 9100, s) == Click::Soon && q.answer(shown[0].id, true, 99999, s) == Click::None);
         bar["sha256"] = "23";
         q.set(json::array({bar}), protects);
-        check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar has changed. Decide under Plugins in Cinder's settings. The new code stays off until you allow it.");
-        json pair = bar;
+        check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar: This replaces a plugin that comes with Cinder. Use yours? Decide under Plugins in Cinder's settings. The new code stays off until you allow it.");
+        json pair = edited;
         pair["name"] = "One, Two", pair["multiple"] = true;
         const Shown both = shown_question(pair, protects);
         check("question: one approval covers the plugins in the file", both.title == "One, Two have changed" &&
-              both.intro.size() == 1 && both.intro[0].find("these plugins (bar)") != std::string::npos && shown.size() == 2 && both.important == shown[1].important);
-        check("question: refusal also stops earlier code", both.intro.size() == 1 && shown.size() == 2 && shown[1].intro.size() == 1 &&
-              both.intro[0].find("also stops any previous version still running") != std::string::npos &&
-              shown[1].intro[0].find("also stops any previous version still running") != std::string::npos);
+              both.intro.size() == 1 && both.intro[0].find("these plugins (bar)") != std::string::npos && both.important.empty() && !both.replaces);
+        check("question: refusal also stops earlier code", both.intro.size() == 1 && both.intro[0].find("also stops any previous version still running") != std::string::npos);
         pair["multiple"] = false, pair["count"] = 2;
         check("question: a comma or a repeat request does not mean several plugins", shown_question(pair, protects).title == "One, Two has changed");
         pair["multiple"] = true, pair["problem"] = "soon";
         check("question: a crash disables the whole file", shown_question(pair, protects).title.rfind("bar (One, Two) is switched off", 0) == 0);
+        pair["aside"] = true;
+        check("question: a crash of one for Cinder's plugin", shown_question(pair, protects).title == "One, Two: Your version can't be used right now. Cinder's is used instead.");
         q.set(json::array({soon}), protects);
         check("question: a crash is said and not asked", q.drawn(1).empty() && q.news().rfind("Crash is switched off: Discord crashed soon after it started", 0) == 0 && q.news().empty());
     }
