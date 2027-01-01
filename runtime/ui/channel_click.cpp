@@ -63,7 +63,7 @@ void __fastcall click_hook(void* window, void* app, const uint8_t* row, const ui
 
 bool channel_click_install() {
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("channel click: off, not compared on %s", *build ? build : "this build"); return false; }
+    if (!cinder_build_compared_on_linux_too()) { vp_log("channel click: off, not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* fn = cinder_symbol_opt("channel_list_click");
     if (!fn) { vp_log("channel click: not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&click_hook, (void**)&g_orig);

@@ -104,12 +104,12 @@ const offLine = (info: UpdateInfo | null) => isLinux(info) ? `Updates are off. T
     : "Updates are off in launcher.json (\"updates\": \"off\").";
 
 // A 1.0.1 self-update leaves Windows sign-in as it was. A later manual install
-// can leave the same history on disk, so check the running version as well.
+// can leave the same history on disk, so the update has to be the one to the running version.
 function startupAdvice(info: UpdateInfo) {
     const last = info.state?.last;
-    if (version === "1.1.0" && info.platform === "windows" && info.handlesLinks === true &&
+    if (info.platform === "windows" && info.handlesLinks === true &&
         last?.result === "ok" && last.version === version && typeof last.from === "string" && /^1[.]0[.]1(?:[+][0-9a-f]+)?$/.test(last.from))
-        return "If Discord starts without Cinder at sign-in, open the 1.1.0 installer, keep Replace selected and choose Repair / Update.";
+        return `If Discord starts without Cinder at sign-in, open the ${version} installer, keep Replace selected and choose Repair / Update.`;
 }
 
 // What the page and the notices show for a state. Pure: tested in test/updater_test.mjs.
