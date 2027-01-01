@@ -464,8 +464,12 @@ newer Canary builds up to 2.0.102335. This list is about Linux only.
   on 2.0.102305). The item is as large as before, so its size alone says nothing. The map has the place, read from the build.
   What was at +0x541 and is "none" (0xff) in a new item is at +0x542. The other functions Cinder uses take and give the same as
   on 2.0.102305.
-- **Since 2.0.102318.** `ui/chat_column.rs`, which names the function that colours the chat's background, is in the crate
-  `discord-desktop-shell-view` (`discord-desktop-workspace` before). The function is found in either.
+- **A theme's background for chats and the Friends page** is not there on these builds (`chat_column`, `chat_column_background` and
+  `friends_page` are missing). Since 2.0.102247 at the latest, the chat area no longer gets its colours through a setter that hands the
+  Div back, and on 2.0.102344 the Friends page is drawn without one. Since 2.0.102318 `ui/chat_column.rs` is in the crate
+  `discord-desktop-shell-view`. Cinder needs other hooks for both, not only other finders.
+- **Since 2.0.102346** (not on 2.0.102344) the views of the settings' pages are at +0x50 of their struct, +0x48 before.
+  `settings_page_has_view` is found with either. Without it there is no Cinder category in the settings.
 - `ui_div` also has to make the box that a Div's style lies in (it allocates and moves the same number of bytes, and the style's
   place is inside). Being called most often before `Div::flex` is no longer enough.
 - **Changed, but not used on Linux.** These are in no map for Linux. Who adds a finder for one has to give the newer form the
