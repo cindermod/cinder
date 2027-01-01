@@ -138,7 +138,6 @@ bool file_mtime(const fs::path& path, int64_t& mtime) {
 }
 
 bool app_focused() { return os_app_focused(); }
-bool reduced_motion() { return os_reduced_motion(); }
 int pointer_inside() { return os_pointer_inside(); }
 
 bool decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::string& rgba) {

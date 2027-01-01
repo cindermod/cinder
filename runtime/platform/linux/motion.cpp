@@ -1,6 +1,6 @@
 // Whether the desktop says to show less movement, from its portal's settings (org.freedesktop.portal.Settings).
+#include "core/platform.h"
 #include "platform/linux/dbus.h"
-#include "platform/linux/os.h"
 #include <optional>
 #include <string>
 
@@ -23,7 +23,7 @@ static std::optional<uint32_t> setting(dbus::Bus& bus, const char* space, const 
     return r.ok ? std::optional(value) : std::nullopt;
 }
 
-bool os_reduced_motion() {
+bool plat::reduced_motion() {
     dbus::Bus bus;
     if (!bus.open(1000)) return false;
     if (const auto less = setting(bus, "org.freedesktop.appearance", "reduced-motion")) return *less == 1;
