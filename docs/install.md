@@ -1003,6 +1003,7 @@ powershell -File install/tests/test_entry_points_last.ps1                       
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 powershell -File install/tests/test_first_build.ps1                                     # what the first build's result says, and whether a watcher runs
 powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
+powershell -File install/tests/test_setup_notes.ps1                                     # what it says about "No Access", an older copy of Discord and a scan
 powershell -File install/tests/test_failed_download.ps1                                 # a failed download leaves nothing, one that can't fit doesn't start
 powershell -File install/tests/test_running_discord.ps1                                 # a check never removes a Discord that runs or can be opened; Discord opens after an uninstall
 ```
