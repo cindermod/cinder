@@ -4967,20 +4967,28 @@ def sym_channel_list_label(img):
     channel's and a category's name. Each caller fills the id {u8 5, u64 at +8, the key as a static SmolStr at
     +0x10} and takes a reference on the name for the call:
         mov byte [K + 0x10], 0x18; lea r, "ch-name"; mov [K + 0x18], r; mov [K + 0x20], 7; mov [K + 8], id;
-        mov byte [K], 5; mov r8, name; lock inc [r8]; jle abort; mov r9, len; ...; call label"""
-    def called(key):
+        mov byte [K], 5; mov r8, name; lock inc [r8]; jle abort; mov r9, len; ...; call label
+    On 2.0.102307 (0x1473e991) no category has such a key any more: there it is the one that the voice row calls so."""
+    def called(key, rows=None):
         out = set()
         for at in img.strings(key):
             for site in img.refs(at):
                 try:
-                    _, end = img.func_of(site)
+                    b, end = img.func_of(site)
                 except PatchError:
+                    continue
+                if rows is not None and b not in rows:
                     continue
                 f = _label_call(img, site, min(end, site + 0x90), len(key))
                 if f is not None:
                     out.add(f)
         return out
-    hits = called("ch-name") & called("cat-name")
+    channels = called("ch-name")
+    hits = channels & called("cat-name")
+    if not any(img.refs(at) for at in img.strings("cat-name")):
+        hits = called("ch-name", {b for b in _sidebar_rows(img) if _stack_args(img, b) == 4})
+        if hits != channels:
+            hits = set()
     if len(hits) != 1:
         raise Refused(f"channel_list_label: {len(hits)} functions get both a channel's and a category's name")
     f = hits.pop()
@@ -5011,12 +5019,15 @@ def _label_call(img, site, end, key_len):
     return int(ins[call].op_str, 16)
 
 
+def _sidebar_rows(img):
+    """The two functions that build the channel list's rows: a text channel's and a voice channel's."""
+    return {b for b, _ in funcs_referencing(img, "sidebar-channel")} & {f for f, _ in funcs_referencing(img, "APP_CHANNEL_APP_RUNNING")}
+
+
 def sym_channel_list_item(img):
     """The channel list's text row builder (&item, ...): of the two functions with the sidebar
     channel row strings, the one taking 7 arguments (the other, the voice row, takes 4)."""
-    a = {b for b, _ in funcs_referencing(img, "sidebar-channel")}
-    b = {f for f, _ in funcs_referencing(img, "APP_CHANNEL_APP_RUNNING")}
-    hits = [f for f in a & b if _stack_args(img, f) == 7]
+    hits = [f for f in _sidebar_rows(img) if _stack_args(img, f) == 7]
     if len(hits) != 1:
         raise PatchError(f"expected 1 channel list item builder, found {len(hits)}")
     return hits[0]
