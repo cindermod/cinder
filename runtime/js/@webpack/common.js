@@ -373,12 +373,14 @@ export function TabBar({ selectedItem, onItemSelect, children, style }) {
 }
 TabBar.Item = function TabBarItem(props) { return { type: "cinder-tab", props }; };
 
-// Discord's Timestamp: the date as its message timestamps show it ("12/15/2026 10:08 PM").
+// Discord's Timestamp, as above its messages: "10:08 PM" today, "Yesterday at 10:08 PM", else "12/15/26, 10:08 PM".
 export function Timestamp({ timestamp, compact, style }) {
     const d = timestamp instanceof Date ? timestamp : new Date(timestamp);
     const h = d.getHours() % 12 || 12, m = String(d.getMinutes()).padStart(2, "0"), ap = d.getHours() < 12 ? "AM" : "PM";
-    const time = `${h}:${m} ${ap}`;
-    return C.h("span", { style }, compact ? time : `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${time}`);
+    const time = `${h}:${m} ${ap}`, now = new Date();
+    const on = days => d.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() - days).toDateString();
+    return C.h("span", { style }, compact || on(0) ? time : on(1) ? `Yesterday at ${time}`
+        : `${d.getMonth() + 1}/${d.getDate()}/${String(d.getFullYear()).slice(-2)}, ${time}`);
 }
 
 // Discord's Select (options; isSelected/select/serialize) and SearchableSelect (value/onChange):

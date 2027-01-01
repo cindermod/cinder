@@ -66,7 +66,7 @@ const linking = msg("400000000000000002", GEN, `look ${link(GEN, "40000000000000
 let v = view(linking);
 check("in the store: no request", requests, []);
 check("card: where it is", v.text.includes("Server - Forge › #general"), true);
-check("card: author and time", [v.text.includes("Alice"), v.text.some(t => /^12\/1\/2026 \d+:00 [AP]M$|^12\/1\/2026 \d+:30 [AP]M$/.test(t))], [true, true]);
+check("card: author and time", [v.text.includes("Alice"), v.text.some(t => /^12\/1\/26, \d+:[03]0 [AP]M$/.test(t))], [true, true]);
 const styleOf = (el, words) => {
     if (el == null || typeof el !== "object") return undefined;
     if (Array.isArray(el)) { for (const e of el) { const st = styleOf(e, words); if (st) return st; } return undefined; }
