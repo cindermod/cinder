@@ -445,6 +445,12 @@ names and files that finders go by are gone.
 - **Quick reactions.** The selector is called without a closure. In the hover bar's step the message's id goes through two registers.
 - **Secret ringtone.** The same roll with a third set of bytes, which the runtime has to know (`kRolls`).
 - **Pins and forums.** The pins' jump is in `nav/pins/pin_view.rs`. The forum defaults are reached from `sort_menu.rs`.
+- **Server list and send button.** The item's builder has no Location in `rail.rs` and the send button's none in `chat/composer_buttons.rs`.
+  Both start as before, which is what the finders go by.
+- **Attachment links.** The click checks the link through a small function of its own.
+- **Emoji autocomplete.** The search takes 13 arguments and has a second caller, so `emoji_search` is absent. `emoji_query` takes the same
+  eight arguments and has the same three callers.
+- **Reply preview.** It is there twice, once for the timeline view and once behind `prepare.rs`. `reply_quote` is absent: one hook can't cover both.
 
 ## Discord's own updates
 

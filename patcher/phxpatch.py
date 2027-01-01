@@ -4230,17 +4230,65 @@ def _ui_site(name):
 def sym_ui_site_rail_item(img):
     """The server list's item builder on Windows. On canary 2.0.102219 it no longer has a Location in
     rail/pending.rs (that part is in functions of its own); its other two and its id still name one
-    function, which takes the same eight arguments."""
+    function, which takes the same eight arguments. Canary 2.0.102318's has none in rail.rs either: there it also
+    has to look up its item first, as the older ones do (_takes_rail_item)."""
     try:
         return _ui_site("ui_site_rail_item")(img)
     except PatchError as e:
         first = e
     locs, text = _UI_SITES["ui_site_rail_item"]
     parts = [_crate_location_funcs(img, crate, path) for crate, path in locs]
-    hits = _string_funcs(img, text) & parts[0] & parts[1]
+    named = _string_funcs(img, text) & parts[1]
+    hits = named & parts[0] or {f for f in named if _takes_rail_item(img, f)}
     if len(hits) != 1 or not parts[2] or _stack_args(img, min(hits)) != 8:
         raise PatchError(f"{first}; without rail/pending.rs: {[hex(f) for f in sorted(hits)]}")
     return hits.pop()
+
+
+def _takes_rail_item(img, fn):
+    """Whether fn starts as the server list's item builder (out, &RailView, index, ..): `cmp r8, [rdx + LEN]; jae`, then the
+    16-byte item at [rdx + LEN - 8] + 16 * index."""
+    run = []
+    for x in img.disasm(*img.func_of(fn)):
+        if x.mnemonic == "call":
+            break
+        run.append(f"{x.mnemonic} {x.op_str}")
+    return bool((m := re.search(r"; cmp r8, qword ptr \[rdx \+ (0x[0-9a-f]+)\]; jae [^;]*; (.*)", "; ".join(run))) and
+                re.search(rf"mov (r\w+), qword ptr \[rdx \+ {int(m[1], 16) - 8:#x}\]; mov (r\w+), r8; shl \2, 4; mov \w+, dword ptr \[\1 \+ \2\]", m[2]))
+
+
+def sym_ui_site_chatbar_send(img):
+    """The send button's builder (out: Option<AnyElement>, _, r8, r9, one more). On canary 2.0.102318 it has no Location in
+    chat/composer_buttons.rs: there it is the function with its text that discord-desktop-chat registers (lib.rs has its
+    address) and that starts as before: nothing to draw, a 0 in out, when the byte at r8 + 0x2f is 0."""
+    try:
+        return _ui_site("ui_site_chatbar_send")(img)
+    except PatchError as e:
+        first = e
+    hits = set()
+    for f in _string_funcs(img, "SEND_MESSAGE"):
+        if _stack_args(img, f) != 5 or _call_sites(img, f):
+            continue
+        ins = img.disasm(*img.func_of(f))
+        out = _kept_out(ins)
+        tests = [x for x in ins[:30] if (x.mnemonic, x.op_str) == ("cmp", "byte ptr [r8 + 0x2f], 0")]
+        if out and tests and any((x.mnemonic, x.op_str) == ("mov", f"qword ptr [{out}], 0") for x in ins):
+            hits.add(f)
+    if len(hits) == 1 and _registered_in(img, min(hits), _DESKTOP_SRC + "discord-desktop-chat/src/lib.rs"):
+        return hits.pop()
+    raise PatchError(f"{first}; that start as it does: {[hex(f) for f in sorted(hits)]}")
+
+
+def _registered_in(img, fn, path):
+    """Whether a function with a Location in `path` takes fn's address."""
+    for r in img.refs(fn):
+        try:
+            b, e = img.func_of(r)
+        except PatchError:
+            continue
+        if "L:" + path in func_refs(img, b):
+            return True
+    return False
 
 
 def sym_composer_render(img):
@@ -7601,6 +7649,28 @@ def sym_msg_image_link_reply(img):
     return _one(set(hits), "reply quote image link check")
 
 
+def sym_emoji_query(img):
+    """The emoji autocomplete's rows, query(out: &mut Vec<Row>, ..), by its callers. For a build where its own code changed
+    (0x13f482c3 on canary 2.0.102318, whose search takes one argument more): it still takes eight arguments, hands the out
+    it got to one function of expressions/src/autocomplete.rs, and its three callers still step through 0x130-byte rows, one
+    of them the one with the onboarding texts. That canary's other caller of the search is nobody's rows and has six."""
+    searches = _location_funcs_any(img, "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/expressions/src\\autocomplete.rs")
+    hits = set()
+    for q in set().union(*(_callers(img, s) for s in searches), set()):
+        ins = img.disasm(*img.func_of(q))
+        out = _kept_out(ins)
+        given = [k for k, x in enumerate(ins) if x.mnemonic == "call" and x.op_str in {hex(s) for s in searches}]
+        if not out or len(given) != 1 or _stack_args(img, q) != 8:
+            continue
+        rcx = [x for x in ins[:given[0]] if x.op_str.split(",")[0] in ("rcx", "ecx")][-1:]
+        users = _callers(img, q)
+        rows = [f for f in users if any(x.mnemonic in ("add", "imul") and x.op_str.endswith(", 0x130") for x in img.disasm(*img.func_of(f)))]
+        if [(x.mnemonic, x.op_str) for x in rcx] == [("mov", f"rcx, {out}")] and len(users) == len(rows) == 3 and \
+                len(users & _string_funcs(img, "GUILD_ONBOARDING_HAS_PRO")) == 1:
+            hits.add(q)
+    return _one(hits, "emoji_query: the emoji search's caller")
+
+
 def sym_emoji_search(img):
     """NoServerEmojis: the emoji autocomplete's search, search(out: &mut Vec<Row>, ..). emoji_query
     (FavoriteEmojiFirst's hook) keeps its out pointer from rcx and hands it to this one call
@@ -8663,20 +8733,26 @@ def _attachment_classifier(img):
     suspicious download check itself (not through getOnClick). Found from the attachment link's
     click, the function referencing "attachment link: URL refresh failed" (0x62332d0 on
     2.0.101989): the one small function (<= 0x100 bytes) it calls that calls the download check.
-    Markup's attachment link rule (text.rs layout) calls the classifier too."""
+    Markup's attachment link rule (text.rs layout) calls the classifier too. On canary 2.0.102318 the click
+    calls it through a small function of its own (0x52e8b79), which is followed when the click itself has none."""
     dl = sym_masked_link_download_warning(img)
-    hits = set()
-    for b, e in funcs_referencing(img, "attachment link: URL refresh failed"):
-        for x in img.disasm(b, e):
-            if x.mnemonic != "call" or not x.op_str.startswith("0x"):
-                continue
-            t = int(x.op_str, 16)
+
+    def small(b, limit):
+        """The functions of at most `limit` bytes that b calls."""
+        out = set()
+        for t in _callees(img, b):
             try:
                 tb, te = img.func_of(t)
             except PatchError:
                 continue
-            if tb == t and te - tb <= 0x100 and dl in _calls_in(img, tb, te):
-                hits.add(t)
+            if tb == t and te - tb <= limit:
+                out.add(t)
+        return out
+
+    clicks = {b for b, _ in funcs_referencing(img, "attachment link: URL refresh failed")}
+    hits = set()
+    for callers in (clicks, {f for b in clicks for f in small(b, 0x200)}):
+        hits = hits or {t for b in callers for t in small(b, 0x100) if dl in _callees(img, t)}
     return _one(hits, "attachment link classifier")
 
 
@@ -10187,6 +10263,7 @@ NATIVE_FALLBACKS = {
     "channel_list_item": sym_channel_list_item,
     "channel_list_label": sym_channel_list_label,
     "menu_emoji_build": sym_menu_emoji_build,
+    "emoji_query": sym_emoji_query,
     "voice_name_leaf": lambda img: _voice_name(img, "leaf"),
     "voice_user_row": lambda img: _voice_names(img)["row"],
     "role_text_color": lambda img: _voice_name(img, "text_color"),
@@ -10473,7 +10550,8 @@ for _name in ("new_node", "add_cached", "keyed_element"):
     SYMBOLS.append(("ui_node_" + _name, (lambda n: lambda img: _node_api(img)[n])(_name), "discord.exe"))
 # The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
-SYMBOLS = [(name, sym_ui_site_rail_item if name == "ui_site_rail_item" else fn, file) for name, fn, file in SYMBOLS]
+SYMBOLS = [(name, {"ui_site_rail_item": sym_ui_site_rail_item, "ui_site_chatbar_send": sym_ui_site_chatbar_send}.get(name, fn), file)
+           for name, fn, file in SYMBOLS]
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
 SYMBOLS.append(("ui_site_channel_toolbar", sym_ui_site_channel_toolbar, "discord.exe"))
 
