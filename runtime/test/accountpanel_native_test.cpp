@@ -103,6 +103,7 @@ void modal_redraw_note_pane(void*) {}
 bool message_top_install(uint8_t*) { return true; }
 bool native_page_ready() { return g_ready_stub; }
 bool native_page_press(uint64_t, int) { return false; }
+void native_tree_report_typing() {}
 bool native_page_hover(uint64_t, bool) { return false; }
 void native_page_request_redraw() {}
 void native_page_request_page_redraw() {}

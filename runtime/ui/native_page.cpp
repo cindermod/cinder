@@ -4379,11 +4379,23 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // is drawn as text. "rows": the fewest lines of a box of several lines (native_tree_large_text; else one line).
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener; std::deque<std::string> sent; };
+// "id" is the one it was drawn with last.
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener, id; std::deque<std::string> sent; };
 std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
+void* g_tree_app_last = nullptr;   // the App of the last render; it stays where it is
 void (*g_tree_input_cb)(const std::string& id, const std::string& text) = nullptr;
+
+// The field has this text now: the listener is told if that is new to it.
+bool tree_input_report(TreeInput& f, const std::string& cur) {
+    if (cur == f.synced) return false;
+    f.synced = cur;
+    f.sent.push_back(cur);
+    if (f.sent.size() > 8) f.sent.pop_front();
+    if (g_tree_input_cb) g_tree_input_cb(f.id, cur);
+    return true;
+}
 
 void tree_input(DivBuf& out, const nlohmann::json& n) {
     static const nlohmann::json kEmpty = nlohmann::json::object();
@@ -4420,17 +4432,15 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
             return;
         }
         if (!field.empty()) f->listener = id;
+        f->id = id;
         f->synced = f->pushed = v;
     } else {
         std::string cur;
         if (entity_field_text(app, f->entity, cur)) {
             bool echo = has_v && std::find(f->sent.begin(), f->sent.end(), v) != f->sent.end();
             if (has_v && !f->sent.empty() && v == f->sent.back()) f->sent.clear();   // JS caught up
-            if (cur != f->synced) {
-                f->synced = cur;
-                f->sent.push_back(cur);
-                if (f->sent.size() > 8) f->sent.pop_front();
-                if (g_tree_input_cb) g_tree_input_cb(id, cur);
+            f->id = id;
+            if (tree_input_report(*f, cur)) {
                 if (has_v) f->pushed = v;
             } else if (has_v && v != f->pushed && v != cur && !echo) {
                 entity_field_set(app, f->entity, v);
@@ -4722,7 +4732,20 @@ bool native_page_debug_expand(const std::string& plugin, bool open) {
     }
     return false;
 }
-void native_tree_set_context(void* app, void* window) { g_tree_app = app; g_tree_window = window; }
+void native_tree_set_context(void* app, void* window) {
+    g_tree_app = app;
+    g_tree_window = window;
+    if (app) g_tree_app_last = app;
+}
+// A window of Cinder's isn't built again for every key (modal.cpp), and fields are read when it is. So a click on Save
+// right after typing came before the last letters: what is clicked asks for them first. UI thread, in an event.
+void native_tree_report_typing() {
+    if (!g_tree_app_last) return;
+    for (auto& [key, f] : g_tree_inputs) {
+        std::string cur;
+        if (f && !f->id.empty() && entity_field_text(g_tree_app_last, f->entity, cur)) tree_input_report(*f, cur);
+    }
+}
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree_input_cb = fn; }
 
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {

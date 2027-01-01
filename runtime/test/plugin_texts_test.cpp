@@ -323,6 +323,20 @@ int main(int argc, char** argv) {
         same_ph = same_ph && got.size() == 1 && (g_old || got[0] == ph);
     }
     check("a field's placeholder", same_ph);
+
+    // A click right after typing: the window was not drawn since, and the text is reported before the click all the same
+    static V heard;
+    native_tree_set_input_listener([](const string& id, const string& now) { heard.push_back(id + "=" + now); });
+    native_tree_set_context(nullptr, nullptr);   // between two frames
+    native_tree_report_typing();
+    check("nothing typed since the last frame: nothing is said", heard.empty());
+    g_typed += " and more";
+    native_tree_report_typing();
+    native_tree_report_typing();
+    check("typed since the last frame: said before the click, once", heard == V{"f=" + g_typed});
+    native_tree_set_context(app, &window);
+    draw(box("{\"t\":\"input\",\"id\":\"f\",\"ph\":\"p\"}"));
+    check("... and not again by the next frame", heard.size() == 1);
     end_frame();
     check("none of all these texts is left in memory", g_live == 0);
     printf("\n%d/%d passed\n", g_n - g_bad, g_n);
