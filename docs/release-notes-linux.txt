@@ -9,7 +9,6 @@ A Discord update can turn more off until Cinder catches up.
 What is still missing:
 - Slash commands and keyboard shortcuts of plugins.
 - Icons and text that plugins put next to names and times.
-- Pictures in Cinder's own windows, such as avatars. Their place stays empty.
 
 # Good to know
 
