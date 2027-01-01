@@ -8,7 +8,7 @@ const C = bootCinder({
     now: () => now, toast: msg => { toasts.push(msg); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => windows, modalClose: key => C.modalClosed(key),
-}, { allowErrors: /first/ });   // (the action that fails the first time)
+}, { allowErrors: /^ui click: Error/ });   // (the action that fails the first time: ConfirmModal hands that on, as Vencord's)
 const [{ confirmAction }, { renderAll }, { openModal }, { ConfirmModal }] = await bundle(["@utils/discord", "cinder/ui", "@utils/modal", "@components/ConfirmModal"]);
 
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
@@ -61,7 +61,6 @@ check("... or that it failed", answer, "threw too late");
 
 // ConfirmModal by itself: after a failure it can be tried again.
 let tries = 0;
-process.on("unhandledRejection", e => { if (e?.message !== "first") throw e; });   // (ConfirmModal hands the failure on, as Vencord's)
 openModal(props => globalThis.__cinder.h(ConfirmModal, { ...props, title: "t", confirmText: "Go", onConfirm: async () => { if (++tries === 1) throw new Error("first"); } }));
 await settle(); await press("Go");
 check("failed: the window stays and says so", [tries, text(tree()).includes("Something went wrong")], [1, true]);
