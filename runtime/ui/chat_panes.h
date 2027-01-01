@@ -3,7 +3,6 @@
 // last, then to the one somebody types in, clicks in or points at. Drawing alone never moves them, or each draw would ask
 // for the next. Pointing is less than the rest: it says whose buttons and menus are meant, and not which channel is open.
 #pragma once
-#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -44,7 +43,7 @@ struct ChatPanes {
         p.drawn = now;
         if (at == used && !fresh) {
             for (Pane& other : panes) other.alone = 0;
-            if (asked) wait = std::min(wait * 2, kAskMost);   // it was only still
+            if (asked) wait = wait * 2 < kAskMost ? wait * 2 : kAskMost;   // it was only still
             asked = 0;
             const bool again = moved || (typed && pointed);
             if (typed) pointed = false;
