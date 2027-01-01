@@ -103,6 +103,7 @@ int main(int argc, char** argv) {
     CHECK(older && older->file_name && older->off);
     CHECK(!cinder_plugin_blocked("Older.js"));   // it may run once its version is higher, without a restart
     CHECK(!plugin("Ready.js") && !plugin("First.js"));
+    cinder_js_start();   // (the plugins' start())
     for (const auto& n : natives) {
         const auto it = plugin(n.name);
         CHECK(it && !it->file_name && !it->part);   // loaded, whatever its native.ts does
@@ -112,8 +113,11 @@ int main(int argc, char** argv) {
             if (value.is_string()) got = value.get<std::string>();
             if (got.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
-        const auto now = plugin(n.name);
-        const std::string note = now && now->note ? now->note : "";
+        std::string note;   // (a job of the JS thread's writes it: a moment later)
+        for (int i = 0; i < 100 && note.empty(); i++) {
+            if (const auto now = plugin(n.name); now && now->note) note = now->note;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
         // (without its native.ts every function of it says why, also one that it doesn't have, and the second call too)
         const bool right = n.want ? got == n.want && note == n.note : got.rfind(why, 0) == 0 && got.find(why, 1) != std::string::npos && got.find(n.note) != std::string::npos && note.rfind(half, 0) == 0 && note.find(n.note) != std::string::npos;
         if (!right) std::printf("%s: %s\n  its page: %s\n", n.name, got.c_str(), note.c_str());
