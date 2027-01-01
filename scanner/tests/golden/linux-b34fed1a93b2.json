@@ -524,6 +524,94 @@
     "rust_panic_cleanup": {
       "rva": 474984874,
       "head": "554889e5415653ff15f9f5a7004889c3"
+    },
+    "deep_link_open": {
+      "rva": 318372408,
+      "head": "415741564154534883ec784889d34989"
+    },
+    "gateway_ws_next": {
+      "rva": 428744528,
+      "head": "554157415641554154534881eca80000"
+    },
+    "context_menu_open": {
+      "rva": 267914289,
+      "head": "4883ec484c8d442408f3410f1100f341"
+    },
+    "settings_body": {
+      "rva": 192754805,
+      "head": "554157415641554154534881ece80400"
+    },
+    "settings_body_background": {
+      "rva": 192919880,
+      "head": "534883ec204889fb48897c2408488d7c"
+    },
+    "asset_embedded_get": {
+      "rva": 430019431,
+      "head": "554157415641554154534881ece80000"
+    },
+    "paint_quad": {
+      "rva": 400361616,
+      "head": "554157415641554154534881ec780200"
+    },
+    "voice_sound_play": {
+      "rva": 344466962,
+      "head": "55415741564154534883ec604d89ce89"
+    },
+    "voice_sound_loop": {
+      "rva": 344459160,
+      "head": "4157415641554154534881ec90000000"
+    },
+    "boost_peek_lottie": {
+      "rva": 334027908,
+      "head": "4156534883ec48f30f114424044989f6"
+    },
+    "boost_row_lottie": {
+      "rva": 301502107,
+      "head": "534883ec50f30f1144240c4889fb0f10"
+    },
+    "tray_icon_load": {
+      "rva": 344344139,
+      "head": "554157415641554154534881ec480100"
+    },
+    "paint_svg_inner": {
+      "rva": 400429536,
+      "head": "554157415641554154534881ecc80100"
+    },
+    "app_access_answer": {
+      "rva": 406368269,
+      "head": "0f94c04883c408c35541574156415541"
+    },
+    "ui_node_new_node": {
+      "rva": 270986824,
+      "head": "ff2522cfd00c415741564154534883ec"
+    },
+    "ui_node_add_cached": {
+      "rva": 355327403,
+      "head": "4156534881ec980100004989fe48897c"
+    },
+    "ui_node_keyed_element": {
+      "rva": 327837934,
+      "head": "4157415641554154534881ec60010000"
+    },
+    "spoiler_is_open": {
+      "rva": 355351791,
+      "head": "48837f18000f84a60000004156535048"
+    },
+    "forum_default_layout": {
+      "rva": 465157856,
+      "head": "41574156534883ec304889fb48897424"
+    },
+    "forum_default_sort": {
+      "rva": 465162400,
+      "head": "534883ec104889fb48897424084881c7"
+    },
+    "voice_call_idle_check": {
+      "rva": 421127095,
+      "head": "4883f8010f85fe0400004989d6488d15"
+    },
+    "ringtone_secret_roll": {
+      "rva": 344453364,
+      "head": "734c48b900000000010000004821c848"
     }
   },
   "fields": {
@@ -579,6 +667,7 @@
     "window_modifiers": 22506,
     "tokio_context": -5688,
     "rest_opts_size": 736,
+    "render_image_shift": 8,
     "a11y_label": 232,
     "a11y_role": 1265,
     "a11y_node_role": 124,
@@ -586,6 +675,9 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1552
+    "app_pending_updates": 1552,
+    "ws_message_tag": 27,
+    "voice_sound_bytes": 2,
+    "window_view_stack": 16848
   }
 }
