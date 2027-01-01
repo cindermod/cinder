@@ -58,7 +58,7 @@ GROUPS = [
         ("loading_tip_text", "w", ""),
     ]),
     ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
-        ("asset_embedded_get", "w", ""),
+        ("asset_embedded_get", "wl", ""),
     ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
@@ -163,6 +163,11 @@ GROUPS = [
         ("theme_rebuild_derived", "wlm", ""),
         ("theme_builtin", "wl", ""),
         ("theme_tokens_json", "wl", ""),
+        ("settings_body", "wl", ""),                   # ui/theme_pages.cpp, as the next four
+        ("settings_body_background", "wl", ""),
+        ("chat_column", "wl", ""),
+        ("chat_column_background", "wl", ""),
+        ("friends_page", "wl", ""),
         ("toast_show", "wlm", ""),
         ("smolstr_new", "wm", ""),                     # core/smolstr.cpp
     ]),
@@ -447,6 +452,12 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "settings_body",
+    "settings_body_background",
+    "chat_column",
+    "chat_column_background",
+    "friends_page",
+    "asset_embedded_get",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

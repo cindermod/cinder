@@ -11172,6 +11172,116 @@ SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
 SYMBOLS.append(("msg_image_link_reply", sym_msg_image_link_reply, "discord.exe"))
 # Asset overrides: the lookup of Phoenix's embedded asset bundles
 SYMBOLS.append(("asset_embedded_get", sym_asset_embedded_get, "discord.exe"))
+
+
+# ---------------------------------------------------------------- pages that a theme gives a background (ui/theme_pages.cpp)
+
+def _passed_colour(img, f, name):
+    """The functions that f hands the theme's colour `name` to: `mov edx|r8d, dword ptr [table + 4 * i]` and the next
+    call, when that register isn't written in between."""
+    at = 4 * _theme_colours(img).index(name) if name in _theme_colours(img) else None
+    if at is None:
+        raise PatchError(f"the theme has no colour {name}")
+    out, ins = set(), img.disasm(*img.func_of(f))
+    for k, x in enumerate(ins):
+        m = re.match(r"(edx|r8d), dword ptr \[r(?!sp|bp)\w+ \+ (0x[0-9a-f]+|\d)\]$", x.op_str) if x.mnemonic == "mov" else None
+        if not m or int(m[2], 16) != at:
+            continue
+        own = {"edx": ("rdx", "edx", "dx", "dl"), "r8d": ("r8", "r8d", "r8w", "r8b")}[m[1]]
+        for y in ins[k + 1:k + 25]:
+            if y.mnemonic == "call":
+                if y.op_str.startswith("0x"):
+                    out.add(int(y.op_str, 16))
+                break
+            if y.mnemonic.startswith("j") or (y.mnemonic not in ("cmp", "test", "push") and y.op_str.split(",")[0] in own):
+                break
+    return out
+
+
+def _writes_background(ins):
+    """Whether this writes a solid Background to a style: 0 at + 0x150 (its kind and colour space), the Hsla it was given
+    at + 0x158 and 0 in the rest of the 0x48 bytes (a gradient's angle and two stops). The setters of the text's and the
+    border's colour are the same code with another place."""
+    for k, x in enumerate(ins):
+        m = re.match(r"qword ptr \[(r\w+) \+ 0x150\], 0$", x.op_str) if x.mnemonic == "mov" else None
+        if not m:
+            continue
+        ops = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 7]]
+        given = re.match(r"(xmm\d+), xmmword ptr \[r\w+\]$", ops[0][1]) if len(ops) == 6 and ops[0][0] == "movups" else None
+        zero = re.match(r"(xmm\d+), (xmm\d+)$", ops[2][1]) if given and ops[2][0] == "xorps" else None
+        return given is not None and zero is not None and zero[1] == zero[2] and [ops[1], *ops[3:]] == [
+            ("movups", f"xmmword ptr [{m[1]} + {at:#x}], {xmm}") for at, xmm in
+            ((0x158, given[1]), (0x168, zero[1]), (0x178, zero[1]), (0x188, zero[1]))]
+    return False
+
+
+def _is_background_setter(img, f):
+    """Whether f, a small function, turns a colour into an Hsla and gives that to one that writes a style's Background."""
+    try:
+        beg, end = img.func_of(f)
+        calls = _calls_in(img, beg, end)
+        if beg != f or end - beg > 0x80 or len(calls) < 2 or calls[-1] == calls[-2]:
+            return False
+        w, w_end = img.func_of(calls[-1])
+    except PatchError:
+        return False            # a leaf without unwind data
+    return w == calls[-1] and w_end - w <= 0x100 and _writes_background(img.disasm(w, w_end))
+
+
+def _settings_body(img):
+    """(settings_body, settings_body_background), as in scanner/src/finders/pages.rs.
+      settings_body(rcx, rdx) -> node                 draws User Settings: the one function that names both of its parts,
+                                                      and it draws with background-base-low through the other one
+      settings_body_background(node: rcx, rgba: edx) -> node   takes the node over, sets its background and gives it back"""
+    body = _one({b for b, _ in funcs_referencing(img, "us-sidebar-native")}
+                & {b for b, _ in funcs_referencing(img, "dom-user-settings")}, "settings_body: functions that draw User Settings")
+    setter = _one(_passed_colour(img, body, "background-base-low"), "settings_body: what draws background-base-low")
+    if not _is_background_setter(img, setter):
+        raise PatchError(f"settings_body: {setter:#x} sets no background")
+    return body, setter
+
+
+def _chat_column(img):
+    """(chat_column, its background setter), as in scanner/src/finders/pages.rs.
+      chat_column(out: rcx, self: rdx, &props: r8, &mut cx: r9) -> out   draws the large area beside the channel list: the
+                                      function of the workspace's ui\\chat_column.rs that draws with background-base-lowest
+                                      and background-base-lower through one background setter, and with app-frame-border"""
+    hits = set()
+    for f in _location_funcs_any(img, _DESKTOP + "discord-desktop-workspace/src\\ui\\chat_column.rs"):
+        outer, inner = (_passed_colour(img, f, f"background-base-{name}") for name in ("lowest", "lower"))
+        if len(outer) == 1 and outer == inner and _passed_colour(img, f, "app-frame-border") and _is_background_setter(img, *outer):
+            hits.add((f, *outer))
+    return _one(hits, "chat_column")
+
+
+def sym_chat_column_background(img):
+    """chat_column_background(out: rcx, div: rdx, rgba: r8d) -> out: moves the Div (0x88 bytes) from rdx to out, so afterwards
+    only out is a Div. Newer Canaries change the Div in its place: another function, not this one."""
+    setter = _chat_column(img)[1]
+    ins = img.disasm(*img.func_of(setter))
+    first = next(k for k, x in enumerate(ins) if x.mnemonic == "call")
+    ops = [(x.mnemonic, x.op_str) for x in ins[:first]]
+    if ("mov", "r8d, 0x88") not in ops or not any(m == "mov" and re.match(r"\w+, r8d$", o) for m, o in ops):
+        raise Absent("chat_column_background: this build changes the Div in its place")
+    return setter
+
+
+def sym_friends_page(img):
+    """friends_page(out: rcx, ..) -> out: draws the Friends page. The one function that names its element "friends-page" and draws
+    with background-base-lower through chat_column's background setter (what is under the mouse gets that colour through
+    another). Canary draws the page in one larger function that gives it no colour: not found there."""
+    setter = _chat_column(img)[1]
+    return _one({b for b, _ in funcs_referencing(img, "friends-page")
+                 if setter in _passed_colour(img, b, "background-base-lower")}, "friends_page")
+
+
+SYMBOLS += [
+    ("settings_body", lambda img: _settings_body(img)[0], "discord.exe"),
+    ("settings_body_background", lambda img: _settings_body(img)[1], "discord.exe"),
+    ("chat_column", lambda img: _chat_column(img)[0], "discord.exe"),
+    ("chat_column_background", sym_chat_column_background, "discord.exe"),
+    ("friends_page", sym_friends_page, "discord.exe"),
+]
 # NoMaskedUrlPaste: the rich text editor's paste-a-link hook (format!("[{}]({})"))
 SYMBOLS.append(("masked_link_paste", _masked_link_paste, "discord.exe"))
 SYMBOLS.append(("masked_link_domain_trusted", lambda img: _masked_link_domain(img)["fn"], "discord.exe"))
