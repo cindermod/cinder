@@ -7835,7 +7835,8 @@ def _ringtone_secret_roll(img):
     two names and their lengths, has to be exactly this.
     2.0.102180 (0xa465cd0, 0xa465f70) has the same roll with the name in rdi and the length in rbx, and
     the plain ring too far away for a short `jae`: a near one, whose distance is under 0x100. The runtime
-    tells the two apart by the bytes; one that only knows the first leaves the second alone."""
+    tells the two apart by the bytes; one that only knows the first leaves the second alone.
+    Canary 2.0.102318 (0xbf58b97) has the second's registers with a short `jae`."""
     fn = _one({b for b, _ in funcs_referencing(img, "call_ringing_beat")}
               & {b for b, _ in funcs_referencing(img, "call_ringing_snow_halation")},
               "ringtone_secret_roll: the function picking the call ring")
@@ -7849,7 +7850,8 @@ def _ringtone_secret_roll(img):
         before = [("movabs", "rcx, 0x1cac083126e978d5"), ("imul", "rcx, rax"), ("movabs", "rdx, 0x1cac083126e978d1"),
                   ("add", "rdx, rcx"), ("ror", "rdx, 3"), ("movabs", "rcx, 0x4189374bc6a7f0"), ("cmp", "rdx, rcx")]
         near = bytes(x.bytes)[0] == 0x0f
-        length, picked = ("rbx", "rdi") if near else ("r14", "rbx")
+        other = near or ops[k + 6:k + 7] == [("lea", "rbx, [rcx + rcx*8 + 0x11]")]
+        length, picked = ("rbx", "rdi") if other else ("r14", "rbx")
         after = [("mov", "rcx, rax"), ("shr", "rcx, 0x20"), ("test", "rax, rax"), ("lea", f"{length}, [rcx + rcx*8 + 0x11]")]
         if k < 7 or ops[k - 7:k] != before or ops[k + 3:k + 7] != after:
             raise PatchError(f"ringtone_secret_roll: the code around {x.address:#x} is not the known roll")
