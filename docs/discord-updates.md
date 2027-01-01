@@ -451,7 +451,6 @@ names and files that finders go by are gone.
   eight arguments and has the same three callers.
 - **GIF picker.** The handler uses the insert flag's register for something else after the callback has the flag, on a path that never
   gets to the flag's test.
-- **Reply preview.** It is there twice, once for the timeline view and once behind `prepare.rs`. `reply_quote` is absent: one hook can't cover both.
 
 ## Discord's own updates
 
