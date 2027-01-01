@@ -313,7 +313,7 @@ Cinder extras with no Vencord counterpart:
 | `@api/Upload` | ✅ | File uploads (AddAttachments, petpet) |
 | `RestAPI` (`cinder/rest`) | ✅ | Vencord's RestAPI over Phoenix's own REST client (no token read), multipart included |
 | `native.cpp` per plugin | ✅ | Native hooks and helpers next to a plugin's `index.tsx`, like Vencord's `native.ts` |
-| User plugins | ✅ | Windows 1.0.1 accepts JavaScript. The [1.1.0 guide](docs/writing-plugins.md#user-plugins-in-110) covers TypeScript, JSX, TSX, folders, ZIPs and platform differences. |
+| User plugins | ✅ | Windows 1.0.1 accepts JavaScript. The [1.2.0 guide](docs/writing-plugins.md#user-plugins-in-120) covers TypeScript, JSX, TSX, folders, ZIPs and platform differences. |
 
 ## Themes
 
