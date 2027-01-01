@@ -795,8 +795,8 @@ JSValue n_drawn_messages(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 #ifdef _WIN32
 // messagePopoverWant(on?) -> whether the hover bar of messages takes plugins' buttons on this build
-// (ui/message_popover.cpp). on: whether a plugin has one; while it is, Cinder.messagePopoverShown(id) says which message
-// has the bar. Only where there is such a hook (Windows for now).
+// (ui/message_popover.cpp). on: whether a plugin has one; while it is, Cinder.messagePopoverShown(id) and
+// messagePopoverGone(id) say which messages have the bar. Only where there is such a hook (Windows for now).
 JSValue n_message_popover_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc > 0 && !JS_IsUndefined(argv[0])) message_popover_want(JS_ToBool(ctx, argv[0]) > 0);
     return message_popover_on() ? JS_TRUE : JS_FALSE;
@@ -2503,9 +2503,9 @@ void cinder_message_drawn(uint64_t id) {
     if (g_drawn_wanted.load(std::memory_order_relaxed) && g_drawn_messages.seen(id)) post([] { call_cinder("messagesDrawn", {}); });
 }
 
-// From ui/message_popover.cpp (Windows, UI thread): the hover bar is shown on another message now.
-void cinder_message_popover_shown(uint64_t id) {
-    post([id] { call_cinder("messagePopoverShown", {std::to_string(id)}); });
+// From ui/message_popover.cpp (Windows, UI thread): Phoenix draws the bar of another message now, or one's no more.
+void cinder_message_popover_shown(uint64_t id, bool shown) {
+    post([id, shown] { call_cinder(shown ? "messagePopoverShown" : "messagePopoverGone", {std::to_string(id)}); });
 }
 
 // From ui/channel_list.cpp: which channel list rows take plugin names now (see channelListRows).

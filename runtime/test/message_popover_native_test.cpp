@@ -21,10 +21,11 @@ static std::map<std::string, std::shared_ptr<const nlohmann::json>> g_slots;
 static void set(const std::string& name, const char* json) { g_slots[name] = std::make_shared<const nlohmann::json>(nlohmann::json::parse(json)); }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { auto it = g_slots.find(name); return it == g_slots.end() ? nullptr : it->second; }
 void ui_inject_add_press(uint8_t*, uint64_t) {}
-static std::vector<u64> g_told;
-void cinder_message_popover_shown(uint64_t id) { g_told.push_back(id); }
+static std::vector<u64> g_told, g_gone;
+void cinder_message_popover_shown(uint64_t id, bool shown) { (shown ? g_told : g_gone).push_back(id); }
+static int g_redraws = 0;
+void modal_refresh_bar() { g_redraws++; }
 bool native_page_ready() { return true; }
-void native_page_request_redraw() {}
 void* native_alloc(size_t, size_t n) { return malloc(n); }
 static std::string g_built;   // what the element's closure drew last
 bool native_tree_build(const nlohmann::json& node, void*, void (*)(uint8_t*, uint64_t)) { g_built = node.dump(); return true; }
@@ -80,15 +81,40 @@ int main() {
     }
     CHECK(g_told == (std::vector<u64>{a, b}));   // once each, not in every frame
 
-    // Four are kept, as in MessagePopover.js: the fifth message takes the first one's place.
+    // Phoenix draws the bar of every message the mouse has been on, in each frame. JS answers each name with a slot, which
+    // asks for a frame: six messages are named once, and then no frame follows from another.
     g_told.clear();
-    for (u64 i = 1; i <= 3; i++) bar(a + i);
-    bar(b);
-    CHECK(g_told.size() == 3);
+    size_t quiet = 0;
+    for (int frame = 0; frame < 300; frame++) {
+        const size_t told = g_told.size();
+        for (u64 i = 1; i <= 6; i++) bar(a + i);
+        for (size_t n = told; n < g_told.size(); n++) set("message-popover:" + std::to_string(g_told[n]), buttons_a.c_str());
+        quiet = g_told.size() == told ? quiet + 1 : 0;
+    }
+    CHECK(g_told.size() == 6 && quiet == 299);
+    CHECK(g_gone.empty());   // the two from before are only taken out when another comes
+
+    // The bars of a channel that was left are gone with the next new one, those still drawn stay.
+    bar(a + 7);
+    CHECK(g_gone == (std::vector<u64>{b, a}) || g_gone == (std::vector<u64>{a, b}));
+    g_told.clear();
+    for (int frame = 0; frame < 20; frame++) for (u64 i = 1; i <= 7; i++) bar(a + i);
+    CHECK(g_told.empty());
     bar(a);
-    CHECK(g_told.size() == 4 && g_told.back() == a);
+    CHECK(g_told == std::vector<u64>{a});   // drawn again: named again
+
+    // More than can be kept: some have only the place, and nothing is named in turn.
     g_told.clear();
-    message_popover_want(true);   // JS forgot them
+    for (int frame = 0; frame < 100; frame++) for (u64 i = 0; i < 300; i++) bar(a + 100 + i);
+    const size_t named = g_told.size();
+    CHECK(named > 0 && named <= 300);
+    for (int frame = 0; frame < 100; frame++) for (u64 i = 0; i < 300; i++) bar(a + 100 + i);
+    CHECK(g_told.size() == named);
+
+    g_told.clear();
+    g_redraws = 0;
+    message_popover_want(true);   // a plugin has one again: JS knows none
+    CHECK(g_redraws == 1);
     bar(a);
     bar(a);
     CHECK(g_told == std::vector<u64>{a});

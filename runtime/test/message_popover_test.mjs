@@ -47,7 +47,7 @@ await settle();
 check("my picture without text, and the first message keeps its own", [labels("51"), labels("50")], [["Add Attachments", "Hide Media", "Quick Mention", RAW], ["Quick Mention", "Translate", RAW]]);
 check("as wide as before they were there, whatever their number", [place("50"), place("51")], [NAMES.length * 28, NAMES.length * 28]);
 
-// Phoenix draws two bars in one frame. Naming them in turn neither takes the buttons out of a frame nor makes them anew.
+// Phoenix draws several bars in one frame. Naming them in turn neither takes the buttons out of a frame nor makes them anew.
 const both = () => ["50", "51"].map(id => slots.get("message-popover:" + id)), first = both();
 sets.length = 0;
 let gaps = 0;
@@ -64,9 +64,9 @@ check("and nothing is sent again", [sets.filter(n => n.startsWith("message-popov
 C.uiClick(button("51", "Quick Mention").click, 0);
 check("a click", drafts, ["<@1> "]);
 const old = button("51", "Quick Mention").click;
-for (const id of ["901", "902", "903", "50"]) C.messagePopoverShown(id);
+C.messagePopoverGone("51");
 C.uiClick(old, 0);
-check("the button of a message that had the bar long ago does nothing", drafts.length, 1);
+check("the button of a message whose bar is gone does nothing", drafts.length, 1);
 await settle();
 check("and its buttons are gone", slots.get("message-popover:51"), "");
 C.uiClick(button("50", RAW).click, 2);
@@ -99,13 +99,35 @@ held = false;
 wanted.length = 0;
 ready("3");
 await settle();
-ok("another login: the native side names the messages again", wanted.length > 0 && wanted.every(on => on === true));
-check("another login: gone until a message has the bar again", labels("51"), []);
+check("another login: none for a message it doesn't have, and the native side is asked for nothing", [labels("51"), wanted], [[], []]);
 
 C.paneChannel("100");
+say("51", "3");
 say("52", "8");
+await settle();
+ok("a bar still drawn has its buttons for this login, without being named again", labels("51").length > 0);
+C.uiClick(before, 2);
+check("but the one of the login before does nothing", copied.length, 1);
 C.messagePopoverShown("52");
 await settle();
+
+// Each message the mouse was on has a bar in every frame: six named in turn for 200 frames are sent once each.
+const six = ["61", "62", "63", "64", "65", "66"];
+for (const id of six) say(id, "8");
+await settle();
+sets.length = 0;
+let last = 0;
+for (let frame = 0; frame < 200; frame++) {
+    const sent = sets.length;
+    for (const id of six) C.messagePopoverShown(id);
+    await settle();
+    if (sets.length > sent) last = frame;
+}
+check("six bars in every frame: no frame asks for the next", [last, sets.filter(n => n.startsWith("message-popover")).length], [0, 6]);
+ok("all six have their buttons", six.every(id => labels(id).length > 0));
+for (const id of six) C.messagePopoverGone(id);
+await settle();
+check("gone with their bars", six.map(id => slots.get("message-popover:" + id)), six.map(() => ""));
 off.add("ViewRaw");
 C.sync();
 await settle();

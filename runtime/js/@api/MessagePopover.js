@@ -6,7 +6,7 @@
 
 // Vencord: src/api/MessagePopover.tsx. Buttons in the bar over the message under the mouse, after the quick reactions.
 // On Phoenix they are drawn by Cinder's slot "message-popover:<id>" (ui/message_popover.cpp). The native side says which
-// messages have the bar (Cinder.messagePopoverShown): Phoenix can draw two in one frame. Only their buttons are built, a
+// messages have the bar (Cinder.messagePopoverShown): Phoenix draws several in one frame. Only their buttons are built, a
 // moment after the bar. Discord's own buttons are on the left of ours and the bar's right edge is fixed, so the place of
 // ours is always equally wide, from the bar's first frame on: a click meant for a button must not land on a reaction.
 import { addSlotProvider, removeSlotProvider, owned } from "cinder/ui";
@@ -63,27 +63,25 @@ const find = id => {
     }
 };
 
-// The messages that had the bar last, the newest at the end. A click can arrive after the message or the account it was
-// for is gone. ui/message_popover.cpp tells each of its last kKeep messages once, so no fewer are kept here.
-const KEEP = 4;
+// The messages whose bar Phoenix builds, as ui/message_popover.cpp says: it names each once, and says when one is gone. So
+// nothing here may drop one, or its buttons stay away. What belongs to another login is made anew instead (renew): a
+// click can arrive after the message or the account it was for is gone.
 const shown = new Map();   // id -> { login, revision }
 let on = false, revision = 0;
+const renew = (id, login) => { const at = { login, revision: ++revision }; shown.set(id, at); return at; };
 const forget = C.unowned(() => {
     if (!shown.size) return;
-    shown.clear();
-    if (on) N.messagePopoverWant?.(true);   // the native side names them again
+    for (const id of [...shown.keys()]) renew(id);
     C.uiSchedule?.(true);
 });
 onAccountsChange(forget);
 onLoginLost(forget);
 C.messagePopoverShown = id => {
-    id = String(id);
-    const had = shown.get(id), known = had?.login === currentLogin();
-    shown.delete(id);
-    shown.set(id, known ? had : { login: currentLogin(), revision: ++revision });
-    if (shown.size > KEEP) shown.delete(shown.keys().next().value);
-    if (!known) C.uiSchedule?.(true);
+    if (shown.has(String(id))) return;
+    renew(String(id), currentLogin());
+    C.uiSchedule?.(true);
 };
+C.messagePopoverGone = id => { if (shown.delete(String(id))) C.uiSchedule?.(); };
 
 // Vencord's own way in: the buttons for a message, as elements.
 export function _buildPopoverElements(_Component, message) {
@@ -107,15 +105,17 @@ export function _buildPopoverElements(_Component, message) {
     return out;
 }
 
-// The bar's own provider: no plugin's, even when the first button is added from one's start().
+// The bar's own provider: no plugin's, even when the first button is added from one's start(). What it returns leads to a
+// frame, so nothing in it may ask for another run.
 const provide = C.unowned(function provide() {
-    if (accountCertain() && [...shown.values()].some(at => at.login !== currentLogin())) forget();   // (another login)
+    const login = accountCertain() ? currentLogin() : null;
+    for (const [id, at] of login ? [...shown] : []) if (at.login !== login) renew(id, login);
     const out = new Map(), width = SIZE * [...MessagePopoverButtonMap.keys()].filter(enabled).length;
     if (!width) return out;
     const place = children => () => ({ type: "div", props: { style: { display: "flex", justifyContent: "flex-end", flexShrink: 0, width, height: SIZE }, children } });
     out.set("message-popover-place", place([]));   // for a bar whose buttons aren't there yet
-    for (const [id, at] of shown) {
-        const message = accountCertain() && at.login === currentLogin() ? find(id) : null;
+    for (const id of shown.keys()) {
+        const message = login ? find(id) : null;
         const buttons = message ? _buildPopoverElements(PopoverButton, message) : [];
         if (buttons.length) out.set(`message-popover:${id}`, place(buttons));
     }
