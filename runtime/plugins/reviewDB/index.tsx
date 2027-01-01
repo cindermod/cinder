@@ -40,10 +40,12 @@ import * as DataStore from "@api/DataStore";
 import { showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
-import { openModalWhenReady } from "@utils/modal";
+import { closeModal, hasModalOpen, openModalWhenReady } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { cutText } from "cinder/markdown";
-import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useRef, useState } from "@webpack/common";
+import { accountCertain, accountGeneration } from "cinder/stores";
+import { clickRevision } from "cinder/ui";
+import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
 // Vencord's authorize modal's values: ReviewDB's Discord app, the identify scope, ReviewDB's redirect.
@@ -151,7 +153,8 @@ export async function getReviews(id: string, { limit, offset = 0, fetchVotes = f
         let res: UserReviewsData | null = null;
         try { res = await req.json() as UserReviewsData; } catch { }
         if (res) {
-            const mine = new Map((await votes).map(v => [v.reviewID, v.isUpvote]));
+            const mine = new Map<number, boolean>();
+            for (const v of await votes) mine.set(v.reviewID, v.isUpvote);
             if (mine.size) res.reviews = (res.reviews ?? []).map(r => ({ ...r, userVote: mine.get(r.id) ?? null }));
             return res;
         }
@@ -209,6 +212,7 @@ export async function loadToken() {
     if (uid !== tokenUser) rdbUser = null;
     token = all[uid]?.token ?? "";
     tokenUser = uid;
+    return true;
 }
 
 export const loggedIn = () => !!token && tokenUser === myId();
@@ -223,10 +227,10 @@ export async function logout() {
 
 // ReviewDB answered 401 to a request with this account's token: the login is gone (expired or
 // revoked; ReviewDB answers {"message":"Unauthorized"}). Forget it, unless it was replaced meanwhile.
-async function expire(uid: string, sent: string) {
+async function expire(uid: string, sent: string, current?: () => boolean) {
     if (tokenUser === uid && token === sent) token = "";
     await saveToken(uid, "", sent);
-    showToast("Your ReviewDB login has expired. Log in again.", Toasts.Type.FAILURE);
+    if (!current || current()) showToast("Your ReviewDB login has expired. Log in again.", Toasts.Type.FAILURE);
 }
 
 const accountChanged = () => showToast("Your Discord account changed while logging in to ReviewDB. Log in again.", Toasts.Type.FAILURE);
@@ -297,7 +301,8 @@ async function rdbFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 // ---- writing (Vencord's reviewDbApi): with the token; failures are toasts, null.
-async function rdbRequest<T = any>(path: string, options: { method?: string; body?: unknown; } = {}): Promise<T | null> {
+// Only an automatic check ends with its run. A request the user made still completes.
+async function rdbRequest<T = any>(path: string, options: { method?: string; body?: unknown; } = {}, current?: () => boolean): Promise<T | null> {
     const sent = loggedIn() ? token : "", who = tokenUser;
     const headers: Record<string, string> = { Accept: "application/json", Authorization: sent };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -305,15 +310,17 @@ async function rdbRequest<T = any>(path: string, options: { method?: string; bod
         method: options.method ?? "GET", headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
     }).catch(() => null);
+    if (current && !current()) return null;
     if (!res) {
         showToast("Network error: Failed to connect to ReviewDB.", Toasts.Type.FAILURE);
         return null;
     }
     if (res.status === 401 && sent) {
-        await expire(who, sent);
+        await expire(who, sent, current);
         return null;
     }
     const data = await res.json().catch(() => null);
+    if (current && !current()) return null;
     if (!res.ok) {
         showToast(data?.message ?? `ReviewDB: Request failed with status ${res.status}`, Toasts.Type.FAILURE);
         return null;
@@ -350,7 +357,10 @@ export async function deleteReviewVote(id: number) {
 
 export async function getReviewVotes(id: string): Promise<{ reviewID: number; isUpvote: boolean; }[]> {
     if (!loggedIn()) return [];
-    return (await rdbRequest(`/users/${id}/reviews/votes`))?.votes ?? [];
+    // A missing or unreadable vote must not take the reviews down with it.
+    const rows: unknown = (await rdbRequest(`/users/${id}/reviews/votes`))?.votes;
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(v => Number.isSafeInteger(v?.reviewID) && typeof v?.isUpvote === "boolean");
 }
 
 // ---- your ReviewDB account (Vencord's Auth.user): asked at start and after logging in, kept in
@@ -368,11 +378,11 @@ export const currentRdbUser = () => rdbUser;
 // An answer that comes back after the Discord account changed (or after a newer ask) is the old
 // account's: dropped, so its admin rights, blocks and notices never become the new account's.
 let userAsks = 0;
-export async function refreshUser() {
+export async function refreshUser(current?: () => boolean) {
     const uid = myId(), ask = ++userAsks;
     if (!loggedIn() || !uid) return (rdbUser = null);
-    const user = await rdbRequest<ReviewDBCurrentUser>("/users", { method: "POST" });
-    if (ask !== userAsks || myId() !== uid || !loggedIn()) return null;
+    const user = await rdbRequest<ReviewDBCurrentUser>("/users", { method: "POST" }, current);
+    if ((current && !current()) || ask !== userAsks || myId() !== uid || !loggedIn()) return null;
     return (rdbUser = user);
 }
 
@@ -391,29 +401,31 @@ const SEEN_KEY = "rdb-last-review";
 // (a ban, a warning, news) in a modal, read once it was closed. Run when the login is known: at start and on
 // CONNECTION_OPEN (READY, and an account switch), after loadToken.
 export async function checkAccount() {
-    const uid = myId();
-    const user = await refreshUser();
-    if (!user || !uid || myId() !== uid) return;
-    let news = false;
+    const uid = myId(), session = reviewSession();
+    const current = () => session === reviewSession() && myId() === uid;
+    const user = await refreshUser(current);
+    if (!user || !uid || !current() || !loggedIn()) return;
     await DataStore.update(SEEN_KEY, (seen: Record<string, number> | undefined) => {
         seen ??= {};
+        if (!current() || !loggedIn()) return seen;
         const last = seen[uid] ?? 0;
         if (settings.store.notifyReviews && last && last < user.lastReviewID) {
             seen[uid] = user.lastReviewID;
-            news = user.lastReviewID !== 0;
+            // Report it in the same turn that marks it seen. Stop can run while the save finishes.
+            if (user.lastReviewID !== 0) showToast("You have new reviews on your profile!");
         }
         if (!last) seen[uid] = user.lastReviewID ?? 0;
         return seen;
     });
-    if (news) showToast("You have new reviews on your profile!");
+    if (!current() || !loggedIn()) return;
     const n = user.notification;
     if (n) showNotification(n, uid);
 }
 
 // The login (and so the account) is known again: start and CONNECTION_OPEN.
 async function accountReady() {
-    await loadToken();
-    if (loggedIn()) await checkAccount();
+    const session = reviewSession();
+    if (await loadToken() && session === reviewSession() && loggedIn()) await checkAccount();
 }
 
 const shownNotifications = new Set<string>();   // account and id: once per session, also after a reconnect
@@ -498,8 +510,14 @@ export const canBlockReviewAuthor = (profileId: string, review: Review) =>
 export const canReportReview = (review: Review) => review.type !== ReviewType.System && review.sender.discordID !== myId();
 
 // ---- the login prompt: the explicit confirm, naming the app and what it gets.
+// Native close is asynchronous. Reject clicks queued before a switch, logout or plugin stop.
+let reviewEpoch = 0;
+const reviewSession = () => `${accountGeneration()}:${reviewEpoch}`;
+const canAct = (generation: string) => generation === reviewSession() && accountCertain() && loggedIn();
+
 function AuthorizePrompt({ onDone, onCancel }: { onDone?: () => void; onCancel?: () => void; }) {
     const [busy, setBusy] = useState(false);
+    const generation = reviewSession();
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12, borderRadius: 8, background: "var(--background-secondary)" }}>
             <span style={{ fontWeight: 600, fontSize: 14 }}>Log in to ReviewDB?</span>
@@ -508,6 +526,7 @@ function AuthorizePrompt({ onDone, onCancel }: { onDone?: () => void; onCancel?:
             </span>
             <div style={{ display: "flex", gap: 8 }}>
                 <Button size="small" disabled={busy} onClick={async () => {
+                    if (generation !== reviewSession() || !accountCertain()) return;
                     setBusy(true);
                     const ok = await login();
                     setBusy(false);
@@ -526,6 +545,8 @@ function BlockedUsers() {
     const [shownFor, setShownFor] = useState<string | null>(null);
     const [blocks, setBlocks] = useState<ReviewDBUser[] | null | "failed">(null);
     const [busy, setBusy] = useState(false);
+    const pending = useRef(new WeakSet<ReviewDBUser>()).current;
+    const generation = reviewSession();
     const loads = useRef(0);
     const load = (uid: string) => {
         const n = ++loads.current;
@@ -549,10 +570,15 @@ function BlockedUsers() {
                 <div key={b.discordID} style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <img src={b.profilePhoto || defaultAvatar(b.discordID)} width={24} height={24} style={{ borderRadius: "50%" }} />
                     <span style={{ fontSize: 14, flexGrow: 1 }}>{b.username}</span>
-                    <Button size="small" variant="dangerSecondary" disabled={busy} onClick={async () => {
+                    <Button size="small" variant="dangerSecondary" disabled={busy} data-click-revision={-clickRevision(b)} onClick={async () => {
+                        if (pending.has(b) || !canAct(generation)) return;
+                        pending.add(b);
                         setBusy(true);
-                        if (await unblockUser(b.discordID)) setBlocks(blocks.filter(x => x.discordID !== b.discordID));
-                        setBusy(false);
+                        try {
+                            if (await unblockUser(b.discordID))
+                                setBlocks(list => Array.isArray(list) ? list.filter(x => x !== b) : list);
+                            else pending.delete(b);
+                        } finally { setBusy(false); }
                     }}>Unblock</Button>
                 </div>
             ))}
@@ -585,6 +611,12 @@ function useStateOf<T>(id: number | string, init: T): [T, (v: T | ((old: T) => T
     return [of(kept), v => keep(k => ({ id, value: typeof v === "function" ? (v as (old: T) => T)(of(k)) : v }))];
 }
 
+// A row can move or gain a button between frames. Distinguish the action as well as the
+// review, and keep these numbers separate from the positive revisions of the draft.
+function useActionRevision(id: number, action: string) {
+    return useMemo(() => -clickRevision({}), [id, action]);
+}
+
 // An action that asks first, inline: "Delete" becomes "Delete this review? Yes / No".
 // One run at a time: a second click on Yes before the first answer is ignored (state changes only
 // show on the next render, so the ref guards it).
@@ -592,20 +624,24 @@ function ConfirmAction({ id, label, question, run }: { id: number; label: string
     const [asking, setAsking] = useStateOf(id + label, false);
     const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
+    const generation = reviewSession();
+    // Opening the question, confirming it and cancelling it are three different clicks.
+    const choice = useMemo(() => ({ answered: false, no: {} }), [id, label, asking]);
     const yes = async () => {
-        if (running.current) return;
+        if (choice.answered || running.current || !canAct(generation)) return;
+        choice.answered = true;
         running.current = true;
         setAsking(false);
         setBusy(true);
         try { await run(); } finally { running.current = false; setBusy(false); }
     };
     if (busy) return <span style={{ color: "var(--text-muted)", fontSize: 12, opacity: 0.6 }}>{label}</span>;
-    if (!asking) return <span style={{ color: "var(--text-muted)", fontSize: 12 }} onClick={() => setAsking(true)}>{label}</span>;
+    if (!asking) return <span data-click-revision={-clickRevision(choice)} style={{ color: "var(--text-muted)", fontSize: 12 }} onClick={() => setAsking(true)}>{label}</span>;
     return (
         <span style={{ display: "flex", gap: 6, fontSize: 12 }}>
             <span>{question}</span>
-            <span style={{ color: "var(--text-danger, #f23f43)" }} onClick={yes}>Yes</span>
-            <span style={{ color: "var(--text-muted)" }} onClick={() => setAsking(false)}>No</span>
+            <span style={{ color: "var(--text-danger, #f23f43)" }} data-click-revision={-clickRevision(choice)} onClick={yes}>Yes</span>
+            <span style={{ color: "var(--text-muted)" }} data-click-revision={-clickRevision(choice.no)} onClick={() => { choice.answered = true; setAsking(false); }}>No</span>
         </span>
     );
 }
@@ -616,25 +652,29 @@ function ConfirmAction({ id, label, question, run }: { id: number; label: string
 function OnceAction({ id, label, run }: { id: number; label: string; run: () => Promise<unknown>; }) {
     const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
+    const generation = reviewSession();
+    const revision = useActionRevision(id, label);
     const go = async () => {
-        if (running.current) return;
+        if (running.current || !canAct(generation)) return;
         running.current = true;
         setBusy(true);
         try { await run(); } finally { running.current = false; setBusy(false); }
     };
-    return <span style={{ color: "var(--text-muted)", fontSize: 12, opacity: busy ? 0.6 : 1 }} onClick={busy ? undefined : go}>{label}</span>;
+    return <span style={{ color: "var(--text-muted)", fontSize: 12, opacity: busy ? 0.6 : 1 }} data-click-revision={revision} onClick={busy ? undefined : go}>{label}</span>;
 }
 
 function Votes({ review }: { review: Review; }) {
     const [vote, setVote] = useStateOf<boolean | null>(review.id, review.userVote ?? null);
     const [score, setScore] = useStateOf(review.id, review.score ?? 0);
+    const up = useActionRevision(review.id, "up"), down = useActionRevision(review.id, "down");
     const voting = useRef(false);
+    const generation = reviewSession();
     useEffect(() => {
         setVote(review.userVote ?? null);
         setScore(review.score ?? 0);
     }, [review.id, review.score, review.userVote]);
     async function submit(isUpvote: boolean) {
-        if (voting.current) return;
+        if (voting.current || !canAct(generation)) return;
         if (review.sender.discordID === myId()) return showToast("You cannot vote on your own review.", Toasts.Type.FAILURE);
         voting.current = true;
         try {
@@ -652,9 +692,9 @@ function Votes({ review }: { review: Review; }) {
     }
     return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, fontSize: 12 }}>
-            <span style={{ color: vote === true ? "#23a55a" : "var(--text-muted)" }} onClick={() => submit(true)}>▲</span>
+            <span style={{ color: vote === true ? "#23a55a" : "var(--text-muted)" }} data-click-revision={up} onClick={() => submit(true)}>▲</span>
             <span style={{ color: score > 0 ? "#23a55a" : score < 0 ? "#f23f43" : "var(--text-muted)" }}>{String(score)}</span>
-            <span style={{ color: vote === false ? "#f23f43" : "var(--text-muted)" }} onClick={() => submit(false)}>▼</span>
+            <span style={{ color: vote === false ? "#f23f43" : "var(--text-muted)" }} data-click-revision={down} onClick={() => submit(false)}>▼</span>
         </div>
     );
 }
@@ -666,13 +706,14 @@ const SPOILER = /\|\|[\s\S]+?\|\|/;
 function ReviewText({ id, comment }: { id: number; comment: string; }) {
     const [showAll, setShowAll] = useStateOf(id, false);
     const [showSpoilers, setShowSpoilers] = useStateOf(id, false);
+    const more = useActionRevision(id, "more"), spoilers = useActionRevision(id, "spoilers");
     const long = comment.length > 200 && !showAll && !showSpoilers;
     const text = long ? cutText(comment, 200) + "..." : comment;
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 14 }}>
             {showSpoilers ? <span>{text}</span> : Parser.parseGuildEventDescription(text)}
-            {long && <span style={{ color: "var(--text-link)" }} onClick={() => setShowAll(true)}>Read more</span>}
-            {!showSpoilers && SPOILER.test(text) && <span style={{ color: "var(--text-link)" }} onClick={() => setShowSpoilers(true)}>Show spoilers</span>}
+            {long && <span style={{ color: "var(--text-link)" }} data-click-revision={more} onClick={() => setShowAll(true)}>Read more</span>}
+            {!showSpoilers && SPOILER.test(text) && <span style={{ color: "var(--text-link)" }} data-click-revision={spoilers} onClick={() => setShowSpoilers(true)}>Show spoilers</span>}
         </div>
     );
 }
@@ -724,12 +765,26 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
 // Vencord's ReviewsInputComponent: your review of this user or server (ReviewDB keeps one per
 // author, so a second one replaces it: "Update review" then, as Vencord's placeholder says). At most
 // COMMENT_MAX_LENGTH characters, counted near the limit. Logged out, the login prompt instead.
-function ReviewInput({ profileId, name, isAuthor, refetch }: { profileId: string; name: string; isAuthor: boolean; refetch: () => void; }) {
+let nextDraftRevision = 0;
+interface ReviewDraft {
+    generation: string;
+    text: string;
+    revision: number;
+    busy: boolean;
+}
+
+function ReviewInput({ profileId, name, isAuthor, refetch, draft }: {
+    profileId: string; name: string; isAuthor: boolean; refetch: () => void; draft: ReviewDraft;
+}) {
     const [, setTick] = useState(0);
     const [asking, setAsking] = useState(false);
-    const [text, setText] = useState("");
-    const [busy, setBusy] = useState(false);
-    const sending = useRef(false);
+    const { text, revision, busy } = draft;
+    const setText = (value: string) => {
+        if (draft.generation !== reviewSession()) return;
+        draft.revision = ++nextDraftRevision;
+        draft.text = value;
+        setTick(t => t + 1);
+    };
     if (!loggedIn()) {
         if (asking) return <AuthorizePrompt onDone={() => { setAsking(false); setTick(t => t + 1); refetch(); }} onCancel={() => setAsking(false)} />;
         return <Button size="small" onClick={() => setAsking(true)}>Log in to ReviewDB to write a review</Button>;
@@ -737,23 +792,28 @@ function ReviewInput({ profileId, name, isAuthor, refetch }: { profileId: string
     const comment = text.trim();
     const tooLong = comment.length > COMMENT_MAX_LENGTH;
     const submit = async () => {
-        if (!comment || tooLong || sending.current) return;
-        sending.current = true;
-        setBusy(true);
+        if (!canAct(draft.generation)) return;
+        if (!comment || tooLong || draft.busy || draft.revision !== revision) return;
+        draft.busy = true;
+        setTick(t => t + 1);
         try {
-            if (await addReview(profileId, comment)) { setText(""); refetch(); }
+            if (await addReview(profileId, comment)) {
+                if (draft.revision === revision) setText("");
+                refetch();
+            }
         } finally {
-            sending.current = false;
-            setBusy(false);
+            draft.busy = false;
+            setTick(t => t + 1);
         }
     };
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <div style={{ flexGrow: 1 }}>
-                    <TextArea value={text} onChange={setText} placeholder={isAuthor ? `Update review for @${name}` : `Review @${name}`} />
+                    <TextArea rows={1} id={`review-draft-${draft.generation}`} value={text} onChange={setText}
+                        placeholder={isAuthor ? `Update review for @${name}` : `Review @${name}`} />
                 </div>
-                <Button size="small" disabled={busy || !comment || tooLong} onClick={submit}>{busy ? "Sending..." : isAuthor ? "Update" : "Submit"}</Button>
+                <Button data-click-revision={revision} size="small" disabled={busy || !comment || tooLong} onClick={submit}>{busy ? "Sending..." : isAuthor ? "Update" : "Submit"}</Button>
             </div>
             {comment.length > COMMENT_MAX_LENGTH - 100 && (
                 <span style={{ fontSize: 12, color: tooLong ? "var(--text-danger, #f23f43)" : "var(--text-muted)" }}>
@@ -765,7 +825,16 @@ function ReviewInput({ profileId, name, isAuthor, refetch }: { profileId: string
 }
 
 function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; discordId: string; name: string; type: ReviewType; }) {
+    // The pager can appear or disappear on refetch. Keep the draft with this modal,
+    // since Cinder keeps a component's own state by its position among the children.
+    const saved = useRef<ReviewDraft | null>(null);
+    const generation = reviewSession();
+    if (saved.current?.generation !== generation) {
+        saved.current = { generation, text: "", revision: ++nextDraftRevision, busy: false };
+    }
+    const draft = saved.current;
     const [page, setPage] = useState(1);
+    const previous = useActionRevision(page, "previous"), next = useActionRevision(page, "next");
     const [data, setData] = useState<UserReviewsData | null>(null);
     const [fetches, setFetches] = useState(0);
     const refetch = () => setFetches(n => n + 1);
@@ -780,7 +849,16 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
     useEffect(() => {
         let live = true;
         getReviews(discordId, { offset: (page - 1) * REVIEWS_PER_PAGE, limit: REVIEWS_PER_PAGE, fetchVotes: loggedIn() }).then(d => {
-            if (live) setData({ ...d, reviews: arrange(d.reviews ?? []) });
+            if (!live || draft.generation !== reviewSession()) return;
+            const last = Math.ceil(d.reviewCount / REVIEWS_PER_PAGE);
+            // Deleting the only review on the last page can remove that page.
+            // Look at the server's count before hiding blocked reviews.
+            if (last > 0 && page > last && !d.hasOptedOut) {
+                setData(null);
+                setPage(last);
+                return;
+            }
+            setData({ ...d, reviews: arrange(d.reviews ?? []) });
         });
         return () => { live = false; };
     }, [page, fetches]);
@@ -794,28 +872,49 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
                 {data?.reviews.map(review => <ReviewComponent key={review.id} review={review} profileId={discordId} refetch={refetch} />)}
                 {data && data.reviews.length === 0 && (
                     <span style={{ color: "var(--text-muted)" }}>
-                        {data.hasOptedOut ? "This user opted out of ReviewDB." : `Looks like nobody reviewed this ${type === ReviewType.User ? "user" : "server"} yet.`}
+                        {data.hasOptedOut ? "This user opted out of ReviewDB."
+                            : reviewCount > 0 ? "No visible reviews on this page."
+                                : `Looks like nobody reviewed this ${type === ReviewType.User ? "user" : "server"} yet. You could be the first!`}
                     </span>
                 )}
             </div>
             {pages > 1 && (
                 <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 12 }}>
-                    <Button size="small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+                    <Button size="small" disabled={page <= 1} data-click-revision={previous} onClick={() => setPage(page - 1)}>Previous</Button>
                     <span style={{ color: "var(--text-muted)" }}>{`Page ${page} of ${pages}`}</span>
-                    <Button size="small" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+                    <Button size="small" disabled={page >= pages} data-click-revision={next} onClick={() => setPage(page + 1)}>Next</Button>
                 </div>
             )}
             {data && !data.hasOptedOut && (
                 <div style={{ paddingTop: 12 }}>
-                    <ReviewInput profileId={discordId} name={name} isAuthor={data.reviews.some(r => r.type !== ReviewType.System && r.sender?.discordID === myId())} refetch={refetch} />
+                    <ReviewInput draft={draft} profileId={discordId} name={name} isAuthor={data.reviews.some(r => r.type !== ReviewType.System && r.sender?.discordID === myId())} refetch={refetch} />
                 </div>
             )}
         </Modal>
     );
 }
 
+// Votes, hidden reviews, permissions and unsent text all belong to the account that opened the window.
+const reviewWindows = new Map<string, string>();
+function dismissReviews(all = false) {
+    if (all) {
+        reviewEpoch++;
+        loads++;
+    }
+    for (const [key, generation] of reviewWindows) {
+        if (all || generation !== reviewSession()) {
+            reviewWindows.delete(key);
+            closeModal(key);
+        }
+    }
+}
+
 export function openReviewsModal(discordId: string, name: string, type: ReviewType) {
-    openModal(props => <ReviewsModal modalProps={props} discordId={discordId} name={name} type={type} />);
+    const generation = reviewSession();
+    const key = openModal(props => generation === reviewSession()
+        ? <ReviewsModal modalProps={props} discordId={discordId} name={name} type={type} />
+        : null, { onCloseCallback: () => { reviewWindows.delete(key); } });
+    if (hasModalOpen(key)) reviewWindows.set(key, generation);
 }
 
 const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
@@ -824,15 +923,15 @@ const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
         <Menu.MenuItem
             id="vc-rdb-user-reviews"
             label="View Reviews"
-            icon="Quote"
-            action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
+            icon="WindowLaunch"
+            freshNavAction action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
         />
     );
 };
 
 export default definePlugin({
     name: "ReviewDB",
-    description: "Review other users (Adds a new settings to profiles)",
+    description: "Choose View Reviews from a user or server menu. Sign in to ReviewDB to write a review.",
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
     privacy: [
@@ -851,7 +950,11 @@ export default definePlugin({
     // Vencord waits 4 s after start; here the account is checked once the login is known: at start
     // when Discord is already connected, else on CONNECTION_OPEN (which an account switch fires too).
     start() { accountReady(); },
-    flux: { CONNECTION_OPEN() { accountReady(); } },
+    stop() { dismissReviews(true); },
+    flux: {
+        CONNECTION_OPEN() { dismissReviews(); accountReady(); },
+        LOGOUT() { dismissReviews(true); },
+    },
 
     contextMenus: {
         "user-context": UserContext,
@@ -862,8 +965,8 @@ export default definePlugin({
                 <Menu.MenuItem
                     id="vc-rdb-server-reviews"
                     label="View Reviews"
-                    icon="Quote"
-                    action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
+                    icon="WindowLaunch"
+                    freshNavAction action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
                 />
             );
         },

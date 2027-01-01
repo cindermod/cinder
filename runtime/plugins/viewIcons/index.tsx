@@ -29,7 +29,9 @@ import { Devs } from "@utils/constants";
 import { openImageModal } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, Guild, User } from "@vencord/discord-types";
-import { GuildMemberStore, IconUtils, Menu, UserStore } from "@webpack/common";
+import { GuildMemberStore, IconUtils, Menu } from "@webpack/common";
+import { requestTracker } from "cinder/accounts";
+import { accountCertain, accountGeneration } from "cinder/stores";
 
 interface UserContextProps {
     channel: Channel;
@@ -121,20 +123,21 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
     const memberAvatar = GuildMemberStore.getMember(guildId!, user.id)?.avatar || null;
 
     const avatarDecoration = user.avatarDecorationData ?? user.avatarDecoration;
+    const decorationURL = () => IconUtils.getAvatarDecorationURL({ avatarDecoration, size: 1024, canAnimate: true });
 
     children.splice(-1, 0, (
         <Menu.MenuGroup>
             <Menu.MenuItem
                 id="view-avatar"
                 label="View Avatar"
-                action={() => openAvatar(IconUtils.getUserAvatarURL(user, true))}
+                freshNavAction action={() => openAvatar(IconUtils.getUserAvatarURL(user, true))}
                 icon="Image"
             />
             {memberAvatar && (
                 <Menu.MenuItem
                     id="view-server-avatar"
                     label="View Server Avatar"
-                    action={() => openAvatar(IconUtils.getGuildMemberAvatarURLSimple({
+                    freshNavAction action={() => openAvatar(IconUtils.getGuildMemberAvatarURLSimple({
                         userId: user.id,
                         avatar: memberAvatar,
                         guildId: guildId!,
@@ -143,15 +146,15 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
                     icon="Image"
                 />
             )}
-            {avatarDecoration && (
+            {decorationURL() && (
                 <Menu.MenuItem
                     id="view-avatar-decoration"
                     label="View Avatar Decoration"
-                    action={() => openAvatar(IconUtils.getAvatarDecorationURL({
-                        avatarDecoration,
-                        size: 1024,
-                        canAnimate: true
-                    })!)}
+                    freshNavAction action={() => {
+                        // A temporary decoration can expire while the menu is open.
+                        const url = decorationURL();
+                        if (url) openAvatar(url);
+                    }}
                     icon="Image"
                 />
             )}
@@ -163,11 +166,11 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
 interface Banners { user: string | null; servers: Map<string, string | null>; }
 const MAX_PROFILES = 200;
 const banners = new Map<string, Banners>();
-let account: string | undefined;   // whose Discord loaded them: another account may not see the same profiles
+let account = accountGeneration();   // whose Discord loaded them: another account may not see the same profiles
+const requests = requestTracker();   // an answer can come after another account signed in
 
 function kept() {
-    const me = UserStore.getCurrentUser()?.id;
-    if (me !== account) { banners.clear(); account = me; }
+    if (account !== accountGeneration()) { banners.clear(); account = accountGeneration(); }
     return banners;
 }
 
@@ -190,10 +193,10 @@ const ProfileContext: NavContextMenuPatchCallback = (children, props: UserContex
     const banner = IconUtils.getUserBannerURL({ id: user.id, banner: known.user, canAnimate: true });
     const serverBanner = guildId && IconUtils.getGuildMemberBannerURL({ guildId, id: user.id, banner: known.servers.get(guildId), canAnimate: true });
     if (banner) children.push(
-        <Menu.MenuItem id="view-user-banner" label="View Banner" action={() => openUserBanner(banner)} icon="Image" />
+        <Menu.MenuItem id="view-user-banner" label="View Banner" freshNavAction action={() => openUserBanner(banner)} icon="Image" />
     );
     if (serverBanner) children.push(
-        <Menu.MenuItem id="view-server-banner" label="View Server Banner" action={() => openUserBanner(serverBanner)} icon="Image" />
+        <Menu.MenuItem id="view-server-banner" label="View Server Banner" freshNavAction action={() => openUserBanner(serverBanner)} icon="Image" />
     );
 };
 
@@ -209,7 +212,7 @@ const GuildContext: NavContextMenuPatchCallback = (children, { guild }: GuildCon
                 <Menu.MenuItem
                     id="view-icon"
                     label="View Icon"
-                    action={() =>
+                    freshNavAction action={() =>
                         openAvatar(IconUtils.getGuildIconURL({
                             id,
                             icon,
@@ -223,7 +226,7 @@ const GuildContext: NavContextMenuPatchCallback = (children, { guild }: GuildCon
                 <Menu.MenuItem
                     id="view-banner"
                     label="View Banner"
-                    action={() =>
+                    freshNavAction action={() =>
                         openBanner(IconUtils.getGuildBannerURL(guild, true)!)
                     }
                     icon="Image"
@@ -241,7 +244,7 @@ const GroupDMContext: NavContextMenuPatchCallback = (children, { channel }: Grou
             <Menu.MenuItem
                 id="view-group-channel-icon"
                 label="View Icon"
-                action={() =>
+                freshNavAction action={() =>
                     openAvatar(IconUtils.getChannelIconURL(channel)!)
                 }
                 icon="Image"
@@ -255,7 +258,7 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.TheKodeToad, Devs.Nuckyz, Devs.nyx],
     privacy: [],
     security: [],
-    description: "Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu.",
+    description: "Open avatars, decorations, banners and icons from user, server and group DM menus.",
     tags: ["Media", "Servers", "Appearance"],
     searchTerms: ["ImageUtilities"],
     dependencies: ["DynamicImageModalAPI"],
@@ -266,8 +269,13 @@ export default definePlugin({
     openAvatar,
     openBanner,
 
+    httpRequest: {
+        "GET /users/:id/profile"(_body: any, { path }: { path: string; }) { requests.sent(path); },
+    },
+
     httpResponse: {
         "GET /users/:id/profile"(body: any, { status, path }: { status: number; path: string; }) {
+            if (!requests.answered(path) || !accountCertain()) return;
             if (status === 200) keepBanners(body);
             // Not to be seen any more: its old banner isn't offered either.
             else if (status === 403 || status === 404) kept().delete(path.split("/")[2]);

@@ -19,12 +19,14 @@ import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, accountGeneration, onLoginLost } from "cinder/stores";
 import { addSlotProvider, removeSlotProvider } from "cinder/ui";
-import { ChannelStore, ContextMenuApi, FluxDispatcher, Menu } from "@webpack/common";
+import { ChannelStore, closeModal, ContextMenuApi, FluxDispatcher, Menu, openModal } from "@webpack/common";
 
 import { contextMenus } from "./components/contextMenu";
 import { openCategoryModal } from "./components/CreateCategoryModal";
-import { canMoveCategory, canMoveCategoryInDirection, Category, collapseCategory, currentUserCategories, init as initData, moveCategory, removeCategory } from "./data";
+import { canMoveCategory, canMoveCategoryInDirection, categoriesCurrent, Category, collapseCategory, currentUserCategories, init as initData, moveCategory, removeCategory } from "./data";
 
 // Absent on phones, whose host takes the pins from dmSections below.
 const Native = VencordNative.pluginHelpers.PinDMs as {
@@ -69,7 +71,7 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         displayName: "Can Collapse DM Section",
         description: "Allow uncategorised DMs section to be collapsable",
-        unavailable: "Not on Cinder yet: only your own categories can be folded.",
+        unavailable: headersDrawn ? "Not on Cinder yet: only your own categories can be folded." : "Not on Cinder yet: DMs can't be folded in Discord's list.",
         default: false
     },
     userBasedCategoryList: {
@@ -96,6 +98,68 @@ function sections(): Section[] {
     });
 }
 
+let owner = -1;
+let active = false;
+let unlisten: (() => void) | undefined;
+
+// IDs can repeat across accounts. Bind each action to the account that
+// drew it, including an action already queued when the window closes.
+let revision = 0;
+let editor: { key?: string; } | undefined;
+const accountReady = () => active && owner === accountGeneration() && accountCertain();
+let refreshQueued = false;
+export function pinsReady() {
+    if (!accountReady()) return false;
+    if (categoriesCurrent()) return true;
+    // Import replaces the settings object. A menu or editor from before it holds
+    // a saving proxy for the entire old list, including other accounts.
+    // Wait until after the current render before retiring the old views.
+    if (!refreshQueued) {
+        refreshQueued = true;
+        queueMicrotask(() => {
+            refreshQueued = false;
+            if (accountReady() && !categoriesCurrent()) void init();
+        });
+    }
+    return false;
+}
+export function pinAction(fn: () => void) {
+    const started = revision, ready = pinsReady();
+    return () => { if (ready && started === revision && pinsReady()) fn(); };
+}
+export function editorAction(fn: () => void) {
+    const current = editor;
+    return pinAction(() => { if (current && editor === current) fn(); });
+}
+function closeEditor() {
+    const old = editor;
+    editor = undefined;
+    if (old?.key) closeModal(old.key);
+}
+function invalidateViews() {
+    ++revision;
+    closeEditor();
+    // Discard the click IDs even if the new account uses the same DM slot.
+    removeSlotProvider(headers);
+    if (active) addSlotProvider(headers);
+}
+export function openPinModal(render: Parameters<typeof openModal>[0]) {
+    if (!pinsReady()) return;
+    closeEditor();
+    const current: { key?: string; } = {};
+    editor = current;
+    current.key = openModal(props => {
+        if (editor !== current || !pinsReady()) return null;
+        return render({ ...props, onClose: () => {
+            if (editor !== current) return;
+            editor = undefined;
+            props.onClose();
+        } });
+    }, { onCloseCallback: () => { if (editor === current) editor = undefined; } });
+    return current.key;
+}
+
+// Keep a single line in the existing row. Never insert a new row or change its height.
 // What was last sent to the native side: the headers follow it, so they sit where the pins are.
 let sent = "";
 let shown: Section[] = [];
@@ -103,7 +167,8 @@ let sentHeaders = "";
 // Always the custom order: this order is the categories', and by last message within each one.
 // force: send (and re-sort) even when the order is the same.
 export function syncPins(force = true) {
-    const secs = sections();
+    if (!active) return;
+    const secs = pinsReady() ? sections() : [];
     shown = secs;
     if (!Native.setPins) requestRedraw();   // a phone also shows whether a category is collapsed
     const ids = secs.flatMap(s => s.ids);
@@ -131,7 +196,11 @@ function resort() {
 }
 
 async function init() {
+    const generation = accountGeneration();
+    if (owner !== generation || !categoriesCurrent()) invalidateViews();
     await initData();
+    if (!active || generation !== accountGeneration()) return;
+    owner = generation;
     syncPins();
 }
 
@@ -145,7 +214,7 @@ const chevron = (open: boolean) => (
 
 // After a change to the categories: re-sent only when the order changed (a collapse does not).
 function then(fn: () => void) {
-    return () => { fn(); syncPins(false); };
+    return pinAction(() => { fn(); syncPins(false); });
 }
 
 // Phoenix's DM list declares its rows' heights instead of measuring them: the native side adds a
@@ -154,21 +223,23 @@ const HEADER_HEIGHT = 36;
 
 // Vencord's renderCategory: the name in the category's colour, a chevron, and its menu.
 function CategoryHeader({ category }: { category: Category; }) {
+    if (!pinsReady() || !currentUserCategories.includes(category)) return null;
+    const started = revision;
     return (
         <div
             style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", height: HEADER_HEIGHT, padding: "0 8px 0 16px" }}
             onClick={then(() => collapseCategory(category.id, !category.collapsed))}
-            onContextMenu={(e: any) => ContextMenuApi.openContextMenu(e, () => (
+            onContextMenu={(e: any) => started === revision && pinsReady() && ContextMenuApi.openContextMenu(e, () => started === revision && pinsReady() && (
                 <Menu.Menu navId="vc-pindms-header-menu" onClose={() => { }} color="danger" aria-label="Pin DMs Category Menu">
-                    <Menu.MenuItem id="vc-pindms-edit-category" label="Edit Category" action={() => openCategoryModal(category.id, null)} />
+                    <Menu.MenuItem id="vc-pindms-edit-category" label="Edit Category" freshNavAction action={pinAction(() => openCategoryModal(category.id, null))} />
                     {canMoveCategory(category.id) && (
                         <>
-                            {canMoveCategoryInDirection(category.id, -1) && <Menu.MenuItem id="vc-pindms-move-category-up" label="Move Up" action={then(() => moveCategory(category.id, -1))} />}
-                            {canMoveCategoryInDirection(category.id, 1) && <Menu.MenuItem id="vc-pindms-move-category-down" label="Move Down" action={then(() => moveCategory(category.id, 1))} />}
+                            {canMoveCategoryInDirection(category.id, -1) && <Menu.MenuItem id="vc-pindms-move-category-up" label="Move Up" freshNavAction action={then(() => moveCategory(category.id, -1))} />}
+                            {canMoveCategoryInDirection(category.id, 1) && <Menu.MenuItem id="vc-pindms-move-category-down" label="Move Down" freshNavAction action={then(() => moveCategory(category.id, 1))} />}
                         </>
                     )}
                     <Menu.MenuSeparator />
-                    <Menu.MenuItem id="vc-pindms-delete-category" color="danger" label="Delete Category" action={then(() => removeCategory(category.id))} />
+                    <Menu.MenuItem id="vc-pindms-delete-category" color="danger" label="Delete Category" freshNavAction action={then(() => removeCategory(category.id))} />
                 </Menu.Menu>
             ))}
         >
@@ -181,6 +252,7 @@ function CategoryHeader({ category }: { category: Category; }) {
 // The slots: a header above each category's first open DM, as last sent to the native side.
 function headers() {
     const out = new Map<string, () => any>();
+    if (!pinsReady()) return out;
     for (const { category, first } of shown) {
         if (first && currentUserCategories.includes(category)) out.set(`dm-top:${first}`, () => <CategoryHeader category={category} />);
     }
@@ -202,14 +274,27 @@ export default definePlugin({
 
     // For phones (runtime/host/features/hook.dmOrder.js): what is above the other chats, in this order. Each
     // section's header is in the slot, and a collapsed one shows nothing else.
-    dmSections: () => shown.filter(s => s.first).map(({ category, ids, first }) => ({ slot: `dm-top:${first}`, ids, collapsed: !!category.collapsed })),
+    dmSections: () => (pinsReady() ? shown : []).filter(s => s.first).map(({ category, ids, first }) => ({ slot: `dm-top:${first}`, ids, collapsed: !!category.collapsed })),
 
     start() {
+        active = true;
+        const refresh = () => {
+            if (!active) return;
+            if (!pinsReady()) invalidateViews();
+            syncPins(false);
+        };
+        const accounts = onAccountsChange(refresh);
+        const login = onLoginLost(refresh);
+        unlisten = () => { accounts(); login(); };
         addSlotProvider(headers);
         return init();
     },
     stop() {
-        removeSlotProvider(headers);
+        active = false;
+        invalidateViews();
+        unlisten?.();
+        unlisten = undefined;
+        owner = -1;
         sent = "";
         sentHeaders = "";
         shown = [];
@@ -218,6 +303,10 @@ export default definePlugin({
     },
     flux: {
         CONNECTION_OPEN: init,
+        RESUMED() {
+            if (!pinsReady()) invalidateViews();
+            syncPins(false);
+        },
         // By last message, a new message can move a DM within its category.
         MESSAGE_CREATE({ message }: any) {
             if (settings.store.pinOrder !== PinOrder.LastMessage || ((message?.flags ?? 0) & 64)) return;   // 64: ephemeral

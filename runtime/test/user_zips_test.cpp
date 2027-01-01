@@ -1,6 +1,7 @@
 // core/zip_read.cpp and core/user_zips.h: a plugin in a zip, and what somebody could put into one.
 // sh test/user_zips_test.sh (from runtime).
 #include "core/user_zips.h"
+#include "zip_fixture.h"
 #include <cstdarg>
 #include <cstdio>
 
@@ -17,35 +18,8 @@ static void check(const std::string& what, bool ok, const std::string& got = "")
 // `definePlugin({ name: "A" }); ` 20 times, and 100,000 times "a": deflated by zlib.
 constexpr char kPacked[] = "\x4b\x49\x4d\xcb\xcc\x4b\x0d\xc8\x29\x4d\xcf\xcc\xd3\xa8\x56\xc8\x4b\xcc\x4d\xb5\x52\x50\x72\x54\x52\xa8\xd5\xb4\x56\x48\x19\x95\x1c\x95\x24\x2c\x09\x00";
 constexpr char kLongA[] = "\xed\xc1\x31\x01\x00\x00\x00\xc2\xa0\xac\xeb\x5f\xc2\x1a\x1e\x40\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xaf\x06";
-struct File {
-    std::string name, data;                 // data: as it is in the zip
-    int method = 0;
-    long long size = -1;                    // unpacked, -1: as long as data
-    uint32_t crc = 0, mode = 0, flags = 0;
-    bool own_crc = false;
-    std::string local;                      // the name in front of the data, when it is another one
-};
-static void put(std::string& s, uint64_t v, int n) { for (int i = 0; i < n; i++) s += (char)(v >> (8 * i)); }
-static std::string zip(const std::vector<File>& files, const std::string& comment = "") {
-    std::string out, list;
-    for (const File& f : files) {
-        const size_t at = out.size(), size = f.size < 0 ? f.data.size() : (size_t)f.size;
-        const uint32_t crc = f.own_crc ? f.crc : crc32(f.data);
-        const std::string& local = f.local.empty() ? f.name : f.local;
-        put(out, 0x04034b50, 4); put(out, 20, 2); put(out, f.flags, 2); put(out, f.method, 2); put(out, 0, 4);
-        put(out, crc, 4); put(out, f.data.size(), 4); put(out, size, 4); put(out, local.size(), 2); put(out, 0, 2);
-        out += local + f.data;
-        put(list, 0x02014b50, 4); put(list, 0x0314, 2); put(list, 20, 2); put(list, f.flags, 2); put(list, f.method, 2); put(list, 0, 4);
-        put(list, crc, 4); put(list, f.data.size(), 4); put(list, size, 4); put(list, f.name.size(), 2); put(list, 0, 2); put(list, 0, 2);
-        put(list, 0, 2); put(list, 0, 2); put(list, (uint64_t)f.mode << 16, 4); put(list, at, 4);
-        list += f.name;
-    }
-    const size_t start = out.size();
-    out += list;
-    put(out, 0x06054b50, 4); put(out, 0, 4); put(out, files.size(), 2); put(out, files.size(), 2);
-    put(out, list.size(), 4); put(out, start, 4); put(out, comment.size(), 2);
-    return out + comment;
-}
+using zip_fixture::File;
+using zip_fixture::zip;
 static File deflated(const std::string& name, const std::string& data, long long size, const std::string& plain) {
     File f{name, data, 8, size};
     f.crc = crc32(plain);
@@ -106,6 +80,26 @@ struct Folder {   // the user plugins folder
 };
 
 int main() {
+    {
+        const File theme{"theme.json", R"({"name":"Example"})"};
+        const auto pack = [&](const std::vector<File>& files) { return Zip(zip(files), 4 << 20, Zip::Kind::Theme); };
+        auto t = pack({theme, {"icons/home.png", "icon"}, {"icons/page-settings.png", "page"}, {"sounds/message.mp3", "sound"}});
+        std::string text;
+        check("read the theme in memory", t.problem().empty() && t.index() == theme.name && t.read(t.index(), text) && text == theme.data);
+        check("pictures behind pages", pack({theme, {"assets/a.png", "a"}, {"assets/b.jpg", "b"}, {"assets/c.jpeg", "c"}, {"assets/d.gif", "d"}}).problem().empty());
+        check("no other files there", !pack({theme, {"assets/a.svg", "a"}}).problem().empty() && !pack({theme, {"assets/a.js", "a"}}).problem().empty());
+        check("a theme is not a plugin", !why({theme}).empty());
+        check("no scripts in a theme", !pack({theme, {"index.ts", ""}}).problem().empty());
+        check("require a manifest", !pack({{"preview.png", ""}}).problem().empty());
+        check("no duplicate manifests", !pack({theme, {"THEME.json", ""}}).problem().empty());
+        check("theme size limit", !pack({{"theme.json", "", 8, 262145}}).problem().empty());
+        check("total size limit", !pack({theme, {"icons/a.png", "", 8, 2097152}, {"icons/b.png", "", 8, 2097152}}).problem().empty());
+        std::vector<File> entries{theme};
+        for (int i = 0; i < 127; ++i) entries.push_back({"icons/" + std::to_string(i) + ".png", "icon"});
+        check("128 distinct entries fit", pack(entries).problem().empty());
+        entries.push_back({"preview.png", "preview"});
+        check("a 129th distinct entry is over the limit", !pack(entries).problem().empty());
+    }
     const std::string packed(kPacked, sizeof kPacked - 1), long_a(kLongA, sizeof kLongA - 1), many(100000, 'a');
     std::string plain;
     for (int i = 0; i < 20; i++) plain += "definePlugin({ name: \"A\" }); ";

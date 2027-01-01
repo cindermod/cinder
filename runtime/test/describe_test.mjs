@@ -104,6 +104,16 @@ for (const [what, name] of [["a NUL", "Odd\\0"], ["a line break", "Odd\\n"], ["a
     check(`a name with ${what} in it is refused`, [/control character/.test(refused), JSON.parse(C.describe()).length], [true, 18]);
 }
 
+// A setting's own name and what its empty field says (Vencord's displayName and placeholder).
+await bundle({ ts: `
+import definePlugin from "@utils/types";
+definePlugin({ name: "Named", description: "x", authors: [], settings: { def: {
+    idList: { type: 0, description: "ids", displayName: "ID  List", placeholder: "1234" }, plain: { type: 0, description: "" },
+    odd: { type: 0, description: "", displayName: { no: 1 }, placeholder: 5 }, blank: { type: 3, description: "", displayName: " " } } } });
+` });
+check("a setting's own name and placeholder are passed on, only as text", JSON.parse(C.describe()).find(p => p.name === "Named").options.map(o => [o.key, o.title, o.placeholder]),
+    [["idList", "ID List", "1234"], ["plain", null, null], ["odd", null, null], ["blank", null, null]].map(r => r.map(v => v ?? undefined)));
+
 // Last, as every definition after beginUser() counts as a user's.
 C.beginUser();
 await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Theirs", description: "x", authors: [{ name: "Alice", id: 100000000000000001n }] });` });

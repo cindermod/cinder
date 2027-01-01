@@ -24,6 +24,7 @@
  * doesn't go through Enter go out without a question.
  */
 
+import { onlyChanged } from "@api/Gateway";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { closeModal, hasModalOpen } from "@utils/modal";
@@ -394,7 +395,7 @@ export default definePlugin({
     security: [
         { text: "Works around Nitro limits, which is against Discord's rules." },
     ],
-    description: "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
+    description: "Change how custom emoji and sticker links appear. This plugin does not grant a subscription or guarantee stream quality.",
     tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,
 
@@ -410,8 +411,9 @@ export default definePlugin({
     gateway: {
         READY(d: any) {
             realPremiumType = d?.user?.premium_type ?? 0;
-            if (d?.user && realPremiumType !== 2) d.user.premium_type = 2;
-            return d;
+            if (!d?.user || realPremiumType === 2) return;
+            d.user.premium_type = 2;
+            return onlyChanged([["user"]]);
         },
         USER_UPDATE(d: any) {
             if (d?.id !== undefined && d.premium_type !== undefined) {

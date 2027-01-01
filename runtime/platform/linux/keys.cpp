@@ -224,7 +224,8 @@ private:
 };
 }  // namespace
 
-// From the constructor, before Phoenix's main(): its keyboard's dispatcher is set once, at start.
+// Before Phoenix makes its keyboard, whose dispatcher is set once: from the constructor, or at the beginning of main() in a
+// Discord that is opened again while the last one ends (core/vpcore.cpp linux_start_late).
 void linux_keys_install() {
     const char* display = getenv("WAYLAND_DISPLAY");
     const char* socket = getenv("WAYLAND_SOCKET");

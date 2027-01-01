@@ -1,16 +1,17 @@
 // Node test: cinder/stores on an account switch. A READY for another account than the last one
 // clears what was known only through the old account (guilds, channels, members, relationships,
 // messages, read states, presences, sessions, the selection, favourites) and bumps
-// accountGeneration(); users stay. A READY of the same account (a reconnect) changes nothing.
+// accountGeneration(); users stay. A READY of the same account (a reconnect) refreshes the relationship list.
 // Cinder's own requests and timers started for one account (message history, favourites, the
 // Spotify token) do nothing for another; listeners hear of a switch once the new identity is set.
 // Run: node runtime/test/accountswitch_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const rest = [];
+let held = false;
 let clock = 1000;
 const C = bootCinder({
-    now: () => clock, pluginEnabled: () => true,
+    now: () => clock, changesHeld: () => held, pluginEnabled: () => true,
     rest: (id, method, url) => { rest.push({ id, method, url }); return true; },
 });
 const [S] = await bundle(["cinder/stores"]);
@@ -54,10 +55,43 @@ const fullA = snapshotA();
 check("account A is known", fullA.slice(0, 11), [true, true, "12", true, 1, "bobby", true, true, "dnd", 1, true]);
 check("generation 0 before any switch", accountGeneration(), 0);
 
-// ---- a reconnect of the same account keeps everything
+// ---- a reconnect with the same data keeps everything
 readyA();
 check("a READY of the same account: nothing dropped", snapshotA(), fullA);
 check("... generation unchanged", accountGeneration(), 0);
+
+// A removed nickname must not reappear beside a name in chat, in voice or in a group DM.
+const details = () => [RelationshipStore.isFriend("5"), RelationshipStore.isIgnored("5"), RelationshipStore.getNickname("5") ?? null];
+for (const key of [{ id: "5" }, { user_id: "5" }, { user: { id: "5", username: "eve" } }]) {
+    flux("RELATIONSHIP_ADD", { ...key, type: 1, nickname: "ev" });
+    flux("RELATIONSHIP_UPDATE", { ...key, user_ignored: true });
+    check("partial change keeps nickname", details(), [true, true, "ev"]);
+    flux("RELATIONSHIP_REMOVE", key);
+    check("removal forgets all relationship fields", details(), [false, false, null]);
+    flux("RELATIONSHIP_ADD", { ...key, type: 1 });
+    check("adding again starts without the old nickname", details(), [true, false, null]);
+    flux("RELATIONSHIP_REMOVE", key);
+}
+check("other relationships are unchanged", snapshotA(), fullA);
+
+const reconnect = fields => flux("READY", { user: { id: "1", username: "alice" }, session_id: "sA", ...fields });
+flux("RELATIONSHIP_ADD", { id: "5", type: 1, nickname: "ev", user_ignored: true });
+reconnect({});
+reconnect({ partial: true, relationships: [] });
+check("missing and partial lists preserve known relationships", details(), [true, true, "ev"]);
+reconnect({ relationships: [{ user_id: "5", type: 1, nickname: null, user_ignored: false }] });
+check("reconnecting can clear individual fields", details(), [true, false, null]);
+check("offline removal is reflected on reconnect", [RelationshipStore.isFriend("2"), RelationshipStore.getNickname("2") ?? null,
+    RelationshipStore.isIgnored("3"), RelationshipStore.isBlocked("4")], [false, null, false, false]);
+reconnect({ relationships: [{ id: "5", type: null }] });
+check("missing type keeps the existing relationship", RelationshipStore.isFriend("5"), true);
+flux("RELATIONSHIP_UPDATE", { id: "5", type: 0 });
+check("zero is a valid type", RelationshipStore.getMutableRelationships().get("5"), 0);
+flux("RELATIONSHIP_UPDATE", { id: "6", nickname: "old", user_ignored: true });
+reconnect({ relationships: [] });
+check("partial entries were also removed", [RelationshipStore.isIgnored("6"), RelationshipStore.getNickname("6") ?? null], [false, null]);
+check("a complete empty list removes the last record", RelationshipStore.getMutableRelationships().size, 0);
+readyA();
 
 // ---- favourites asked for under A, answered after the switch: dropped
 EmojiStore.getDisambiguatedEmojiContext?.().favoriteEmojisWithoutFetchingLatest;
@@ -129,6 +163,32 @@ C.setSelected("21", "20");
 C.wantMessage("503");
 clock += 310; await settle();
 check("... and B can ask for its own", asked("/channels/21/messages"), 1);
+
+held = true;
+answer("/channels/21/messages", 200, [{ id: "503", channel_id: "21", content: "test", author: { id: "7" } }]);
+await settle();
+check("a second account appeared during the lookup: ignore its answer", MessageStore.getMessage("21", "503") ?? null, null);
+clock += 31_000;
+C.setSelected("22", "20");
+C.wantMessage("504");
+held = false;
+clock += 310; await settle();
+check("a request from an uncertain account is never queued", asked("/channels/22/messages"), 0);
+C.wantMessage("505");
+held = true;
+clock += 310; await settle();
+check("a second account appeared before the timer fired: no request", asked("/channels/22/messages"), 0);
+held = false;
+C.wantMessage("506");
+clock += 310; await settle();
+check("after confirmation the same channel can ask again", asked("/channels/22/messages"), 1);
+
+C.setSelected("23", "20");
+C.wantMessage("507");
+C.setSelected("24", "20");
+C.wantMessage("508");
+clock += 310; await settle();
+check("a quick channel switch keeps the new lookup", [asked("/channels/23/messages"), asked("/channels/24/messages")], [0, 1]);
 
 // ---- voice: the time A joined isn't B's
 readyA();

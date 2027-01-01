@@ -156,6 +156,39 @@ check("Fast ran under its own plugin", Fast.started, true);
     enabled.set("GifProviderSwitcher", false); C.sync();
 }
 
+// A request that finishes checking after an account switch cannot use the
+// next account's one-shot choice, even with the same channel and nonce.
+{
+    const finished = [];
+    let release;
+    globalThis.sendGate = new Promise(resolve => { release = resolve; });
+    const D = bootCinder({
+        now: () => 1000, pluginEnabled: () => true,
+        hostInfo: () => JSON.stringify({ contract: 1, platform: "ios", client: "react-native", arch: "arm64", features: { ...PHONE, "slot.chatbar": "yes" } }),
+        httpDone: (n, answer) => { finished.push([n, answer]); return true; },
+    }, { without: ["runJobs", "waitIO"] });
+    const [, { default: Silent }] = await bundle([{ ts: `
+        import definePlugin from "@utils/types";
+        export default definePlugin({ name: "CheckFirst", description: "d", authors: [], protects: "messages",
+            onBeforeMessageSend(_, message) { if (message.content === "first") return globalThis.sendGate; } });
+    ` }, "plugins/silentMessageToggle/index.tsx"], { imports: BOOT_IMPORTS });
+    D.sync();
+    const login = id => D.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
+    login("1");
+    const toggle = () => Silent.chatBarButton.render({ isMainChat: true, channel: { id: "1" } }).props.onClick();
+    toggle();
+    const { pending } = JSON.parse(D.http(SEND, "/channels/1/messages", 0, body("first")));
+    check("first request waits for the check", typeof pending, "number");
+    const queued = JSON.parse(D.http(SEND, "/channels/1/messages", 0, body("queued"))).pending;
+    login("2");
+    toggle();
+    release();
+    await settled();
+    check("neither earlier send can reach the new account", finished, [[pending, "CANCEL"], [queued, "CANCEL"]]);
+    const next = D.http(SEND, "/channels/1/messages", 0, body("next"));
+    check("the second account still sends silently", JSON.parse(next || "{}").flags, 1 << 12);
+}
+
 // ---- a host that can neither wait nor answer later -----------------------------------------------
 {
     const logs = [];

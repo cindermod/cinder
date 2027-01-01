@@ -47,6 +47,15 @@ def test_indirect_calls_are_not_counted():
     assert phxpatch._pending_sum_parts(ins(*calls)) == [0xcd867d0, 0xcd8b0c0]
 
 
+def test_the_badge_call_keeps_rax_alone():
+    # 0x15be3ab, 0x15bdeca and 0x8a28bef on 2.0.102170: the badge, whether the row shows, the page
+    badge = [("mov", "qword ptr [rbp + 0xa20], rax"), ("lea", "rcx, [rbp + 0x4e0]"), ("call", "0x40ff")]
+    shows = [("nop", ""), ("mov", "r14, rax"), ("mov", "r15, rdx"), ("lea", "rcx, [rbp - 0x20]"), ("call", "0x40ff")]
+    page = [("nop", ""), ("mov", "r15, rax"), ("mov", "r12, rdx"), ("call", "0x40ff")]
+    assert [phxpatch._keeps_only_rax(ins(*o)) for o in (badge, shows, page)] == [True, False, False]
+    assert not phxpatch._keeps_only_rax(ins(("nop", ""), ("call", "0x40ff")))   # nothing kept
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):

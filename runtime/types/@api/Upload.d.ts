@@ -11,8 +11,15 @@ export interface UploadFile {
     extra?: Record<string, any>;
 }
 
+/** Returns a check for the same uninterrupted login. Call it after waiting and before sending a file. */
+export function uploadSession(): () => boolean;
 /** Lets the person at this computer choose a file. `null` if they don't. */
 export function openFile(options?: { title?: string }): Promise<{ name: string; data: ArrayBuffer } | null>;
+/**
+ * Lets the person at this computer choose where to save a file. `false` if they don't.
+ * @example await saveFile({ name: "notes.txt", data: "Hello!" });
+ */
+export function saveFile(file: Pick<UploadFile, "name" | "data">, options?: { title?: string }): Promise<boolean>;
 /** The type of a file from its name: "image/png" for "cat.png". */
 export function contentTypeOf(name: string): string;
 /** Loads files up without sending a message. */
@@ -24,5 +31,7 @@ export function uploadFiles(channelId: string, files: (UploadFile | File)[]): Pr
 export function sendFiles(channelId: string, files: (UploadFile | File)[], content?: string, extra?: Record<string, any>): Promise<any>;
 /** Loads a message from Discord's server. */
 export function fetchMessage(channelId: string, messageId: string): Promise<any>;
-/** Adds files to a message of yours that was sent already. */
-export function addFilesToMessage(channelId: string, messageId: string, files: (UploadFile | File)[]): Promise<any>;
+/** Maximum number of attachments after editing a message. */
+export const MAX_ATTACHMENTS: 10;
+/** Adds files to your own message. Return false from canEdit to stop before the next request. */
+export function addFilesToMessage(channelId: string, messageId: string, files: (UploadFile | File)[], canEdit?: () => boolean): Promise<any>;

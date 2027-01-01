@@ -29,10 +29,14 @@ const { h } = C;
     ok("they can be switched on, and nothing is missing", [reply, trust].every(m => C.host.usable(m.default) && !C.host.notes(m.default).length));
     check("text.replyName and choices count as there", ["text.replyName", "choices"].map(C.host.state), ["yes", "yes"]);
     // Discord's epoch is 2015-01-01.
-    const id = ms => String(BigInt(ms - 1420070400000) << 22n), noon = new Date(2026, 11, 22, 12, 0).getTime(), day = 86400000;
+    const id = ms => String(BigInt(ms - 1420070400000) << 22n), noon = new Date(2026, 11, 22, 12, 0).getTime(), day = 86400000, clock = Date.now;
     const time = back => C.messageReplyName(JSON.stringify({ id: id(noon - back) }), "Ann", JSON.stringify({ id: id(noon) }));
     C.sync?.();
+    Date.now = () => noon;
     ok("the text of ReplyTimestamp, for a host that asks", /^Ann \[Yesterday at 12:00.PM\]$/.test(time(day)) && /^Ann \[Last Sunday at 12:00.PM\]$/.test(time(2 * day)), [time(0), time(day), time(2 * day)].join(" | "));
+    Date.now = () => noon + day;
+    ok("... seen from today, not from the reply", /^Ann \[Last Monday at 12:00.PM\]$/.test(time(day)) && /^Ann \[12:00.PM\]$/.test(time(0)), [time(0), time(day)].join(" | "));
+    Date.now = clock;
 }
 {   // ---- the values of a select: core/js.cpp must read them under the name they are sent with ----
     const [picker] = await bundle(["plugins/noServerEmojis"], { imports: BOOT_IMPORTS });

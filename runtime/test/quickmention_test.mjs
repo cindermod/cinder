@@ -42,14 +42,36 @@ check("own message too (as Vencord)", labels("c1", "1"), ["Quick Mention"]);
 check("server channel you can't send in: left out", labels("c1ro", "8"), []);
 check("send allowed by a role overwrite: shown", labels("c2ro", "8"), ["Quick Mention"]);
 check("DM", labels("dm", "8"), ["Quick Mention"]);
-check("unknown channel: shown", labels("c404", "8"), ["Quick Mention"]);
+check("unknown channel: no destination", labels("c404", "8"), []);
 check("no author: left out", labels("c1", null), []);
 check("icon", menu("c1", "8")[0]?.icon, "At");
 
-C.menuAction("QuickMention", menu("c1", "8")[0].id);
+C.paneChannel("c1");
+const old = menu("c1", "9")[0];
+const fresh = menu("c1", "8")[0];
+C.menuAction("QuickMention", old.id);
+check("an earlier menu stays inactive", appended.length, 0);
+C.menuAction("QuickMention", fresh.id);
 check("click puts the mention and a space in the message box", appended, ["<@8> "]);
+const prior = menu("c1", "8")[0];
+C.paneChannel("dm");
+C.menuAction("QuickMention", prior.id);
+canAppend = null;
+C.menuAction("QuickMention", menu("dm", "42")[0].id);
+check("a stale destination leaves both the draft and clipboard alone", [appended.length, copied.length], [1, 0]);
 canAppend = false;
 C.menuAction("QuickMention", menu("dm", "42")[0].id);
 check("no message box to write: copied, with a toast", [appended.length, copied, toasts.length], [1, ["<@42> "], 1]);
 
+const past = menu("dm", "42")[0];
+canAppend = true;
+C.flux("READY", JSON.stringify({ d: {
+    user: { id: "2", username: "other" },
+    private_channels: [{ id: "dm", type: 1, recipient_ids: ["8"] }],
+} }));
+C.paneChannel("dm");
+C.menuAction("QuickMention", past.id);
+check("old login, same channel: no mention", [appended.length, copied.length], [1, 1]);
+C.menuAction("QuickMention", menu("dm", "9")[0].id);
+check("a new menu works", appended.at(-1), "<@9> ");
 done();

@@ -56,12 +56,12 @@ export default definePlugin({
     },
 
     unindentMsg(msg: MessageObject) {
-        msg.content = msg.content.replace(/```(.|\n)*?```/g, m => {
-            const lines = m.split("\n");
-            if (lines.length < 2) return m; // Do not affect inline codeblocks
-            let suffix = "";
-            if (lines[lines.length - 1] === "```") suffix = lines.pop()!;
-            return `${lines[0]}\n${this.unindent(lines.slice(1).join("\n"))}\n${suffix}`;
+        msg.content = msg.content.replace(/```[\s\S]*?```/g, m => {
+            const start = m.indexOf("\n") + 1;
+            if (!start) return m; // Inline code block
+            // Keep the opening line and the closing fence. Any newline before
+            // the fence already belongs to the code, including on Windows.
+            return m.slice(0, start) + this.unindent(m.slice(start, -3)) + "```";
         });
     },
 

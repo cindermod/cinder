@@ -9,4 +9,5 @@ export function FormSwitch(props: {
     disabled?: boolean;
     /** No line under it. */
     hideBorder?: boolean;
+    "data-click-revision"?: number;
 }): ReactElement;

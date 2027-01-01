@@ -158,6 +158,7 @@ if Phoenix changes it.
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. It says if Discord starts with Cinder, and if not, why. |
 | `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
 | `cinder --links on` or `off` | Open `discord://` links in Discord with Cinder, or give them back to the app that had them. |
+| `cinder --app-access off` or `on` | Leave Discord's "No Access" page as it is, or get past it (the default). From Discord's next start on. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
@@ -173,7 +174,9 @@ Cinder loads its shared library with `LD_PRELOAD` in the main process only. The 
 uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
 `~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
 
-What Discord's session passes through is hooked before Discord's `main()` runs, so no sign-in can come first. The
+What Discord's session passes through is hooked before Discord's `main()` runs, so no sign-in can come first. (Discord
+that is opened again while the last one still ends gets Cinder a moment later, when Discord takes its own `app.lock`:
+`runtime/platform/linux/first.cpp`.) The
 plugins are loaded and started after that, on a thread of Cinder's. The events that carry the account's data (`READY`,
 `INITIAL_GUILD`) wait 10 seconds for them, and on a very busy computer some more until the plugin that is starting then is
 done; others that come earlier are kept (up to 64 MB) and handed on in order. When these hooks can't go in, `cindercore.log`
@@ -206,7 +209,7 @@ cleaned up: a lock it took stays taken, except the JavaScript one, which is give
 until the next start. So keep the block small and take no lock in it.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
-clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
+pictures in plugins' windows, cards and pages, clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
 takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
 code themes. Instant delivery, message decorations, slash commands, keyboard shortcuts for plugins and most
 plugins' own native changes are still missing. A plugin that can do nothing without them has no switch, and its

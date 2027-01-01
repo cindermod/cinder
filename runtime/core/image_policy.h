@@ -43,8 +43,10 @@ struct FetchState {
     bool loading = false;
     Clock::time_point retry_at = (Clock::time_point::min)();
 
+    bool may_begin(Clock::time_point now = Clock::now()) const { return !loading && now >= retry_at; }
+
     bool begin(bool loaded, Clock::time_point now = Clock::now()) {
-        if (loaded || loading || now < retry_at) return false;
+        if (loaded || !may_begin(now)) return false;
         loading = true;
         return true;
     }
@@ -146,6 +148,48 @@ int slot_for(const Slot (&slots)[N], const std::string& key, bool& found, Reusab
     found = false;
     return oldest(slots, [&](const Slot& s) { return !s.fetch.loading && now >= s.keep_until && reusable(s); });
 }
+
+// Pictures that are no longer shown give their memory back, and are downloaded again when they are asked for or
+// painted once more. The longest unused goes first: while all of them take more than `few`, each that was not used for
+// `idle`, and while they take more than `budget`, each that was not within `kept`. `few` are kept for good: a window
+// nothing changes in is not painted either, and its pictures would be blank for a moment at the next change.
+// bytes: what a slot's picture takes, 0 without one.
+constexpr auto idle = std::chrono::minutes(2);
+constexpr size_t budget = 64u << 20;
+inline size_t few = 8u << 20;   // (a test sets it)
+
+template<class Slot, size_t N, class Reusable, class Release>
+void give_back(Slot (&slots)[N], Reusable reusable, Release release, FetchState::Clock::time_point now = FetchState::Clock::now()) {
+    size_t total = 0;
+    for (const Slot& s : slots) total += s.bytes;
+    while (total > few) {
+        const int i = oldest(slots, [&](const Slot& s) {
+            return s.bytes && now >= s.keep_until && (total > budget || now - s.keep_until >= idle) && reusable(s);
+        });
+        if (i < 0) return;
+        total -= slots[i].bytes;
+        release(slots[i]);
+    }
+}
+
+// When to draw the window again for pictures that arrive: at once for the first, then for all of them together every
+// `gap`. A redraw takes milliseconds of Phoenix's UI thread, and forty avatars arrive one by one.
+struct Redraws {
+    using Clock = FetchState::Clock;
+    static constexpr auto gap = std::chrono::milliseconds(250);
+    enum class Do { now, later, nothing };   // later: once wait(gap) is over, tell `waited`; nothing: that one is on its way
+    Do arrived(Clock::time_point t = Clock::now()) {
+        if (waiting_) return Do::nothing;
+        if (t - last_ < gap) { waiting_ = true; return Do::later; }
+        last_ = t;
+        return Do::now;
+    }
+    void waited(Clock::time_point t = Clock::now()) { waiting_ = false; last_ = t; }
+
+private:
+    Clock::time_point last_ = Clock::time_point{} - gap;
+    bool waiting_ = false;
+};
 
 // A marker was made for the picture in s, or it was painted.
 template<class Slot>

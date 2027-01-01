@@ -22,10 +22,10 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import { hasGuildFeature } from "@utils/discord";
-import definePlugin, { OptionType } from "@utils/types";
+import definePlugin, { type HttpRequestInfo, OptionType } from "@utils/types";
 import { GuildSettingsFlags } from "@vencord/discord-types/enums";
-import { GuildStore, Menu, RestAPI, UserGuildSettingsStore, UserStore } from "@webpack/common";
-import { accountGeneration } from "cinder/stores";
+import { GuildStore, Menu, RestAPI, UserGuildSettingsStore } from "@webpack/common";
+import { accountCertain, currentLogin, readOwnGuildJoinRequest } from "cinder/stores";
 
 const logger = new Logger("NewGuildSettings");
 
@@ -79,22 +79,31 @@ function updateGuildNotificationSettings(guildId: string, body: Record<string, u
 
 // Servers joined just now: Discord sends their flags after the join, and again after the settings
 // below are saved. What the stores have before that can be from an earlier stay in the server.
-// gen: the account that joined. Another one may be in the server too, and its settings stay as they are.
-const awaited = new Map<string, { gen: number; until: number; flags: boolean; }>();
+type Login = NonNullable<ReturnType<typeof currentLogin>>;
+const awaited = new Map<string, { login: Login; until: number; flags: boolean; }>();
 const AWAIT_MS = 10_000;
+const approvals = new Map<string, { confirmed: () => boolean; flags: boolean; }>();
 
-// Joins that Discord hasn't answered yet: path -> the account that asked first. An answer can come
-// after a switch to another account.
-const asked = new Map<string, { gen: number; at: number; }>();
+// Two accounts can use the same invite, and the replies can arrive in either order.
+// Use the host's local request number. No invite code needs to be kept.
+const asked = new Map<string, { login: Login; discovery?: string; at: number; }>();
 const ANSWER_MS = 60_000;
-function noteJoin(path: string) {
-    const had = asked.get(path);
-    if (!had || Date.now() - had.at > ANSWER_MS) asked.set(path, { gen: accountGeneration(), at: Date.now() });
+function noteJoin({ joinId, method, path }: HttpRequestInfo) {
+    const login = currentLogin();
+    if (!joinId || !login || !accountCertain()) return;
+    const now = Date.now();
+    for (const [id, join] of asked) {
+        if (join.login !== login || now - join.at > ANSWER_MS) asked.delete(id);
+    }
+    asked.set(joinId, { login, discovery: method === "PUT" ? path : undefined, at: now });
 }
-function joinedByThisAccount(path: string) {
-    const by = asked.get(path);
-    asked.delete(path);
-    return !by || by.gen === accountGeneration();
+function joinedByThisAccount({ joinId, method, path }: HttpRequestInfo) {
+    if (!joinId) return false;
+    const join = asked.get(joinId);
+    asked.delete(joinId);
+    if (!join || join.login !== currentLogin() || !accountCertain()) return false;
+    const age = Date.now() - join.at;
+    return age >= 0 && age <= ANSWER_MS && join.discovery === (method === "PUT" ? path : undefined);
 }
 
 // A server that isn't a community shows all its channels anyway.
@@ -110,13 +119,15 @@ function showAllChannels(guildId: string) {
 function onNews(guildId: string | undefined, flags: boolean) {
     const join = guildId && awaited.get(guildId);
     if (!join) return;
-    if (join.gen !== accountGeneration() || Date.now() > join.until || !settings.store.showAllChannels) return void awaited.delete(guildId);
+    if (!accountCertain() || join.login !== currentLogin() || Date.now() > join.until || !settings.store.showAllChannels)
+        return void awaited.delete(guildId);
     join.flags ||= flags;
     if (join.flags && showAllChannels(guildId)) awaited.delete(guildId);
 }
 
 function applyDefaultSettings(guildId: string | null | undefined, joined = false) {
-    if (guildId === "@me" || guildId === "null" || guildId == null) return;
+    const login = currentLogin();
+    if (!login || !accountCertain() || !guildId || !/^[1-9]\d{0,19}$/.test(guildId)) return;
     updateGuildNotificationSettings(guildId, {
         muted: settings.store.guild,
         suppress_everyone: settings.store.everyone,
@@ -130,8 +141,12 @@ function applyDefaultSettings(guildId: string | null | undefined, joined = false
         });
     }
     if (!settings.store.showAllChannels) return;
-    if (joined) awaited.set(guildId, { gen: accountGeneration(), until: Date.now() + AWAIT_MS, flags: false });
+    if (joined) awaited.set(guildId, { login, until: Date.now() + AWAIT_MS, flags: false });
     else showAllChannels(guildId);
+}
+
+function inviteAccepted(body: any, info: HttpRequestInfo & { status: number }) {
+    if (joinedByThisAccount(info) && info.status >= 200 && info.status < 300) applyDefaultSettings(body?.guild?.id, true);
 }
 
 export default definePlugin({
@@ -147,41 +162,66 @@ export default definePlugin({
 
     contextMenus: {
         "guild-context"(children, { guild }) {
-            if (!guild?.id) return;
+            if (!guild?.id || !accountCertain()) return;
+            const login = currentLogin();
             children.push(
                 <Menu.MenuItem label="Apply NewGuildSettings" id="vc-newguildsettings-apply" icon="Settings"
-                    action={() => applyDefaultSettings(guild.id)} />
+                    freshNavAction action={() => { if (login === currentLogin()) applyDefaultSettings(guild.id); }} />
             );
         },
     },
 
     httpResponse: {
         // Accepting an invite: the response is the invite, with the guild it belongs to.
-        "POST /invites/:code"(body, { status, path }) {
-            if (joinedByThisAccount(path) && status >= 200 && status < 300 && body?.guild?.id) applyDefaultSettings(body.guild.id, true);
-        },
+        "POST /invites/:code": inviteAccepted,
+        "POST /invites/:id": inviteAccepted,   // all digits
         // Joining from server discovery (not lurking).
-        "PUT /guilds/:id/members/@me"(_body, { status, path }) {
-            if (joinedByThisAccount(path) && status >= 200 && status < 300 && !/lurker=true/.test(path)) applyDefaultSettings(path.split("/")[2], true);
+        "PUT /guilds/:id/members/@me"(_body, info) {
+            if (joinedByThisAccount(info) && info.status >= 200 && info.status < 300 && !/lurker=true/.test(info.path))
+                applyDefaultSettings(info.path.split("/")[2], true);
         },
     },
 
     httpRequest: {
-        "POST /invites/:code"(_body, { path }) { noteJoin(path); },
-        "PUT /guilds/:id/members/@me"(_body, { path }) { noteJoin(path); },
+        "POST /invites/:code"(_body, info) { noteJoin(info); },
+        "POST /invites/:id"(_body, info) { noteJoin(info); },
+        "PUT /guilds/:id/members/@me"(_body, info) { noteJoin(info); },
     },
 
     stop() {
         awaited.clear();
         asked.clear();
+        approvals.clear();
     },
 
     flux: {
-        USER_GUILD_SETTINGS_UPDATE({ guildId }) { onNews(guildId, true); },
+        USER_GUILD_SETTINGS_UPDATE({ guildId }) {
+            const queued = approvals.get(guildId);
+            if (queued) queued.flags = true;
+            onNews(guildId, true);
+        },
         GUILD_CREATE({ id }) { onNews(id, false); },
-        GUILD_JOIN_REQUEST_UPDATE({ guildId, guild_id, request, status }) {
-            if (status === "APPROVED" && request?.user_id === UserStore.getCurrentUser()?.id)
-                applyDefaultSettings(guildId ?? guild_id, true);
+        GUILD_DELETE({ guild }) {
+            if (!guild?.id || guild.unavailable) return;
+            approvals.delete(guild.id);
+            awaited.delete(guild.id);
+        },
+        GUILD_JOIN_REQUEST_UPDATE(event) {
+            const join = readOwnGuildJoinRequest(event);
+            if (!join) return;
+            approvals.delete(join.guildId);
+            if (join.status !== "APPROVED") return;
+            if (join.confirmed()) applyDefaultSettings(join.guildId, true);
+            else approvals.set(join.guildId, { confirmed: join.confirmed, flags: false });
+        },
+        READY() { approvals.clear(); },
+        RESUMED() {
+            for (const [guildId, { confirmed, flags }] of approvals) {
+                if (!confirmed()) continue;
+                applyDefaultSettings(guildId, true);
+                if (flags) onNews(guildId, true);
+            }
+            approvals.clear();
         }
     }
 });

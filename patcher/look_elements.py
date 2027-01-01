@@ -6,7 +6,9 @@ where the constructor is byte for byte the one it was read from, into_any moves 
 that reads or sets the fields does it at the same offsets. The two sizes are the runtime's key to the offsets
 (fields look_avatar_size and look_name_size). Anything else is refused, and Cinder draws its own still look.
 
-Read on Windows 2.0.101989 and 2.0.102170 (Avatar 0x180, DisplayName 0x110) and canary 2.0.102219 (0x1c0, 0x118).
+Read on Windows 2.0.101989 and 2.0.102170 (Avatar 0x180, DisplayName 0x110), canary 2.0.102219 (0x1c0, 0x118) and
+canary 2.0.102335 (0x1c8, 0x10118). Its DisplayName has 0x118 bytes as well but other places for its last fields, so
+its key is the size with a 1 above it: a Cinder that knows only the first layout finds none for it.
 phxpatch.py registers what is here; it hands itself in, so that neither module imports the other first.
 """
 import struct
@@ -35,8 +37,17 @@ AVATAR_NEW = {
          "ff ff 48 c7 80 68 01 00 00 00 00 00 00 48 c7 80 78 01 00 00 00 00 00 00 48 c7 80 88 00 00 00 00 00 00 00 c7 "
          "80 90 00 00 00 00 00 00 00 c7 80 98 01 00 00 00 00 00 00 c7 80 80 00 00 00 00 00 00 00 48 c7 80 aa 01 00 00 "
          "00 00 00 00 c7 80 a4 01 00 00 00 00 80 3f 48 b9 00 00 00 00 02 02 02 02 48 89 88 b2 01 00 00 c3"),
+    0x1c8: (
+         "48 89 c8 48 c7 01 ff ff ff ff 48 c7 81 50 01 00 00 00 00 00 00 0f 10 02 0f 11 81 f0 00 00 00 48 8b 4a 10 48 "
+         "89 88 00 01 00 00 66 c7 80 c2 01 00 00 ff 03 48 c7 80 60 01 00 00 00 00 00 00 48 c7 40 68 00 00 00 00 48 c7 "
+         "40 70 08 00 00 00 48 c7 40 78 00 00 00 00 c6 80 a0 00 00 00 ff c6 80 08 01 00 00 ff c6 80 c8 00 00 00 ff c6 "
+         "80 20 01 00 00 ff c6 80 38 01 00 00 ff 66 c7 80 b0 01 00 00 00 00 48 c7 40 20 ff ff ff ff 48 c7 40 40 ff ff "
+         "ff ff 48 c7 80 70 01 00 00 00 00 00 00 48 c7 80 80 01 00 00 00 00 00 00 48 c7 80 90 00 00 00 00 00 00 00 c7 "
+         "80 98 00 00 00 00 00 00 00 c7 80 a0 01 00 00 00 00 00 00 c7 80 80 00 00 00 00 00 00 00 48 c7 80 b2 01 00 00 "
+         "00 00 00 00 c7 80 88 00 00 00 00 00 00 00 c7 80 ac 01 00 00 00 00 80 3f 48 b9 00 00 00 00 02 02 02 02 48 89 "
+         "88 ba 01 00 00 c3"),
 }
-AVATAR_SCALE = {0x180: 0x17b, 0x1c0: 0x1bb}   # the size's place in SIZES; the runtime has the same offsets
+AVATAR_SCALE = {0x180: 0x17b, 0x1c0: 0x1bb, 0x1c8: 0x1c3}   # the size's place in SIZES; the runtime has the same offsets
 # Avatar::decoration (+0x20) and Avatar::moving decoration (+0x40, its flag at +0x60), both out of line
 AVATAR_SETTERS = (
     (
@@ -51,7 +62,7 @@ AVATAR_SETTERS = (
 )
 # Avatar::id, which Discord's profile sets as well: where it lies, its setter, and the render that asks for it. Only
 # with an id do the pictures get one each, and only then does gpui count their frames.
-AVATAR_ID = {0x180: 0x70, 0x1c0: 0x98}
+AVATAR_ID = {0x180: 0x70, 0x1c0: 0x98, 0x1c8: 0xa0}
 AVATAR_ID_SETTER = {
     0x180: (
          "55 56 48 83 ec 48 48 8d 6c 24 40 48 c7 45 00 fe ff ff ff 4c 89 45 f0 48 89 ce 48 8d 42 70 48 89 45 f8 48 89 "
@@ -63,9 +74,16 @@ AVATAR_ID_SETTER = {
          "f8 48 89 55 e8 80 ba 98 00 00 00 ff 74 0a 48 8b 4d f8 e8 ?? ?? ?? ?? 90 48 8b 55 f0 48 8b 42 20 48 8b 4d f8 "
          "48 89 41 20 0f 10 02 0f 10 4a 10 0f 11 49 10 0f 11 01 41 b8 c0 01 00 00 48 89 f1 48 8b 55 e8 e8 ?? ?? ?? ?? "
          "48 89 f0 48 83 c4 48 5e 5d c3"),
+
+    0x1c8: (
+         "55 56 48 83 ec 48 48 8d 6c 24 40 48 c7 45 00 fe ff ff ff 4c 89 45 f0 48 89 ce 48 8d 82 a0 00 00 00 48 89 45 "
+         "f8 48 89 55 e8 80 ba a0 00 00 00 ff 74 0a 48 8b 4d f8 e8 ?? ?? ?? ?? 90 48 8b 55 f0 48 8b 42 20 48 8b 4d f8 "
+         "48 89 41 20 0f 10 02 0f 10 4a 10 0f 11 49 10 0f 11 01 41 b8 c8 01 00 00 48 89 f1 48 8b 55 e8 e8 ?? ?? ?? ?? "
+         "48 89 f0 48 83 c4 48 5e 5d c3"),
 }
 # "is there a moving decoration, and which kind of id": cmp [avatar+0x40], -1; movzx eax, [avatar+id]; jne
-AVATAR_ID_READ = {0x180: "83 79 40 ff 0f b6 41 70 75", 0x1c0: "83 79 40 ff 0f b6 81 98 00 00 00 75"}
+AVATAR_ID_READ = {0x180: "83 79 40 ff 0f b6 41 70 75", 0x1c0: "83 79 40 ff 0f b6 81 98 00 00 00 75",
+                  0x1c8: "83 79 40 ff 0f b6 81 a0 00 00 00 75"}
 
 # (out, still: &str, moving: Option<&str>, size: f32) -> (ImageSource, Option<ImageSource>)
 PICTURES = (
@@ -74,7 +92,7 @@ PICTURES = (
 # what its body writes: the still source at +0 and the moving one, whose placeholder is the still one, at +0x20
 PICTURES_OUT = bytes.fromhex("0f 11 4e 10 0f 11 06 48 89 46 20 0f 28 45 f0 0f 11 46 28 48 8b 45 00 48 89 46 38")
 
-# {sizeof(DisplayName): DisplayName::new(out, id: ElementId, name: SharedString)}, a leaf as well
+# {the layout's key, its low half sizeof(DisplayName): DisplayName::new(out, id: ElementId, name: SharedString)}, a leaf as well
 NAME_NEW = {
     0x110: (
          "48 89 c8 49 8b 48 10 48 89 88 b8 00 00 00 41 0f 10 00 0f 11 80 a8 00 00 00 0f 10 02 0f 10 4a 10 0f 11 80 80 "
@@ -90,9 +108,19 @@ NAME_NEW = {
          "07 01 00 00 89 48 60 c7 80 00 01 00 00 00 00 80 3f 89 48 68 89 48 70 89 48 78 88 88 09 01 00 00 48 c7 c2 ff "
          "ff ff ff 48 89 50 28 48 89 50 48 c7 80 0a 01 00 00 00 01 00 00 88 88 0e 01 00 00 48 89 08 48 89 88 c8 00 00 "
          "00 89 88 80 00 00 00 89 88 e8 00 00 00 66 89 88 fc 00 00 00 c3"),
+    0x10118: (
+         "48 89 c8 49 8b 48 10 48 89 88 c0 00 00 00 41 0f 10 00 0f 11 80 b0 00 00 00 0f 10 02 0f 10 4a 10 0f 11 80 88 "
+         "00 00 00 0f 11 88 98 00 00 00 48 8b 4a 20 48 89 88 a8 00 00 00 66 c7 80 04 01 00 00 13 00 31 c9 88 88 06 01 "
+         "00 00 66 89 88 12 01 00 00 48 89 48 10 48 c7 40 18 04 00 00 00 48 89 48 20 c6 80 10 01 00 00 01 66 89 88 07 "
+         "01 00 00 89 48 60 c7 80 00 01 00 00 00 00 80 3f 89 48 68 89 48 70 89 48 78 88 88 09 01 00 00 48 c7 c2 ff ff "
+         "ff ff 48 89 50 28 48 89 50 48 66 c7 80 0a 01 00 00 00 01 48 89 08 48 89 88 c8 00 00 00 89 88 80 00 00 00 89 "
+         "88 e8 00 00 00 66 89 88 fc 00 00 00 88 88 11 01 00 00 89 88 0c 01 00 00 c3"),
 }
 # DisplayName's render: {size: (font, animate, effect, weight)}, and size and line height (+0x78, +0x70) on every one
-NAME_FIELDS = {0x110: (0x109, 0x107, 0x108, 0xf4), 0x118: (0x111, 0x10f, 0x110, 0xfc)}
+NAME_FIELDS = {0x110: (0x109, 0x107, 0x108, 0xf4), 0x118: (0x111, 0x10f, 0x110, 0xfc), 0x10118: (0x113, 0x110, 0x112, 0xfc)}
+# how far its reads go, and the one of the size there: mov r14d, [name + 0x78]; movss xmm7, [name + 0x7c]
+NAME_READS = {0x110: (0x1a0, "44 8b 70 78 f3 0f 10 78 7c"), 0x118: (0x1a0, "44 8b 70 78 f3 0f 10 78 7c"),
+              0x10118: (0x300, "44 8b 72 78 f3 0f 10 7a 7c")}
 
 
 def _le(n):
@@ -117,7 +145,9 @@ def _one(P, hits, what):
 
 def _into_any(P, img, name, sizes, what):
     """(the T::into_any(out, self, &Location) of the element type called `name`, sizeof(T)): the small function
-    that puts the type's name and its length into the element, after it moved the whole T there."""
+    that puts the type's name and its length into the element, after it moved the whole T there, and then hands that
+    on to be boxed: two calls. Canary 2.0.102335 has one of the Avatar that leaves the whole element in `out` instead,
+    which has no room for it in Cinder."""
     hits = {}
     for at in img.strings(name):
         for ref in img.refs(at):
@@ -130,10 +160,12 @@ def _into_any(P, img, name, sizes, what):
             code = img.disasm(f, e)
             if not any(x.mnemonic == "mov" and x.op_str.startswith("qword ptr [") and x.op_str.endswith(f"], {len(name):#x}") for x in code):
                 continue
+            if sum(x.mnemonic == "call" for x in code) != 2:
+                continue
             moved = [int(x.op_str[5:], 0) for x in code if x.mnemonic == "mov" and x.op_str.startswith("r8d, 0x")]
             hits[f] = moved[0] if len(moved) == 1 else None
     f = _one(P, hits, what)
-    if hits[f] not in sizes:
+    if hits[f] not in {s & 0xffff for s in sizes}:
         raise P.Refused(f"{what}: this build's layout is not known ({hits[f] or 0:#x} bytes)")
     return f, hits[f]
 
@@ -177,18 +209,20 @@ def _pictures(P, img):
 
 def _name(P, img):
     into, size = _into_any(P, img, NAME, NAME_NEW, "look_name_into_any")
-    new = _one(P, P.find_pattern(img, NAME_NEW[size], leaf=True), "look_name_new")
-    font, animate, effect, weight = NAME_FIELDS[size]
+    found = [(at, key) for key in NAME_NEW if key & 0xffff == size for at in P.find_pattern(img, NAME_NEW[key], leaf=True)]
+    new, key = _one(P, found, "look_name_new")
+    font, animate, effect, weight = NAME_FIELDS[key]
+    far, size_read = NAME_READS[key]
     reads = [img.func_of(m) + (m,) for m in P.find_pattern(img, f"8a 98 {_hex(_le(font))} 8a 88 {_hex(_le(animate))}", leaf=True)]
     m = _one(P, [r[2] for r in reads], "look_name_new: the render")
-    code = _bytes(img, m, 0x1a0)
+    code = _bytes(img, m, far)
     for what, need in (("effect", b"\x8a\x88" + _le(effect)), ("weight", b"\x66\x83\xb8" + _le(weight) + b"\x01"),
-                       ("size", b"\x44\x8b\x70\x78\xf3\x0f\x10\x78\x7c"), ("line height", b"\x44\x8b\x70\x70\xf3\x0f\x10\x70\x74")):
+                       ("size", bytes.fromhex(size_read)), ("line height", b"\x44\x8b\x70\x70\xf3\x0f\x10\x70\x74")):
         if need not in code:
             raise P.Refused(f"look_name_new: the render reads the {what} elsewhere")
     if not _data(img, FONTS):
         raise P.Refused("look_name_new: Discord numbers its fonts another way")
-    return {"look_name_new": new, "look_name_into_any": into, "size": size}
+    return {"look_name_new": new, "look_name_into_any": into, "size": key}
 
 
 def _once(P, make):

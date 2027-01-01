@@ -12,9 +12,9 @@ let affinityAnswer = null;   // what GET /users/@me/affinities/v2/users answers:
 let dmId = "dm6";            // what POST /users/@me/channels answers with
 const hold = new Set();      // URLs whose answers wait in `held` until the test releases them
 const held = [];             // [url, send]
-let now = 1000;
+let now = 1000, unclear = false;
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true,
+    now: () => now, changesHeld: () => unclear, pluginEnabled: name => name === "ImplicitRelationships",
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
@@ -64,17 +64,27 @@ const text = t => !t ? "" : t.t === "text" ? t.s : (t.c ?? []).map(text).join(""
 const panel = () => JSON.parse(uiSlots.get("setting:ImplicitRelationships:list") || "null");
 const panelText = () => text(panel());
 // A row: avatar, name, rank, Message, Profile. Read as "name#rank".
-const rowNodes = () => nodes(panel()).filter(x => x.dir === "row" && x.c?.some(c => text(c) === "Message"));
+const rowNodes = () => nodes(panel()).filter(x => x.dir === "row" && x.c?.length > 1 && x.c.some(c => text(c) === "Message"));
 const rows = () => rowNodes().map(r => r.c.filter(c => c.t === "text").map(c => c.s).join(""));
 const avatars = () => rowNodes().map(r => text(r.c[0]));
-const click = async (label, nth = 0) => {
+const clickId = (label, nth = 0) => {
     const hits = nodes(panel()).filter(x => x.click && text(x).trim().startsWith(label));
     if (!hits[nth]) throw new Error(`no "${label}" in the panel: ${panelText()}`);
-    C.uiClick(hits[nth].click, 0); await settle(); await settle();
+    return hits[nth].click;
+};
+const click = async (label, nth = 0) => {
+    C.uiClick(clickId(label, nth), 0); await settle(); await settle();
 };
 const lookups = () => restCalls.filter(c => /^\/users\/\d+$/.test(c[1])).map(c => c[1]);
 // Until no more requests go out (lookups run one after another).
-const settleAll = async () => { for (let n = -1; n !== restCalls.length;) { n = restCalls.length; await settle(); await settle(); } };
+const settleAll = async () => {
+    for (let i = 0; i < PAGE + 10; i++) {
+        const before = restCalls.length;
+        await settle(); await settle();
+        if (before === restCalls.length) return;
+    }
+    throw new Error("relationship lookups did not settle");
+};
 const open = async () => { C.settingsExpanded("ImplicitRelationships", true); await settle(); await settle(); };
 const close = () => C.settingsExpanded("ImplicitRelationships", false);
 
@@ -87,8 +97,14 @@ check("affinities can't be loaded: says so, with Retry", [panelText().includes("
 check("... after one request", restCalls.map(c => c[1]), ["/users/@me/affinities/v2/users"]);
 check("still empty, should still fetch, not fetching", [UserAffinitiesStore.getUserAffinities().length, UserAffinitiesStore.shouldFetch(), UserAffinitiesStore.isFetching()], [0, true, false]);
 affinityAnswer = [200, { user_affinities: [aff("5", 1)] }];
+const oldRetry = clickId("Retry");
 await click("Retry");
 check("Retry: loaded", [panelText().startsWith("Implicit — 1"), rows()], [true, ["Eve#1"]]);
+check("the first row has new actions", [clickId("Message"), clickId("Profile")].includes(oldRetry), false);
+const afterRetry = [restCalls.length, navigated.length, opened.length];
+C.uiClick(oldRetry, 0);
+await settle(); await settle();
+check("a second Retry click cannot open the first DM", [restCalls.length, navigated.length, opened.length], afterRetry);
 close();
 restCalls.length = 0;
 
@@ -129,9 +145,19 @@ check("Message without one: created as Discord's button does, then opened",
     [restCalls.filter(c => c[0] === "POST").map(c => [c[1], c[2]]), navigated.at(-1)], [[["/users/@me/channels", { recipients: ["6"] }]], "/channels/@me/dm6"]);
 await click("Profile", 0);
 check("Profile opens the user's page", opened.at(-1), "https://discord.com/users/6");
+const staleRow = [clickId("Message"), clickId("Profile")];
+await settle();
+check("a redraw alone keeps the row actions", [clickId("Message"), clickId("Profile")], staleRow);
 Plugin.settings.store.sortByAffinity = false;
 await settle();
 check("sort by name instead", rows(), ["bob#4", "Eve#3", "frank#2", "Unknown user#5"]);
+const actions = () => [restCalls.length, navigated.length, opened.length];
+const beforeSortClicks = actions();
+for (const id of staleRow) C.uiClick(id, 0);
+await settle(); await settle();
+check("old clicks cannot act on the replacement row", actions(), beforeSortClicks);
+await click("Profile", 0);
+check("a new click opens the person now in that row", opened.at(-1), "https://discord.com/users/7");
 Plugin.settings.store.sortByAffinity = true;
 close();
 
@@ -141,7 +167,7 @@ await UserAffinitiesStore.fetch(true);
 restCalls.length = 0;
 await open();
 check(`${PAGE + 5} implicit: the first ${PAGE} shown, Show more for the rest`, [rows().length, panelText().includes("Show more (5)")], [PAGE, true]);
-for (let n = -1; n !== restCalls.length;) { n = restCalls.length; await settle(); await settle(); }
+await settleAll();
 check(`... one after another, only those ${PAGE}`, lookups().length, PAGE);
 await click("Show more");
 check("Show more: all of them", [rows().length, panelText().includes("Show more")], [PAGE + 5, false]);
@@ -230,5 +256,49 @@ dmId = "dm6";
 await click("Message", 0);
 check("... Message works for A", navigated.at(-1), "/channels/@me/dm6");
 check("three switches: generation 3", accountGeneration() >= 3, true);
+const oldView = [clickId("Message"), clickId("Profile")];
+unclear = true;
+C.accountsChanged();
+unclear = false;
+C.accountsChanged();
+await settleAll();
+const beforeOldView = actions();
+for (const id of oldView) C.uiClick(id, 0);
+await settle(); await settle();
+check("unchanged rows after a pause reject a previous view's clicks", actions(), beforeOldView);
+unclear = true;
+C.accountsChanged();
+await settle();
+check("a second account hides the open list", [rows(), panelText().includes("active account")], [[], true]);
+const beforePause = [navigated.length, restCalls.length];
+await openDm("5");
+await openDm("6");
+check("neither existing nor new DMs open during uncertainty", [navigated.length, restCalls.length], beforePause);
+unclear = false;
+C.accountsChanged();
+await settle(); await settle();
+check("the panel recovers when the login is confirmed", rows().length, 4);
+hold.add("/users/@me/channels");
+const beforeClose = navigated.length;
+await click("Message", 0);
+check("a new DM waits for its answer", held.length, 1);
+close();
+release("/users/@me/channels");
+hold.clear();
+await settle();
+check("a closed panel cannot navigate", navigated.length, beforeClose);
+affinityAnswer = [200, { user_affinities: [aff("51", 1), aff("52", 2)] }];
+await UserAffinitiesStore.fetch(true);
+hold.add("/users/51");
+await open();
+check("the first name is pending", held.length, 1);
+unclear = true;
+C.accountsChanged();
+unclear = false;
+C.accountsChanged();
+hold.clear();
+release("/users/51");
+await settle(); await settle(); await settle();
+check("a pause between renders still recovers both names", rows(), ["Unknown user#1", "Unknown user#2"]);
 close();
 done();

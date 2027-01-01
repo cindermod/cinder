@@ -302,12 +302,37 @@ def test_parse_args_urls_and_takeover():
     assert cm.parse_args(["--stock"]).stock and cm.parse_args(["--redirect-watch"]).redirect_watch
 
 
+def test_login_item_and_redirect_keep_start_minimized():
+    flag = "--start-minimized"
+    host, app = "/Applications/Discord.app", "/Applications/Cinder.app"
+    item = {"Label": "com.discord.launcher", "ProgramArguments": ["/usr/bin/open", "-a", host, "--args", flag]}
+    rewritten = cm.takeover.login_item_rewrite(item, [host], app)
+    assert rewritten is not None
+    assert rewritten["ProgramArguments"] == ["/usr/bin/open", "-a", app, "--args", flag]
+    url = "discord://-/channels/@me"
+    for argv, urls in [(rewritten["ProgramArguments"][4:], []),
+                       (cm.takeover.forward_args([flag, url, "--multi-instance"]), [url]),
+                       (["-psn_0_1", flag, flag, url], [url]),
+                       ([flag, "--", flag], [])]:
+        a = cm.parse_args(argv)
+        assert a.discord_args == [flag] and a.urls == urls
+        cmd = cm.launch_command("/b/Discord.app", "/b/libcinder.dylib", {}, a.discord_args, a.urls)
+        assert cmd[cmd.index("--args") + 1:] == ["-ApplePersistenceIgnoreState", "YES", flag, *urls]
+    assert cm.parse_args([flag, "--", "--example"]).discord_args == [flag, "--example"]
+    assert cm.parse_args(["--", "--example", flag]).discord_args == ["--example", flag]
+
+
 def test_start_patched_brings_a_running_copy_forward(monkeypatch, tmp_path):
     ran = []
     monkeypatch.setattr(cm, "run", lambda cmd, **kw: ran.append(cmd) or type("R", (), {"returncode": 0})())
     build = str(tmp_path / "builds" / "phoenix-2.0.2")
     old = str(tmp_path / "builds" / "phoenix-2.0.1" / "Discord.app")
     monkeypatch.setattr(cm, "running_copy_list", lambda out: [(7, old + "/Contents/MacOS/Discord")])
+    cm.start_patched(build, ["--start-minimized"])
+    assert not ran                                           # the login item must not bring a running copy to the front
+    cm.start_patched(build, ["--start-minimized"], ["discord://a"])
+    assert ran == [["/usr/bin/open", "-a", old, "discord://a"]]
+    ran.clear()
     cm.start_patched(build, ["--x"], ["discord://a"])
     assert ran == [["/usr/bin/open", "-a", old, "discord://a"]]   # no second instance, no new env
 
@@ -327,6 +352,27 @@ def test_stock_start_lets_the_watcher_pass_it(monkeypatch, tmp_path):
     monkeypatch.setattr(cm, "STOCK_HOSTS", (host,))
     cm.start_stock(["discord://a"])
     assert allowed and ran == [["/usr/bin/open", "-a", host, "discord://a"]]
+
+
+def test_paused_login_item_keeps_discord_minimized(monkeypatch, tmp_path):
+    ran = []
+    host = str(tmp_path / "Discord.app")
+    os.makedirs(host)
+    monkeypatch.setattr(cm, "STOCK_HOSTS", (host,))
+    monkeypatch.setattr(cm, "run", lambda cmd, **kw: ran.append(cmd))
+    monkeypatch.setattr(cm, "report_result", lambda *a: None)
+    monkeypatch.setattr(cm, "find_source", lambda folder: ("phoenix-2.0.5", host))
+    monkeypatch.setattr(cm, "is_paused", lambda name: True)
+    monkeypatch.setattr(cm.takeover, "allow_stock", lambda: None)
+    monkeypatch.setattr(cm.takeover, "option_key_held", lambda: False)
+
+    for argv, expected in [(["--start-minimized"], ["-g", host, "--args", "--start-minimized"]),
+                           (["--start-minimized", "discord://a"], ["-a", host, "discord://a"]),
+                           (["--", "--example"], [host]), ([], [host])]:
+        a = cm.parse_args(["--out", str(tmp_path), *argv])
+        assert cm.launch_checked(a) == 0
+        assert ran.pop() == ["/usr/bin/open", *expected]
+    assert not ran
 
 
 def test_symbol_map_progress_counts_over_both_finders(monkeypatch):

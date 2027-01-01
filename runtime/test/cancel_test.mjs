@@ -64,7 +64,7 @@ async function boot(hostInfo) {
     check("desktop: a cancelled message is refused: its body becomes {}", C.http(SEND, "/channels/1/messages", 0, body("please stop")), "{}");
     check("desktop: cancelling is final: the listeners after it aren't asked", asked, ["Stopper"]);
     check("desktop: and it says why, naming the plugin", logs.filter(([l]) => l === "warn").map(([, t]) => t),
-        ["[Stopper] http req:POST /channels/:id/messages: cancelled; refused (an empty body, which Discord turns down)"]);
+        ["[Stopper] http req:POST /channels/:id/messages: cancelled; refused"]);
     check("desktop: an edit cancelled: the same (not saved)", C.http(EDIT, "/channels/1/messages/2", 0, body("stop that")), "{}");
     logs.length = 0;
     check("desktop: an http handler's CANCEL leaves the body", C.http("req:POST /channels/:id/typing", "/channels/1/typing", 0, ""), "");

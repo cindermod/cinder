@@ -33,6 +33,7 @@ def home(data="data", **conf):
         phoenix = write(os.path.join(t, "discord"), f"#!/bin/sh\nenv >>'{t}/env'\n", 0o755)
         so = write(os.path.join(t, "libcinder.so"), b"\x7fELF")
         write(os.path.join(root, "runtime", "libcinder.so"), b"\x7fELF")
+        write(os.path.join(root, "runtime", "vp-symbols.json"), "{}")
         os.chmod(root, 0o700)
         write(os.path.join(root, "runtime", "stamp"), linux.stamp(phoenix, so))
         for name in ("update.json", "discord.json"):       # just written: no check for updates beside this start
@@ -95,6 +96,121 @@ def test_sudo_does_not_start_discord():
         for args in ((), ("--status",)):
             rc, out = start(h, *args)
             assert rc == 1 and out == "cinder: run this as yourself, without sudo. Nothing was changed.\n" and not said(h), out
+
+
+# What /proc/self/cgroup says in a GNOME session
+SERVICES = "0::/user.slice/user-1000.slice/user@1000.service/"             # private-check: ok (names of systemd's, no addresses)
+SHELL = SERVICES + "session.slice/org.gnome.Shell@wayland.service\n"        # private-check: ok (as above)
+LOGIN = SERVICES + "session.slice/gnome-session-manager@gnome.service\n"  # private-check: ok (as above)
+SCOPE = SERVICES + "app.slice/app-gnome-com.discord.libdiscord-42.scope\n"
+
+
+def in_gnome(h):
+    """The launcher reads <home>/group instead. With <home>/moves its third nap ends with the move. Discord writes its group down."""
+    group, naps = os.path.join(h.home, "group"), os.path.join(h.home, "naps")
+    with open(h.launcher) as f:
+        text = f.read()
+    assert text.count("/proc/self/cgroup") == 1
+    write(h.launcher, text.replace("/proc/self/cgroup", f"'{group}'"), 0o755)
+    write(h.conf["phoenix"], f"#!/bin/sh\ncat '{group}' >'{h.home}/env' 2>/dev/null || echo none >'{h.home}/env'\n", 0o755)
+    write(os.path.join(h.root, "runtime", "stamp"), linux.stamp(h.conf["phoenix"], h.conf["runtime"]))
+    write(os.path.join(h.home, "tools", "sleep"), f"#!/bin/sh\n/bin/sleep $1\n[ $1 = 0.05 ] || exit 0\necho nap >>'{naps}'\n"
+          f"[ ! -f '{h.home}/moves' ] || [ $(wc -l <'{naps}') -lt 3 ] || echo '{SCOPE.strip()}' >'{group}'\n", 0o755)
+    return group, naps
+
+
+def test_discord_starts_after_gnome_has_moved_the_launcher():
+    """GNOME starts it in its shell's own service and moves it a moment later. Only what starts after that is moved with it."""
+    v1 = "4:memory:/user.slice\n1:name=systemd:" + SHELL[3:] + "0::/user.slice\n"
+    with home() as h:
+        group, naps = in_gnome(h)
+        # (never moved: another program of GNOME's started it, or there is no systemd to ask. Discord starts all the same)
+        for at, moves, waits in ((SHELL, True, 3), (LOGIN, True, 3), (v1, True, 3), (SHELL, False, 10), (SCOPE, True, 0),
+                                 ("0::/user.slice/user-1000.slice/session-2.scope\n", True, 0), ("", True, 0), (None, True, 0)):
+            for path in (group, naps, os.path.join(h.home, "moves")):
+                with contextlib.suppress(OSError):
+                    os.remove(path)
+            if at is not None:
+                write(group, at)
+            if moves:
+                write(os.path.join(h.home, "moves"), "")
+            rc, out = start(h)
+            errors = [line for line in out.splitlines() if "LD_PRELOAD" not in line]     # (the stand-in is no real library)
+            assert (rc, errors, said(h, "naps").count("nap")) == (0, [], waits), (at, rc, out, said(h, "naps"))
+            assert said(h) == (SCOPE if moves and waits else "none\n" if at is None else at), (at, said(h))
+
+
+def test_a_scan_starts_after_gnome_has_moved_the_launcher():
+    """It takes as much memory as Discord."""
+    with home() as h:
+        group, naps = in_gnome(h)
+        with open(h.launcher) as f:
+            text = f.read()
+        cli = write(os.path.join(h.home, "cli.py"), f"import sys\nwith open({group!r}) as f, open({h.home + '/ran'!r}, 'a') as out:\n"
+                    "    out.write(sys.argv[1] + ' ' + f.read())\n")
+        assert text.count(f"cli={h.conf['cli']}\n") == 1
+        write(h.launcher, text.replace(f"cli={h.conf['cli']}\n", f"cli={cli}\n"), 0o755)
+        discord, stamp, sh, update = (os.path.join(h.root, *p) for p in (("discord.json",), ("runtime", "stamp"), ("install.sh",),
+                                                                         ("update.json",)))
+
+        def ran(what, moves):
+            write(group, SHELL)
+            for name in ("naps", "ran", "moves"):
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(h.home, name))
+            if moves:
+                write(os.path.join(h.home, "moves"), "")
+            assert start(h)[0] == 0 and said(h) == (SCOPE if moves else SHELL), (what, said(h))
+            end = time.monotonic() + 20
+            while f"{what} " not in said(h, "ran") and time.monotonic() < end:   # (the check runs in the background)
+                time.sleep(0.05)
+            assert f"{what} {SCOPE if moves else SHELL}" in said(h, "ran"), (what, said(h, "ran"))
+            return said(h, "naps").count("nap")
+
+        write(discord, "{}")
+        write(update, '{"state": "staged"}')                # a new Cinder goes in, and scans Discord
+        assert ran("--apply-staged", True) == 3
+        write(update, "{}")
+        write(discord, '{"state": "ready"}')                # a new Discord goes in (scanned again when Cinder is another one)
+        assert ran("--discord-start", True) == 3
+        os.remove(discord)                                  # a look for updates, which scans a new Discord
+        assert ran("--update-check", True) == 3
+        write(discord, "{}")
+        os.remove(stamp)
+        assert ran("--scan-only", True) == 3
+        assert ran("--scan-only", False) == 10              # (never moved: half a second in all, not for each)
+        write(sh, f"echo \"--check-update $(cat '{group}')\" >>'{h.home}/ran'\n")
+        assert ran("--check-update", True) == 3
+
+
+def test_a_start_without_the_symbol_map_makes_it_again():
+    """Its stamp is there, so Discord and Cinder are the ones that were scanned."""
+    with home() as h:
+        made = {n: os.path.join(h.root, "runtime", n) for n in ("vp-symbols.json", "libcinder.so")}
+        cli = write(os.path.join(h.home, "cli.py"), f"import sys\nif sys.argv[1] != '--scan-only':\n    sys.exit()\n"
+                    f"open({h.home + '/ran'!r}, 'a').write('scan ')\nfor path in {list(made.values())!r}:\n    open(path, 'w').write('{{}}')\n")
+        with open(h.launcher) as f:
+            text = f.read()
+        write(h.launcher, text.replace(f"cli={h.conf['cli']}\n", f"cli={cli}\n"), 0o755)
+        assert start(h)[0] == 0 and "LD_PRELOAD=" in said(h) and said(h, "ran") == ""      # all there: no scan
+        for name, left in (("vp-symbols.json", None), ("vp-symbols.json", ""), ("libcinder.so", None)):
+            os.remove(made[name])
+            if left is not None:
+                write(made[name], left)
+            assert start(h)[0] == 0 and "LD_PRELOAD=" in said(h), (name, left)
+            assert said(h, "ran") == "scan " and os.path.getsize(made[name]), (name, left)
+            os.remove(os.path.join(h.home, "ran"))
+            assert start(h)[0] == 0 and said(h, "ran") == "", (name, left)                  # once
+
+
+def test_the_notice_of_a_start_without_cinder():
+    """The command first: not every desktop shows an entry's own menu. And with Cinder's icon."""
+    with home() as h:
+        write(os.path.join(h.root, "runtime", "stock"), linux.stamp(h.conf["phoenix"], h.conf["runtime"]) + "\nwhy\n")
+        assert start(h)[0] == 0
+        told = said(h, "notes")
+        assert told.startswith("-a Cinder -i dev.inimi.Cinder Discord started without Cinder why. "), told
+        assert "To try now: run " in told and told.index(" --retry") < told.index("right-click"), told
 
 
 def test_the_launcher_keeps_a_python_that_stays():

@@ -17,6 +17,6 @@ export async function checkFile(file, wanted) {
   } catch {
     return 'unreadable';
   }
-  // Nobody should delete a photo because they picked the wrong file. The right size with another content is no photo.
+  // An unrelated file can also have the expected size or a similar name. Neither result identifies the file.
   return file.size === wanted.size || file.name.toLowerCase().startsWith(base(wanted.name)) ? 'different' : 'other';
 }

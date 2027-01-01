@@ -84,7 +84,7 @@ def test_linux_has_a_page_of_its_own(tmp_path):
     text = read(release(str(tmp_path), names=(LINUX,)))
     linux = section(text, "Linux")
     assert "curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh" in linux and LINUX in linux
-    assert 'href="cinder-setup_1.2.10_all.deb"' in linux
+    assert linux.count('href="cinder-setup_1.2.10_all.deb"') == 1 and "Installer for Debian and Ubuntu" in linux
     assert "Download Cinder for Linux</h1>" in text and "Windows" not in text and "macOS" not in text and "Get-FileHash" not in text
 
 

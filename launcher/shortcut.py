@@ -2,6 +2,7 @@
 import contextlib
 import ctypes
 import errno
+import json
 import os
 import re
 import shutil
@@ -9,6 +10,7 @@ import stat
 import tempfile
 import uuid
 from ctypes import byref, c_int, c_long, c_uint32, c_void_p, c_wchar_p
+from typing import Optional
 
 PROGRAMS, DESKTOP = "A77F5D77-2E2B-44C3-A6A2-ABA601054A51", "B4BFCC3A-DB2C-424C-B029-7FE99A87C641"     # FOLDERID_Programs, FOLDERID_Desktop
 
@@ -157,23 +159,84 @@ def places():
     return [os.path.join(folder, f"{name}.lnk") for folder in folders if folder for name in names]
 
 
+def _recorded(home):
+    """Replace also keeps existing shortcuts under their own names. Use only its records, never a search for other icons."""
+    try:
+        with open(os.path.join(home, "install.json"), encoding="utf-8-sig") as file:
+            record = json.load(file)
+    except FileNotFoundError:
+        return
+    if not isinstance(record, dict) or record.get("mode") != "Replace" or not isinstance(record.get("takeover"), list):
+        return
+
+    saved = os.path.join(home, "takeover")
+    # Match install.ps1's Find-DiscordLinks. Its Programs can differ from the redirected Start menu.
+    roaming = os.environ.get("APPDATA")
+    folders = [known_folder(DESKTOP)]
+    if roaming:
+        programs = os.path.join(roaming, "Microsoft", "Windows", "Start Menu", "Programs")
+        folders.extend([programs, os.path.join(programs, "Discord Inc"), os.path.join(programs, "Startup"),
+                        os.path.join(roaming, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar")])
+    allowed = {os.path.normcase(f) for f in folders if f and os.path.isabs(f)}
+    for entry in record["takeover"]:
+        if not isinstance(entry, dict) or entry.get("kind") != "shortcut" or entry.get("created"):
+            continue
+        path, backup = entry.get("path"), entry.get("backup")
+        if not isinstance(path, str) or not isinstance(backup, str):
+            continue
+        if not all("\0" not in p and p.lower().endswith(".lnk") and ":" not in os.path.basename(p) for p in (path, backup)):
+            continue
+        if os.path.normcase(os.path.dirname(path)) in allowed and os.path.normcase(os.path.dirname(backup)) == os.path.normcase(saved):
+            yield path, backup
+
+
+def _plain(path, kind):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return kind(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400   # FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def open_app_again(home, where=None, read=read, write=move):
     """An update renames app to app.prev. When somebody clicks a shortcut while there is no app, Windows finds Cinder.exe in
-    app.prev and writes that into the shortcut, which then opens nothing once app.prev is deleted. Each one in where (places())
+    app.prev and writes that into the shortcut, which then opens nothing once app.prev is deleted. Each listed or recorded shortcut
     that opens exactly HOME's app.prev\\Cinder.exe opens app\\Cinder.exe again; no other is changed. Returns [(path, why)] for
     those that still open app.prev, or that can't be read now (in use, say) and so could: app.prev is not deleted then."""
     exe, prev = (os.path.join(home, folder, "Cinder.exe") for folder in ("app", "app.prev"))
     left = []
-    for path in places() if where is None else where:
-        if os.path.islink(path) or not os.path.isfile(path):
-            continue
+    if where is None:
+        known: dict[str, tuple[str, Optional[str]]] = {os.path.normcase(p): (p, None) for p in places()}
         try:
+            for path, backup in _recorded(home):
+                known.setdefault(os.path.normcase(path), (path, backup))
+        except (OSError, ValueError) as e:
+            # Try the usual icons even when the record is busy. Keep app.prev for the ones we could not check.
+            left.append(("Recorded shortcuts", f"can't be read: {e}"))
+        candidates = known.values()
+    else:
+        candidates = ((path, None) for path in where)
+    for path, backup in candidates:
+        try:
+            if backup:
+                if not _plain(os.path.dirname(path), stat.S_ISDIR) or not _plain(path, stat.S_ISREG):
+                    continue
+            elif os.path.islink(path) or not os.path.isfile(path):
+                continue
             was = _bytes(path)
             if os.path.normcase(os.path.abspath(read(path)["target"])) != os.path.normcase(os.path.abspath(prev)):
                 continue
+            if backup and not (_plain(os.path.dirname(backup), stat.S_ISDIR) and _plain(backup, stat.S_ISREG)):
+                left.append((path, "the shortcut backup is missing or not a plain file"))
+                continue
         except OSError as e:
-            if os.path.isfile(path):    # (else it is gone since)
-                left.append((path, f"can't be read: {e}"))
+            # A link deleted during the read needs no repair. If its state is still unknown, keep the old copy.
+            try:
+                if not (_plain(path, stat.S_ISREG) if backup else os.path.isfile(path)):
+                    continue
+            except OSError:
+                pass
+            left.append((path, f"can't be read: {e}"))
             continue
         if not os.path.isfile(exe):
             left.append((path, f"{exe} is not there"))

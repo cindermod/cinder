@@ -8,7 +8,12 @@
 #include "core/smolstr.h"
 #include "core/symbols.h"
 #include "core/log.h"
-#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
+#include "core/hook_batch.h"
+#include "core/smolstr_status.h"
+
+static void (*failed)() = nullptr;
+MH_STATUS cinder_enable_hook(void* target, const char*) { return MH_EnableHook(target); }
+void cinder_hooks_when_out(void*, void (*fn)()) { failed = fn; }
 
 static bool g_main = false, g_alt = false;
 static int g_hooks = 0;
@@ -43,5 +48,13 @@ int main(int, char** argv) {
     check("gives it the text's length", !made || s[0] == 6);
     bool filter = cinder_smolstr_filter([](const char*, size_t, std::string&) { return false; });
     check("filters hook smolstr_new only", filter == g_main && g_hooks == (g_main ? 1 : 0));
+    check("filter availability follows registration", cinder_smolstr_filters_ready() == g_main);
+    check("a queued filter watches for failure", (failed != nullptr) == g_main);
+    if (failed) {
+        failed();
+        check("failed formatter stays disabled", !cinder_smolstr_filters_ready());
+        check("new registrations see the failure", !cinder_smolstr_filter([](const char*, size_t, std::string&) { return false; }));
+        check("plain text still works", cinder_smolstr_make(s, "copy", 4) && s[0] == 4);
+    }
     return g_fail ? 1 : 0;
 }

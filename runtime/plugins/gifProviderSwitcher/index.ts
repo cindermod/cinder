@@ -26,15 +26,17 @@
 // Cinder: the provider selector in the picker (only in the plugin's settings). The /tenor command
 // is in command.tsx.
 
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, migratePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { hostHas } from "cinder/host";
 
-import { tenorCommand } from "./command";
+import { dismissResults, resultSession, tenorCommand, watchLogin } from "./command";
 import * as GiphyProvider from "./giphy";
 import * as TenorProvider from "./tenor";
+
+let unsubscribe: (() => void) | undefined;
 
 export interface DiscordGif {
     id: string;
@@ -56,18 +58,18 @@ const logger = new Logger("GifProviderSwitcher");
 const N = (globalThis as any).__native;
 const WAIT_MS = 4000;
 
-let cachedCategories: TrendingCategoriesData | null = null;
+let cachedCategories: { session: object; locale: string; data: TrendingCategoriesData; } | null = null;
 
 const settings = definePluginSettings({
     provider: {
         type: OptionType.SELECT,
-        description: "The provider to use, in the GIF picker and for /tenor",
+        description: "Provider for the GIF picker. The /tenor command uses Giphy when selected and Tenor otherwise.",
         options: [
             { label: "Tenor", value: "tenor", default: true },
             { label: "Giphy", value: "giphy" },
             { label: "Klipy", value: "klipy" },
         ] as const,
-        onChange: () => { cachedCategories = null; }
+        onChange: () => { cachedCategories = null; dismissResults(); }
     }
 });
 
@@ -97,6 +99,8 @@ const formatsSeen = new Set<string>();
 export async function replacement(route: string, path: string, body: any): Promise<any> {
     const p = provider();
     if (!p) return undefined;
+    const session = resultSession();
+    const current = () => session === resultSession() && p === provider();
     const q = params(path);
     if (!formatsSeen.has(q.mediaFormat)) {
         formatsSeen.add(q.mediaFormat);
@@ -106,18 +110,25 @@ export async function replacement(route: string, path: string, body: any): Promi
         case "GET /gifs/search": {
             // No search text seen (it is not in the path Cinder gets): Discord's results stay.
             const query = q.get("q");
-            return query ? p.search(query, q.limit, q.mediaFormat, q.locale) : undefined;
+            const results = query && await p.search(query, q.limit, q.mediaFormat, q.locale);
+            return query && current() ? results : undefined;
         }
         case "GET /gifs/suggest": {
             const query = q.get("q");
-            return query ? p.searchSuggestions(query, q.locale) : undefined;
+            const results = query && await p.searchSuggestions(query, q.locale);
+            return query && current() ? results : undefined;
         }
-        case "GET /gifs/trending-gifs":
-            return p.getTrending(q.limit, q.mediaFormat, q.locale);
+        case "GET /gifs/trending-gifs": {
+            const results = await p.getTrending(q.limit, q.mediaFormat, q.locale);
+            return current() ? results : undefined;
+        }
         case "GET /gifs/trending": {
-            cachedCategories ??= await p.getCategories(q.locale);
-            if (!cachedCategories) return undefined;
-            const { trendingCategories, trendingGIFPreview } = cachedCategories;
+            if (cachedCategories?.session !== session || cachedCategories.locale !== q.locale) {
+                const data = await p.getCategories(q.locale);
+                if (!data || !current()) return undefined;
+                cachedCategories = { session, locale: q.locale, data };
+            }
+            const { trendingCategories, trendingGIFPreview } = cachedCategories.data;
             const first = Array.isArray(body?.gifs) && body.gifs[0] ? body.gifs[0] : {};
             return {
                 ...(body && typeof body === "object" ? body : {}),
@@ -161,6 +172,7 @@ function handle(body: any, req: { route: string, path: string, method: string; }
     return asked.then(told, () => { logger.warn("provider request failed"); return undefined; });
 }
 
+migratePluginSettings("GifProviderSwitcher", "TenorGifSearch");
 export default definePlugin({
     name: "GifProviderSwitcher",
     description: "Allows you to use Tenor or Giphy GIF search instead of Klipy",
@@ -194,7 +206,18 @@ export default definePlugin({
         },
     },
 
+    start() {
+        unsubscribe = watchLogin();
+    },
+
+    flux: {
+        READY: dismissResults,
+        RESUMED: dismissResults,
+    },
+
     stop() {
+        unsubscribe?.();
+        unsubscribe = undefined;
         cachedCategories = null;
     },
 });

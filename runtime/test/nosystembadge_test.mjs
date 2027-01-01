@@ -26,7 +26,7 @@ check("native side registered under the plugin's name",
      /constexpr char kPlugin\[\] = "NoSystemBadge";/.test(native)], [true, true, true]);
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 check("tray_icon_load: looked up by the plugin and declared for the patcher",
-    [native.includes('cinder_symbol_opt("tray_icon_load")'), decls.includes('("tray_icon_load", "w", "")')], [true, true]);
+    [native.includes('cinder_symbol_opt("tray_icon_load")'), decls.includes('("tray_icon_load", "wl", "")')], [true, true]);
 
 // Taskbar: the shell's SetOverlayIcon (vtable slot 18), found from a TaskbarList Cinder makes and releases.
 check("SetOverlayIcon is slot 18 of ITaskbarList3", /constexpr size_t kSetOverlayIconSlot = 18;/.test(native), true);
@@ -37,8 +37,10 @@ check("hooked when first on: at startup (at most 2 s) or from start()",
     [/if \(cinder_plugin_enabled\(kPlugin, false\)\) run_taskbar\(false, kHookWaitMs\);/.test(native), /constexpr DWORD kHookWaitMs = 2000;/.test(native),
      /run_taskbar\(true, 0\);/.test(native), /if \(!g_hook_tried\) \{\s*g_hook_tried = true;\s*hook_from\(tb\);/.test(native), /INFINITE/.test(native)],
     [true, true, true, true, false]);
-check("only an overlay with an icon is changed, to none, while the plugin is on",
-    /if \(icon && cinder_plugin_enabled\(kPlugin, false\)\) \{[^}]*return g_overlay_orig\(self, hwnd, nullptr, nullptr\);/.test(native), true);
+const icons = fs.readFileSync(path.join(R, "ui/theme_icons.cpp"), "utf8").replace(/\r/g, "");
+check("only an overlay with an icon is changed, to none, while the plugin is on, also when a theme has a badge",
+    [/const bool hidden = icon && cinder_plugin_enabled\(kPlugin, false\);/.test(native), /return theme_icons_overlay\(self, hwnd, icon, description, hidden, g_overlay_orig\);/.test(native),
+     /if \(!icon \|\| hidden\) return orig\(self, hwnd, nullptr, /.test(icons)], [true, true, true]);
 check("an apartment-threaded TaskbarList (the object, not a COM proxy), its method in explorerframe.dll and pinned",
     [/CoInitializeEx\(nullptr, COINIT_APARTMENTTHREADED\)/.test(native), !/COINIT_MULTITHREADED/.test(native),
      /_wcsicmp\(base, L"explorerframe\.dll"\) != 0/.test(native), /GET_MODULE_HANDLE_EX_FLAG_PIN/.test(native)], [true, true, true, true]);
@@ -47,7 +49,7 @@ check("clearing sets the overlay of Phoenix's windows to none",
 
 // Tray: state 1 (unread) -> 0 (plain) in the stub's saved rdx (core/prehook.cpp: entry_rsp - 0x10).
 check("only state 1 changes, to 0",
-    [/if \(\(rdx & 0xff\) != 1 \|\| !cinder_plugin_enabled\(kPlugin, false\)\) return;/.test(native),
+    [/const bool plain = \(rdx & 0xff\) == 1 && cinder_plugin_enabled\(kPlugin, false\);[\s\S]{0,160}if \(!plain\) return;/.test(native),
      /uintptr_t\* saved = \(uintptr_t\*\)\(entry_rsp - 0x10\);/.test(native), /\*saved &= ~\(uintptr_t\)0xff;/.test(native)],
     [true, true, true]);
 const pre = fs.readFileSync(path.join(R, "core/prehook.cpp"), "utf8");

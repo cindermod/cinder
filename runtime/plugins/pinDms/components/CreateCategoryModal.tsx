@@ -9,9 +9,9 @@
 
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
-import { Modal, openModal, TextInput, useMemo, useState } from "@webpack/common";
+import { Modal, TextInput, useMemo, useState } from "@webpack/common";
 
-import { syncPins } from "..";
+import { editorAction, openPinModal, syncPins } from "..";
 import { DEFAULT_COLOR, SWATCHES } from "../constants";
 import { categoryLen, createCategory, getCategory } from "../data";
 
@@ -47,6 +47,18 @@ function ColorPickerWithSwatches({ colors, value, onChange }: { colors: number[]
 
     return (
         <div style={{ display: "flex", flexDirection: "row", gap: 12, alignItems: "center" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, width: 110 }}>
+                <div style={{ height: 24, borderRadius: 4, background: hex(value) }} />
+                <TextInput
+                    value={custom}
+                    placeholder="#rrggbb"
+                    onChange={(v: string) => {
+                        setCustom(v);
+                        const m = /^#?([0-9a-f]{6})$/i.exec(v.trim());
+                        if (m) onChange(parseInt(m[1], 16));
+                    }}
+                />
+            </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {rows.map(row => (
                     <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>
@@ -61,18 +73,6 @@ function ColorPickerWithSwatches({ colors, value, onChange }: { colors: number[]
                     </div>
                 ))}
             </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, width: 110 }}>
-                <div style={{ height: 24, borderRadius: 4, background: hex(value) }} />
-                <TextInput
-                    value={custom}
-                    placeholder="#rrggbb"
-                    onChange={(v: string) => {
-                        setCustom(v);
-                        const m = /^#?([0-9a-f]{6})$/i.exec(v.trim());
-                        if (m) onChange(parseInt(m[1], 16));
-                    }}
-                />
-            </div>
         </div>
     );
 }
@@ -84,7 +84,8 @@ export function NewCategoryModal({ categoryId, modalProps, initialChannelId }: P
     const [name, setName] = useState(category.name);
     const [color, setColor] = useState(category.color);
 
-    const onSave = () => {
+    const onSave = editorAction(() => {
+        modalProps.onClose();
         category.name = name;
         category.color = color;
 
@@ -92,9 +93,7 @@ export function NewCategoryModal({ categoryId, modalProps, initialChannelId }: P
             createCategory(category);
         }
         syncPins(false);
-
-        modalProps.onClose();
-    };
+    });
 
     return (
         <Modal
@@ -129,4 +128,4 @@ export function NewCategoryModal({ categoryId, modalProps, initialChannelId }: P
 }
 
 export const openCategoryModal = (categoryId: string | null, channelId: string | null) =>
-    openModal(modalProps => <NewCategoryModal categoryId={categoryId} modalProps={modalProps} initialChannelId={channelId} />);
+    openPinModal(modalProps => <NewCategoryModal categoryId={categoryId} modalProps={modalProps} initialChannelId={channelId} />);

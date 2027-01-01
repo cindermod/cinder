@@ -25,6 +25,7 @@ openModal(() => C.h("div", null,
     C.h(Button, { variant: "primary" }, "No click")));
 await settle();
 check("at rest", ["Copy", "Save", "Off", "Own colour", "No click"].map(bg), ["#4e5058", "#5865f2", "#5865f2", "#123456", "#5865f2"]);
+check("the text is in the middle, also of a full-width button", ["Copy", "Save", "Off"].map(l => find(l).st.center), [1, 1, 1]);
 check("which ones watch the mouse", ["Copy", "Save", "Off", "Own colour", "No click"].map(l => find(l).hv ?? 0), [1, 1, 0, 0, 0]);
 
 C.uiClick(find("Copy").click, 3);

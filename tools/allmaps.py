@@ -62,6 +62,7 @@ import mapshape  # noqa: E402
 import mapverify  # noqa: E402
 import discord_manifests as dm  # noqa: E402
 import buildinfo  # noqa: E402
+import map_notes  # noqa: E402
 import mapapply  # noqa: E402
 from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, a_person_is_here, new_run, put, runs, size_of, write_own  # noqa: E402
 from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
@@ -541,7 +542,7 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
     t.update(result="made" if good else "experimental", why="" if good else m["checks"]["static"],
              symbols=len(m["symbols"]), fields=len(m["fields"]), missing=mapimpact.missing(m), signed=False)
     t["lacks"] = {feature: x._asdict() for feature, x in mapneeds.missing(m).items()}
-    t["notes"] += mapneeds.excepted(m)
+    t["notes"] += mapneeds.excepted(m) + map_notes.extras_off(m)
     if old:
         change = mapimpact.compare(m, old)
         touches = mapimpact.plugins(change["lost"] + change["fields_lost"], t["platform"], plugin_index)

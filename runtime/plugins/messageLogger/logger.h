@@ -63,21 +63,25 @@ std::string msglog_clear_history(const std::string& id, bool can_remove = true);
 // "Clear Message Log" shows when there are any).
 std::vector<std::string> msglog_history_ids(const std::string& channel_id);
 // The user is deleting this message (seen in the outgoing REST request). Phoenix drops its own
-// copy when the request succeeds, so the gateway's MESSAGE_DELETE is turned into a MESSAGE_CREATE
-// that adds the message back, marked deleted, instead of a MESSAGE_UPDATE of a message it no
-// longer has.
+// copy when the request succeeds. Where native.cpp can stop that (msglog_set_keeps_own), the message
+// stays in its place and the gateway's MESSAGE_DELETE becomes a MESSAGE_UPDATE like anyone's. Elsewhere
+// it becomes a MESSAGE_CREATE that adds the message back, marked deleted, but as the newest one.
 void msglog_mark_own_delete(const std::string& id);
+void msglog_set_keeps_own(bool on);
+// Phoenix is about to drop its copy of a message the user deleted: whether it must keep it, because it is
+// logged. The gateway's MESSAGE_DELETE can come before or after this.
+bool msglog_keep_own(const std::string& id);
 // Messages Phoenix loaded over REST (channel history): cached like gateway messages, so their
-// deletes and edits are logged too (Vencord's logger sees every message in MessageStore).
-void msglog_remember(const nlohmann::json& messages);
+// deletes and edits are logged too (Vencord's logger sees every message in MessageStore). direct: from a DM or a group.
+void msglog_remember(const nlohmann::json& messages, bool direct = false);
 // Messages of a channel with logged history, for drawing it (index.tsx's message accessory):
 // JSON {id: {edits: [{content, timestamp}], deleted, label}}. edits is empty where the
 // editsInContent fallback already wrote them into the content; label: draw "deleted" (the paint
 // hook's red is not in the content and the highlight is on).
 std::string msglog_entries_json(const std::string& channel_id);
 // Changes whenever msglog_entries_json may give something else than before, for any channel. A message being logged
-// without a history doesn't change it.
-std::string msglog_entries_version();
+// without a history doesn't change it. channel_id: the one on screen that asks; its messages are among the last to be forgotten.
+std::string msglog_entries_version(const std::string& channel_id = {});
 // Outgoing message bodies (PATCH /channels/:id/messages/:id, POST /channels/:id/messages): if the
 // content holds text Cinder wrote into a message (the fallback's history prefix, or a whole
 // rewritten content), exactly that is taken out. Returns the new JSON body, "" to leave it alone.

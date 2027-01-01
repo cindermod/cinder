@@ -1,6 +1,6 @@
 """phxpatch._picker (runtime/ui/composer.cpp): Enter and the arrow keys in the message box's picker.
 
-On code made up here in the shape of 2.0.101989's and 2.0.101321's: that they are found, and what is
+On code made up here in the shape of 2.0.101989's, 2.0.101321's and 2.0.102307's: that they are found, and what is
 refused. The real builds are checked by test_build_scans.py. Run with `python -m pytest patcher/tests`
 or `python patcher/tests/test_picker.py`.
 """
@@ -13,6 +13,7 @@ import phxpatch as P  # noqa: E402
 
 I = namedtuple("I", "address mnemonic op_str")
 SEND, CLASSIFY, COMMIT, ENTER, MOVE, MENTION, USABLE, OTHER, FAR = range(0x1000, 0xa000, 0x1000)
+ROW = 0xb000
 THUNKS = 0xa000               # one `jmp` per table entry, 16 bytes apart
 TABLE, BASE = 0x20040, 0x140000000
 CALLS_BOTH = [f"call {COMMIT:#x}", f"call {CLASSIFY:#x}", "ret"]
@@ -42,6 +43,23 @@ def enter_321(s=0x7d0):
             f"mov qword ptr [r15 + {s:#x}], 2", f"call {OTHER:#x}", f"call {OTHER:#x}", "ret"]
 
 
+def enter_307(s=0x9f8):
+    """The row and whether it is usable come from two functions that get the state's address."""
+    return ["mov rbx, rcx", f"cmp dword ptr [rcx + {s:#x}], 2", "je 0x4200", f"lea r14, [rbx + {s:#x}]",
+            "mov rcx, r14", f"call {ROW:#x}", "mov rdx, rax", f"call {OTHER:#x}",
+            "cmp qword ptr [r14], 2", "je 0x4200", "mov rcx, r14", f"call {USABLE:#x}", "test rax, rax", "je 0x4180",
+            f"call {COMMIT:#x}", "ret", f"call {OTHER:#x}", "mov qword ptr [r14], 2", f"call {OTHER:#x}",
+            "call qword ptr [rip + 0x100]", "ret"]
+
+
+ROW_307 = ["mov rdx, qword ptr [rcx + 0xa8]", "xor eax, eax", "cmp rdx, qword ptr [rcx + 0x48]", f"jae {ROW + 10:#x}",
+           "cmp byte ptr [rcx + 0xb4], 0", f"je {ROW + 10:#x}", "mov rcx, qword ptr [rcx + 0x40]", "imul rdx, rdx, 0x130",
+           "lea r8, [rcx + rdx]", "cmovne rax, r8", "ret"]
+USABLE_307 = ["mov rdx, qword ptr [rcx + 0xa8]", "cmp byte ptr [rcx + 0xb4], 1", f"jne {USABLE + 8:#x}",
+              "cmp rdx, qword ptr [rcx + 0x48]", f"jae {USABLE + 8:#x}", "mov rcx, qword ptr [rcx + 0x40]", "setne al", "ret",
+              "xor eax, eax", "ret"]
+
+
 def move(s=0x980):
     return [f"cmp dword ptr [rcx + {s:#x}], 2", "jne 0x5010", "ret", "mov r12, rcx",
             f"mov r9, qword ptr [r12 + {s + 0xa8:#x}]", f"cmp dword ptr [r12 + {s + 0xb0:#x}], 2", "ret"]
@@ -54,6 +72,10 @@ def build(s=0x980, enter=enter):
         USABLE: ["mov rax, qword ptr [rcx + 0xa8]", "cmp rax, qword ptr [rcx + 0x48]", "jae 0x7020", "ret"],
         OTHER: ["ret"], FAR: ["ret"],
     }
+
+
+def build_307():
+    return {**build(0x9f8, enter_307), ROW: ROW_307, USABLE: USABLE_307}
 
 
 ENTRIES = [OTHER, OTHER, OTHER, OTHER, OTHER, MOVE, ENTER, OTHER, MENTION, OTHER]
@@ -73,8 +95,8 @@ class Image:
         data = bytearray(0x21000)
         for f, lines in funcs.items():
             for k, line in enumerate(lines):
-                if line.startswith("mov qword ptr [") and line.endswith("], 2"):
-                    data[f + 0x100 + 0x10 * k:f + 0x108 + 0x10 * k] = struct.pack("<II", int(line.split("+ ")[1][:-4], 16), 2)
+                if line.startswith("cmp dword ptr [") and line.endswith("], 2"):
+                    data[f + 0x100 + 0x10 * k:f + 0x105 + 0x10 * k] = struct.pack("<IB", int(line.split("+ ")[1][:-4], 16), 2)
         for i, fn in enumerate(entries):
             at = THUNKS + 0x10 * i
             data[at - 1] = 0xcc
@@ -138,6 +160,30 @@ def test_found():
     assert picker(build(0x7d0, enter_321)) == {"enter": ENTER, "move": MOVE, "state": 0x7d0, "index": 0x878, "kind": 0x880}
 
 
+def test_found_on_307():
+    want = {"enter": ENTER, "move": MOVE, "state": 0x9f8, "index": 0xaa0, "kind": 0xaa8}
+    assert picker(build_307()) == want
+    assert picker(build_307(), entries=ENTRIES[2:] + [OTHER, OTHER]) == want
+
+
+def test_307_refusals():
+    def but(f, old, new):
+        funcs = build_307()
+        assert old in funcs[f], old
+        return {**funcs, f: [new if line == old else line for line in funcs[f]]}
+    no = "picker_enter: expected 1, found 0"
+    for f in (ROW, USABLE):    # each has to answer 0 for an index past the rows, before it reads them
+        refused(no, but(f, "cmp rdx, qword ptr [rcx + 0x48]", "cmp rdx, qword ptr [rcx + 0x50]"))
+        refused(no, but(f, "mov rdx, qword ptr [rcx + 0xa8]", "mov rdx, qword ptr [rcx + 0xa0]"))
+        refused(no, but(f, "xor eax, eax", "mov al, 1"))
+    refused(no, but(ROW, f"jae {ROW + 10:#x}", "nop"))
+    refused(no, but(USABLE, f"jae {USABLE + 8:#x}", f"jae {USABLE + 5:#x}"))
+    refused(no, but(ENTER, "test rax, rax", "test al, al"))
+    refused(no, but(ENTER, "je 0x4180", "jne 0x4180"))
+    refused(no, but(ENTER, "mov qword ptr [r14], 2", "mov qword ptr [r14], 1"))
+    refused(no, but(ENTER, "call qword ptr [rip + 0x100]", "nop"))
+
+
 def test_pane_send():
     refused("picker: pane_send: expected 1, found 0", {**build(), SEND: send()[:-3] + [f"call {CLASSIFY:#x}", "ret"]})
     refused("picker: pane_send: expected 1, found 2", {**build(), FAR: CALLS_BOTH})
@@ -171,7 +217,7 @@ def test_the_hooks_pass_on_the_registers_only():
 
 
 def test_the_table():
-    refused("the table with picker_enter as entry 6: expected 1, found 0", build(), read_at=TABLE + 8)
+    refused("the table with picker_enter as entry 6 or 4: expected 1, found 0", build(), read_at=TABLE + 8)
     refused("does not compare 0xa30 with '@'", build(), entries=ENTRIES[:8] + [OTHER, OTHER])
     refused("does not move the picker's highlighted row", build(), entries=ENTRIES[:5] + [OTHER] + ENTRIES[6:])
     refused("does not move the picker's highlighted row", changed(MOVE, "mov r9, qword ptr [r12 + 0xa28]", "mov r9, qword ptr [r12 + 0xa20]"))

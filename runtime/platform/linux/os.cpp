@@ -245,7 +245,7 @@ Curl& curl() {
 
 size_t on_body(char* p, size_t sz, size_t n, void* ud) {
     auto* r = (FetchResult*)ud;
-    if (r->body.size() + sz * n > (64u << 20)) { r->error = "response too large"; return 0; }
+    if (r->body.size() + sz * n > r->most) { r->error = "response too large"; return 0; }
     r->body.append(p, sz * n);
     return sz * n;
 }
@@ -278,8 +278,9 @@ int cinder_fetch_stall_s = 60;
 namespace {
 
 FetchResult run(const std::string& method, const std::string& url,
-                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
+                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow, size_t most) {
     FetchResult r;
+    r.most = most;
     if (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0) { r.error = "only http(s)"; return r; }
     Curl& c = curl();
     if (!c.ok) { r.error = "libcurl not available"; return r; }
@@ -346,16 +347,17 @@ FetchResult run(const std::string& method, const std::string& url,
 
 namespace {
 void start(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
-           std::string body, std::function<void(FetchResult)> done, bool follow) {
+           std::string body, std::function<void(FetchResult)> done, bool follow, size_t most = 64u << 20) {
     struct Job {
         std::string method, url, body;
         std::vector<std::pair<std::string, std::string>> headers;
         std::function<void(FetchResult)> done;
         bool follow;
+        size_t most;
     };
-    auto j = std::make_shared<Job>(Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done), follow});
+    auto j = std::make_shared<Job>(Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done), follow, most});
     try {
-        std::thread([j] { j->done(run(j->method, j->url, j->headers, j->body, j->follow)); }).detach();
+        std::thread([j] { j->done(run(j->method, j->url, j->headers, j->body, j->follow, j->most)); }).detach();
     } catch (...) {
         FetchResult r;
         r.error = "no thread";
@@ -367,6 +369,9 @@ void start(std::string method, std::string url, std::vector<std::pair<std::strin
 void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                   std::string body, std::function<void(FetchResult)> done) {
     start(std::move(method), std::move(url), std::move(headers), std::move(body), std::move(done), true);
+}
+void cinder_fetch_limited(std::string url, size_t most, std::function<void(FetchResult)> done) {
+    start("GET", std::move(url), {}, "", std::move(done), true, most);
 }
 void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                               std::string body, std::function<void(FetchResult)> done) {

@@ -15,9 +15,9 @@ const C = bootCinder({
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
     composerAtEnter: () => true, pluginEnabled: n => !off.has(n),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-});
-const [SilentModule] = await bundle(["plugins/silentMessageToggle/index.tsx", "plugins/noReplyMention/index.tsx",
-    "plugins/silentTyping/index.tsx", "plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
+}, { allowErrors: /executing command "silenttype" \(a text\)$/ });
+const [SilentModule, NoReplyModule, SilentTypingModule, , { FluxDispatcher }] = await bundle(["plugins/silentMessageToggle/index.tsx", "plugins/noReplyMention/index.tsx",
+    "plugins/silentTyping/index.tsx", "plugins/anonymiseFileNames/index.ts", "@webpack/common"], { imports: BOOT_IMPORTS });
 const Silent = SilentModule.default;
 C.sync();
 
@@ -179,7 +179,68 @@ enter("answer", "6"); now += 60000;
 check("NoReplyMention: a reply with a file and a text doesn't ping", pings(post(body("answer", reply(FILE)), "6")), false);
 check("... a reply with only a file doesn't either", pings(post(body("", reply(FILE)), "6")), false);
 
+const replySettings = NoReplyModule.default.settings.store;
+replySettings.userList = "8800000000000000012";
+check("one author ID is not a prefix match", pings(post(body("prefix", reply()), "6")), false);
+replySettings.userList = "880000000000000002, 880000000000000001";
+check("a listed author may receive an enabled ping", pings(post(body("listed", reply()), "6")), true);
+const quietReply = extra => reply({ ...extra, allowed_mentions: { parse: ["users"], replied_user: false } });
+enter("silent reply", "6");
+check("the user explicitly turned the ping off", pings(post(body("silent reply", quietReply()), "6")), false);
+enter("quiet with file", "6"); now += 60000;
+check("an upload with a caption keeps the ping off", pings(post(body("quiet with file", quietReply(FILE)), "6")), false);
+check("a file by itself keeps the ping off", pings(post(body("", quietReply(FILE)), "6")), false);
+replySettings.shouldPingListed = false;
+replySettings.userList = "";
+check("the opposite list mode also respects a silent reply", pings(post(body("silent", quietReply()), "6")), false);
+
+C.flux("GUILD_CREATE", JSON.stringify({ d: { id: "80", channels: [{ id: "6", type: 0 }] } }));
+C.flux("GUILD_MEMBER_UPDATE", JSON.stringify({ d: { guild_id: "80", user: { id: "880000000000000001" }, roles: ["880000000000000003"] } }));
+replySettings.shouldPingListed = true;
+replySettings.roleList = "8800000000000000039";
+check("one role ID is not a prefix match", pings(post(body("role prefix", reply()), "6")), false);
+replySettings.roleList = "880000000000000004\n880000000000000003";
+check("exact role ID on another line", pings(post(body("listed role", reply()), "6")), true);
+check("a listed role cannot re-enable a ping", pings(post(body("quiet role", quietReply()), "6")), false);
+
 // SilentTyping: the typing request itself is blocked, whatever is sent.
 check("SilentTyping: blocked", C.http("block:POST /channels/:id/typing", "/channels/6/typing", 0, ""), "BLOCK");
+const typing = SilentTypingModule.default.settings.store;
+const typingBlocked = id => C.http("block:POST /channels/:id/typing", `/channels/${id}/typing`, 0, "");
+typing.showTypingIn = "8800000000000000012,  880000000000000003  ,";
+check("SilentTyping: no partial match", typingBlocked("880000000000000001"), "BLOCK");
+check("SilentTyping: both whole IDs pass despite spaces", [typingBlocked("8800000000000000012"), typingBlocked("880000000000000003")], ["", ""]);
+typing.showTypingIn = "";
+const signIn = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
+signIn("1");
+const oldClick = button("55").props.onClick;
+click("50");
+enter("same text", "50");
+click("51");
+slot(["again.png"], "51");
+click("51");
+const retry = body("retry");
+click("52");
+check("first send is silent", silent(post(retry, "52")), true);
+click("53");
+signIn("1");
+check("the same account keeps its toggle", isOn("53"), true);
+signIn("2");
+check("another account starts with a fresh toggle", isOn("53"), false);
+oldClick();
+check("a queued click belongs to its original account", isOn("55"), false);
+check("the same text does not reuse an old Enter", silent(post(body("same text"), "50")), false);
+check("the same file name does not reuse an old upload", silent(post(body("", files(["again.png"])), "51")), false);
+check("the same nonce cannot inherit another account's choice", silent(post({ ...retry, flags: 0 }, "52")), false);
+
+// A malformed privacy command is consumed, leaves typing hidden and explains the error privately.
+const feedback = [];
+FluxDispatcher.subscribe("MESSAGE_CREATE", ({ message }) => feedback.push(message));
+typing.isEnabled = true;
+check("SilentTyping: typo consumed", C.runCommand("/silenttype value:treu", "6"), true);
+await new Promise(resolve => setImmediate(resolve));
+check("SilentTyping: typo leaves typing hidden", [typing.isEnabled, typingBlocked("6")], [true, "BLOCK"]);
+check("SilentTyping: private help", [feedback.length, feedback[0]?.channel_id, feedback[0]?.flags, /true.*false/.test(feedback[0]?.content ?? "")],
+    [1, "6", 64, true]);
 Date.now = realNow;
 done();

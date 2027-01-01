@@ -119,6 +119,20 @@ def test_the_date_in_the_program(tmp_path):
     assert discord_end.build_time(str(tmp_path / "gone.exe")) == 0
 
 
+def test_cached_start_defers_date_readers():
+    # The test runner already imports these modules. Check the launcher source
+    # instead of relying on the contents of sys.modules at this point.
+    import ast
+
+    for module in (cinder, discord_end):
+        filename = module.__file__
+        assert filename
+        tree = ast.parse(Path(filename).read_text(encoding="utf-8"))
+        imports = {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
+        imports.update(node.module for node in tree.body if isinstance(node, ast.ImportFrom) and node.module is not None)
+        assert not {"calendar", "mmap"} & imports
+
+
 def test_windows_and_linux_read_the_same_date():
     import linux_discord
     assert (discord_end.RELEASE.pattern, discord_end.DEV.pattern) == (linux_discord.RELEASE.pattern, linux_discord.DEV.pattern)
@@ -323,6 +337,7 @@ def test_after_the_end_discords_own_app_is_offered_once(pc):
     pc.round(3600)
     assert cinder.ask_too_old(pc.a, pc.now) and pc.opened == [str(pc.own / "phoenix-2.0.7")] and len(pc.windows) == 1
     assert "doesn't support the new one yet" in pc.windows[0] and "date and time" not in pc.windows[0]
+    assert "discord.com/app" in pc.windows[0]
     pc.now += 60
     assert cinder.without_cinder(pc.a) and len(pc.windows) == 1         # the next start: no question
     pc.now += 2 * 3600

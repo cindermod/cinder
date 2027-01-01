@@ -39,6 +39,8 @@ export interface CommandContext {
     channel: Channel;
     /** Not there in a private chat. */
     guild?: Guild;
+    /** Supplied during execution. Check after awaiting a reply, before acting on it. */
+    isCurrent?(): boolean;
 }
 /** What `execute` gives back to be sent. */
 export interface CommandReturnValue {

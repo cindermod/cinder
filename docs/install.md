@@ -152,7 +152,8 @@ The installer with `--yes` stops there and shows the command to run.
   Discord for it. If a new release doesn't work, the one before comes back and Discord opens with that.
 - To be asked first, turn **Automatically update** off, or run `cinder --updates notify` in a terminal: Cinder then tells you about a new
   release and waits. `cinder --updates auto` turns it on again. `cinder --updates off` stops looking, and the Updater page then
-  can't update either. What you chose stays, also after an update. If Cinder can't read its settings file, it asks.
+  can't update either (`cinder --update-now` in a terminal can). `cinder --updates` alone says what is on. What you chose stays, also after an
+  update. If Cinder can't read its settings file, it asks.
 - `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
@@ -163,6 +164,9 @@ The installer with `--yes` stops there and shows the command to run.
   version once you quit Discord and open it again.
 - **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
+  In the last 7 days Discord itself shows a red banner about it. That banner comes from Discord, not from Cinder: if Cinder
+  downloaded your Discord, it gets the new one by itself in that week, in the last 3 days at the latest, unless you changed
+  `cinder --updates` (see below).
   - If Cinder's installer downloaded your Discord, Cinder also gets the new one by itself. It downloads it (about 340 MB) while you go
     on using Discord, tells you, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates notify` it
     asks before the download; Cinder can't tell whether your connection is metered, so choose that if yours is. With
@@ -172,7 +176,7 @@ The installer with `--yes` stops there and shows the command to run.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
     work with Cinder, your Discord stays as it is. Once yours has ended, Cinder also takes a new version in which only some
     of Cinder's parts don't work, and tells you which are off until a Cinder update. If the new one crashes twice at its start, the old one comes back,
-    as long as that one still connects.
+    as long as that one still connects. The same goes for a new one that you got with `cinder --update`.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. It asks whether the downloaded Discord goes too,
   and whether to close Discord when it is open. It keeps your Cinder settings. `cinder --purge` deletes those as well, with your
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
@@ -329,9 +333,9 @@ root besides dpkg unpacking the files.
 `cinder --uninstall` (and `--purge`) of an install made by the script runs the saved
 `<data>/install.sh --uninstall [--purge]`, as `cinder --update` runs its `--update`. It removes the
 same things as the script, including the Phoenix the script downloaded (asked; the default is to
-remove it). `linux.py`'s own uninstall deletes `install.conf`, the only record of that Phoenix. A
-checkout install (`install-linux.sh`) still uses `linux.py`'s uninstall, which names a downloaded
-Phoenix it leaves behind. install.sh sets `CINDER_INSTALLER=1` when it runs `linux.py --uninstall`
+remove it). A checkout install (`install-linux.sh`), and an install that stopped before the script was saved, still use
+`linux.py`'s uninstall. It leaves a downloaded Phoenix, names it with the command that removes it, and keeps its line in
+`install.conf`, so that the script still knows of it. install.sh sets `CINDER_INSTALLER=1` when it runs `linux.py --uninstall`
 itself, so the handoff does not loop.
 
 Of the files called `cinder`, `linux.py`'s uninstall deletes only the launcher of the install it removes: the file starts as
@@ -444,6 +448,9 @@ An uninstall keeps what is yours in Cinder's folder (`%LOCALAPPDATA%\Cinder`, `~
 - **Themes:** the whole `themes` folder.
 - **Plugin data:** what plugins saved, such as messages MessageLogger wrote to a file and the notification log.
 - **Logs** of Cinder and its launcher.
+
+On Linux `--purge` also works after an uninstall that kept them: run `install.sh --uninstall --purge` for that. Without `--purge` it then says
+that your settings are still there, and how to delete them.
 
 The scripts don't ask about this again; the installer windows do. Any other file in the folder stays, and so does a downloaded
 Discord that you keep, also when it is in there. But don't keep your own files inside Cinder's app, a Discord build it made
@@ -671,21 +678,25 @@ On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
 (tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
 half done:
 - The package (337 MB for 2.0.102204) is downloaded to a hidden file next to that folder,
-  `.<name>.cinder-download`.
+  `.<name>.cinder-part-<start of the SHA-256>`.
 - When the connection breaks, the download goes on where it stopped (`fetch_on`): up to 5 times in a row without getting
   further, after 3, 6, 12 and 24 seconds. A connection on which nothing comes for a minute counts as broken. The screen says so. A server that can't
   go on in the middle, and a file that isn't the right one once its parts are together, mean the whole package again. Size and SHA-256 are
   checked as before.
-- When that didn't help, the first part stays for the next run, in `.<name>.cinder-part-<start of the SHA-256>` next to the folder. The message says so. It is safe to
-  keep, because only the SHA-256 of the whole package decides. The next finished install deletes it, and so does an uninstall. A run that you stop
-  (Ctrl-C) leaves nothing, and a dry run keeps nothing.
+- However the run ends (no connection, Ctrl-C, a closed terminal, a full disk, a failed unpack, a kill), what was downloaded stays there
+  for the next run. Where the script can still say something, it says so (after a kill or in a closed terminal it can't). The next run goes on from it, or uses the whole package without asking the server. It is safe
+  to keep, because only the SHA-256 of the whole package decides, and a package that fails that check is deleted. A finished install, a
+  download of another package and an uninstall delete it, and so does any run once it is 14 days old. Next to a `--dir` of your own it is
+  found again by `part_of=` in `install.conf`, which names one such folder: a download next to another one deletes what waits there. When another
+  program has the part open, as a second run at the same time does, the script stops and leaves it alone. A dry run keeps nothing.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
   (the folder to `.<name>.cinder-old`, the new one in its place). Each rename is checked. When the first fails
   (the folder is a mount point: busy), the step fails, the unpack folder goes, and the old app stays
   as it was. So does an old app left from before that cannot be deleted: the rename would move the
   folder inside it. A stop between the two renames puts the old app back before the unpack folder
   is deleted. After a kill (`kill -9`, no cleanup), the next real run does it, and it does so
-  before it looks for a Phoenix. Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
+  before it looks for a Phoenix. The next start of Discord does it too. After the swap the old app stays aside until the new one has run
+  for 90 seconds, so that Cinder can go back to it ([updater.md](updater.md#linux)). Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
   yours and stays, also a copy of the app (older installers used that name for the swap: it is moved back only
   when the app is missing and their finished unpack folder is there). An app with the marker counts as Cinder's only in
   `--dir`, the recorded folder or the default one. Anywhere else (you copied or moved it) Cinder uses it and says so, but
@@ -722,7 +733,8 @@ unknown (no size in the manifest and no `curl` for the HEAD request) or `df` giv
 A step or a download that fails on a full disk says so in one sentence on Linux (`full_disk`), instead of the end of the log.
 
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
-default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
+default. When no `install.conf` names it any more, `~/.local/opt/cinder-phoenix` counts as Cinder's when Cinder's mark is in it and there is no
+Cinder with another data folder. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
 it cannot be undone. `--keep-phoenix` always keeps it. When it stays, the last line says where it is.
 
@@ -792,7 +804,7 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
   `Cinder.exe --gate-only`, without a shortcut of its own, builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag: `true` once the change was tested in a VM,
-  `false` where it can't work, left out while nobody knows (2.0.101652 and 2.0.102170 today). Before anything is
+  `false` where it can't work, left out while nobody knows (2.0.101652 today). Before anything is
   installed, install.ps1 and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
@@ -817,9 +829,18 @@ Phoenix shows "No Access" to accounts Discord has not let in.
     `--app-access` makes such a build fail.
   - A signed patch map is made without this patch and is used all the same: the patcher looks for this one
     patch in Discord's program itself, which takes seconds (see [patch-maps.md](patch-maps.md)).
-- Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
+- Linux: the same answer, changed in memory (`runtime/core/app_access.h`, `app_access_open` in `runtime/core/vpcore.cpp`).
+  The runtime writes the 3 bytes before Discord's `main()` runs, so Discord's file on disk stays as it is.
+  - `cinder-scan` finds the place the same way (`scanner/src/finders/gate.rs`, symbol `app_access_answer`), and refuses
+    anything that doesn't fit exactly. The map is made without it then, and Discord's page stays.
+  - The choice is `app_access` in `launcher.json`, as on Windows: on unless the user said no. `cinder --app-access off` leaves
+    Discord's page as it is, `on` opens it, both from Discord's next start on.
+  - `cinder --status` says whether it is open, and the runtime's log says why when it isn't. When `launcher.json` can't be read,
+    it may have said no: Discord's page stays.
+  - install.sh doesn't ask. Its "Good to know" says it before anything is downloaded, with the command that turns it off.
+- macOS: Cinder has no gate code. install.sh says so in plain words before anything is
   downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
-  regular Discord keeps working). It shows for every install, also with a Phoenix the user already
+  regular Discord keeps working). On both systems it shows for every install, also with a Phoenix the user already
   has or names with `--phoenix`: an official build that was never logged in to is just as gated.
 
 ## The question about privacy notes
@@ -991,6 +1012,7 @@ powershell -File install/tests/test_entry_points_last.ps1                       
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 powershell -File install/tests/test_first_build.ps1                                     # what the first build's result says, and whether a watcher runs
 powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
+powershell -File install/tests/test_setup_notes.ps1                                     # what it says about "No Access", an older copy of Discord and a scan
 powershell -File install/tests/test_failed_download.ps1                                 # a failed download leaves nothing, one that can't fit doesn't start
 powershell -File install/tests/test_running_discord.ps1                                 # a check never removes a Discord that runs or can be opened; Discord opens after an uninstall
 ```
@@ -1077,12 +1099,9 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
 
 ## What still needs native work
 
-1. **Access gate on Linux**: hook the app-access experiment evaluators in `libcinder` at startup
-   (same experiments as `APP_ACCESS_EXPERIMENTS` in `patcher/phxpatch.py`; locate them in the ELF in
-   `patcher/linux.py`'s scan and write their addresses to the symbol map; a runtime hook under
-   `runtime/platform/linux/` returns true), plus a gate-only start (load only that hook) so install.sh
-   can add a "Cinder (access gate only)" entry.
-2. **Access gate on macOS**: the same for the arm64 Mach-O (locator in the mac scanner, hook in the
+1. **Access gate only, on Linux**: a start that opens the gate and loads nothing else of Cinder, so that install.sh can add a
+   "Cinder (access gate only)" entry, as Windows has with `--gate-only`.
+2. **Access gate on macOS**: what Linux has, for the arm64 Mach-O (a finder in the mac scanner, the change in the
    mac runtime).
 3. **Access gate on Windows 2.0.101652**: run `python patcher/phxpatch.py access-check` on its
    `Discord.exe`. If it says no, `app_access_gate` needs a way to find the question there.

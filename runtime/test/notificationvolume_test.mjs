@@ -18,6 +18,8 @@ check("named as Vencord's", Plugin.name, "NotificationVolume");
 check("Vencord's one setting", Object.keys(def), ["notificationVolume"]);
 const s = def.notificationVolume;
 check("a slider from 0 to 100, 100 by default, not stuck to markers", [s.markers, s.default, s.stickToMarkers], [[0, 25, 50, 75, 100], 100, false]);
+const described = JSON.parse(C.describe()).find(p => p.name === "NotificationVolume").options[0];
+check("the desktop can enter a value between the markers", [described.markers, described.fineInput], [s.markers, true]);
 ok("the slider says what it covers, what 100% is and that soundboard is separate", /call rings, join and leave/.test(s.description) && /100% is their normal level/.test(s.description) && /Soundboard sounds have their own/.test(s.description));
 check("the default read through the store", Plugin.settings.store.notificationVolume, 100);
 

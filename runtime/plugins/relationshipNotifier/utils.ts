@@ -25,6 +25,8 @@ import { ChannelType, RelationshipType } from "@vencord/discord-types/enums";
 import { findStoreLazy } from "@webpack";
 import { ChannelStore, GuildMemberStore, GuildStore, RelationshipStore, UserStore, UserUtils } from "@webpack/common";
 
+import { accountCertain, accountGeneration, currentLogin, guildsComplete, loadingReady, privateChannelsComplete, relationshipsComplete } from "cinder/stores";
+
 import settings from "./settings";
 import { SimpleGroupChannel, SimpleGuild } from "./types";
 
@@ -35,7 +37,9 @@ export const GuildAvailabilityStore = findStoreLazy("GuildAvailabilityStore") as
     isUnavailable(guildId: string): boolean;
 };
 
-const guilds = new Map<string, SimpleGuild>();
+let guilds = new Map<string, SimpleGuild>();
+let guildOwner: string | undefined;
+let friendOwner: string | undefined;
 const groups = new Map<string, SimpleGroupChannel>();
 const friends = {
     friends: [] as string[],
@@ -49,7 +53,7 @@ type SavedFriends = Record<"friends" | "requests", string[]> & { names?: Record<
 // Cinder: who it was, when Discord can't be asked about them (no connection, or the look-ups are paused for a while):
 // the name from the store, else the one saved at the last look, else the id. The notice is shown anyway, as it is never
 // found again: the new lists are saved already.
-export function knownName(id: string, saved: Record<string, string> | undefined = friends.names) {
+export function knownName(id: string, saved: Record<string, string> | undefined = friendOwner === UserStore.getCurrentUser()?.id ? friends.names : undefined) {
     const user = UserStore.getUser(id);
     return user ? getUniqueUsername(user) : saved?.[id] ?? id;
 }
@@ -62,39 +66,48 @@ async function runMigrations() {
     DataStore.delMany(["relationship-notifier-guilds", "relationship-notifier-groups", "relationship-notifier-friends"]);
 }
 
+// A quick off and on is a new run, even if Discord has kept the same login.
+let run = 0;
+export const currentRun = () => run;
+export function stopChecks() {
+    run++;
+    groupRound++;
+}
+
 export async function syncAndRunChecks() {
+    const started = run;
     const who = noticeAccountNow();
+    const login = currentLogin();
     await runMigrations();
-    if (UserStore.getCurrentUser() == null) return;
+    if (started !== run || login !== currentLogin() || !accountCertain() || UserStore.getCurrentUser() == null) return;
     // Cinder: another account can sign in while a name is looked up. The rest of the lists isn't about that one, which has a
     // check of its own.
     const me = UserStore.getCurrentUser().id;
-    const switched = () => UserStore.getCurrentUser()?.id !== me;
+    // After saving, a reconnect of this same account must still finish the old lookup.
+    // The replacement check sees the new list and cannot recover that notification.
+    const generation = accountGeneration();
+    const switched = () => started !== run || generation !== accountGeneration() || !accountCertain() || UserStore.getCurrentUser()?.id !== me;
 
-    const [oldGuilds, oldGroups, oldFriends] = await DataStore.getMany([
+    const [oldGuilds, oldFriends] = await DataStore.getMany([
         guildsKey(),
-        groupsKey(),
         friendsKey()
-    ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, SavedFriends | undefined];
+    ]) as [Map<string, SimpleGuild> | undefined, SavedFriends | undefined];
 
-    await Promise.all([syncGuilds(), syncGroups(), syncFriends(oldFriends?.names)]);
+    if (switched() || login !== currentLogin()) return;
+    const serversReady = guildsComplete();
+    const friendsReady = relationshipsComplete();
+    await Promise.all([syncGuilds(oldGuilds), syncFriends(oldFriends?.names)]);
+    if (switched()) return;
 
     if (settings.store.offlineRemovals) {
-        if (settings.store.groups && oldGroups?.size) {
-            for (const [id, group] of oldGroups) {
-                if (!groups.has(id))
-                    notify(`You are no longer in the group ${group.name}.`, group.iconURL, undefined, who);
-            }
-        }
-
-        if (settings.store.servers && oldGuilds?.size) {
+        if (serversReady && settings.store.servers && oldGuilds?.size) {
             for (const [id, guild] of oldGuilds) {
                 if (!guilds.has(id) && !GuildAvailabilityStore.isUnavailable(id))
                     notify(`You are no longer in the server ${guild.name}.`, guild.iconURL, undefined, who);
             }
         }
 
-        if (settings.store.friends && oldFriends?.friends.length) {
+        if (friendsReady && settings.store.friends && oldFriends?.friends.length) {
             for (const id of oldFriends.friends) {
                 if (friends.friends.includes(id)) continue;
 
@@ -109,7 +122,7 @@ export async function syncAndRunChecks() {
             }
         }
 
-        if (settings.store.friendRequestCancels && oldFriends?.requests?.length) {
+        if (friendsReady && settings.store.friendRequestCancels && oldFriends?.requests?.length) {
             for (const id of oldFriends.requests) {
                 if (
                     friends.requests.includes(id) ||
@@ -126,6 +139,39 @@ export async function syncAndRunChecks() {
                 );
             }
         }
+    }
+}
+
+// Cinder: Discord can send some of the groups only after CONNECTION_OPEN (READY_SUPPLEMENTAL), so they are compared then.
+// Keep the names for live events, but never replace the saved list with just the first part.
+let groupsComing = false;
+let groupOwner: string | undefined;
+let groupRound = 0;
+export const setGroupsComing = (coming: boolean) => {
+    groupsComing = coming;
+    groupRound++;
+    readGroups();
+};
+export const syncNewGroup = syncGroups;
+
+export async function syncAndCheckGroups() {
+    if (groupsComing || !privateChannelsComplete()) return;
+    const who = noticeAccountNow();
+    const me = UserStore.getCurrentUser()?.id;
+    if (!me) return;
+
+    const round = groupRound;
+    const login = currentLogin();
+    const current = () => round === groupRound && login === currentLogin() && privateChannelsComplete() && UserStore.getCurrentUser()?.id === me;
+    const oldGroups = await DataStore.get<Map<string, SimpleGroupChannel>>(groupsKey());
+    if (!current()) return;
+    await syncGroups();
+    if (!current()) return;
+
+    if (!settings.store.offlineRemovals || !settings.store.groups) return;
+    for (const [id, group] of oldGroups ?? []) {
+        if (!groups.has(id))
+            notify(`You are no longer in the group ${group.name}.`, group.iconURL, undefined, who);
     }
 }
 
@@ -147,50 +193,72 @@ export function notify(text: string, icon?: string, onClick?: () => void, who?: 
 }
 
 export function getGuild(id: string) {
-    return guilds.get(id);
+    if (accountCertain() && guildOwner === UserStore.getCurrentUser()?.id) return guilds.get(id);
 }
 
 export function deleteGuild(id: string) {
-    guilds.delete(id);
-    syncGuilds();
+    if (!accountCertain() || !UserStore.getCurrentUser()) return;
+    if (guildOwner === UserStore.getCurrentUser().id) guilds.delete(id);
+    if (!guildsComplete()) {
+        // A live deletion settles just this id. Preserve all unseen servers.
+        void DataStore.update<Map<string, SimpleGuild>>(guildsKey(), saved => {
+            saved?.delete(id);
+            return saved ?? new Map();
+        });
+        return;
+    }
+    void syncGuilds();
 }
 
-// Cinder: the open server comes before Discord has said who you are, and until then there is no list to write (in all three).
-// A server in an outage keeps the entry it had, after a start the saved one: at the sign-in Discord sends only its id. Without
-// the entry a removal later on would not be told.
-export async function syncGuilds() {
+// Keep the saved name through an outage or a READY that lists the guild
+// without our member record. A different account must supply its own list.
+export async function syncGuilds(previous?: Map<string, SimpleGuild>) {
     const me = UserStore.getCurrentUser()?.id;
-    if (!me) return;
-    const notKnown = GuildAvailabilityStore.unavailableGuilds.some(id => !guilds.has(id));
-    const saved = notKnown ? await DataStore.get<typeof guilds>(guildsKey()) : undefined;
-    if (UserStore.getCurrentUser()?.id !== me) return;
-    const unavailable = GuildAvailabilityStore.unavailableGuilds.map(id => guilds.get(id) ?? saved?.get(id));
-    guilds.clear();
-
+    if (!me || !accountCertain() || loadingReady()) return;
+    const saved = previous ?? (guildOwner === me ? guilds : undefined);
+    const complete = guildsComplete();
+    const next = new Map<string, SimpleGuild>(complete ? undefined : saved);
     for (const [id, { name, icon }] of Object.entries(GuildStore.getGuilds())) {
+        const known = saved?.get(id);
         if (name && GuildMemberStore.isMember(id, me))
-            guilds.set(id, {
+            next.set(id, {
                 id,
                 name,
                 iconURL: icon && `https://cdn.discordapp.com/icons/${id}/${icon}.png`
             });
+        else if (known) next.set(id, known);
     }
-    for (const guild of unavailable) if (guild) guilds.set(guild.id, guild);
-    await DataStore.set(guildsKey(), guilds);
+    for (const id of GuildAvailabilityStore.unavailableGuilds) {
+        const known = saved?.get(id);
+        if (known) next.set(id, known);
+    }
+    guilds = next;
+    guildOwner = me;
+    if (complete) await DataStore.set(guildsKey(), guilds);
 }
 
 export function getGroup(id: string) {
-    return groups.get(id);
+    if (accountCertain() && groupOwner === UserStore.getCurrentUser()?.id) return groups.get(id);
 }
 
 export function deleteGroup(id: string) {
     groups.delete(id);
-    syncGroups();
+    if (groupsComing || !privateChannelsComplete()) {
+        // This removal was already handled. Leave the other saved groups alone
+        // until we can compare them with the complete list.
+        if (accountCertain() && UserStore.getCurrentUser()) void DataStore.update<Map<string, SimpleGroupChannel>>(groupsKey(), saved => {
+            saved?.delete(id);
+            return saved ?? new Map();
+        });
+        return;
+    }
+    void syncGroups();
 }
 
-export async function syncGroups() {
-    if (!UserStore.getCurrentUser()) return;
+function readGroups() {
     groups.clear();
+    groupOwner = UserStore.getCurrentUser()?.id;
+    if (!groupOwner) return;
 
     for (const { type, id, name, rawRecipients, icon } of ChannelStore.getSortedPrivateChannels()) {
         if (type === ChannelType.GROUP_DM)
@@ -200,14 +268,30 @@ export async function syncGroups() {
                 iconURL: icon && `https://cdn.discordapp.com/channel-icons/${id}/${icon}.png`
             });
     }
+}
 
+export async function syncGroups() {
+    readGroups();
+    if (!groupOwner || groupsComing || !privateChannelsComplete()) return;
     await DataStore.set(groupsKey(), groups);
 }
 
 // previous: the names saved before, for whoever the store doesn't have now
-export async function syncFriends(previous?: Record<string, string>) {
-    if (!UserStore.getCurrentUser()) return;
-    const before = { ...previous, ...friends.names };
+export async function syncFriends(previous?: Record<string, string>, removed?: string) {
+    const me = UserStore.getCurrentUser()?.id;
+    if (!me || !accountCertain()) return;
+    if (!relationshipsComplete()) {
+        if (removed) await DataStore.update<SavedFriends>(friendsKey(), saved => {
+            if (!saved) return { friends: [], requests: [] };
+            saved.friends = saved.friends.filter(id => id !== removed);
+            saved.requests = (saved.requests ?? []).filter(id => id !== removed);
+            if (saved.names) delete saved.names[removed];
+            return saved;
+        });
+        return;
+    }
+    const before = { ...previous, ...(friendOwner === me ? friends.names : {}) };
+    friendOwner = me;
     friends.friends = [];
     friends.requests = [];
     friends.names = {};

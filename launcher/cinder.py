@@ -59,7 +59,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; each start of Cinder puts its handler back.
 """
-import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, traceback
+import argparse, contextlib, gc, io, json, logging, ntpath, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, traceback
 from typing import Any, NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -103,6 +103,10 @@ HANG_SECS = 300     # after this long another click may open Discord although th
 SHOW_SECS = 60      # and that window waits at most this long for Discord's own one after that
 READY_SECS = 3      # a Discord opened less long ago may not take a link yet (just_opened)
 CRASH_LIMIT = 2     # crashes at start in a row before Discord starts without Cinder
+ABORTED = 0xC0000409    # how Discord sometimes ends right after its start,
+AGAIN_SECS = 15         # and within so many seconds of it: Cinder then opens it again (closed_early),
+AGAIN_TIMES = 3         # at most so often for one click: the next try can end the same way
+GONE_SECS = 3           # Windows can list the one that closed for a moment longer: so long Cinder waits for that
 TELL_EVERY = 18 * 3600   # "Discord started without Cinder" at most this often within one session
 
 
@@ -365,7 +369,9 @@ def _read_json(path, encoding="utf-8"):
 def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
     "stock_started": {"at", "pid", "born"}, "told": session, "opened_at", "starting_at" and "stock_wish": seconds, "links": [[time, args]]
-    (leave_link), "update_click": pid (only_waits), "applier": pid, "applier_at" and "update_wish": seconds, or "none" (update_opens), "applier_says": pid (after_install)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
+    (leave_link), "update_click": pid (only_waits), "applier": pid, "applier_at" and "update_wish": seconds, or "none"
+    (update_opens), "update_visible": an explicit open, "update_start": {version, at, visible_pid if clicked},
+    "applier_says": pid (after_install)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
     return _whole_state(_read_json(path or STATE_PATH)[0])
 
 
@@ -895,6 +901,7 @@ def with_progress(title, text, fn, stock=None, opened=None, quiet=None, then=Non
     else:
         bar.start(20)
     if stock:
+        tk.Label(root, text=STOCK_HELP, wraplength=360, padx=16, pady=6).pack()
         tk.Button(root, text=STOCK_BUTTON, command=lambda: (asked.append(1), root.destroy())).pack(pady=(0, 12))
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()
@@ -928,6 +935,7 @@ def with_progress(title, text, fn, stock=None, opened=None, quiet=None, then=Non
 
 
 STOCK_BUTTON = "Open Discord without Cinder now"
+STOCK_HELP = 'If Discord shows "No Access", open discord.com/app in your browser.'
 WAIT_TITLE = "Cinder: one moment"     # the one waiting window (wait_for_turn)
 
 
@@ -1011,10 +1019,13 @@ def wait_window(text, button, look):
     root.protocol("WM_DELETE_WINDOW", lambda: end("closed"))
     tk.Label(root, text=text, justify="left", padx=16, pady=12).pack()
     if button:
+        tk.Label(root, text=STOCK_HELP, wraplength=360, padx=16, pady=6).pack()
         tk.Button(root, text=STOCK_BUTTON, command=lambda: end("stock")).pack(pady=(0, 12))
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()   # below the centre, where the other window is
-    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{root.winfo_screenheight() // 2 + h}")
+    screen = root.winfo_screenheight()
+    y = max(0, min(screen // 2 + h, screen - h - 64))
+    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{y}")
     root.after(100, poll)
     root.mainloop()
     return done[0]
@@ -1033,10 +1044,9 @@ def wait_for_turn(a, take):
         return False
     name = pick_build(a.source, load_config())
     src = os.path.join(a.source, name) if name else None
-    exe = discord_exe(a)
-    if exe:     # it is open: this click is for the Discord there is
+    if discord_exe(a):     # this click is for the Discord that is open
         if a.discord_args or not just_opened():
-            send_links(a, [a.discord_args], exe)
+            send_links(a, [a.discord_args], show=True)
         return False
     if a.stock and src:     # asked for already, and it needs nothing the other start is doing
         start_stock(src, a, "--stock, while another start is busy")
@@ -1093,7 +1103,7 @@ def wait_here(a, src, take):
         what = look() or wait_window(text, bool(src), look)
         gc.collect()   # Tcl aborts the process when a window's remains are freed on the patcher's thread
         if what is None:
-            if src and message_box(f"{text}\n\nOpen Discord without Cinder now? (No: keep waiting)",
+            if src and message_box(f"{text}\n\nOpen Discord without Cinder now? (No: keep waiting)\n\n{STOCK_HELP}",
                                    MB_YESNO | MB_ICONINFORMATION) == IDYES:
                 what = "stock"
             end = time.monotonic() + 900
@@ -1763,6 +1773,7 @@ def _open_discord(a, exe, called=None, made=None):
                 called.set()
             try:
                 p = start_detached(exe, a.discord_args)
+                a.began = time.monotonic()      # (after the call: Windows can hold it for minutes)
             finally:
                 if made:
                     made.set()
@@ -1793,10 +1804,10 @@ def _open_discord(a, exe, called=None, made=None):
     return False
 
 
-def send_links(a, links, exe=None):
+def send_links(a, links, *, show=False):
     """Hand these arguments (a link each) to the Discord that is open: its own exe, started again,
-    passes them on and ends. With exe also without arguments: Discord then shows itself."""
-    links = [args for args in links if args or exe]
+    passes them on and ends. With show, an empty argument list brings Discord to the front."""
+    links = [args for args in links if args or show]
     if not links:
         return
     with opening() as ours:     # one that is being opened right now counts as just opened then
@@ -1804,20 +1815,18 @@ def send_links(a, links, exe=None):
             log.info("another start is still opening Discord: the link is kept for it")
             keep_links(links)
             return
-        exe = exe or discord_exe(a)
+        # A Discord seen before open.lock can have crashed or been replaced while we waited.
+        exe = discord_exe(a)
         new = exe and just_opened()
     if new:
         time.sleep(READY_SECS)
         exe = discord_exe(a)
-        if exe is None:     # it crashed meanwhile: its exe would be a Discord nobody watches
-            log.warning("Discord closed before it could take a link: kept for the next one")
-            keep_links(links)
-            return
+    if exe is None:     # starting the old exe would open another Discord nobody watches
+        log.warning("Discord closed before it could take the click")
+        keep_links(links)
+        return
     for args in links:
-        if exe:
-            start_detached(exe, args)
-        else:
-            log.warning("no Discord is open for %s", " ".join(args))
+        start_detached(exe, args)
 
 
 def leave_link(a):
@@ -1853,9 +1862,8 @@ def take_links():
 def pass_on_links(a):
     """Give the Discord that is open the links other starts left. Without one they stay where they are: the start that
     has the waiting window goes on when this one failed, and passes them on once Discord is open."""
-    exe = discord_exe(a) if load_state().get("links") else None
-    if exe:
-        send_links(a, take_links(), exe)
+    if load_state().get("links") and discord_exe(a):
+        send_links(a, take_links())
 
 
 def stock_now(src, a):
@@ -1899,7 +1907,7 @@ def start_stock(src, a, why, tell=False, retry=False):
         if update_state(due):
             again = "\n\nTo try again, open the Start menu and select Cinder (try again)." if retry else ""
             notes = getattr(a, "notes", None)
-            text = f"Discord started without Cinder: {why}.{again}{a.log_details}"
+            text = f"Discord started without Cinder: {why}.{again}\n\n{STOCK_HELP}{a.log_details}"
             if notes is None:
                 message_box(text, MB_OK | MB_ICONINFORMATION)
             else:
@@ -2119,7 +2127,7 @@ def launch(a):
             ans = message_box(
                 f"Cinder could not prepare Discord {ver} to run with plugins.\n\n{why}\n\n"
                 f"Start Discord without Cinder using the original (stock) app?\n"
-                f"{later}{a.log_details}", MB_YESNO | MB_ICONWARNING)
+                f"{later}\n\n{STOCK_HELP}{a.log_details}", MB_YESNO | MB_ICONWARNING)
             if ans == IDYES:
                 if known:
                     update_state(lambda st: st["failed"].__setitem__(dst, {"key": known["key"], "stock": True, "at": stamp()}))
@@ -2159,7 +2167,7 @@ def ask_previous(a, ver, why, known):
         f"Yes: open Discord with the Cinder you used before\n"
         f"No: open Discord without Cinder (no plugins or themes)\n"
         f"Cancel: don't open Discord\n\n"
-        f"{later}{a.log_details}", MB_YESNOCANCEL | MB_ICONWARNING)
+        f"{later}\n\n{STOCK_HELP}{a.log_details}", MB_YESNOCANCEL | MB_ICONWARNING)
 
 
 def undo_update():
@@ -2193,7 +2201,7 @@ def ask_crash_fallback(a, ver, count):
         f"Discord {ver} closed {count} times right after starting with Cinder.\n\n"
         f"Start Discord without Cinder?\n\n"
         f"Choose Yes to leave Cinder off until either app updates. To retry sooner, open the Start menu and select Cinder (try again).\n"
-        f"Choose No to try again with Cinder now.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
+        f"Choose No to try again with Cinder now.\n\n{STOCK_HELP}{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
 def wait_with_links(proc, secs) -> int:
@@ -2207,10 +2215,27 @@ def wait_with_links(proc, secs) -> int:
     return proc.wait(timeout=secs - waited)
 
 
+def closed_early(a, rc, exe):
+    """True AGAIN_TIMES times in a launcher's life: Discord ended by itself right after its start, in the way it sometimes
+    does, and no other Discord of this build is open."""
+    began, again = getattr(a, "began", None), getattr(a, "opened_again", 0)
+    if rc & 0xFFFFFFFF != ABORTED or again >= AGAIN_TIMES or began is None or time.monotonic() - began > AGAIN_SECS:
+        return False
+    same, ended = lambda path: os.path.normcase(os.path.realpath(path)), time.monotonic()
+    while same(exe) in map(same, discord_procs(a).values()):
+        if time.monotonic() - ended >= GONE_SECS:
+            log.info("another Discord of this build is open: not opening it again")
+            return False
+        time.sleep(0.2)
+    a.opened_again = again + 1
+    return True
+
+
 def confirm_start(started, a, secs=CONFIRM_SECS):
     """Watch the Discord launch() started, outside the launcher lock. Still running after `secs`:
     a good start. Gone without a crash code: an ordinary exit. Both clear the crash count (a kill,
-    KILLED_EXITS, leaves it as it is). Gone with a crash code: one more crash in a row for this
+    KILLED_EXITS, leaves it as it is). Gone in the way of closed_early: opened again, which
+    counts for nothing yet. Gone with a crash code: one more crash in a row for this
     build and runtime; at CRASH_LIMIT the user is asked right away: Yes starts Discord without
     Cinder, No clears the count and starts the Cinder build again (watched the same way). Returns
     the last exit code, or None for a good start."""
@@ -2238,6 +2263,12 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             clear_crash_count(key)
             log.info("Discord exited with %d within %d s (handed over to a running Discord?)", rc, secs)
             return rc
+        if closed_early(a, rc, exe):
+            log.warning("Discord closed right after its start (exit 0x%08x): opening it again (%d of %d), not counted",
+                        rc & 0xFFFFFFFF, a.opened_again, AGAIN_TIMES)
+            a.link_sent = False     # (it went to the Discord that closed)
+            proc = open_discord(a, exe) or None     # (None when another start opened it meanwhile)
+            continue
 
         def bump(st):
             c = st["crashes"].setdefault(key, {"count": 0})
@@ -2275,8 +2306,13 @@ def refresh_map(a, name, now=None):
         if isinstance(last, (int, float)) and 0 <= now - last < mapapply.REFRESH_EVERY:
             return
         update_state(lambda st: st.__setitem__("map_checked", int(now)))
+        try:
+            expect = buildinfo.win_discord(a.source, name)
+        except buildinfo.UnknownChannel as e:     # (a build from a map knows it anyway)
+            expect = None
+            log.info("looking for a newer patch map: %s", e)
         gained, why = mapapply.refresh_build(
-            dst, os.path.join(a.out, "maps"), expect=buildinfo.win_discord(a.source, name),
+            dst, os.path.join(a.out, "maps"), expect=expect,
             lock=lambda: single_instance(os.path.join(CINDER_HOME, "launcher.lock"), timeout=30))
         if why:
             log.info("%s keeps its patch map: %s", name, why)
@@ -2342,7 +2378,7 @@ def stop_when_bad(a, cfg, name, now=None):
     if bad:
         log.warning("watch: Discord %s doesn't work with Cinder yet: paused", ver)
         text = (f"Discord {ver} does not work with Cinder yet, so Cinder is paused for it.\n\nFrom its next start, Discord "
-                "opens without Cinder. Cinder turns back on once it works with your version of Discord.")
+                f"opens without Cinder. Cinder turns back on once it works with your version of Discord.\n\n{STOCK_HELP}")
         threading.Thread(target=message_box, args=(text, MB_OK | MB_ICONINFORMATION), name="bad-version", daemon=True).start()
     return bad
 
@@ -2451,6 +2487,7 @@ def signed_at(exe, downloaded):
             table = f.read(size)
         # signingTime (1.2.840.113549.1.9.5): a set with one UTCTime, YYMMDDhhmmssZ
         found = re.findall(rb"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x05\x31\x0f\x17\x0d([0-9]{12})Z", table)
+        import calendar  # only when the signing date is missing from launcher state
         times = [calendar.timegm(time.strptime("20" + t.decode(), "%Y%m%d%H%M%S")) for t in found]
     except (OSError, ValueError, OverflowError):
         return 0
@@ -2648,7 +2685,7 @@ def ask_too_old(a, now=None):
         text = TOO_OLD.get(no_newer(st), TOO_OLD[""]) + "\n\nOpen Discord without Cinder for now? Cinder comes back by itself."
         if aged.end and now - aged.end > 30 * 86400:
             text += CLOCK_WRONG
-        stock = ask_window("Cinder", text, "Open without Cinder", "Open it anyway")
+        stock = ask_window("Cinder", f"{text}\n\n{STOCK_HELP}", "Open without Cinder", "Open it anyway")
         gc.collect()   # (that window's remains, as in wait_here)
 
     def answered(s):
@@ -3298,7 +3335,7 @@ def installing_now(a):
         open_discord(a, app_exe_path(stock_folder(a, os.path.join(a.source, name))))
     # This process runs from app\, which the applier swaps: the note closes by itself.
     message_box("Cinder is installing an update, so Discord started without Cinder this time.\n\n"
-                "Wait a minute, then quit and reopen Discord to use Cinder.", MB_OK | MB_ICONINFORMATION, timeout=5)
+                f"Wait a minute, then quit and reopen Discord to use Cinder.\n\n{STOCK_HELP}", MB_OK | MB_ICONINFORMATION, timeout=5)
     return True
 
 
@@ -3330,6 +3367,8 @@ def update_opens(a, paths):
         if st.get("applier") not in pids:
             return False
         now = st["update_wish"] = time.time()
+        if list(a.discord_args or ()) != ["--start-minimized"]:
+            st["update_visible"] = True
         if a.discord_args:
             st["links"] = [*left_links(st), [now, list(a.discord_args)]][-10:]
         return True
@@ -3386,6 +3425,8 @@ def install_before_start(a, argv):
             if isinstance(last, dict) and last.get("version") == mark["version"] and isinstance(last.get("at"), (int, float)) \
                     and 0 <= now - last["at"] < updater.RETRY_EVERY:
                 return False
+            if list(a.discord_args or ()) != ["--start-minimized"]:
+                mark["visible_pid"] = os.getpid()
             update_state(lambda st: st.__setitem__("update_start", mark))
             if load_state().get("update_start") != mark:
                 return False
@@ -3475,6 +3516,36 @@ def after_install(a, paths, refused):
         update_state(lambda st: st.get("applier_says") == os.getpid() and st.pop("applier_says"))
 
 
+def take_start_minimized(st, a):
+    """Use a queued sign-in flag on the first launch, before Discord can show its window.
+    The previous launcher can have left it while handing over this update (install_before_start).
+    A click during installation has its own timestamp in update_wish. Never promote other arguments."""
+    started = st.get("applier_at")
+    if not isinstance(started, (float, int)):
+        return False
+    mark = st.get("update_start")
+    visible = st.get("update_visible")
+    if a.restart and isinstance(mark, dict) and mark.get("version") == a.apply_update:
+        at = mark.get("at")
+        if isinstance(at, (int, float)) and 0 <= started - at <= updater.LAUNCHER_ENDS:
+            started = at
+            visible = visible or mark.get("visible_pid") == a.wait_pid and a.wait_pid is not None
+    links = left_links(st)
+    flags = [e for e in links if e[0] >= started and e[1] == ["--start-minimized"]]
+    if not flags:
+        return False
+    st["links"] = [e for e in links if e not in flags]
+    if not st["links"]:
+        st.pop("links")
+    # A user opening the app or following a link should still get a visible window.
+    if visible or len(links) != len(flags):
+        return False
+    if "update_wish" in st:
+        # A legacy bare start leaves no link. A single flag for a later request cannot hide it.
+        return (not a.restart or len(flags) > 1) and any(e[0] == st["update_wish"] for e in flags)
+    return a.restart
+
+
 def apply_update(a):
     """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher (with
     --if-missing: by the RunOnce entry of a swap that was cut short)."""
@@ -3495,21 +3566,29 @@ def apply_update(a):
     def wished(st):
         return st.get("update_wish", "none") != "none"
 
+    minimized = False
+
+    def start(exe, args):
+        # The watcher keeps its own arguments. A refused start retries with the same flag.
+        return start_detached(exe, ["--", "--start-minimized"] if minimized and not args else args)
+
     def opens():
         def take(st):
+            nonlocal minimized
+            minimized = take_start_minimized(st, a)
             asked = wished(st) or a.restart and st.get("update_wish") != "none"
-            for k in ("applier", "applier_at", "update_wish"):
+            for k in ("applier", "applier_at", "update_wish", "update_visible"):
                 st.pop(k, None)
             return asked
         return update_state(take)
 
     def starts(st):
-        for k in ("update_wish", "applier_says"):   # (from before: of another install)
+        for k in ("update_wish", "update_visible", "applier_says"):   # (from before: of another install)
             st.pop(k, None)
         st.update(applier=os.getpid(), applier_at=time.time())
     update_state(starts)
     try:
-        return with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start_detached,
+        return with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start,
                                                         wait=lambda: updater.wait_pid(a.wait_pid), restart=opens,
                                                         discord_build=a.discord_build, roll_back_only=a.roll_back, clicks=waiting_clicks,
                                                         not_opened=lambda: refused.append(True)),
@@ -3822,7 +3901,7 @@ def storage_failure(a, path, error):
         text = (f"Cinder can't start right now. It couldn't open this file for writing.\n"
                 f"{error.filename or path}\n{reason}\n\n"
                 "Your settings and plugins are still there. Once the file is writable, "
-                "open Cinder again.\n\nOpen Discord without Cinder this time?")
+                f"open Cinder again.\n\nOpen Discord without Cinder this time?\n\n{STOCK_HELP}")
         if message_box(text, MB_YESNO | MB_ICONWARNING) != IDYES:
             return 1
     try:
@@ -3960,7 +4039,7 @@ def main(argv=None):
         else:
             # Never no Discord: offer it without Cinder.
             if message_box(f"Cinder ran into a problem while opening Discord.\n\n{type(e).__name__}: {e}\n\n"
-                           f"Start Discord without Cinder?{a.log_details}", MB_YESNO | MB_ICONERROR) == IDYES:
+                           f"Start Discord without Cinder?\n\n{STOCK_HELP}{a.log_details}", MB_YESNO | MB_ICONERROR) == IDYES:
                 try:
                     name = buildinfo.pick_version(a.source)
                     if not name:

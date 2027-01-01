@@ -25,7 +25,7 @@ if [ "$result" = moved ]; then   # as linux.py: the launcher is written for the 
 fi
 case $result in ok | retry) ;; *) exit 1 ;; esac
 rt="$CINDER_DATA_DIR/runtime" to=stamp
-mkdir -p "$rt"; : >"$rt/libcinder.so"
+mkdir -p "$rt"; : >"$rt/libcinder.so"; echo "{}" >"$rt/vp-symbols.json"
 [ "$result" = ok ] || to=stamp.retry   # a part of the scan failed in itself: the next start tries it again
 printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/discord")" "$(stat -Lc '%s %Y %i' "$T/libcinder.so")" >"$rt/$to"
 """
@@ -42,7 +42,7 @@ class World:
         self.tmp = tmp
         os.makedirs(self.path("bin")), os.makedirs(self.path("data"), mode=0o700)   # (Cinder wants its folder private)
         for name, text in {"discord": DISCORD, "python": SCAN, "libcinder.so": "",
-                           "bin/notify-send": '#!/bin/sh\necho "notify $3" >>"$T/log"\n'}.items():
+                           "bin/notify-send": '#!/bin/sh\necho "notify $5" >>"$T/log"\n'}.items():
             self.write(name, text)
         self.write("result", "ok")
         saved, linux.START_WAIT = linux.START_WAIT, wait

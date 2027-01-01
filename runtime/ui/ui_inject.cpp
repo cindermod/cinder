@@ -24,18 +24,25 @@
 #include "json.hpp"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/node_slots.h"
 #include "ui/pane_list.h"
 #include "ui/ui_inject.h"
+#include "ui/chat_panes.h"
 #include "ui/hover_colors.h"
 #include "ui/tooltip.h"
+#include "core/drawn_messages.h"
 #include "core/log.h"
 #include "core/settings.h"
 #include "core/hook_batch.h"
+void click_actions_two_chats(bool two);
+bool click_actions_add_chat_press(void* any, uint64_t id, void (*handler)(uint64_t id, bool sure));
+bool modal_any_open();   // ui/modal.cpp
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
 void click_actions_hover_end();
+bool click_actions_hovered(uint64_t id);
 static void redraw_slot(const std::string& name, bool from_event = false);
 
 namespace {
@@ -47,7 +54,7 @@ std::map<std::string, std::shared_ptr<const nlohmann::json>, std::less<>> g_slot
 // item, per chat bar button, ...), so which of these are set is kept in a mask read without the
 // lock, and an unset one costs a few string compares.
 const char* const kHookSlots[] = {"serverlist-above", "accountpanel-above", "account-panel:context", "typing-above",
-                                  "typing-below", "settings-footer", "chatbar-buttons"};
+                                  "typing-below", "settings-footer", "chatbar-buttons", "channel-toolbar", "memberlist-above"};
 std::atomic<uint32_t> g_hook_slots{0};
 int hook_slot_bit(std::string_view name) {
     for (int i = 0; i < (int)(sizeof kHookSlots / sizeof kHookSlots[0]); i++)
@@ -58,6 +65,7 @@ void (*g_click)(uint64_t, int) = nullptr;
 std::atomic<bool> g_failed{false};
 
 std::atomic<int> g_message_slots{0};   // slots named "message:<id>"
+std::atomic<int> g_bar_slots{0};       // slots named "chatbar-buttons:<channel id>"
 std::atomic<int> g_dm_slots{0};        // slots named "dm-top:<channel id>"
 std::atomic<bool> g_message_top{false};  // the slot "message-top" (elements above messages wanted)
 
@@ -71,9 +79,50 @@ std::shared_ptr<const nlohmann::json> slot(const char* name) {
 
 void on_press(uint64_t id, int button, uint64_t) {
     if (native_page_press(id, button)) return;   // the settings pages' own links
+    native_tree_report_typing();
     if (g_click) g_click(id, button);
 }
-void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
+// The chat pane whose bar is being built on this thread (ChatPanes' place), -1 for none. A button there is its pane's: the
+// pane somebody points at or clicks in is the one in use, before JavaScript hears of it.
+thread_local int t_chat_pane = -1;
+struct InChatPane {   // for as long as the pane's bar is built, and not a moment more
+    InChatPane(int place, uint16_t opened);
+    ~InChatPane() { t_chat_pane = -1; }
+    InChatPane(const InChatPane&) = delete;
+    InChatPane& operator=(const InChatPane&) = delete;
+};
+bool use_pane(int place, uint16_t opened, bool click);
+// There is one handler for all presses and one for hovering (ui/click_actions.cpp), so an element says itself whose it is:
+// its id has kPaneMark + the pane's place on top, then the number of that opening (ChatPanes::Pane::opened), then
+// JavaScript's id. A pane that was closed, or shows another channel, since the element was drawn: nothing happens.
+// (The settings pages' ids are marked 0xC1DE there, native_page.cpp.)
+constexpr uint64_t kPaneMark = 0x50;
+constexpr int kOpenedBit = 40;
+thread_local uint16_t t_chat_opened = 0;
+InChatPane::InChatPane(int place, uint16_t opened) { t_chat_pane = place; t_chat_opened = opened; }
+uint64_t pane_id(uint64_t id) {
+    return t_chat_pane < 0 || id >> kOpenedBit ? id : (kPaneMark + t_chat_pane) << 56 | (uint64_t)t_chat_opened << kOpenedBit | id;
+}
+struct OfPane { int place = -1; uint16_t opened = 0; };
+OfPane take_pane(uint64_t& id) {   // `id` is JavaScript's again
+    const uint64_t mark = id >> 56;
+    if (mark < kPaneMark || mark >= kPaneMark + ChatPanes::kMax) return {};
+    const OfPane of{(int)(mark - kPaneMark), (uint16_t)(id >> kOpenedBit)};
+    id &= (1ull << kOpenedBit) - 1;
+    return of;
+}
+void on_element_press(uint64_t id, int button, uint64_t clicks) {
+    if (const OfPane of = take_pane(id); of.place >= 0 && !use_pane(of.place, of.opened, true)) return;
+    on_press(id, button, clicks);
+}
+void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, pane_id(id), &on_element_press); }
+std::atomic<bool> g_chat_unsure{false};   // a press was in one of two chats, and not certain in which
+void on_chat_press(uint64_t id, bool sure) {
+    const OfPane of = take_pane(id);
+    if (of.place < 0 || modal_any_open()) return;   // (under a window of Cinder's it isn't a press in the chat)
+    if (!sure) g_chat_unsure = true;
+    else if (use_pane(of.place, of.opened, true)) g_chat_unsure = false;
+}
 HoverColors g_hover_colors;   // under g_mu
 void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
     if (native_page_hover(id, on)) return;
@@ -85,6 +134,10 @@ void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (lea
     if (!in.empty()) redraw_slot(in, true);
     if (g_click) g_click(id, on ? 3 : 4);
 }
+void on_element_hover(uint64_t id, bool on) {
+    if (const OfPane of = take_pane(id); of.place >= 0 && on && !use_pane(of.place, of.opened, false)) return;
+    on_hover(id, on);
+}
 
 bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizontal = false) {
     SEH_TRY {
@@ -95,14 +148,14 @@ bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizo
 }
 
 // sret result -> [before slot] result [after slot]
-void decorate(void* sret, const char* before, const char* after) {
+void decorate(void* sret, const char* before, const char* after, bool horizontal = false) {
     if (g_failed || !sret || !native_page_ready()) return;
     for (int i = 0; i < 2; i++) {
         const char* name = i == 0 ? before : after;
         if (!name) continue;
         auto node = slot(name);
         if (!node || !node->is_object()) continue;
-        if (!wrap_guarded(sret, node.get(), i == 1)) {
+        if (!wrap_guarded(sret, node.get(), i == 1, horizontal)) {
             g_failed = true;
             vp_log("ui: building slot %s faulted, plugin elements off", name);
             return;
@@ -126,6 +179,7 @@ struct Site {
     // element's top left, the element itself left in the flow (only where `only` says). One site,
     // always on screen in the main window.
     bool tip_host = false;
+    bool horizontal = false;   // the slots stand left and right of the element
 };
 constexpr uint64_t kElementIdBase = 0x7fff0000;
 using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -153,12 +207,16 @@ const Site kSites[] = {
     // Not on 2.0.101989 (a frame region): there the slot and the right-click layer go into its cards
     // (user_panels_child).
     {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
-    // The typing indicator row under the composer (chat/typing.rs).
+    // The typing indicator row under the composer (chat/typing.rs; Linux since 2.0.102251: the component's
+    // own function, which makes the row's node an element).
     {"typing", "typing-above", "typing-below", nullptr},
     // The User Settings sidebar's footer (nav/settings/user/footer.rs: build info, Privacy Policy,
     // Terms of Service, More): the Settings plugin's "Cinder <version> (<hash>)" goes under it,
     // where Vencord's info rows are.
     {"settings_footer", nullptr, "settings-footer", nullptr},
+    // The buttons at the right of the channel header (nav/toolbar.rs "tb-toolbar": threads, notifications, pins, members):
+    // plugins' buttons go before them, where Vencord's plugins put theirs.
+    {"channel_toolbar", "channel-toolbar", nullptr, nullptr, nullptr, 0.f, false, true},
 };
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 int g_footer_site = -1;          // kSites index of settings_footer
@@ -180,11 +238,13 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
     if (kSites[I].context && !g_failed && native_page_ready() && slot(context_slot.c_str())) {
         // Before the slots, so the listener covers Phoenix's element only.
         static bool context_failed = false;   // once per site: not retried every frame
-        if (!context_failed && !click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_press)) {
+        if (!context_failed && !click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_element_press)) {
             context_failed = true;
             vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
         }
     }
+    static const bool header = strcmp(kSites[I].name, "channel_toolbar") == 0;
+    if (header && !g_failed && native_page_ready()) click_actions_add_chat_press(sret, 0, nullptr);
     bool here = !kSites[I].only || kSites[I].only(a1, a2);
     // Before the slots, so the marker sits over Phoenix's element. The others it builds are counted
     // for the tooltips' log (a server list that never builds Home leaves them without a host).
@@ -193,7 +253,7 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
         else if (!here) tooltip_host_skipped();
     }
     if (I == g_footer_site && g_footer_inline) return r;   // drawn inside the footer instead
-    if (here) decorate(sret, kSites[I].before, kSites[I].after);
+    if (here) decorate(sret, kSites[I].before, kSites[I].after, kSites[I].horizontal);
     return r;
 }
 
@@ -229,10 +289,22 @@ using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
 void* g_chat_hooked[kChatKindCount] = {};   // the builders whose hook is in, or queued
 thread_local bool t_chat_placed = false;   // this pass already has the slot
+thread_local struct : OfPane { uint64_t channel = 0; } t_chat_pass;   // the pane this pass is for
 
-void chat_decorate(void* sret) {
+void chat_decorate(void* sret, uint64_t channel) {
     if (g_failed || !native_page_ready()) return;
-    auto node = slot("chatbar-buttons");
+    if (t_chat_pane >= 0 && !click_actions_add_chat_press(sret, pane_id(0), &on_chat_press)) {
+        g_failed = true;
+        vp_log("ui: wrapping a message box button faulted, plugin elements off");
+        return;
+    }
+    std::shared_ptr<const nlohmann::json> node;
+    if (channel && g_bar_slots.load(std::memory_order_relaxed) > 0) {   // two chats: each has its own
+        char name[48];
+        snprintf(name, sizeof name, "chatbar-buttons:%llu", (unsigned long long)channel);
+        node = slot(name);
+    }
+    if (!node) node = slot("chatbar-buttons");
     if (!node || !node->is_object()) return;
     if (!wrap_guarded(sret, node.get(), false, true)) {
         g_failed = true;
@@ -243,19 +315,45 @@ void chat_decorate(void* sret) {
 // The message box text (Vencord's DraftStore), read while the chat bar is built: the builders get
 // (out, &ChatPaneView, _, &Window, &Context), the same view pane_send gets. Its composer is the
 // Entity<RichTextState> at +0x1830; Entity::read(handle, &App) gives the state, whose text is the
-// String {cap, ptr, len} at +0x30 (docs/composer-submit-research.md). The bar is rebuilt as the
-// text changes (the send button follows it), so this stays current.
+// String {cap, ptr, len} at +0x30, +0x50 from canary 2.0.102318 on (docs/composer-submit-research.md).
+// The bar is rebuilt as the text changes (the send button follows it), so this stays current.
 using EntityReadFn = uint8_t* (*)(const void* handle, void* app);
 EntityReadFn g_entity_read = nullptr;
 std::mutex g_draft_mu;
 std::string g_draft;
 void (*g_draft_listener)(bool empty) = nullptr;
-constexpr size_t kStateText = 0x30, kHandleTypeId = 0x10;
+constexpr size_t kHandleTypeId = 0x10;
+size_t g_state_text = 0x30;        // where that String is, from state_text_at
 size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: +0x1848)
 // The RichTextState TypeId Entity::read checks against (its pcmpeqb operand). The handle at
 // pane+0x1830 carries its type's TypeId at +0x10, so a different pane layout is caught here and
 // Cinder stays off, instead of Entity::read panicking on a wrong handle.
 const uint8_t* g_composer_type = nullptr;
+
+// Where RichTextState keeps its text, from RichTextState::set_text, which first compares the new text with it:
+//   mov r8, [rdi+len]; cmp [rbp+new len], r8; jne; mov rcx, [rbp+new ptr]; mov rdx, [rdi+ptr]; call memcmp; test eax, eax
+// The same instructions on 2.0.102170 and on canary 2.0.102318 to 2.0.102346. -1: not there, or not exactly once.
+int state_text_at(const uint8_t* set_text) {
+    constexpr int kLook = 0x200, kShape = 24;
+    int at = -1;
+    SEH_TRY {
+        for (int i = 0; i + kShape <= kLook; i++) {
+            const uint8_t* p = set_text + i;
+            if (memcmp(p, "\x4c\x8b\x47", 3) || memcmp(p + 4, "\x4c\x39\x45", 3) || p[8] != 0x75 || memcmp(p + 10, "\x48\x8b\x4d", 3)
+                || memcmp(p + 14, "\x48\x8b\x57", 3) || p[18] != 0xe8 || p[23] != 0x85) continue;
+            const int len = p[3], ptr = p[17];
+            if (at >= 0 || len >= 0x80 || ptr != len - 8 || ptr < 8) return -1;
+            at = ptr - 8;
+        }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    return at;
+}
+
+// The releases up to 2.0.102170 have it at +0x30, whatever set_text looks like there.
+bool state_text_known(const char* build) {
+    int n = 0;
+    return sscanf(build, "2.0.%d", &n) == 1 && n >= 101321 && n <= 102170;
+}
 
 // The text behind an &Entity<RichTextState>. False when the handle isn't one, or on a fault.
 bool read_text_raw(const uint8_t* handle, void* app, const char** ptr, size_t* len) {
@@ -263,8 +361,8 @@ bool read_text_raw(const uint8_t* handle, void* app, const char** ptr, size_t* l
         if (!g_composer_type || memcmp(handle + kHandleTypeId, g_composer_type, 16) != 0) return false;
         uint8_t* st = g_entity_read(handle, app);
         if (!st) return false;
-        *ptr = *(const char**)(st + kStateText + 8);
-        *len = *(const size_t*)(st + kStateText + 16);
+        *ptr = *(const char**)(st + g_state_text + 8);
+        *len = *(const size_t*)(st + g_state_text + 16);
         return *len == 0 || (*ptr && *len < (1u << 20));
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -293,13 +391,31 @@ SetTextFn g_set_text = nullptr;
 HandleCloneFn g_handle_clone = nullptr;
 WeakDropFn g_weak_drop = nullptr;
 const char kRichTextStateType[] = "mana_gpui::components::rich_text::state::RichTextState";
-struct PendingText { std::string text; ULONGLONG at; };
+struct PendingText { std::string text; ULONGLONG at; uint64_t channel; const void* pane; };   // pane: the one it is for
 std::vector<PendingText> g_pending;   // under g_draft_mu; appended in order, dropped after 2 s
 constexpr ULONGLONG kPendingTtlMs = 2000;
 // replaceDraftText's queue (kept apart from g_pending): the whole text, written only while the box
 // still holds `expected`.
-struct PendingReplace { std::string expected, text; ULONGLONG at; };
+struct PendingReplace { std::string expected, text; ULONGLONG at; uint64_t channel; const void* pane; };
+
+// A queued edit belongs only to its original chat. Its pane with a different or unidentified
+// channel discards it immediately, even when both drafts contain the same text. Another pane
+// (a thread beside the channel) leaves it alone.
+constexpr bool draft_matches(uint64_t expected, uint64_t shown, ULONGLONG elapsed) {
+    return expected && expected == shown && elapsed <= kPendingTtlMs;
+}
 std::vector<PendingReplace> g_pending_replace;   // under g_draft_mu; applied in order, dropped after 2 s
+
+// Takes from `queue` what the pane being built has to look at, and drops what is too old.
+template <class T> std::vector<T> pending_for(std::vector<T>& queue, const void* pane, ULONGLONG now) {
+    std::vector<T> mine, others;
+    for (T& p : queue) {
+        if (p.pane == pane) mine.push_back(std::move(p));
+        else if (now - p.at <= kPendingTtlMs) others.push_back(std::move(p));
+    }
+    queue.swap(others);
+    return mine;
+}
 
 struct SetTextEnv { const std::string* text; const void* handle; uint8_t* done; };
 void set_text_call(SetTextEnv* env, void* state, void* /*any entity*/, void* app) {
@@ -322,14 +438,13 @@ bool set_text_guarded(void* app, const void* handle, SetTextEnv* env) {
 }
 
 // Appends the queued texts to the live text of the pane being built.
-void write_pending(void* pane, uint64_t cx) {
+void write_pending(void* pane, uint64_t cx, uint64_t channel) {
     std::string add;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         if (g_pending.empty()) return;
         ULONGLONG now = GetTickCount64();
-        for (auto& p : g_pending) if (now - p.at <= kPendingTtlMs) add += p.text;
-        g_pending.clear();
+        for (auto& p : pending_for(g_pending, pane, now)) if (draft_matches(p.channel, channel, now - p.at)) add += p.text;
     }
     if (add.empty() || !g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
     const char* p = nullptr;
@@ -348,14 +463,14 @@ void write_pending(void* pane, uint64_t cx) {
 }
 
 // Applies the queued replacements to the live text of the pane being built (after write_pending).
-void write_pending_replace(void* pane, uint64_t cx) {
+void write_pending_replace(void* pane, uint64_t cx, uint64_t channel) {
     std::vector<PendingReplace> todo;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         if (g_pending_replace.empty()) return;
-        todo.swap(g_pending_replace);
+        todo = pending_for(g_pending_replace, pane, GetTickCount64());
     }
-    if (!g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
+    if (todo.empty() || !g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
     const char* p = nullptr;
     size_t n = 0;
     if (!read_draft_raw(pane, cx, &p, &n)) return;
@@ -364,7 +479,7 @@ void write_pending_replace(void* pane, uint64_t cx) {
     const std::string before = text;
     ULONGLONG now = GetTickCount64();
     for (auto& r : todo) {
-        if (now - r.at > kPendingTtlMs) continue;
+        if (!draft_matches(r.channel, channel, now - r.at)) continue;
         if (text == r.expected) text = r.text;
         else vp_log("ui: the message box changed before a plugin's replaceDraftText, left as it is");
     }
@@ -378,17 +493,21 @@ void write_pending_replace(void* pane, uint64_t cx) {
     }
 }
 
-void read_draft(void* pane, uint64_t cx) {
-    if (!g_entity_read || !pane || !cx) return;
+// What the pane's message box has. False: not known.
+bool read_box(void* pane, uint64_t cx, std::string* out) {
+    if (!g_entity_read || !pane || !cx) return false;
     const char* p = nullptr;
     size_t n = 0;
     if (!read_draft_raw(pane, cx, &p, &n)) {
         g_entity_read = nullptr;
+        cinder_feature_try("composer.text", [] { return false; });   // (health.json and the plugins' pages say it too)
         vp_log("ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off");
-        return;
+        return false;
     }
-    std::string text(n, '\0');
-    if (!copy_guarded(text.data(), p, n)) return;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
+}
+void note_draft(std::string text) {
     // Empty as the chat bar props mean it: nothing but whitespace.
     auto blank = [](const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; };
     bool was_empty, empty = blank(text);
@@ -400,9 +519,17 @@ void read_draft(void* pane, uint64_t cx) {
     }
     if (was_empty != empty && g_draft_listener) g_draft_listener(empty);
 }
+void read_draft(void* pane, uint64_t cx) {
+    std::string text;
+    if (read_box(pane, cx, &text)) note_draft(std::move(text));
+}
 
 }  // namespace
 void modal_capture(void* window, void* app);   // ui/modal.cpp
+#ifdef _WIN32
+bool modal_refresh_views();                     // ui/modal.cpp
+void modal_refresh_bar();                       // ui/modal.cpp
+#endif
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
 bool modal_redraw_pane();
@@ -423,8 +550,10 @@ namespace {
 // Either way a value that is not a plausible snowflake is ignored.
 // The pane may be built before the listener is set (Phoenix draws before the JS runtime starts, and
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
-std::atomic<void (*)(uint64_t)> g_channel_listener{nullptr};
-std::atomic<uint64_t> g_pane_channel{0};   // written on the UI thread only
+std::atomic<void (*)(uint64_t, bool)> g_channel_listener{nullptr};
+std::atomic<uint64_t> g_pane_channel{0};   // of the pane in use; written on the UI thread only
+ChatPanes g_panes;                         // under g_draft_mu
+std::atomic<bool> g_channel_again{false};   // ui_inject_channel_again
 
 bool g_pane_layout_bad = false;   // UI thread only
 
@@ -456,22 +585,72 @@ uint64_t read_channel(const uint8_t* pane) {
         return 0;
     }
     if (!plausible_snowflake(id)) return 0;
-    if (id == g_pane_channel.load(std::memory_order_relaxed)) return id;
+    return id;
+}
+
+// The pane in use has this channel. again: it says so although it did already. pointed: somebody only points at it.
+void tell_channel(uint64_t id, bool again, bool pointed = false) {
+    if (id == g_pane_channel.load(std::memory_order_relaxed) && !again) return;
     static bool logged = false;
     if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
-    if (auto fn = g_channel_listener.load()) fn(id);
-    return id;
+    if (auto fn = g_channel_listener.load()) fn(id, pointed);
+}
+
+// A pane with this channel is drawn: its place among the panes, and whether it is the one in use.
+struct PaneDraw { int slot; uint16_t opened; bool in_use; };
+PaneDraw note_pane(const void* pane, uint64_t channel, const std::string* text) {
+    ChatPanes::Draw d;
+    uint16_t opened;
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        if (g_channel_again.exchange(false)) g_panes.title_changed();
+        d = g_panes.draw(pane, channel, text, GetTickCount64());
+        opened = g_panes.panes[d.slot].opened;
+        click_actions_two_chats(g_panes.several());
+    }
+    if (d.report || d.typed) g_chat_unsure = false;
+    if (d.ask) native_page_request_redraw();
+    if (d.report) tell_channel(channel, true);
+    return {d.slot, opened, d.in_use};
+}
+
+// Somebody points at the pane in this place, or clicks in it. False: another one is there by now.
+bool use_pane(int place, uint16_t opened, bool click) {
+    uint64_t channel;
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        if (!g_panes.is(place, opened)) return false;
+        if (!g_panes.use(place, click)) return true;
+        channel = g_panes.panes[place].channel;
+        text = g_panes.panes[place].text;
+    }
+    tell_channel(channel, true, !click);
+    if (g_entity_read) note_draft(std::move(text));
+    return true;
 }
 
 template <int K>
 void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     if (K == 0) {
         t_chat_placed = false;
-        write_pending(a1, s0);
-        write_pending_replace(a1, s0);
-        read_draft(a1, s0);
-        [[maybe_unused]] uint64_t channel = read_channel((const uint8_t*)a1);
+        const uint64_t channel = read_channel((const uint8_t*)a1);
+        write_pending(a1, s0, channel);
+        write_pending_replace(a1, s0, channel);
+        std::string text;
+        const bool known = read_box(a1, s0, &text);
+        t_chat_pass.place = -1;
+        t_chat_pass.channel = 0;
+        bool in_use = true;
+        if (channel) {
+            const PaneDraw d = note_pane(a1, channel, known ? &text : nullptr);
+            t_chat_pass.place = d.slot;
+            t_chat_pass.opened = d.opened;
+            t_chat_pass.channel = channel;
+            in_use = d.in_use;
+        }
+        if (known && in_use) note_draft(std::move(text));
 #ifdef __linux__
         if (s0) {   // a3 is the Window, s0 the pane's Context
             modal_redraw_note_pane((void*)s0);
@@ -485,7 +664,8 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     bool some = sret && *(void**)sret != nullptr;
     if (some && !t_chat_placed) {
         t_chat_placed = true;
-        chat_decorate(sret);
+        const InChatPane in(t_chat_pass.place, t_chat_pass.opened);
+        chat_decorate(sret, t_chat_pass.channel);
     }
     return r;
 }
@@ -672,6 +852,8 @@ bool footer_inline_install(uint8_t* exe) {
 // "accountpanel-above" slot to the host as its own card, where Discord puts its voice panel.
 // Nothing is added while the slot is empty. plugins.Cinder.userPanelProbe (settings.json, off by
 // default) adds a fixed 60 px tinted card, to check live whether the channel list makes room for it.
+// On canary 2.0.102318 the host is a node and its call child(node, &card) -> node (user_panels_child_node_call):
+// the slot goes in first there too (ui/node_slots.h). The probe and the right-click layer need a Div, so they are off.
 #ifdef __linux__
 void* cinder_near_slot(void* origin);   // platform/linux/minhook.cpp
 bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n);
@@ -715,7 +897,7 @@ void panel_context(void* host) {   // UI thread only
     }();
     static bool failed = false;   // not retried every frame
     if (failed || g_failed || site == kSiteCount || !native_page_ready() || !slot("account-panel:context")) return;
-    if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_press)) {
+    if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_element_press)) {
         failed = true;
         vp_log("ui: the account panel's right-click layer failed, its right-click menu is off");
         return;
@@ -742,9 +924,96 @@ void* user_panels_child(void* out, void* host, void* card) {
     return r;
 }
 
-// Points the `call rel32` at `at` (to ui_child_any) at user_panels_child, through a near thunk.
-// Run at startup, before Phoenix's first frame builds the panel.
+// Points the `call rel32` at `at` at `to`, through a near thunk. `what` is the call, for the log.
+// Run at startup, before Phoenix's first frame, and after `at` was checked to be such a call.
+bool redirect_call(uint8_t* at, void* to, const char* what) {
+#ifdef __linux__
+    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);
+#else
+    uint8_t* thunk = (uint8_t*)AllocateBuffer(at);
+#endif
+    if (!thunk) {
+        vp_log("ui: no memory near %s", what);
+        return false;
+    }
+    uint8_t code[12] = {0x48, 0xb8};   // movabs rax, to; jmp rax
+    memcpy(code + 2, &to, 8);
+    code[10] = 0xff; code[11] = 0xe0;
+    int64_t rel = (int64_t)(thunk - (at + 5));
+    if (rel != (int32_t)rel) {
+        vp_log("ui: the thunk of %s is out of call range", what);
+        return false;
+    }
+    int32_t rel32 = (int32_t)rel;
+#ifdef __linux__
+    memcpy(thunk, code, sizeof code);
+    __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
+    uint8_t call[5] = {0xe8};
+    memcpy(call + 1, &rel32, 4);
+    if (!cinder_write_code(at, call, 5)) {
+        vp_log("ui: patching %s failed", what);
+        return false;
+    }
+#else
+    DWORD old;
+    if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: the thunk of %s can't be written (%lu)", what, GetLastError());
+        return false;
+    }
+    memcpy(thunk, code, sizeof code);
+    FlushInstructionCache(GetCurrentProcess(), thunk, sizeof code);
+    if (!VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: %s can't be written (%lu)", what, GetLastError());
+        return false;
+    }
+    *(volatile int32_t*)(at + 1) = rel32;
+    VirtualProtect(at + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, 5);
+#endif
+    return true;
+}
+
+// Where a place is made of nodes: child(node, child) -> node, where the child is an element or another node. The slot
+// goes into the node first. What can't be added leaves Phoenix's own child as it is.
+using NodeChildFn = uint64_t(__fastcall*)(uint64_t node, void* child);
+NodeChildFn g_cards_node = nullptr, g_list_node = nullptr;
+NodeSlot g_cards_slot{"accountpanel-above", "account panel", nullptr, nullptr};
+NodeSlot g_list_slot{"memberlist-above", "member list", nullptr, nullptr};
+
+uint64_t with_slot(uint64_t node, NodeSlot& slot) {
+    if (!node || slot.off.load(std::memory_order_relaxed) || g_failed || !native_page_ready()) return node;
+    auto tree = node_slot_for(slot, 0);
+    if (!tree || !tree->is_object()) return node;
+    if (uint64_t with = node_slot_add(node, slot, 0, node_slot_version(tree))) return with;
+    node_slot_fail(slot, "adding the element failed");
+    return node;
+}
+uint64_t __fastcall user_panels_child_node(uint64_t host, void* card) { return g_cards_node(with_slot(host, g_cards_slot), card); }
+uint64_t __fastcall member_list_child_node(uint64_t panel, void* list) { return g_list_node(with_slot(panel, g_list_slot), list); }
+
+// Redirects the call of such a place, when it is a `call rel32` to child. False when the map doesn't have both.
+bool node_place_install(uint8_t* exe, uint8_t* at, uint8_t* child, NodeChildFn* original, NodeChildFn hook, NodeSlot& slot) {
+    if (!at || !child) return false;
+    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+        vp_log("ui: the call at +%#llx is not the one in the map, no slot goes in there", (unsigned long long)(at - exe));
+        return false;
+    }
+    if (!node_slots_ready(slot.what)) return false;
+    *original = (NodeChildFn)child;
+    if (!redirect_call(at, (void*)hook, slot.what)) {
+        vp_log("ui: no slot goes in at +%#llx", (unsigned long long)(at - exe));
+        return false;
+    }
+    vp_log("ui: a slot goes into the nodes at +%#llx", (unsigned long long)(at - exe));
+    return true;
+}
+
 bool user_panels_install(uint8_t* exe) {
+    if (node_place_install(exe, cinder_symbol_opt("user_panels_child_node_call"), cinder_symbol_opt("user_panels_child_node"),
+                           &g_cards_node, &user_panels_child_node, g_cards_slot)) {
+        vp_log("ui: accountpanel-above goes into nodes, the account panel has no right-click layer on this build");
+        return true;
+    }
     uint8_t* at = cinder_symbol_opt("user_panels_child_call");
     uint8_t* child = cinder_symbol_opt("ui_child_any");
     if (!at || !child) {
@@ -756,52 +1025,52 @@ bool user_panels_install(uint8_t* exe) {
                (unsigned long long)(at - exe));
         return false;
     }
-#ifdef __linux__
-    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);
-#else
-    uint8_t* thunk = (uint8_t*)AllocateBuffer(at);
-#endif
-    if (!thunk) {
-        vp_log("ui: no memory near the account panel's card call, accountpanel-above off");
-        return false;
-    }
-    void* to = (void*)&user_panels_child;
-    uint8_t code[12] = {0x48, 0xb8};   // movabs rax, user_panels_child; jmp rax
-    memcpy(code + 2, &to, 8);
-    code[10] = 0xff; code[11] = 0xe0;
-    int64_t rel = (int64_t)(thunk - (at + 5));
-    if (rel != (int32_t)rel) {
-        vp_log("ui: the account panel's thunk is out of call range, accountpanel-above off");
-        return false;
-    }
-    int32_t rel32 = (int32_t)rel;
     g_cards_child = (CardChildFn)child;
-#ifdef __linux__
-    memcpy(thunk, code, sizeof code);
-    __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
-    uint8_t call[5] = {0xe8};
-    memcpy(call + 1, &rel32, 4);
-    if (!cinder_write_code(at, call, 5)) {
-        vp_log("ui: patching the account panel's card call failed, accountpanel-above off");
+    if (!redirect_call(at, (void*)&user_panels_child, "the account panel's card call")) {
+        vp_log("ui: accountpanel-above off");
         return false;
     }
-#else
-    DWORD old;
-    if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
-        vp_log("ui: the account panel's thunk can't be written (%lu), accountpanel-above off", GetLastError());
-        return false;
-    }
-    memcpy(thunk, code, sizeof code);
-    FlushInstructionCache(GetCurrentProcess(), thunk, sizeof code);
-    if (!VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old)) {
-        vp_log("ui: the account panel's card call can't be written (%lu), accountpanel-above off", GetLastError());
-        return false;
-    }
-    *(volatile int32_t*)(at + 1) = rel32;
-    VirtualProtect(at + 1, 4, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), at, 5);
-#endif
     vp_log("ui: accountpanel-above goes into the account panel's cards (call at +%#llx)", (unsigned long long)(at - exe));
+    return true;
+}
+
+// Above the member list: the panel (channel-members/src/list.rs, "member-list-aside") is a column that gets its
+// heading for screen readers and then the list, through child(out, &panel, &list) (member_list_child_call, phxpatch).
+// That call goes to member_list_child, which adds the slot "memberlist-above" to the panel first, where Vencord's
+// MemberCount is. The list takes the room that is left.
+using ListChildFn = void* (*)(void* out, void* panel, void* list);
+ListChildFn g_list_child = nullptr;
+bool g_member_list = false;
+
+void* member_list_child(void* out, void* panel, void* list) {
+    if (!g_failed && native_page_ready()) {
+        auto node = slot("memberlist-above");
+        if (node && node->is_object() && !panel_cards_guarded(panel, node.get(), false)) {
+            g_failed = true;
+            vp_log("ui: building slot memberlist-above faulted, plugin elements off");
+        }
+    }
+    return g_list_child(out, panel, list);
+}
+
+bool member_list_install(uint8_t* exe) {
+    if (node_place_install(exe, cinder_symbol_opt("member_list_child_node_call"), cinder_symbol_opt("member_list_child_node"),
+                           &g_list_node, &member_list_child_node, g_list_slot)) return true;
+    uint8_t* at = cinder_symbol_opt("member_list_child_call");
+    uint8_t* child = cinder_symbol_opt("member_list_child");
+    if (!at || !child) {
+        vp_log("ui: the member list's call is not in the symbol map, memberlist-above off on this build");
+        return false;
+    }
+    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+        vp_log("ui: the member list's call at +%#llx is not the one in the map, memberlist-above off", (unsigned long long)(at - exe));
+        return false;
+    }
+    g_list_child = (ListChildFn)child;
+    if (!redirect_call(at, (void*)&member_list_child, "the member list's call")) {
+        vp_log("ui: memberlist-above off");
+        return false;
+    }
     return true;
 }
 }  // namespace
@@ -821,8 +1090,13 @@ static void redraw_slot(const std::string& name, bool from_event) {
 #endif
     if (name.starts_with("modal:") || name.starts_with("setting:") || name.starts_with("credit:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__
-    if (name == "chatbar-buttons" && modal_redraw_pane()) return;
+    if (name.starts_with("chatbar-buttons") && modal_redraw_pane()) return;
     if (name == "serverlist-above" && modal_redraw_rail()) return;
+#elif defined(_WIN32)
+    if (name.starts_with("message-popover")) { modal_refresh_bar(); return; }
+    // The server list has to render to make room for it (ui/rail_heights.cpp); a forced frame draws it as it was.
+    // The member list's view keeps what it built until it is told.
+    if ((name == "serverlist-above" || name == "memberlist-above") && modal_refresh_views()) return;
 #endif
     native_page_request_redraw();
 }
@@ -842,6 +1116,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
             if (node) g_hook_slots.fetch_or(1u << bit); else g_hook_slots.fetch_and(~(1u << bit));
         }
         if (name.rfind("message:", 0) == 0 && had != (node != nullptr)) g_message_slots += node ? 1 : -1;
+        if (name.starts_with("chatbar-buttons:") && had != (node != nullptr)) g_bar_slots += node ? 1 : -1;
         if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
     }
@@ -854,7 +1129,9 @@ void ui_inject_hover_end() {
 }
 
 void ui_inject_message(void* sret, uint64_t id) {
-    if (g_message_slots.load() <= 0 || !id) return;
+    if (!id) return;
+    cinder_message_drawn(id);
+    if (g_message_slots.load() <= 0) return;
     char name[40];
     snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
     decorate(sret, nullptr, name);
@@ -909,20 +1186,28 @@ float ui_inject_dm_height(uint64_t channel) {
 bool ui_inject_message_top_wanted() { return g_message_top.load(std::memory_order_relaxed); }
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
+int ui_inject_held_mods() {
+    auto held = [](int vk) { return (GetKeyState(vk) & 0x8000) != 0; };
+    return (held(VK_CONTROL) ? 1 : 0) | (held(VK_SHIFT) ? 2 : 0) | (held(VK_MENU) ? 4 : 0) | (held(VK_LWIN) || held(VK_RWIN) ? 8 : 0);
+}
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name.c_str()); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
-void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, id, &on_hover); }
+void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, pane_id(id), &on_element_hover); }
+// Whether the element with this id is under the mouse, in the chat pane that is being built if there is one.
+bool ui_inject_hovered(uint64_t id) { return click_actions_hovered(pane_id(id)); }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
-void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
+// The listener is told the channel the next time the pane is drawn, also when it is the one it was told last.
+void ui_inject_channel_again() { g_channel_again.store(true); }
+void ui_inject_set_channel_listener(void (*fn)(uint64_t, bool)) {
     g_channel_listener.store(fn);
     // Report the pane's channel until it stops changing: a change on the UI thread racing this can
     // reach the listener before the value read here, which would otherwise be reported last.
     for (uint64_t sent = 0; fn;) {
         uint64_t id = g_pane_channel.load();
         if (!id || id == sent) break;
-        fn(id);
+        fn(id, false);
         sent = id;
     }
 }
@@ -935,26 +1220,47 @@ static bool chat_pass_on() { return g_chat_hooked[0] && !cinder_hook_not_in(g_ch
 bool ui_inject_site_on(const char* name) {
     if (strcmp(name, "chatbar") == 0) return chat_pass_on();
     if (g_account_cards && strcmp(name, "account_panel") == 0) return true;
+    if (strcmp(name, "member_list") == 0) return g_member_list;
     for (int i = 0; i < kSiteCount; i++)
         if (kSites[i].name && strcmp(kSites[i].name, name) == 0) return g_hooked[i];
     return false;
 }
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read && chat_pass_on(); }
 
-void ui_inject_append_draft(const std::string& text) {
-    {
-        std::lock_guard<std::mutex> lk(g_draft_mu);
-        g_pending.push_back({text, GetTickCount64()});
+// The pane a text is for: the one with this channel open, of any the one in use. Under g_draft_mu; nullptr: none.
+static const void* draft_pane(const std::string& expected_channel, uint64_t* channel) {
+    int at = g_panes.used;
+    if (!expected_channel.empty()) {
+        const uint64_t want = strtoull(expected_channel.c_str(), nullptr, 10);
+        at = std::to_string(want) == expected_channel ? g_panes.find(want) : -1;
     }
-    native_page_request_redraw();
+    if (at < 0) return nullptr;
+    *channel = g_panes.panes[at].channel;
+    return g_panes.panes[at].key;
 }
 
-void ui_inject_replace_draft(const std::string& expected, const std::string& text) {
+bool ui_inject_append_draft(const std::string& text, const std::string& expected_channel) {
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        g_pending_replace.push_back({expected, text, GetTickCount64()});
+        uint64_t channel;
+        const void* pane = draft_pane(expected_channel, &channel);
+        if (!pane) return false;
+        g_pending.push_back({text, GetTickCount64(), channel, pane});
     }
     native_page_request_redraw();
+    return true;
+}
+
+bool ui_inject_replace_draft(const std::string& expected, const std::string& text, const std::string& expected_channel) {
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        uint64_t channel;
+        const void* pane = draft_pane(expected_channel, &channel);
+        if (!pane) return false;
+        g_pending_replace.push_back({expected, text, GetTickCount64(), channel, pane});
+    }
+    native_page_request_redraw();
+    return true;
 }
 
 // The plugin element site (kSites name, "typing", ...) Phoenix is building on this thread right
@@ -987,8 +1293,14 @@ bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
     return copy_guarded(out->data(), p, n);
 }
 
+bool ui_inject_chat_unsure() { return g_chat_unsure; }
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);
+    return g_draft;
+}
+std::string ui_inject_draft_in(uint64_t channel) {
+    std::lock_guard<std::mutex> lk(g_draft_mu);
+    if (const int at = channel ? g_panes.find(channel) : -1; at >= 0 && at != g_panes.used) return g_panes.panes[at].text;
     return g_draft;
 }
 
@@ -1042,8 +1354,13 @@ bool ui_inject_install(uint8_t* exe) {
             if (memcmp(p + k, "\x66\x0f\x74\x05", 4) == 0) g_composer_type = p + k + 8 + *(int32_t*)(p + k + 4);
         if (composer < 0) g_composer_type = nullptr;
         else g_pane_composer = (size_t)composer;
-        g_entity_read = g_composer_type ? (EntityReadFn)p : nullptr;
-        if (!g_entity_read) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
+        const uint8_t* set_text = cinder_symbol_opt("rich_text_set_text");
+        const int at = set_text ? state_text_at(set_text) : -1;
+        const bool known = at >= 0 || state_text_known(cinder_build());
+        g_state_text = at >= 0 ? (size_t)at : 0x30;
+        if (!known) vp_log("ui: where the message box keeps its text is not known on this build");
+        g_entity_read = g_composer_type && known ? (EntityReadFn)p : nullptr;   // (the pane's channel needs only the type)
+        if (!g_entity_read) vp_log("ui: the message box can't be read on this build, DraftStore off");
     }
     {
         struct Fn { const char* sym; void** out; };
@@ -1069,6 +1386,7 @@ bool ui_inject_install(uint8_t* exe) {
         vp_log("ui: no native page, accountpanel-above off");
     else
         g_account_cards = user_panels_install(exe);
+    if (native_page_ready()) g_member_list = member_list_install(exe);
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;

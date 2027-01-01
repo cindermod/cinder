@@ -52,12 +52,14 @@ const yt = (id, title = "YOU WON'T BELIEVE THIS") => ({
 const msg = (id, embeds, extra = {}) => ({ id, channel_id: "c1", content: "watch", author: { id: "8", username: "u" }, timestamp: "2026-12-18T09:00:00Z", attachments: [], embeds, ...extra });
 const lastUpdate = id => injected.filter(f => f.t === "MESSAGE_UPDATE" && f.d.id === id).at(-1)?.d;
 const look = e => [e.title, e.thumbnail.url === e.thumbnail.proxy_url ? e.thumbnail.url : "original"];
-const items = m => (JSON.parse(C.messageMenu("Dearrow", JSON.stringify(m)) ?? "null")?.add ?? []).filter(i => i.id === "vc-dearrow-toggle");
+const items = m => (JSON.parse(C.messageMenu("Dearrow", JSON.stringify(m)) ?? "null")?.add ?? []).filter(i => ["Restore Original", "Dearrow"].includes(i.label));
 const label = m => items(m).map(i => i.label);
 const click = async m => { C.menuAction("Dearrow", items(m)[0].id); await settle(); };
 const hooked = () => C.gatewayInterceptors.get("MESSAGE_UPDATE")?.size ?? 0;
 const THUMB_A = "https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=aaaaaaaaaaa&time=12.5";
 
+const login = id => gw("READY", { user: { id, username: "test" }, guilds: [] });
+login("1");
 check("nothing dearrowed: no gateway hook", hooked(), 0);
 gw("MESSAGE_CREATE", msg("1", [yt("aaaaaaaaaaa")]));
 await settle();
@@ -127,5 +129,55 @@ Plugin.stop();
 check("stop: dearrowed messages handed back as sent", injected.map(f => [f.d.id, f.d.embeds[0].title]).sort(),
     [["1", "YOU WON'T BELIEVE THIS"], ["10", "YOU WON'T BELIEVE THIS"], ["11", "YOU WON'T BELIEVE THIS"], ["3", "YOU WON'T BELIEVE THIS"], ["4", "YOU WON'T BELIEVE THIS"], ["9", "YOU WON'T BELIEVE THIS"]]);
 check("stop: hook gone, menu gone", [hooked(), label(msg("1", []))], [0, []]);
+
+// An old menu, an edit or a lookup completing late must not put a removed video back.
+Plugin.start();
+injected.length = 0;
+const originalFetch = globalThis.fetch;
+let complete;
+globalThis.fetch = () => new Promise(resolve => { complete = () => resolve({ ok: true, json: async () => api.aaaaaaaaaaa }); });
+gw("MESSAGE_CREATE", msg("20", [yt("aaaaaaaaaaa")]));
+gw("MESSAGE_UPDATE", msg("20", [], { content: "link removed" }));
+complete();
+await settle();
+check("a pending lookup cannot undo an edit", [lastUpdate("20"), label(msg("20", []))], [undefined, []]);
+globalThis.fetch = originalFetch;
+gw("MESSAGE_CREATE", msg("21", [yt("aaaaaaaaaaa")]));
+await settle();
+gw("MESSAGE_UPDATE", { id: "21", channel_id: "c1", content: "still here https://youtu.be/aaaaaaaaaaa?t=2" });
+check("text edit keeping a video keeps the toggle", label(msg("21", [])), ["Restore Original"]);
+const stale = items(msg("21", []))[0].id;
+gw("MESSAGE_UPDATE", msg("21", [yt("ccccccccccc", "new original")]));
+await settle();
+check("changing the video looks it up again", lastUpdate("21").embeds[0].title, "Only the title");
+C.menuAction("Dearrow", stale);
+await settle();
+check("an old button cannot toggle the replacement", label(msg("21", [])), ["Restore Original"]);
+await click(msg("21", []));
+check("the latest original comes back", lastUpdate("21").embeds[0].title, "new original");
+await click(msg("21", []));
+gw("MESSAGE_UPDATE", msg("21", []));
+check("no toggle after the link disappears", label(msg("21", [])), []);
+gw("MESSAGE_CREATE", msg("22", [yt("aaaaaaaaaaa")]));
+gw("MESSAGE_CREATE", msg("23", [yt("aaaaaaaaaaa")]));
+await settle();
+gw("MESSAGE_CREATE", msg("25", [yt("aaaaaaaaaaa")]));
+await settle();
+gw("MESSAGE_UPDATE", { id: "25", channel_id: "c1", content: "deleted the link" });
+check("text edit removing the link loses the toggle", label(msg("25", [])), []);
+gw("MESSAGE_DELETE", { channel_id: "c1", id: "22" });
+gw("MESSAGE_DELETE_BULK", { channel_id: "c1", ids: ["23"] });
+injected.length = 0;
+Plugin.stop();
+check("stop leaves removed and deleted embeds alone", injected.length, 0);
+
+Plugin.start();
+globalThis.fetch = () => new Promise(resolve => { complete = () => resolve({ ok: true, json: async () => api.aaaaaaaaaaa }); });
+gw("MESSAGE_CREATE", msg("24", [yt("aaaaaaaaaaa")]));
+login("2");
+complete();
+await settle();
+globalThis.fetch = originalFetch;
+check("old account cannot leave a menu or an update", [label(msg("24", [])), lastUpdate("24")], [[], undefined]);
 
 done();

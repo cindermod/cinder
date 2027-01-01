@@ -254,6 +254,28 @@ C.preSend("files some", "1");
 check("... a message with files: asked again on the request, which knows them (Enter couldn't)",
     [rest("files some", { attachments: [{ id: "0", filename: "a.png" }] }).content, globalThis.dc.files], ["files some", 3]);
 
+// (where the core knows at Enter whether the message has files: preSend's third argument)
+const withFile = { attachments: [{ id: "0", filename: "a.png" }] };
+const filesRun = (atEnter, body) => {
+    reset();
+    const before = globalThis.dc.files;
+    C.preSend("files some", "1", atEnter);
+    return [rest("files some", body).content, globalThis.dc.files - before];
+};
+check("... known at Enter: asked once, with the files", filesRun("1", withFile), ["files some", 1]);
+check("... but the files went: asked again", filesRun("1"), ["files some (no files)", 2]);
+check("... none at Enter, and the request has some: asked again", filesRun("0", withFile), ["files some", 2]);
+check("... none, and there are none: asked once", filesRun("0"), ["files some (no files)", 1]);
+{
+    reset();
+    const was = { ...globalThis.dc.fguard };
+    Object.assign(globalThis.dc.fguard, { gate: false, saw: [] });
+    check("a protecting listener cancels because of the files: kept in the box at Enter", C.preSend("fguard it", "1", "1"), "CANCEL");
+    check("... without files it goes", C.preSend("fguard it", "1", "0"), "");
+    Object.assign(globalThis.dc.fguard, was);
+    reset();
+}
+
 // ---- a request that doesn't match (other text, other channel): everything on the request ---------
 reset();
 C.preSend("one text", "1");
@@ -576,5 +598,20 @@ check("cut off, a protecting listener is on: kept in the box, with a note", [C.p
 
 // ---- __cinder.preSend never throws -------------------------------------------------------------
 check("preSend with no text: sent", C.preSend(undefined, "1"), "");
+
+// An unfinished check belongs to the account that started it.
+const signIn = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
+signIn("1");
+reset();
+check("a pending check on the first account", C.preSend("keylate switch", "61"), "HOLD");
+const earlier = gates.late;
+signIn("2");
+reset();
+earlier.ok(); await settled();
+check("the old result cannot signal readiness on the new account", [calls, toasts], [[], []]);
+check("the second account runs its own check", C.preSend("keylate switch", "61"), "HOLD");
+check("a separate check is pending", gates.late !== earlier, true);
+gates.late.ok(); await settled();
+check("the second result counts", [C.preSend("keylate switch", "61"), rest("keylate switch", undefined, "61").content], ["", "***late switch"]);
 
 done();

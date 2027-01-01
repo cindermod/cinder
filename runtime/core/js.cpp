@@ -14,6 +14,9 @@
 #include "core/arm64_reasons.h"
 #include "core/broken.h"
 #include "core/js.h"
+#include "ui/refresh_gate.h"
+#include "core/native_plugins.h"
+#include "core/plugin_start_notes.h"
 #include "core/notice_id.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
@@ -35,7 +38,9 @@
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #include "ui/ui_inject.h"
+#include "ui/tooltip.h"
 #include "ui/native_page.h"
+#include "ui/theme_pages.h"
 #include "ui/themes.h"
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
@@ -67,8 +72,13 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
+#include "core/js_bytes.h"
+#include "core/json_parts.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
+#ifdef _WIN32
+#include "core/js_timezone.h"
+#endif
 #include "core/updater_native.h"
 #include "core/error_log.h"
 #include "core/user_modules.h"
@@ -79,8 +89,15 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_questions.h"
 #include <fstream>
 #include "core/user_zips.h"
+#include "core/user_remove.h"
+#include "core/user_add.h"
+#include "core/plugin_sources.h"
+#include "core/user_folder.h"
+#include "core/user_link.h"
 #include "core/dev_files.h"
+#include "core/drawn_messages.h"
 #include "core/features.h"
+#include "core/plugin_data.h"
 #include "core/plugin_notes.h"
 #include "core/health.h"
 #include "core/file_writer.h"
@@ -104,13 +121,22 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/log_clean.h"
 #include "core/no_throw.h"
 #include "core/thread_name.h"
+#include "core/unsaved.h"
 #include "core/js_native.h"
 
 using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
+void native_page_request_page_redraw();   // ui/native_page.cpp
+void role_colors_guild_open();       // ui/role_colors.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
+#elif defined(_WIN32)
+bool modal_refresh_views();          // ui/modal.cpp
+void member_rows_changed();          // ui/member_row.cpp
+bool channel_list_changed();         // ui/channel_list.cpp
+void message_popover_want(bool on);  // ui/message_popover.cpp
+bool message_popover_on();
 #endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
@@ -119,9 +145,11 @@ bool click_actions_drop_key_commands();                            // ui/click_a
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
 bool nav_menus_has(const char* menu);                              // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
+void native_page_plugin_gone(const std::string& name);   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
 std::string native_page_credit_ids();   // ui/native_page.cpp
+void native_page_set_credits_listener(void (*fn)());   // ui/native_page.cpp
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled);   // ui/native_page.cpp
 
@@ -142,6 +170,7 @@ bool http_arm64_response_on();
 bool rest_arm64_on();
 #endif
 
+static void plugins_lack(bool later);
 namespace {
 
 // For the log line: "97251ae", "97251ae-dirty" or "unknown".
@@ -160,7 +189,8 @@ JsLock& g_mu = *new JsLock;
 // The plugins' startup sync, which READY's rewrite waits for (core/js_lock.h). Never freed either.
 JsStartup& g_startup = *new JsStartup;
 uint64_t g_loaded_ms = 0;   // when the plugins were loaded (the startup's log line)
-std::filesystem::path g_user_dir;
+// Set once in js_init. Folder and compiler workers may still read it when the process exits.
+std::filesystem::path& g_user_dir = *new std::filesystem::path;
 JsDeadline g_deadline;   // when the running JS is cut off (core/js_budget.h), under g_mu
 
 // The JS thread's jobs (core/js_lock.h). Never freed: a detached thread still waits on the
@@ -526,6 +556,8 @@ JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     int in = plat::pointer_inside();
     return in == -2 ? JS_NULL : in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
+// largeText(): whether a <textarea> has several lines here (else one, which keeps no line breaks).
+JSValue n_large_text(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, native_tree_large_text()); }
 #ifndef __APPLE__
 // hoverEnd(): the pointer left the window with no move event: no plugin element is hovered.
 JSValue n_hover_end(JSContext*, JSValueConst, int, JSValueConst*) {
@@ -608,10 +640,10 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 // toast(text, kind): Phoenix's own toast (0 message, 1 success, 2 failure); false if unavailable.
 // themeTokens(): Phoenix's theme token names and default colours, JSON {names, dark, light?,
-// current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
+// darker?, current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
 // are ready.
-// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...}}
-// (dark for dark, midnight and darker), "{}" to clear; returns how many tokens were known, -1 when
+// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...},
+// darker?: {...}} (dark for dark, midnight and, without its own, darker), "{}" to clear; returns how many tokens were known, -1 when
 // themes are off (ui/themes.cpp).
 JSValue n_theme_tokens(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = themes_defaults_json();
@@ -631,15 +663,15 @@ JSValue n_theme_plugin_colors(JSContext* ctx, JSValueConst, int argc, JSValueCon
     std::string plugin = arg_str(ctx, argv[0]);
     json j = arg_json(ctx, argv[1]);
     if (plugin.empty() || !j.is_object()) return JS_NewInt32(ctx, -1);
-    std::vector<std::pair<std::string, uint32_t>> colours[2];
-    const char* keys[2] = {"dark", "light"};
-    for (int k = 0; k < 2; k++) {
+    std::vector<std::pair<std::string, uint32_t>> colours[3];
+    const char* keys[3] = {"dark", "light", "darker"};
+    for (int k = 0; k < 3; k++) {
         auto it = j.find(keys[k]);
         if (it == j.end() || !it->is_object()) continue;
         for (auto& [name, v] : it->items())
             if (v.is_number_unsigned() || v.is_number_integer()) colours[k].emplace_back(name, (uint32_t)v.get<int64_t>());
     }
-    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1]));
+    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1], colours[2]));
 }
 JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !toast_available()) return JS_FALSE;
@@ -695,8 +727,9 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (!listening) {
         listening = true;
         ui_inject_set_click_listener([](uint64_t id, int button) {
-            std::string i = std::to_string(id), b = std::to_string(button);
-            post([i, b] { call_cinder("uiClick", {i, b}); });
+            const int mods = button == 0 || button == 2 ? ui_inject_held_mods() : 0;   // now: JS runs later
+            std::string i = std::to_string(id), b = std::to_string(button), m = std::to_string(mods);
+            post([i, b, m] { call_cinder("uiClick", {i, b, m}); });
         });
         native_tree_set_input_listener([](const std::string& id, const std::string& text) {
             post([id, text] { call_cinder("uiInput", {id, text}); });
@@ -708,14 +741,14 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     ui_inject_set(arg_str(ctx, argv[0]), arg_json_text(ctx, argv[1]));
     return JS_UNDEFINED;
 }
-// draftText(): the open message box's text (ui/ui_inject.cpp; Vencord's DraftStore).
-JSValue n_draft_text(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+// draftText(channel?): the open message box's text (ui/ui_inject.cpp; Vencord's DraftStore), with two open that channel's.
+JSValue n_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     static bool listening = false;
     if (!listening) {
         listening = true;
         ui_inject_set_draft_listener([](bool) { post([] { call_cinder("draftChanged", {}); }); });
     }
-    std::string t = ui_inject_draft();
+    std::string t = argc > 0 ? ui_inject_draft_in(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)) : ui_inject_draft();
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
 // modalOpen(key): opens Cinder modal `key` (its tree is the slot "modal:<key>"); false when
@@ -736,24 +769,44 @@ JSValue n_modal_close(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     if (argc < 1) return JS_FALSE;
     return modal_request_close(arg_str(ctx, argv[0])) ? JS_TRUE : JS_FALSE;
 }
-// appendDraftText(text): adds text at the end of the open message box; false when this build can't.
+// A stale chat returns null, not the unsupported-build clipboard fallback.
+// appendDraftText(text, channel?): adds text at the end of the open message box; false when this build can't.
 JSValue n_append_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !ui_inject_can_write_draft()) return JS_FALSE;
-    ui_inject_append_draft(arg_str(ctx, argv[0]));
-    return JS_TRUE;
+    const auto channel = argc > 1 ? arg_str(ctx, argv[1]) : "";
+    return ui_inject_append_draft(arg_str(ctx, argv[0]), channel) ? JS_TRUE : JS_NULL;
 }
-// replaceDraftText(expected, text): replaces the open message box's text with `text`, if it still
+// replaceDraftText(expected, text, channel?): replaces the open message box's text with `text`, if it still
 // holds `expected` when the next frame applies it; false when this build can't write the box.
 JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2 || !ui_inject_can_write_draft()) return JS_FALSE;
-    ui_inject_replace_draft(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]));
-    return JS_TRUE;
+    const auto channel = argc > 2 ? arg_str(ctx, argv[2]) : "";
+    return ui_inject_replace_draft(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), channel) ? JS_TRUE : JS_NULL;
 }
 // messageTopSlot(): elements above a message's text draw on this build (ui/message_top.cpp on
 // Windows, platform/mac/message_top_mac.cpp on macOS; set once one has been drawn).
 // MessageAccessories puts { top: true } accessories there.
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
+// drawnMessages() -> the ids of the messages that Discord drew last, the newest drawn first (core/drawn_messages.h). From the
+// first call on, Cinder.messagesDrawn() says when there are others.
+std::atomic<bool> g_drawn_wanted{false};
+JSValue n_drawn_messages(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    g_drawn_wanted = true;
+    JSValue out = JS_NewArray(ctx);
+    uint32_t i = 0;
+    for (uint64_t id : g_drawn_messages.last()) JS_SetPropertyUint32(ctx, out, i++, JS_NewString(ctx, std::to_string(id).c_str()));
+    return out;
+}
+#ifdef _WIN32
+// messagePopoverWant(on?) -> whether the hover bar of messages takes plugins' buttons on this build
+// (ui/message_popover.cpp). on: whether a plugin has one; while it is, Cinder.messagePopoverShown(id) and
+// messagePopoverGone(id) say which messages have the bar. Only where there is such a hook (Windows for now).
+JSValue n_message_popover_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc > 0 && !JS_IsUndefined(argv[0])) message_popover_want(JS_ToBool(ctx, argv[0]) > 0);
+    return message_popover_on() ? JS_TRUE : JS_FALSE;
+}
+#endif
 // channelListRows(): the server channel list rows that take plugins' channelListName (ui/channel_list.cpp):
 // bit 1 voice rows, bit 2 text rows. 0 where there is no such hook (Linux and macOS for now, a build
 // whose finders failed, or after the hook turned itself off).
@@ -766,7 +819,7 @@ JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_NewBool(ctx, asset_overrides_set(arg_json_text(ctx, argv[0])));
 }
 // assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
-// only for now: the patcher finds asset_embedded_get only in the Windows build).
+// only for now: on Linux the hook is there for a theme's login page, and plugins' overrides aren't tried yet).
 JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*) {
 #if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
     return JS_TRUE;
@@ -912,6 +965,7 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::filesystem::rename(path, path.parent_path() / name, ec);
     if (ec) {
         vp_log("js: datastore.json: cannot rename it to %s: %s", name.c_str(), ec.message().c_str());
+        unsaved::refuse_data();   // (@api/DataStore.js saves nothing now)
         return JS_FALSE;
     }
     vp_log("js: datastore.json could not be read, kept as %s", name.c_str());
@@ -965,6 +1019,7 @@ JSValue n_settings_import(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     if (argc < 2) return JS_FALSE;
     return settings_job(ctx, argc, argv, [text = arg_str(ctx, argv[1])] {
         const bool ok = cinder_settings_import(json_file(text));
+        if (ok) cinder_refresh_decorations();
         vp_log("settings: a backup was %s", ok ? "imported" : "not imported");
         return std::string(ok ? "1" : "");
     });
@@ -990,21 +1045,10 @@ JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // fetch(id, method, url, headersJson, body): runs on a worker thread, then calls
 // __cinder.fetchDone(id, status, error, headers, body) on the JS thread.
-// Bytes of an ArrayBuffer or typed array (a Uint8Array, a DataView...), else the value as UTF-8 text.
+// Bytes of an ArrayBuffer or typed array (a Uint8Array...), else the value as UTF-8 text.
 std::string arg_bytes(JSContext* ctx, JSValueConst v) {
-    size_t n = 0;
-    if (uint8_t* p = JS_GetArrayBuffer(ctx, &n, v)) return std::string((const char*)p, n);
-    JS_FreeValue(ctx, JS_GetException(ctx));   // not an ArrayBuffer: clear the TypeError
-    size_t off = 0, len = 0, per = 0;
-    JSValue buf = JS_GetTypedArrayBuffer(ctx, v, &off, &len, &per);
-    if (!JS_IsException(buf)) {
-        uint8_t* p = JS_GetArrayBuffer(ctx, &n, buf);
-        std::string out = p && off + len <= n ? std::string((const char*)p + off, len) : std::string();
-        JS_FreeValue(ctx, buf);
-        return out;
-    }
-    JS_FreeValue(ctx, JS_GetException(ctx));
-    return arg_str(ctx, v);
+    std::string out;
+    return js_with_bytes(ctx, v, [&](const char* p, size_t n) { out.assign(p, n); }) ? out : arg_str(ctx, v);
 }
 
 JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1118,12 +1162,23 @@ JSValue n_decode_image(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 // paints while the JS runtime is busy (ui/name_colors.h).
 std::atomic<uint64_t> g_open_guild{0};
 JSValue n_guild_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    g_open_guild = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    const uint64_t id = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    if (g_open_guild.exchange(id) != id) role_colors_guild_open();
+    if (theme_pages::server_open(id != 0)) native_page_request_redraw();
     return JS_UNDEFINED;
 }
 
 // __native.requestRedraw(): asks Phoenix's windows to draw again (after data plugins show changed).
 JSValue n_request_redraw(JSContext*, JSValueConst, int, JSValueConst*) {
+    native_page_request_redraw();
+    return JS_UNDEFINED;
+}
+
+// __native.channelNamesChanged(): what plugins show in the server's channel list changed (channelListName).
+JSValue n_channel_names_changed(JSContext*, JSValueConst, int, JSValueConst*) {
+#ifdef _WIN32
+    if (channel_list_changed()) return JS_UNDEFINED;
+#endif
     native_page_request_redraw();
     return JS_UNDEFINED;
 }
@@ -1150,14 +1205,7 @@ JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
 JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    g_deco_gen.fetch_add(1);
-    if (!g_deco_asked.load()) return JS_UNDEFINED;
-#ifdef __linux__
-    if (argc > 0 && JS_ToBool(ctx, argv[0]) > 0) { modal_redraw_later(); return JS_UNDEFINED; }
-#else
-    (void)ctx, (void)argc, (void)argv;
-#endif
-    native_page_request_redraw();
+    cinder_refresh_decorations(argc > 0 && JS_ToBool(ctx, argv[0]) > 0);
     return JS_UNDEFINED;
 }
 
@@ -1315,19 +1363,63 @@ JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     return JS_UNDEFINED;
 }
 
+// saveFile(id, title, name, bytes): the system's "Save" dialog, then __cinder.fileSaved(id, "1" or "", error).
+JSValue n_save_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 4) return JS_UNDEFINED;
+    std::string name = arg_str(ctx, argv[2]);
+    name = name.substr(name.find_last_of("/\\") + 1);   // (npos + 1 is 0)
+    plat::save_file(arg_str(ctx, argv[1]), name, arg_bytes(ctx, argv[3]), [id = arg_str(ctx, argv[0])](bool saved, std::string error) {
+        vp_log("saveFile: dialog closed (%s%s%s)", saved ? "saved" : "not saved", error.empty() ? "" : ", ", error.c_str());
+        post([id, saved, error] { call_cinder("fileSaved", {id, saved ? "1" : "", error}); });
+    });
+    return JS_UNDEFINED;
+}
+
+// pluginData(what, plugin, name, bytes): the files a plugin keeps for itself (core/plugin_data.h).
+// "read": an ArrayBuffer or null. "remove": whether. "list": [[name, size]] as JSON.
+// "write" (with an id after the bytes): on a thread, it waits for the disk; then __cinder.dataWritten(id, "" or why not).
+JSValue n_plugin_data(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2 || g_user_dir.empty()) return JS_NULL;
+    const std::string what = arg_str(ctx, argv[0]), name = argc > 2 ? arg_str(ctx, argv[2]) : "";
+    const std::filesystem::path own = plugin_data::folder(g_user_dir.parent_path(), arg_str(ctx, argv[1]));
+    if (what == "read") {
+        std::string bytes;
+        return plugin_data::read(own, name, bytes) ? JS_NewArrayBufferCopy(ctx, (const uint8_t*)bytes.data(), bytes.size()) : JS_NULL;
+    }
+    if (what == "remove") return JS_NewBool(ctx, plugin_data::remove(own, name));
+    if (what == "write") {
+        if (argc < 5) return JS_FALSE;
+        plat::start_thread(256 << 10, [own, name, bytes = arg_bytes(ctx, argv[3]), id = arg_str(ctx, argv[4])] {
+            std::string said = "the file could not be written";
+            cinder_no_throw("pluginData", [&] { said = plugin_data::write(own, name, bytes, [](const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); }); });
+            post([id, said] { call_cinder("dataWritten", {id, said}); });
+        });
+        return JS_TRUE;
+    }
+    const std::string said = json(plugin_data::list(own)).dump();
+    return JS_NewStringLen(ctx, said.data(), said.size());
+}
+
 JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);   // below, with the plugins
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_fetch(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_text(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_review(JSContext*, JSValueConst, int, JSValueConst*);
 void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
-        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
+        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0}, {"utf8Text", n_utf8_text, 1},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"channelNamesChanged", n_channel_names_changed, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"drawnMessages", n_drawn_messages, 0},
+#ifdef _WIN32
+        {"messagePopoverWant", n_message_popover_want, 1},
+#endif
 #ifndef __APPLE__   // there js/cinder/ui.js renders a hovered button again (platform/mac/ui_inject_mac.cpp)
         {"hoverEnd", n_hover_end, 0},
 #endif
@@ -1342,7 +1434,7 @@ void install_native() {
         {"settingsFlush", n_settings_flush, 1},
         {"settingsImport", n_settings_import, 2},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginCut", n_user_plugin_cut, 2},
+        {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginReview", n_user_plugin_review, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -1361,17 +1453,37 @@ UserModules g_user_modules;
 // allowed (core/user_plugins.h), TypeScript and JSX translated. A user module comes from here only, never from the disk.
 std::map<std::string, std::string> g_user_files;
 
+// "cinder/native" is another module for every plugin, one that knows which plugin's files it is for. For a user plugin it has a
+// path of its own ("<folder>/<plugin><this>"), so the engine doesn't learn the plugin's name. For Cinder's own: "<this><plugin>".
+constexpr const char* kNativeOf = "\x02native";
+constexpr const char* kOurNativeOf = "js/cinder/native of ";
+// The name of the plugin's file or folder: "<root>/pet/ui/a.ts" and "<root>\x01" "3/pet/index.ts" are pet's.
+size_t end_of_item(const std::string& path) {
+    const size_t at = path.find('/', g_user_modules.root().size());
+    return at == std::string::npos ? path.size() : std::min(path.find('/', at + 1), path.size());
+}
+std::string item_name(const std::string& path) {
+    const std::string whole = path.substr(0, end_of_item(path));
+    return whole.substr(whole.rfind('/') + 1);
+}
+
 char* module_normalize(JSContext* ctx, const char* base, const char* name, void*) {
     std::string n = name, b = base ? base : "";
     if (const std::string* p = g_user_modules.path(b)) b = "user:" + *p;
     std::string out;
-    if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
+    if (n == "cinder/native" && b.rfind("user:", 0) == 0) out = b.substr(0, 5 + end_of_item(b.substr(5))) + kNativeOf;
+    else if (n == "cinder/native" && b.rfind("plugins/", 0) == 0) out = kOurNativeOf + b.substr(8, b.find('/', 8) - 8);
+    else if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
         out = "js/" + n;
         if (out.size() < 3 || out.compare(out.size() - 3, 3, ".js") != 0) out += ".js";
     } else if (userplugins::relative(n)) {
         std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
         if (p.rfind("user:", 0) == 0) {
             p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
+            if (p.empty()) {
+                JS_ThrowReferenceError(ctx, "%s", userplugins::left_out(n).c_str());
+                return nullptr;
+            }
             const std::string file = userplugins::resolve(p, [](const std::string& f) { return g_user_files.count(f) > 0; });
             out = "user:" + (file.empty() ? p : file);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
@@ -1382,12 +1494,12 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     if (std::string text; b.rfind("user:", 0) == 0 && out.rfind("user:", 0) != 0 && (out == n || !source_of(out, text))) {
         const std::string own = g_user_modules.own_folder(b.substr(5));
         const std::string file = userplugins::library(own, n, [](const std::string& f) { return g_user_files.count(f) > 0; });
-        if (file.empty()) {
+        if (file.empty() && n == "electron") out = "js/cinder/electron.js";
+        else if (file.empty()) {
             if (out != n) JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
             else JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str());
             return nullptr;
-        }
-        out = "user:" + file;
+        } else out = "user:" + file;
     }
     if (out.rfind("user:", 0) == 0) out = g_user_modules.name(out.substr(5));
     char* r = (char*)js_malloc(ctx, out.size() + 1);
@@ -1405,7 +1517,17 @@ JSModuleDef* compile_module(JSContext* ctx, const std::string& name, const std::
 
 JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     std::string n = name, src;
-    if (const std::string* p = g_user_modules.path(n)) {
+    const std::string* p = g_user_modules.path(n);
+    const bool own = p && p->size() > strlen(kNativeOf) && p->compare(p->size() - strlen(kNativeOf), std::string::npos, kNativeOf) == 0;
+    if (own || n.rfind(kOurNativeOf, 0) == 0) {
+        const std::string key = own ? item_name(p->substr(0, p->size() - strlen(kNativeOf))) : n.substr(strlen(kOurNativeOf));
+        const std::string mark = "\"this plugin\"";
+        if (!source_of("js/cinder/native.js", src) || src.find(mark) == std::string::npos) {
+            JS_ThrowReferenceError(ctx, "Cinder has no module 'cinder/native'");
+            return nullptr;
+        }
+        src.replace(src.find(mark), mark.size(), json(key).dump(-1, ' ', true, json::error_handler_t::replace));
+    } else if (p) {
         auto it = g_user_files.find(*p);
         if (it == g_user_files.end()) {   // (name: the engine's, without the path)
             JS_ThrowReferenceError(ctx, "cannot read module %s (a user plugin can import files it names in quotes, as \"./x\")", name);
@@ -1450,7 +1572,7 @@ std::string user_error() {
 
 // Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder. The caller holds
 // the JS lock. False too once a fault has stopped JS. problem: what went wrong with one of the user's.
-bool eval_entry(const std::string& name, const std::string& src, std::string* problem = nullptr) {
+bool eval_entry(const std::string& name, const std::string& src, std::string* problem = nullptr, bool* pending = nullptr) {
     if (g_mu.dead()) return false;
     JSValue v = js_inside(g_mu, [&] { return JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE); });
     if (JS_IsException(v)) {
@@ -1469,13 +1591,15 @@ bool eval_entry(const std::string& name, const std::string& src, std::string* pr
         log_exception(name.c_str(), true);
         ok = false;
     }
+    // A top-level await on something that is not ready yet (a timer, a request) leaves the module
+    // pending: what comes after the await has not run. (pending: the caller says what that means.)
+    if (ok && pending && JS_PromiseState(g_ctx, v) == JS_PROMISE_PENDING) *pending = true;
     JS_FreeValue(g_ctx, v);
     return ok;
 }
 
 // ---- registry glue -------------------------------------------------------------------------------
-std::deque<std::string> g_strings;   // backing store for PluginDef's const char* fields
-const char* keep(const std::string& s) { g_strings.push_back(s); return g_strings.back().c_str(); }
+const char* keep(const std::string& s) { return cinder_plugin_text(s); }
 
 struct JsPlugin {
     std::string name;
@@ -1483,7 +1607,7 @@ struct JsPlugin {
     std::vector<std::string> menus, flux, gateway;
     bool loaded = true;   // false: a user plugin whose code has not run (userplugins::Loader); under g_flux_mu
 };
-std::vector<JsPlugin> g_js_plugins;
+std::deque<JsPlugin> g_js_plugins;   // only grows (a plugin that is gone is not loaded and wants nothing)
 std::atomic<bool> g_plugins_loaded{false};   // cinder_js_init is through: g_js_plugins, g_ctx and the rest may be read
 
 std::atomic<bool> g_flux_any{false};
@@ -1598,9 +1722,18 @@ bool write_running(const std::string& text) {
     std::error_code ec;
     std::lock_guard<std::mutex> lk(g_note_mu);
     if (g_note_over) return false;
-    if (text.empty()) { std::filesystem::remove(user_running_path(), ec); g_note_there = false; return !ec; }
+    if (text.empty()) {
+        std::filesystem::remove(user_running_path(), ec);
+        // Keep a last chance at orderly exit when the marker was briefly busy.
+        if (!ec) {
+            g_note_there = false;
+            plugin_start_notes().script(false);
+        }
+        return !ec;
+    }
     static const bool asked = atexit(note_at_exit) == 0;
     if (!asked) return false;   // Discord is quitting at this moment: nothing would take the note away
+    plugin_start_notes().script(true);
     g_note_there = true;
     std::ofstream f(user_running_path(), std::ios::binary | std::ios::trunc);
     f << text;
@@ -1617,14 +1750,30 @@ std::unique_ptr<translate::Translator> new_translator() {
 }
 // Files translated ahead of their plugin's turn (translate_ahead), by path: the source and what came of it.
 std::map<std::string, std::pair<std::string, translate::Result>> g_translated;
+// Cinder's own plugins as files, for whoever replaces one of them in whole or in part.
+userplugins::PluginSources& plugin_sources() {
+    static userplugins::PluginSources& all = *new userplugins::PluginSources(cinder_js_files);
+    return all;
+}
+// The checksums of the texts that g_user_files was made from, by path.
+std::map<std::string, std::string> g_user_texts;
 // The plugin's files into g_user_files. Only what the user allowed gets here (userplugins::Loader).
 bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
     std::unique_ptr<translate::Translator> own;
     if (!g_translator) own = new_translator();
     translate::Translator& t = own ? *own : *g_translator;
-    std::map<std::string, std::string> files;
+    std::map<std::string, std::string> files, texts;
+    if (p.entry.find('\x01') != std::string::npos) g_user_modules.later(p.entry, p.number);
+    // A file outside of the plugins folder has the same path after a change (userplugins::moved). When one of them has another
+    // text now, all of these are loaded again, as they can import each other. Who has them already keeps the old ones.
+    bool changed = false;
     for (const auto& [path, src] : p.files) {
-        if (g_user_files.count(path)) continue;   // another plugin's too
+        const auto was = g_user_texts.find(path);
+        changed = (was != g_user_texts.end() && was->second != (texts[path] = userplugins::sha256(src))) || changed;
+    }
+    const auto again = [&](const std::string& path) { return changed && path != p.entry && path != p.native; };
+    for (const auto& [path, src] : p.files) {
+        if (g_user_files.count(path) && !again(path)) continue;   // another plugin's too
         if (translate::ending(path).empty()) { files.emplace(path, src); continue; }
         const auto ahead = g_translated.find(path);
         translate::Result r = ahead != g_translated.end() && ahead->second.first == src ? std::move(ahead->second.second) : t.file(src, path);
@@ -1634,8 +1783,24 @@ bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
         vp_log("js: %s can't be translated, line %d", name.c_str(), r.line);   // (what is wrong can quote the code)
         return false;
     }
-    g_user_files.merge(files);
+    for (auto& [path, code] : files) {
+        if (g_user_files.count(path)) g_user_modules.renew(path);
+        std::string& text = texts[path];
+        g_user_texts[path] = text.empty() ? userplugins::sha256(p.files.at(path)) : std::move(text);
+        g_user_files.insert_or_assign(path, std::move(code));
+    }
     return true;
+}
+
+// The JS thread has something to do for the plugins folder (user_plugins_turn).
+std::atomic<bool> g_user_work{false};
+// A stop can arrive while a change is being translated. Defer that step
+// until the JS thread has applied the queued decisions in click order.
+std::atomic<unsigned> g_live_stops{0};
+void user_plugins_work() {
+    g_user_work = true;
+    { std::lock_guard<std::mutex> lk(jsq().mu); jsq().wake = true; }
+    jsq().cv.notify_one();
 }
 
 userplugins::Host user_plugin_host() {
@@ -1643,9 +1808,26 @@ userplugins::Host user_plugin_host() {
     h.run = [](const userplugins::Plugin& p, json& about, std::string& problem) {
         if (!take_user_files(p, problem)) return false;
         JsScope one(3000);
-        call_cinder("beginUser", {json(p.replaces).dump(-1, ' ', false, json::error_handler_t::replace)});
-        bool ok = eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem);
-        about = json::parse(json_from_js(call_cinder("endUser", {})), nullptr, false);
+        // A module may read its helpers before definePlugin. Identify the literal names it declares.
+        json declared = json::array();
+        if (!p.native.empty()) {
+            for (const auto& file : p.files)
+                for (const auto& plugin : userplugins::written_plugins(file.second)) declared.push_back(plugin.name);
+        }
+        call_cinder("beginUser", {json(p.replaces).dump(-1, ' ', false, json::error_handler_t::replace),
+                                   json(p.before).dump(-1, ' ', false, json::error_handler_t::replace),
+                                   declared.dump(-1, ' ', false, json::error_handler_t::replace)});
+        // native.ts first, so that index.tsx finds its functions.
+        const std::string start = p.native.substr(0, p.native.rfind('/') + 1) + "\x02start";
+        bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
+        bool waiting = false;
+        ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting);
+        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : "", waiting ? "1" : ""})), nullptr, false);
+        // endUser discarded a pending load with no definitions, keeping any previously loaded version.
+        if (ok && waiting && (!about.is_array() || about.empty())) {
+            problem = "a top-level await is still pending before definePlugin. Call definePlugin first and wait in start().";
+            return false;
+        }
         return ok;
     };
     h.loaded = [](const std::string& name) {
@@ -1668,30 +1850,41 @@ userplugins::Host user_plugin_host() {
         return !g_dev_dir.empty() || plat::write_file_atomic(user_record_path(), s);   // (nothing is asked there, so nothing is remembered)
     };
     h.changed = [] { user_questions_changed(); };
+    h.unload = [](const std::vector<std::string>& names) {
+        JsScope one(3000);
+        call_cinder("removeUsers", {json(names).dump(-1, ' ', false, json::error_handler_t::replace)});
+    };
+    h.work = user_plugins_work;
+    h.clock = [] { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); };
     h.write_note = [](const std::string& s) { return !g_dev_dir.empty() || write_running(s); };
     h.now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     h.dev = cinder_dev_mode;
     h.safe = cinder_safe_start();
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
+    h.ours = [](const std::string& name) { return plugin_sources().named(name); };
+    h.helper = [](const std::string& name, const std::string& fn) {
+        const auto all = cinder_native_helper_names(name);
+        return std::find(all.begin(), all.end(), fn) != all.end();
+    };
     return h;
 }
 userplugins::Loader g_user_plugins{user_plugin_host()};   // on the JS thread or, before it starts, at startup
 
 // A plugin that is switched on while Discord runs: its files are translated without the JS lock, which a click in
 // Discord's window waits for. (At the start the plugins are loaded before anything of the window's asks JavaScript.)
-std::map<std::string, std::string> to_translate(const std::string& name) {   // under the JS lock
+std::map<std::string, std::string> to_translate(const userplugins::Plugin* p) {   // under the JS lock
     std::map<std::string, std::string> files;
-    if (const userplugins::Plugin* p = g_user_plugins.runs_next(name))
+    if (p)
         for (const auto& [path, src] : p->files)
             if (!g_user_files.count(path) && !translate::ending(path).empty()) files.emplace(path, src);
     return files;
 }
-void translate_ahead(const std::string& name) {
+template <class Which> void translate_ahead(Which which) {   // which(): the plugin's files, or null
     std::map<std::string, std::string> files;
     {
         JsScope js(1000);
         g_translated.clear();
-        files = to_translate(name);
+        files = to_translate(which());
     }
     if (files.empty()) return;
     std::map<std::string, std::pair<std::string, translate::Result>> done;
@@ -1706,39 +1899,16 @@ void translate_ahead(const std::string& name) {
     g_translated.swap(done);
 }
 
-void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& failed) {
+// What is in the plugins folder now. names: what the engine calls the files, at the start.
+userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, UserModules& names) {
     userplugins::Disk d;
     std::error_code ec;
     d.folder = ustr(dir);
-    std::vector<std::string> files, zips;
-    bool folder = std::filesystem::exists(dir, ec) || ec;
-    ec.clear();
-    if (folder) {
-        std::filesystem::directory_iterator it(dir, ec), end;
-        for (; !ec && it != end; it.increment(ec)) try {
-            std::error_code ec2;
-            const std::filesystem::path& p = it->path();
-            const bool folder_of_one = it->is_directory(ec2);
-            const std::string name = ustr(p.filename());
-            std::string index;
-            if (folder_of_one) {
-                for (const char* e : userplugins::kEndings)
-                    if (index.empty() && std::filesystem::exists(p / (std::string("index") + e), ec2)) index = std::string("/index") + e;
-                if (index.empty()) continue;
-            } else if (!userplugins::plugin_file(name) && !userplugins::zip_file(name)) continue;
-            if (!userplugins::good_name(name)) {
-                failed++;
-                vp_log("js: a user plugin was left out, its file's name has a control character");
-                continue;
-            }
-            if (!folder_of_one && userplugins::zip_file(name)) zips.push_back(name);
-            else files.push_back(d.folder + "/" + name + index);
-        } catch (const std::exception&) {   // a name that can't be written as UTF-8 (never what(): it has the whole path)
-            failed++;
-            vp_log("js: a user plugin was left out");
-        }
-        d.listed = !ec;
-    }
+    d.ours = [](const std::string& folder) { return plugin_sources().in(folder); };
+    userplugins::Folder in = userplugins::look_into(dir, d.folder, d.ours);
+    d.parts = std::move(in.parts);
+    std::vector<std::string>&files = in.files, &zips = in.zips;
+    d.listed = in.listed, d.unseen = std::move(in.unseen), d.away = std::move(in.away), d.broken = std::move(in.shut), failed += in.left_out;
     userplugins::Zips all;
     if (!zips.empty()) {
         std::sort(zips.begin(), zips.end());
@@ -1753,17 +1923,33 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
         for (const std::string& key : d.keys) files.push_back(d.folder + "/" + key);
         d.keys.clear();
     }
-    g_user_modules.plugins(std::move(files), d.folder);   // sorts and numbers them: the log says "user plugin 3" and never a name
-    for (const std::string& f : g_user_modules.plugins()) d.keys.push_back(f.substr(d.folder.size() + 1));
+    names.plugins(std::move(files), d.folder);   // sorts and numbers them: the log says "user plugin 3" and never a name
+    for (const std::string& f : names.plugins()) d.keys.push_back(f.substr(d.folder.size() + 1));
     d.record_exists = std::filesystem::exists(user_record_path(), ec) || ec;
     if (d.record_exists) read_file(user_record_path(), d.record);
-    if (g_dev_dir.empty() && std::filesystem::exists(user_running_path(), ec)) read_file(user_running_path(), d.note);
+    if (g_dev_dir.empty()) {
+        const auto path = user_running_path();
+        const bool present = std::filesystem::exists(path, ec);
+        d.note_unreadable = !!ec || (present && (!std::filesystem::is_regular_file(path, ec) || !read_file(path, d.note)));
+    }
     d.ask = g_dev_dir.empty();   // whoever works on Cinder's own JavaScript changes files all the time
     d.read = [](const std::string& p, std::string& out) {
         // A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
-        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && std::filesystem::file_size(upath(p), kind) <= userplugins::kMaxBytes && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+    };
+    d.size = [](const std::string& p) -> uint64_t {
+        try {
+            std::error_code kind;
+            if (!std::filesystem::is_regular_file(upath(p), kind)) return 0;
+            const uint64_t n = std::filesystem::file_size(upath(p), kind);
+            return kind ? 0 : n;
+        } catch (const std::exception&) { return 0; }
     };
     if (!all.empty()) all.into(d);
+    return d;
+}
+void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& failed) {
+    const userplugins::Disk d = look_at_folder(dir, failed, g_user_modules);
     g_translator = new_translator();
     g_user_plugins.load(d, loaded, failed);
     g_translator.reset();
@@ -1772,11 +1958,28 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
 // ---- the question before a file of the user's runs (core/user_questions.h, drawn by ui/native_page.cpp) ----
 userplugins::Questions g_user_questions;
 std::map<std::string, std::string> g_own_protects;   // what Cinder's own plugins protect, read before any file of the user's runs
+// What the plugin pages show changed on this thread, after the click that asked for it was drawn. An open modal's view is
+// cached on Windows, so a new frame alone would keep showing the old state.
+void refresh_plugin_pages() {
+#ifdef _WIN32
+    modal_refresh_change_soon();
+#endif
+    native_page_request_redraw();
+}
 void user_questions_changed() {
     if (g_user_questions.set(g_user_plugins.questions(), [](const std::string& name) {
             const auto it = g_own_protects.find(name);
             return it == g_own_protects.end() ? std::string() : it->second;
-        })) native_page_request_redraw();
+        })) refresh_plugin_pages();
+}
+// An update of Cinder's changed a plugin that the user changed too. Said once, and there is nothing to answer.
+void updated_notice() {
+    const auto names = std::exchange(g_user_plugins.updated, {});
+    if (names.empty()) return;
+    std::string title;
+    for (size_t i = 0; i < names.size() && i < 3; i++) title += (i ? ", " : "") + plugin_notes::short_name(names[i]);
+    if (names.size() > 3) title += " and " + std::to_string(names.size() - 3) + " more";
+    cinder_notify(title, names.size() == 1 ? "A plugin you changed was updated. Yours is still used." : "Plugins you changed were updated. Yours are still used.", nullptr);
 }
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
@@ -1787,12 +1990,25 @@ std::function<void()> g_ask_next;   // the plugins' notice that waits
 uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
+    updated_notice();
+    bool over = false;
     {
         std::lock_guard<std::mutex> lk(g_ask_mu);
-        if (g_ask_up) return;
+        if (g_ask_up && !(over = g_user_questions.settled())) return;
     }
     const std::string text = g_user_questions.news();
-    if (text.empty()) return;
+    if (text.empty()) {
+        if (!over) return;
+        notice_clear(kAskNotice);   // each question has its answer, or its file is gone
+        std::function<void()> next;
+        {
+            std::lock_guard<std::mutex> lk(g_ask_mu);
+            g_ask_up = false;
+            next = std::exchange(g_ask_next, nullptr);
+        }
+        if (next) next();
+        return;
+    }
     if (!notice_available()) return cinder_notify("Cinder", text, nullptr);
     { std::lock_guard<std::mutex> lk(g_ask_mu); g_ask_up = true; }
     notice_show(kAskNotice, text, "", 2, NoticeStay::each_account);
@@ -1825,6 +2041,24 @@ bool ask_notice_event(uint64_t id, const std::string& what) {
 // userPluginCut(name, error): cinder.js counted too many errors of this plugin. False when it is none of the user's.
 JSValue n_user_plugin_cut(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_NewBool(ctx, argc >= 2 && g_user_plugins.cut(arg_str(ctx, argv[0]), arg_str(ctx, argv[1])));
+}
+
+std::atomic<uint64_t> g_folder_changed{0};   // when it last did, 0: nothing new
+
+// ---- their C++ (core/native_plugins.h) ----
+std::vector<native_plugins::Plugin> native_wants(bool ran) {
+    std::vector<native_plugins::Plugin> all;
+    for (const auto& u : g_user_plugins.items) {
+        if (u.gone || (ran && !u.ran) || u.files.item.empty()) continue;
+        native_plugins::Plugin p{u.files.item, {u.defined.begin(), u.defined.end()}, false};
+        const auto same = std::find_if(all.begin(), all.end(), [&](const auto& a) { return a.key == p.key; });
+        if (same == all.end()) all.push_back(std::move(p));
+        else same->names.insert(same->names.end(), p.names.begin(), p.names.end());
+    }
+    // A folder has one shared native library. Leave it off when any of
+    // the plugins sharing it is disabled, without changing their switches.
+    for (auto& p : all) p.on = p.all_enabled([](const auto& name) { return cinder_plugin_enabled(name.c_str(), false); });
+    return all;
 }
 
 #if defined(_M_ARM64)
@@ -1872,6 +2106,8 @@ std::pair<const char*, const char*> user_plugin_note(const std::string& name) {
 
 // What this Discord lacks for one of them (plugins_lack): its badge and its lines, under the plugin's own on its page.
 std::map<std::string, std::pair<std::string, std::string>> g_user_lacks;
+struct Lacks { const char *off, *part, *note; };
+std::map<std::string, Lacks> g_own_lacks;   // ... and one of Cinder's own: it can come back in the place of the user's
 void show_user_note(const std::string& name) {
     const auto [part, note] = user_plugin_note(name);
     const auto it = g_user_lacks.find(name);
@@ -1880,6 +2116,11 @@ void show_user_note(const std::string& name) {
     cinder_plugin_lacks(name, nullptr, part || it->second.first.empty() ? part : keep(it->second.first), all.empty() ? nullptr : keep(all));
 }
 
+// The plugins on the page and for the hooks, from describe(): all of them at the start, later those that are other ones now.
+std::map<std::string, std::string> g_listed;   // name -> what it was described as
+bool g_page_dev = false;
+bool g_page_cpp = false;
+void list_plugins(bool start);
 void register_plugins() {
     notice_set_listener([](uint64_t id, const char* what) {
         std::string i = std::to_string(id), w = what;
@@ -1899,10 +2140,15 @@ void register_plugins() {
     });
     // Prepare all the cards on the JS queue, before a click can open a modal.
     post([] { call_cinder("prepareCredits", {native_page_credit_ids()}); });
+    // Somebody sees the credits: only now is Discord asked for those who aren't known yet.
+    native_page_set_credits_listener([] { post([] { call_cinder("creditsShown", {}); }); });
     // A plugin option changed on the settings page: its onChange and hidden() run in JS.
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });
     });
+    list_plugins(true);
+}
+void list_plugins(bool start) {
     // Asked again only when a file of the user's ran: nothing else adds a plugin after the first time.
     json now;
     const auto& items = g_user_plugins.items;
@@ -1912,15 +2158,50 @@ void register_plugins() {
         if (!now.is_array()) vp_log("js: the list of the user plugins failed, their cards show what is remembered");
     }
     const json list = g_user_plugins.page(g_own_plugins, now);
-    g_own_plugins = nullptr;
+    g_user_plugins.refreshed = false;
+    g_page_dev = cinder_dev_mode();
+    g_page_cpp = native_plugins::on();
     // One plugin whose description has a type not expected here is left out, the others go on: this
     // runs on Cinder's start thread, where an exception nobody catches ends Discord at every start.
     // Filled apart and put in place under g_flux_mu: the gateway and REST hooks are in by now, and
     // Phoenix's threads walk the list (wanted_locked, rewrites_locked) while this runs.
-    std::vector<JsPlugin> plugins;
+    std::deque<JsPlugin> plugins;
+    std::set<std::string> there;
+    json saved_options = json::array();
     for (const json& p : list) try {
         PluginDef d{};
-        d.name = keep(p.value("name", "?"));
+        const std::string name = p.value("name", "?");
+        there.insert(name);
+        // Keep a saved card open until the first enable, even without a built-in.
+        // A placeholder for a file that never defined a plugin is not a plugin name.
+        if (p.value("user", false) && !p.value("loaded", true) && !p.value("fileName", false)) saved_options.push_back(name);
+        const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
+        const userplugins::Loader::Swap swap = g_user_plugins.swap_of(name);   // (also Cinder's own, while it is used and the user's is there)
+        const std::string file = p.value("user", true) || !swap.says.empty() ? g_user_plugins.item_of(name) : "";
+        const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
+        const native_plugins::View cpp = file.empty() || !p.value("user", true) ? native_plugins::View{} : native_plugins::view(file);
+        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link + "\n" + cpp.text + "\n" + cpp.button;
+        const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
+        all += char(10) + removal + "\n" + swap.says + "\n" + swap.button + "\n" + swap.details;
+        if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
+        g_listed[name] = std::move(all);
+        d.name = keep(name);
+        d.live = live;
+        if (!link.empty()) d.link = keep(plugin_notes::short_name(user_link::host_of(link)));
+        if (!removal.empty()) {
+            d.file = keep(plugin_notes::short_name(file));
+            d.removal = std::make_shared<const std::string>(removal);
+            std::string siblings;
+            for (const auto& other : g_user_plugins.beside(name)) {
+                if (!siblings.empty()) siblings += ", ";
+                siblings += plugin_notes::short_name(other);
+            }
+            if (!siblings.empty()) d.siblings = keep(siblings);
+        }
+        if (!swap.says.empty()) d.swap = keep(swap.says), d.swap_details = keep(plugin_notes::short_text(swap.details, 4000, 40)), d.swap_mine = swap.mine;
+        if (!swap.button.empty()) d.swap_button = keep(swap.button);
+        if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad, d.cpp_ask = cpp.asking;
+        if (!cpp.button.empty()) d.cpp_button = keep(cpp.button);
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
         const bool user = p.value("user", true);
         ShownAuthors authors = read_authors(p, user);
@@ -1932,10 +2213,12 @@ void register_plugins() {
         for (const std::string& t : notes.privacy) d.privacy.push_back(keep(t));
         for (const std::string& t : notes.security) d.security.push_back(keep(t));
         d.enabledByDefault = p.value("enabledByDefault", false);
+        d.required = !user && p.value("required", false);
         d.file_name = p.value("fileName", false);
         if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off
             d.off = keep(p["off"].get<std::string>());
-            cinder_plugin_block(d.name);
+            // (A name stays blocked until Discord is closed. A file can be put right before that.)
+            if (!user || !d.file_name) cinder_plugin_block(d.name);
         }
         if (user) std::tie(d.part, d.note) = user_plugin_note(p.value("name", ""));
         for (const json& o : p["options"]) {
@@ -1946,7 +2229,9 @@ void register_plugins() {
                 case 1: case 5: ot = OptionType::Number; break;
                 case 3: ot = OptionType::Boolean; break;
                 case 4: ot = OptionType::Select; break;
-                case 6: d.components.push_back(keep(o.value("key", ""))); continue;   // drawn by the plugin
+                case 6:   // Only a loaded definition can render a settings component.
+                    if (p.value("loaded", true)) d.components.push_back(keep(o.value("key", "")));
+                    continue;
                 default: continue;   // BIGINT / CUSTOM: no native editor
             }
             PluginOption opt{keep(o.value("key", "")), ot, keep(o.value("description", "")), o.contains("default") ? o["default"] : json()};
@@ -1955,24 +2240,66 @@ void register_plugins() {
             if (ot == OptionType::String && o.contains("multiline") && o["multiline"].is_boolean()) opt.multiline = o["multiline"].get<bool>();
             if (o.contains("markers") && o["markers"].is_array())
                 for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
+            if (t == 1) {
+                if (o.contains("min") && o["min"].is_number()) opt.minimum = o["min"].get<double>();
+                if (o.contains("max") && o["max"].is_number()) opt.maximum = o["max"].get<double>();
+            } else if (t == 5 && o.value("fineInput", false) && opt.markers.size() > 1
+                    && opt.markers.front() < opt.markers.back()) {
+                opt.minimum = opt.markers.front();
+                opt.maximum = opt.markers.back();
+            }
             opt.unavailable = o.value("unavailable", false);
+            if (o.contains("title") && o["title"].is_string()) opt.title = keep(o["title"].get<std::string>());
+            if (o.contains("placeholder") && o["placeholder"].is_string()) opt.placeholder = keep(o["placeholder"].get<std::string>());
             if (o.contains("ifUnreadable")) opt.unreadable = o["ifUnreadable"];
             d.options.push_back(std::move(opt));
         }
 #if defined(_M_ARM64)
         d.arm64_off = arm64_off_of(p);
 #endif
-        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false), p.value("protects", false)};
+        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, d.required, p.value("protects", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
         for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
         cinder_settings_know(d);
         jp.loaded = p.value("loaded", true);
-        if (!p.value("hidden", false)) cinder_register_plugin(d);
-        plugins.push_back(std::move(jp));
+        if (start) {
+            if (!p.value("hidden", false)) cinder_register_plugin(d);
+            plugins.push_back(std::move(jp));
+            continue;
+        }
+        if (!user) if (auto it = g_own_lacks.find(name); it != g_own_lacks.end()) d.off = it->second.off ? it->second.off : d.off, d.part = it->second.part, d.note = it->second.note;
+        if (!p.value("hidden", false)) cinder_plugin_put(d);
+        std::lock_guard<std::mutex> lk(g_flux_mu);
+        if (!jp.flux.empty()) g_flux_any = true;
+        if (!jp.gateway.empty()) g_icpt_any = true;
+        const auto it = std::find_if(g_js_plugins.begin(), g_js_plugins.end(), [&](const JsPlugin& j) { return j.name == name; });
+        if (it == g_js_plugins.end()) g_js_plugins.push_back(std::move(jp));
+        else *it = std::move(jp);
     } catch (const json::exception& e) {
         // (never what(): it quotes the text that was read)
         vp_log("js: plugin left out, its description is not as expected (JSON error %d)", e.id);
+    }
+    {
+        JsScope one(3000);
+        call_cinder("optionStubs", {saved_options.dump()});
+    }
+    if (!start) {
+        for (auto it = g_listed.begin(); it != g_listed.end();) {
+            if (there.count(it->first)) { ++it; continue; }
+            PluginDef d{};
+            d.name = keep(it->first);
+            d.description = "";
+            d.gone = true;
+            cinder_plugin_put(d);
+            native_page_plugin_gone(it->first);
+            g_user_notes.erase(it->first);
+            std::lock_guard<std::mutex> lk(g_flux_mu);
+            for (JsPlugin& j : g_js_plugins) if (j.name == it->first) j = JsPlugin{it->first, false, false, false, {}, {}, {}, false};
+            it = g_listed.erase(it);
+        }
+        refresh_plugin_pages();
+        return;
     }
     std::lock_guard<std::mutex> lk(g_flux_mu);
     g_js_plugins.swap(plugins);   // (the old, empty one is freed once the lock is let go)
@@ -1983,13 +2310,14 @@ void register_plugins() {
 // runaway plugin must not abort the loop for the plugins after it. start() errors are caught in JS.
 // Called without the JS lock held: a thread waiting for it goes first, between two plugins.
 void sync_plugins() {
-    for (const JsPlugin& p : g_js_plugins) {
+    for (size_t i = 0; i < g_js_plugins.size(); i++) {   // (this thread is the only one that adds some)
+        const JsPlugin& p = g_js_plugins[i];
         const bool users = !g_user_plugins.is_own(p.name);
         for (bool done = false; !done;) {
             g_mu.yield();
-            if (users) translate_ahead(p.name);
+            if (users) translate_ahead([&] { return g_user_plugins.runs_next(p.name); });
             JsScope js(3000);
-            if (users && g_translated.empty() && !to_translate(p.name).empty()) continue;   // switched on since: not under the lock
+            if (users && g_translated.empty() && !to_translate(g_user_plugins.runs_next(p.name)).empty()) continue;   // switched on since: not under the lock
             done = true;
             g_user_plugins.sync(p.name);
             g_translated.clear();
@@ -2068,6 +2396,74 @@ void dev_reload() {
     }
 }
 
+// ---- the plugins folder changes while Discord runs ---------------------------------------------------
+std::atomic<bool> g_folder_watched{false};
+constexpr uint64_t kFolderQuietMs = 500;     // whoever saves, copies or unpacks something is done then
+
+// A toast for what live reload did, and for what an answer led to only when that went wrong.
+void tell_step(const userplugins::Loader::Step& s) {
+    if (s.name.empty() || (s.ok && !s.live) || !toast_available()) return;
+    if (s.ok) return toast_show(s.name + " code loaded. Check the Plugins page for startup errors.", 1);
+    toast_show(s.name + " has an error: " + plugin_notes::short_text(s.problem, 200, 0) + (s.kept ? " The version from before keeps running." : ""), 2);
+}
+
+// How long until it wants to be asked again, in ms, or more than that.
+uint32_t user_plugins_turn() {
+    if (native_plugins::removal_warning())
+        tell_user("Cinder couldn't save a C++ removal. Leave the folder out until you fix free space or permissions. Its old approval may return after restart.");
+    if (!g_user_plugins.retry_revocation())
+        tell_user("Live reload is off for now. Cinder couldn't save that choice. Check free space and folder permissions before restarting.");
+    if (!cinder_dev_mode() && g_page_dev) g_user_plugins.revoke_live();
+    if (cinder_dev_mode() != g_page_dev) g_user_work = true;   // (the page has another switch now)
+    if (native_plugins::on() != g_page_cpp) { g_user_work = true; native_plugins::look(native_wants(false)); }
+    const uint64_t at = g_folder_changed;
+    const uint64_t since = plat::now_ms() - at;
+    if (at && since < kFolderQuietMs) return (uint32_t)(kFolderQuietMs - since);
+    bool news = false;
+    if (at) {
+        uint64_t same = at;
+        g_folder_changed.compare_exchange_strong(same, 0);
+        // The files are read before anything waits for it.
+        int unused = 0;
+        UserModules names;
+        const userplugins::Disk d = look_at_folder(g_user_dir, unused, names);
+        userplugins::Start s = userplugins::begin(d, [](const std::string&) { return false; });
+        JsScope js(5000);
+        news = g_user_plugins.refresh(std::move(s), d);
+        native_plugins::look(native_wants(false));
+    }
+    bool fresh = !g_user_plugins.loaded_late.empty();
+    for (const auto& name : g_user_plugins.loaded_late) g_user_lacks.erase(name);
+    g_user_plugins.loaded_late.clear();
+    if (g_user_work.exchange(false) || fresh) news = true;
+    for (int i = 0; i < 1000; i++) {   // (each has its turn once)
+        translate_ahead([] { return g_user_plugins.waits(); });
+        userplugins::Loader::Step s;
+        {
+            JsScope js(5000);
+            if (g_mu.dead() || g_live_stops.load() || !g_user_plugins.waits()) break;
+            s = g_user_plugins.step();
+            g_translated.clear();
+        }
+        news = true;
+        for (const std::string& name : s.names) g_user_lacks.erase(name);
+        fresh |= s.ok;
+        tell_step(s);
+    }
+    if (!news || g_mu.dead()) return 1000;
+    {
+        JsScope js(5000);
+        for (auto it = g_user_files.begin(); it != g_user_files.end();)
+            it = it->first.find('\x01') != std::string::npos && !g_user_plugins.uses(it->first) ? g_user_files.erase(it) : std::next(it);
+        list_plugins(false);
+        if (fresh) plugins_lack(true);
+        for (const userplugins::Loader::Item& u : g_user_plugins.items) if (!u.gone)
+            for (const auto& [name, i] : g_user_plugins.by_name) if (&g_user_plugins.items[i] == &u && g_user_notes[name] != user_note_text(name)) show_user_note(name);
+    }
+    sync_plugins();
+    return 0;
+}
+
 // After a fault (cinder_js_after_fault) no JavaScript can tell the user anything: this does, in
 // Discord's notice bar, where it stays until it is dismissed. Said again for each message kept back.
 void say_js_stopped() {
@@ -2101,6 +2497,7 @@ void look_at_memory() {
 void js_thread() {
     cinder_thread_name("cinder-js");
     unsigned seen_gen = cinder_settings_generation();
+    cinder_sync_dev_files();   // the setting could have changed before this worker sampled the generation
     uint32_t wait = 1000;
     for (;;) {
         {
@@ -2119,7 +2516,13 @@ void js_thread() {
             return;
         }
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; cinder_no_throw("js: a change of the settings", sync_plugins); }
+        if (gen != seen_gen) {
+            seen_gen = gen;
+            cinder_sync_dev_files();   // a settings import or an edit outside Discord
+            cinder_no_throw("js: a change of the settings", sync_plugins);
+        }
+        uint32_t folder = 1000;
+        cinder_no_throw("js: the plugins folder", [&] { folder = user_plugins_turn(); });
         if (!g_dev_dir.empty()) js_enter(g_mu, [] { return JsScope(10000); }, dev_reload);
         g_mu.yield();
         cinder_no_throw("js: the notice about a question", ask_notice_turn);
@@ -2131,7 +2534,7 @@ void js_thread() {
             g_user_plugins.quiet();
         }
         double ms = next.empty() ? -1 : atof(next.c_str());
-        wait = ms < 0 ? 1000 : (uint32_t)(ms < 1000 ? ms : 1000);
+        wait = std::min(folder, ms < 0 ? 1000 : (uint32_t)(ms < 1000 ? ms : 1000));
     }
 }
 
@@ -2144,6 +2547,7 @@ bool loading_quotes_active() { return false; }
 // core/asset_overrides.cpp is not in the macOS build either (no asset_embedded_get there yet).
 AssetOverride::AssetOverride(const char*, const char*, const char*) {}
 bool asset_overrides_set(const std::string&) { return false; }
+bool asset_overrides_theme(const std::string&, const std::string&) { return false; }
 bool asset_overrides_active() { return false; }
 #endif
 
@@ -2152,6 +2556,16 @@ bool asset_overrides_active() { return false; }
 // From ui/message_top.cpp (Windows): elements above messages now draw, or stopped (a fault).
 void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
+}
+
+// From a message row's render (UI thread).
+void cinder_message_drawn(uint64_t id) {
+    if (g_drawn_wanted.load(std::memory_order_relaxed) && g_drawn_messages.seen(id)) post([] { call_cinder("messagesDrawn", {}); });
+}
+
+// From ui/message_popover.cpp (Windows, UI thread): Phoenix draws the bar of another message now, or one's no more.
+void cinder_message_popover_shown(uint64_t id, bool shown) {
+    post([id, shown] { call_cinder(shown ? "messagePopoverShown" : "messagePopoverGone", {std::to_string(id)}); });
 }
 
 // From ui/channel_list.cpp: which channel list rows take plugin names now (see channelListRows).
@@ -2183,31 +2597,271 @@ static void js_off() {
 // the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
 // fails to start. Other events are kept meanwhile (EarlyEvents).
 void cinder_js_expect() { g_startup.begin(); }
+void cinder_js_not_started() {
+    if (!g_startup.running()) return;   // (JS runs already: only something after it failed)
+    g_startup.end();
+    js_queue_close(jsq());   // no thread will run the events that were kept, nor later ones
+}
 bool cinder_js_starting() { return g_startup.running(); }
 bool cinder_js_wait_started(uint32_t ms) {
     return g_startup.wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms));
 }
 
 static bool js_init(const std::filesystem::path& user_dir);
-static std::mutex g_dev_files_mu;
-static const dev_files::Write kDevWrite = [](const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); };
-bool cinder_dev_files(bool renew) try {
+// Shared by the editor workers for the same lifetime as g_user_dir.
+static std::mutex& g_dev_files_mu = *new std::mutex;
+static bool write_dev_file(const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); }
+static std::vector<dev_files::File> plugin_types() {
     std::vector<dev_files::File> types;
-    std::string tsconfig;
-    if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig)) return false;
     for (const EmbeddedJs* e = cinder_js_files; e->path; e++)
         if (strncmp(e->path, "types/", 6) == 0) types.push_back({e->path + 6, std::string(e->data, e->size)});
+    return types;
+}
+// Runs on the existing folder or compiler worker, also when the first C++ file
+// is added after New Plugin. Never replace a header the author already has.
+static void prepare_native_editor() {
     std::lock_guard<std::mutex> lk(g_dev_files_mu);
-    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, kDevWrite, renew);
+    const auto tool = native_plugins::editor_tool();
+    if (tool.empty() || g_user_dir.empty()) return;
+    std::vector<dev_files::File> headers;
+    for (auto& [path, text] : native_plugins::headers()) headers.push_back({"native/" + path, std::move(text)});
+    const auto compiler = dev_files::editor_compiler(tool);
+    const dev_files::Write write = [](const std::filesystem::path& p, const std::string& s) {
+        return native_plugins::on() && write_dev_file(p, s);
+    };
+    if (native_plugins::on() && !dev_files::supply_cpp(g_user_dir.parent_path(), headers, write, compiler))
+        vp_log("js: not all of the C++ editor files could be written");
+}
+static bool write_dev_files(bool startup) try {
+    std::string tsconfig;
+    if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig)) return false;
+    auto types = plugin_types();
+    for (auto& [path, text] : native_plugins::headers()) types.push_back({"native/" + path, std::move(text)});
+    std::lock_guard<std::mutex> lk(g_dev_files_mu);
+    if (!cinder_dev_mode()) return true;   // switched off while waiting for another editor task
+    const auto compiler = dev_files::editor_compiler(native_plugins::editor_tool());
+    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, write_dev_file, startup, compiler);
     if (!ok) vp_log("js: not all of the files for plugin authors could be written");
     return ok;
 } catch (const std::exception&) { return false; }   // (never what(): it has the path)
+void cinder_sync_dev_files(bool startup) {
+    static dev_files::EditorMode mode;
+    if (!g_plugins_loaded || !mode.prepare(cinder_dev_mode())) return;
+    plat::start_thread(256 << 10, [startup] {
+        if (!cinder_dev_mode()) return;
+        const bool ok = write_dev_files(startup);
+        if (!cinder_dev_mode()) return;
+        cinder_watch_user_plugins();
+        if (!ok) tell_user("Some editor files could not be saved. Check folder permissions and free space, then turn Development mode off and on again.");
+    });
+}
 std::string cinder_new_plugin() try {
     std::string tsconfig, source;
     if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig) || !source_of("user/newPlugin.tsx", source)) return "";
     std::lock_guard<std::mutex> lk(g_dev_files_mu);
-    return dev_files::new_plugin(g_user_dir.parent_path(), source, tsconfig, kDevWrite);
+    // A queued click can outlive Development mode while another editor task runs.
+    if (!cinder_dev_mode() || !dev_files::supply_types(g_user_dir.parent_path(), plugin_types(), write_dev_file)) return "";
+    if (!cinder_dev_mode()) return "";
+    return dev_files::new_plugin(g_user_dir.parent_path(), source, tsconfig, write_dev_file);
 } catch (const std::exception&) { return ""; }
+
+static void folder_changed() {
+    g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
+    { std::lock_guard<std::mutex> lk(jsq().mu); jsq().wake = true; }
+    jsq().cv.notify_one();
+}
+void cinder_watch_user_plugins() {
+    std::error_code ec;
+    if (g_user_dir.empty() || cinder_safe_start() || !g_plugins_loaded || !std::filesystem::is_directory(g_user_dir, ec) || g_folder_watched.exchange(true)) return;
+    plat::watch_folder(g_user_dir, [](bool over) {
+        if (over) g_folder_watched = false;
+        folder_changed();
+    });
+    folder_changed();   // (what came between the start's look at the folder and now)
+}
+void cinder_user_plugin_remove(const std::string& name, const std::string& expected) {
+    post([name, expected] {
+        if (g_folder_changed.load() || expected.empty() || expected != g_user_plugins.removal_key(name))
+            return tell_user("The plugin list changed. Check the file and choose Remove again.");
+        const auto item = g_user_plugins.item_of(name);
+        bool folder = false, saved = true;
+        const bool moved = user_remove::move_away(g_user_dir.parent_path(), item, nullptr, [&] {
+            folder = true;
+            saved = native_plugins::forget(item);
+            return saved;
+        });
+        if (!moved) {
+            if (folder) {
+                g_user_plugins.refreshed = true;
+                user_plugins_work();
+                if (!saved) return tell_user("Folder left in place. Cinder couldn't clear C++ approval. Check free space and permissions before retrying.");
+                return tell_user(std::string("Folder left in place. Any C++ approval was cleared. ") + user_remove::stuck("Close programs using the folder and try again."));
+            }
+            return tell_user(std::string("The files couldn't be moved. ") + user_remove::stuck("Close programs using them and try again."));
+        }
+        folder_changed();
+        tell_user("Moved to userplugins-removed. Your settings stay.", 1);
+    });
+}
+// The question and its answer are on Cinder's own page (ui/native_page.cpp).
+void cinder_user_plugin_native(const std::string& name, NativeClick what) {
+    post([name, what] {
+        const std::string item = g_user_plugins.item_of(name);
+        if (what == NativeClick::build) native_plugins::ask(item);
+        else native_plugins::answer(item, what == NativeClick::yes);
+    });
+}
+void cinder_user_plugin_swap(const std::string& name, bool mine) {
+    post([name, mine] {
+        if (!g_user_plugins.use(name, mine)) tell_user("Your choice could not be saved. Check if your disk is full.");
+        user_plugins_work();
+    });
+}
+void cinder_user_native_start() {
+    if (!g_plugins_loaded) return;
+    native_plugins::init(g_user_dir, cinder_safe_start(), [] { post([] { g_user_plugins.refreshed = true; user_plugins_work(); }); }, prepare_native_editor);
+    native_plugins::start(native_wants(true));
+    native_plugins::look(native_wants(false));
+}
+void cinder_end_live_reload() {
+    // Post every off event, even if the user switches it back on immediately.
+    ++g_live_stops;
+    post([] {
+        --g_live_stops;
+        g_user_plugins.revoke_live();
+        g_user_plugins.refreshed = true;
+        user_plugins_work();
+    });
+}
+void cinder_user_plugin_live(const std::string& name, bool on) {
+    if (!on) ++g_live_stops;
+    post([name, on] {
+        if (!on) --g_live_stops;
+        if (!g_user_plugins.set_live(name, on) && on) tell_user("Live reload couldn't be switched on.");
+        g_user_plugins.refreshed = true;
+        user_plugins_work();
+    });
+}
+
+// What came of it, for the user.
+static void tell_added(const user_add::Added& a, const std::string& name) {
+    vp_log("js: a plugin was added by the user: %s", !a.ok ? "no" : a.replaced ? "yes, in place of another version" : a.text.empty() ? "yes" : "it was there");
+    if (a.ok) cinder_watch_user_plugins();
+    if (a.ok) folder_changed();
+    const std::string text = !a.replaced ? a.text : plugin_notes::short_name(name) + " was saved. The previous file is in userplugins-removed. Check Plugins for its status.";
+    if (text.empty()) return;   // (the question comes by itself)
+    tell_user(text, a.ok ? 1 : 2);
+}
+void cinder_add_plugin() {
+    if (g_user_dir.empty()) return;
+    plat::pick_file("Choose a plugin (.tsx, .ts, .jsx, .js or .zip)", [](std::string name, std::string error, std::string bytes) {
+        if (name.empty() && error.empty()) return;
+        cinder_no_throw("js: a plugin to add", [&] {
+            const auto added = !error.empty() ? user_add::not_opened(name, error) : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
+            post([added, name] {
+                if (added.ok && !added.key.empty()) g_user_plugins.clear_link(added.key);
+                tell_added(added, name);
+            });
+        });
+    });
+}
+
+// ... from a link. Under the JS lock: what was downloaded last and is on the screen now.
+static user_link::Got g_link;
+static std::string g_link_plugin;   // whose update it is, or ""
+static uint64_t g_link_turn = 0;   // (an answer that comes after the window was closed or asked again is dropped)
+namespace {
+JSValue new_str(JSContext* ctx, const std::string& s) { return JS_NewStringLen(ctx, s.data(), s.size()); }
+// userPluginFetch(url, name): downloads it, and then __cinder.linkDone(json). name: the plugin whose update it is, or "".
+// Why not, or "". url "" forgets what was downloaded.
+JSValue n_user_plugin_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    const std::string plugin = argc > 1 ? arg_str(ctx, argv[1]) : "";
+    std::string url = plugin.empty() ? (argc ? arg_str(ctx, argv[0]) : "") : g_user_plugins.link_of(plugin);
+    const uint64_t turn = ++g_link_turn;
+    g_link = {};
+    g_link_plugin = plugin;
+    if (url.empty()) return new_str(ctx, plugin.empty() ? "" : "Cinder doesn't know where this plugin came from.");
+    if (const std::string why = user_link::bad_address(url); !why.empty()) return new_str(ctx, why);
+    const std::string name = plugin.empty() ? user_link::file_name(url) : g_user_plugins.item_of(plugin);
+    if (name.empty()) return new_str(ctx, "The address has to end with the file's name: .tsx, .ts, .jsx, .js or .zip.");
+    cinder_fetch_limited(url, user_link::kMost, [url, name, turn, update = !plugin.empty()](FetchResult r) {
+        cinder_no_throw("js: a plugin from a link", [&] {
+            user_link::Got got = user_link::take(url, name, r);
+            json said = {{"problem", got.problem}, {"name", plugin_notes::short_name(name)}, {"same", false}, {"files", json::array()}};
+            for (const auto& [path, source] : got.files)
+                said["files"].push_back({{"path", path}, {"shown", plugin_notes::short_text(path, 200, 0)}, {"lines", user_link::part(source, (size_t)-1 / 2).lines}});
+            if (update && got.problem.empty()) {
+                if (!user_add::read_current(g_user_dir / std::filesystem::path(std::u8string(name.begin(), name.end())), user_link::kMost, got.previous) || got.previous.empty())
+                    said["problem"] = got.problem = "The installed plugin could not be read in full or exceeds the 5 MB link limit.";
+                else said["same"] = got.previous == got.bytes;
+            }
+            const bool usable = got.problem.empty();   // (never what is wrong: it can have the address in it)
+            vp_log("js: a plugin from a link: %s", usable ? "downloaded" : "can't be used");
+            post([got = std::move(got), turn, said = said.dump(-1, ' ', false, json::error_handler_t::replace)] {
+                if (turn != g_link_turn) return;
+                g_link = got;
+                call_cinder("linkDone", {said});
+            });
+        });
+    });
+    return new_str(ctx, "");
+}
+// userPluginText(path, from): 200 lines of a downloaded file, {text, more}.
+JSValue n_user_plugin_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int32_t from = 0;
+    if (argc > 1) JS_ToInt32(ctx, &from, argv[1]);
+    const auto it = g_link.files.find(argc ? arg_str(ctx, argv[0]) : "");
+    if (it == g_link.files.end() || from < 0) return new_str(ctx, "{}");
+    const user_link::Part p = user_link::part(it->second, (size_t)from);
+    return new_str(ctx, json{{"text", p.text}, {"more", p.more}}.dump(-1, ' ', false, json::error_handler_t::replace));
+}
+// A script can request review. Only the native Plugins page can save the
+// exact download held here. Closing the preview clears the independent g_link.
+std::mutex g_download_mu;
+PluginDownload g_download;
+user_link::Pending g_review_bytes;   // JS thread only
+uint32_t g_review_id = 0;
+JSValue n_user_plugin_review(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    {
+        std::lock_guard<std::mutex> lk(g_download_mu);
+        if (g_download.id) return JS_FALSE;
+        if (++g_review_id == 0) ++g_review_id;
+        PluginDownload notice{g_review_id, plugin_notes::short_name(g_link.name),
+                      plugin_notes::short_name(user_link::host_of(g_link.url)), !g_link.previous.empty(), g_link_plugin};
+        if (!g_review_bytes.begin(g_review_id, g_link)) return JS_FALSE;
+        g_download = std::move(notice);
+    }
+    refresh_plugin_pages();
+    return JS_TRUE;
+}
+}  // namespace
+PluginDownload cinder_download_review() {
+    std::lock_guard<std::mutex> lk(g_download_mu);
+    return g_download;
+}
+void cinder_download_answer(uint32_t id, bool save) {
+    post([id, save] {
+        {
+            std::lock_guard<std::mutex> lk(g_download_mu);
+            if (!id || id != g_download.id) return;
+            g_download = {};
+        }
+        const user_link::Got got = g_review_bytes.answer(id, save);
+        refresh_plugin_pages();
+        if (!save || got.bytes.empty() || !got.problem.empty()) return;
+        const auto added = user_add::add(g_user_dir.parent_path(), got.name, got.bytes, write_dev_file,
+                                          got.previous.empty() ? nullptr : &got.previous);
+        if (added.ok && !added.key.empty()) g_user_plugins.set_link(got.key(), got.url);
+        g_user_plugins.refreshed = true;
+        tell_added(added, got.name);
+    });
+}
+void cinder_add_plugin_link(const std::string& name) {
+    post([name] {
+        if (cinder_download_review().id) return tell_user("Review or cancel the pending download at the top of Plugins first.");
+        call_cinder("askLink", {name, name.empty() ? "" : plugin_notes::short_name(name)});
+    });
+}
 
 bool cinder_js_init(const std::filesystem::path& user_dir) {
     const uint64_t t0 = plat::now_ms();
@@ -2230,7 +2884,14 @@ static bool js_init(const std::filesystem::path& user_dir) {
     js_guard_depth = &cinder_guard_depth;
     cinder_guard_on_stop([](int depth) { g_mu.abandon_inside(depth); });
 #endif
+#ifdef _WIN32
+    JSRuntimeOptions options{};
+    options.version = JS_RUNTIME_OPTIONS_VERSION;
+    options.timezone_offset = js_timezone::offset;
+    g_rt = JS_NewRuntime3(&options);
+#else
     g_rt = JS_NewRuntime();
+#endif
     if (!g_rt) return false;
     JS_SetMaxStackSize(g_rt, 256 * 1024);
     JS_SetMemoryLimit(g_rt, JsMemory::kLimit);
@@ -2269,7 +2930,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\"; import \"cinder/credits\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"@api/HeaderBar\"; import \"@api/MessagePopover\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\"; import \"cinder/credits\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;
@@ -2286,7 +2947,6 @@ static bool js_init(const std::filesystem::path& user_dir) {
     // user plugins: userplugins\<name>.tsx or userplugins\<name>\index.tsx (or .ts, .jsx, .js)
     describe_own_plugins();
     load_user_plugins(user_dir, loaded, failed);
-    plat::start_thread(256 << 10, [] { cinder_dev_files(true); });   // after an update of Cinder
     register_plugins();
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -2307,22 +2967,47 @@ static bool js_init(const std::filesystem::path& user_dir) {
         g_loaded_ms = plat::now_ms();
     }
     g_plugins_loaded.store(true, std::memory_order_release);
+    g_startup.loaded();
+    cinder_sync_dev_files(true);
     return true;
 }
 
 // The questions for Cinder's Plugins page, and the user's click on one of them (ui/native_page.cpp).
-std::vector<userplugins::Shown> cinder_user_questions() { return g_user_questions.drawn((int64_t)plat::now_ms()); }
+std::vector<userplugins::Shown> cinder_user_questions(const std::string& name) { return g_user_questions.drawn((int64_t)plat::now_ms(), name); }
 void cinder_user_answer(uint64_t id, bool yes) {
-    userplugins::Shown q;
-    using Click = userplugins::Questions::Click;
-    const Click c = g_user_questions.answer(id, yes, (int64_t)plat::now_ms(), q);
-    if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
-    if (c != Click::Ok) return;
-    post([q, yes] {
+    // Keep the time of the click, but check the question on the loader thread. Its source may change while this waits.
+    const auto clicked = (int64_t)plat::now_ms();
+    post([id, yes, clicked] {
+        userplugins::Shown q;
+        using Click = userplugins::Questions::Click;
+        const Click c = g_user_questions.answer(id, yes, clicked, q);
+        if (c == Click::Soon) return tell_user("That was quick. Read it first, then click again.");
+        if (c != Click::Ok) return;
         const bool saved = g_user_plugins.answer(q.key, q.hash, yes);
         user_questions_changed();
         if (!saved) tell_user("Your answer could not be saved, so the plugin stays off. Check if your disk is full.");
-        else if (yes && toast_available()) toast_show("Allowed. It starts the next time you open Discord.", 1);
+        else if (yes && toast_available()) toast_show("Allowed.", 1);
+    });
+}
+
+// What can't be saved is said on the screen, once: the page has the rest (ui/native_page.cpp saving_cards). On a thread of
+// its own, because the writers call this with their lock held.
+static void say_unsaved(unsaved::What what, bool) {
+    plat::start_thread(256 << 10, [what] {
+        static std::mutex mu;
+        static unsaved::Said said[unsaved::kCount];
+        native_page_request_page_redraw();
+        bool failing;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            failing = unsaved::failing(what);   // (as it is by now: two of these threads can pass each other)
+            if (!said[what].say(failing, plat::now_ms())) return;
+        }
+        const bool data = what == unsaved::kData;
+        const std::string text = failing ? std::string(data ? "Plugins can't save their data." : "Your settings aren't saved.") + " See Cinder's settings page."   // (a toast has two lines)
+                                         : data ? "Plugins can save their data again." : "Cinder can save your settings again.";
+        if (toast_available()) toast_show(text, failing ? 2 : 1);
+        else cinder_notify("Cinder", text, nullptr);
     });
 }
 
@@ -2363,7 +3048,7 @@ static EarlyEvents g_early_events;
 
 // The hooks have gone in or not: what each plugin lacks here goes on its page, and one that can do nothing is off for
 // as long as this Discord runs. Its saved choice stays.
-static void plugins_lack() {
+static void plugins_lack(bool later = false) {   // later: for the user's plugins that came or changed since
     const auto features = cinder_features::states();
     if (features.empty()) return;   // (macOS: its installs don't say what they came to yet)
     JsScope js(3000);
@@ -2381,7 +3066,10 @@ static void plugins_lack() {
         const auto it = std::find_if(g_js_plugins.begin(), g_js_plugins.end(), [&](const JsPlugin& j) { return j.name == name; });
         if (!cinder_switch_may_go(it != g_js_plugins.end() && it->required, cinder_plugin_blocked(name.c_str()))) why.clear();
         if (name.empty() || (why.empty() && note.empty())) continue;
-        cinder_plugin_lacks(name, text(why), text(json_str(p, "part", "")), text(note));
+        if (later && g_user_plugins.is_own(name)) continue;
+        const Lacks l{text(why), text(json_str(p, "part", "")), text(note)};
+        cinder_plugin_lacks(name, l.off, l.part, l.note);
+        if (g_user_plugins.is_own(name)) g_own_lacks[name] = l;
         if (g_user_notes.count(name)) {   // one of the user's keeps what its page says already
             g_user_lacks[name] = {json_str(p, "part", ""), note};
             show_user_note(name);
@@ -2393,8 +3081,8 @@ static void plugins_lack() {
         one[why.empty() ? "lacks" : "off"] = why.empty() ? note : why;
         report.push_back(std::move(one));
     }
-    if (lacks.is_array()) cinder_health_plugins(report.dump(-1, ' ', false, json::error_handler_t::replace));
-    else vp_log("features: what the plugins lack here is not known, the list failed");   // (never "nothing": cinder --status says it)
+    if (lacks.is_array() && !later) cinder_health_plugins(report.dump(-1, ' ', false, json::error_handler_t::replace));
+    else if (!lacks.is_array()) vp_log("features: what the plugins lack here is not known, the list failed");   // (never "nothing": cinder --status says it)
     std::string no, missing;
     for (const auto& [id, f] : features)
         if (f.state != "yes") {
@@ -2431,7 +3119,7 @@ static void js_message_menu(MessageMenu& m) {
         m.hide.insert(m.hide.end(), p.hide.begin(), p.hide.end());
         for (const MenuJsonItem& got : p.add) {
             MenuItem item;
-            item.id = got.id;
+            item.id = got.shown;   // (got.id, for the click, can be a new one each time)
             item.label = got.label;
             item.icon = got.icon;
             item.danger = got.danger;
@@ -2444,16 +3132,23 @@ static void js_message_menu(MessageMenu& m) {
 }
 
 void cinder_js_start() {
+    unsaved::listen(&say_unsaved);
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
         js_queue_close(jsq());
         return;
     }
     // The open chat pane's channel (SelectedChannelStore; js/cinder/stores.js).
-    ui_inject_set_channel_listener([](uint64_t id) {
+    ui_inject_set_channel_listener([](uint64_t id, bool pointed) {
         std::string s = std::to_string(id);
-        post([s] { call_cinder("paneChannel", {s}); });
+        post([s, pointed] { call_cinder("paneChannel", {s, pointed ? "1" : ""}); });
     });
+#ifdef _WIN32
+    // The window's title says what is open also when that has no chat (core/page_title.cpp). After the pane's listener.
+    { extern void page_title_listen(void (*)(const std::string&)); page_title_listen([](const std::string& t) {
+        post([t] { call_cinder("pageTitle", {t}); });
+    }); }
+#endif
 #ifdef __linux__
     // Where Phoenix says you are, also when that has no chat (platform/linux/open_channel.cpp).
     { extern void open_channel_listen(void (*)(uint64_t)); open_channel_listen([](uint64_t id) {
@@ -2491,6 +3186,7 @@ void cinder_js_start() {
     // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch): one patch for all of them.
     context_menu_add_message_patch("", js_message_menu, "js");
     plat::start_thread(1 << 20, js_thread);
+    cinder_watch_user_plugins();
 }
 
 // The items plugins add to a menu Phoenix builds natively (ui/nav_menus.cpp), by Vencord navId:
@@ -2506,6 +3202,45 @@ void cinder_js_menu_action(const std::string& plugin, const std::string& id) {
     post([plugin, id] { call_cinder("menuAction", {plugin, id}); });
 }
 
+// A profile opens in the UI click itself. Check the same action as menuAction without running
+// it or any pending jobs. If JS is busy, leave the profile closed.
+bool cinder_js_menu_action_current(const std::string& plugin, const std::string& id) {
+    if (!g_ctx || !g_mu.lock_for(20)) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(20, JsWork::paint);
+    return call_cinder("menuActionCurrent", {plugin, id}) == "true";
+}
+
+DecoRetry g_deco_retry;
+void cinder_refresh_decorations(bool can_wait) {
+    const uint32_t gen = g_deco_gen.fetch_add(1) + 1;
+    if (!can_wait) g_deco_retry.changed(gen);
+    if (!g_deco_asked.load()) return;
+#ifdef __linux__
+    if (can_wait) { modal_redraw_later(); return; }
+#elif defined(_WIN32)
+    // Phoenix draws a row again itself for what can wait (a presence). For the rest its cached lists have to be built again.
+    if (!can_wait) {
+        member_rows_changed();
+        if (modal_refresh_views()) return;
+    }
+#else
+    (void)can_wait;
+#endif
+    native_page_request_redraw();
+}
+
+// A member or DM row got no answer because JS was busy (ui/member_row.cpp, ui/dm_row.cpp).
+void cinder_deco_missed(uint32_t had) {
+    if (!g_deco_retry.missed(had)) return;
+    vp_log("rows: plugins were busy when a row asked what to show, drawing again");
+#ifdef _WIN32
+    member_rows_changed();
+    if (modal_refresh_views()) return;
+#endif
+    native_page_request_redraw();
+}
+
 // The decorator caches' generation: an answer cached under an older one is asked for again.
 uint32_t cinder_deco_gen() {
     if (!g_deco_asked.load(std::memory_order_relaxed)) g_deco_asked = true;
@@ -2513,7 +3248,7 @@ uint32_t cinder_deco_gen() {
 }
 
 // Text plugins add after the time in a message's header (ui/message_header.cpp). Called while
-// Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).
+// Phoenix draws, so it never waits. A busy runtime lets the header reuse a compatible answer.
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
@@ -2521,7 +3256,7 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(20);
-    out = call_cinder("messageDecoration", {message.dump()});
+    out = call_cinder("messageDecoration", {message.dump(), tooltip_hover_ready() ? "1" : "0"});
     return true;
 }
 
@@ -2602,7 +3337,8 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
 // the listeners run on the request as on a core without this hook.
 // 0: send; 1: kept in the box (a listener cancelled, or a protecting one failed); 2: kept in the box
 // while a protecting listener is still checking (preSend's "HOLD").
-int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+// files: whether the message has files (1, 0), -1 when that isn't known.
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id, int files) {
     if (!g_ctx) return 0;
     if (!enter_lock()) return enter_no_answer(text) ? 1 : 0;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
@@ -2611,7 +3347,7 @@ int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
         // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
         // the budget), then the run goes on in the background with the message kept in the box.
         JsScope js(100);
-        std::string r = call_cinder("preSend", {text, std::to_string(channel_id)}, &threw);
+        std::string r = call_cinder("preSend", {text, std::to_string(channel_id), files < 0 ? "" : files ? "1" : "0"}, &threw);
         if (r == "CANCEL") return 1;
         if (r == "HOLD") return 2;
     }
@@ -2700,6 +3436,20 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     return true;
 }
 
+// The name above a reply (plugins/replyTimestamp/native.cpp), of the message it answers: plugins' messageReplyName. "" keeps
+// Phoenix's. ReplyTimestamp itself is left out: its time is added there. As above, false when JS is busy.
+bool cinder_js_message_reply_name(uint64_t answered_id, uint64_t author_id, uint64_t reply_id, const std::string& name, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    const std::string id = std::to_string(answered_id);
+    json message = json::parse(msglog_message_json(id), nullptr, false);
+    if (!message.is_object()) message = {{"id", id}};
+    if (author_id && !message.contains("author")) message["author"] = {{"id", std::to_string(author_id)}};
+    JsScope js(20);
+    out = call_cinder("messageReplyName", {message.dump(), name, json{{"id", std::to_string(reply_id)}}.dump(), "ReplyTimestamp"});
+    return true;
+}
+
 // The colour of that name: plugins' userColor("author", { guildId, userId, name, colored }), colored:
 // Phoenix has a role colour for it. As above. rgb: 0xRRGGBB, -1 to keep Phoenix's, -2 author not known yet.
 bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb) {
@@ -2732,6 +3482,28 @@ bool cinder_js_member_decoration(unsigned long long guild, unsigned long long us
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("memberDecoration", {std::to_string(guild), std::to_string(user), is_owner ? "1" : "0"});
+    return true;
+}
+
+// The name in such a row (guild, channel 0) or in a DM list row (channel, guild 0; user 0: not known): plugins'
+// listUserName. "" keeps Phoenix's. As above, false when the JS thread is busy.
+bool cinder_js_row_name(unsigned long long guild, unsigned long long channel, unsigned long long user, const std::string& shown, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    auto id = [](unsigned long long v) { return v ? std::to_string(v) : std::string(); };
+    out = call_cinder("rowName", {id(guild), id(channel), id(user), shown});
+    return true;
+}
+
+// The colour of the name in a member list row: plugins' userColor("memberList", ..). As cinder_js_author_color.
+bool cinder_js_row_color(unsigned long long guild, unsigned long long user, const std::string& shown, bool colored, int32_t* rgb) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(20, JsWork::paint);
+    std::string r = call_cinder("rowColor", {std::to_string(guild), std::to_string(user), shown, colored ? "1" : ""});
+    if (r == "?") return false;
+    *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
     return true;
 }
 
@@ -2835,6 +3607,19 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
 // been left half way through a change.
 bool cinder_js_after_fault() { return g_mu.abandon(); }
 
+void cinder_js_last_jobs() {
+    const JsDeadline saved = g_deadline;
+    const uint64_t end = js_clock_ms() + 2000;
+    JSContext* c;
+    while (!g_mu.dead() && js_clock_ms() < end) {
+        g_deadline = JsDeadline::in(1000);   // each its own: one that hangs doesn't take the time of the next
+        const int r = js_inside(g_mu, [&] { return JS_ExecutePendingJob(g_rt, &c); });
+        if (r == 0) break;
+        if (r < 0) log_exception("promise job");
+    }
+    g_deadline = saved;
+}
+
 static bool flux_wanted(const std::string& type) {
     if (!g_flux_any) return false;
     std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -2897,12 +3682,22 @@ std::string cinder_js_open_link(const std::string& url) {
     return call_cinder("openLink", {url});
 }
 
+// What was left out of a page of messages when its time was up (js/cinder.js restOfPage): on the JS thread, each part with
+// the limit of a request and a turn of its own, so Discord's threads get the JS lock in between.
+static void rest_of_page(int parts = 0) {
+    if (parts < 200) post([parts] {
+        JsScope js(kJsRequestBudgetMs, JsWork::task);
+        bool cut = false;
+        if (call_cinder("httpRest", {}, &cut) == "more" || cut) rest_of_page(parts + 1);
+    });
+}
+
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
 // httpRequest / httpResponse handlers. asked: the URL Phoenix built when a "url:" handler replaced
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
 constexpr uint32_t kHttpStartupWaitMs = 1000;
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
-                           const std::string& asked, const std::string& upload_id) {
+                           const std::string& asked, const std::string& request_id) {
     if (!cinder_js_wants(key)) return {};
     if (!token_guard::key_is_logout(key, path)) {
         if (token_guard::key_is_private(key, path)) return {};
@@ -2948,9 +3743,14 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     std::string* outer = g_http_fallback;
     g_http_fallback = &fallback;
     bool threw = false;
-    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked, upload_id}, &threw);
+    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked, request_id}, &threw);
     g_http_fallback = outer;
-    if (threw && !fallback.empty()) {
+    if (threw && key == "res:GET /channels/:id/messages") rest_of_page();
+    if (threw && !fallback.empty() && key.rfind("res:", 0) == 0) {
+        const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
+        vp_log("http %s: cut off or failed; goes on with what the plugins had finished", route.c_str());
+        out = std::move(fallback);
+    } else if (threw && !fallback.empty()) {
         const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
         vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", route.c_str());
         // (a refused message says why, from the JS thread, once this call is through)
@@ -3038,7 +3838,8 @@ void cinder_js_notice_scope(uint64_t a, uint64_t b) {
 }
 
 // How long an outgoing command waits for the JS lock, and may then take in JS (core/js_budget.h: longer on a busy Linux
-// computer). Phoenix sends its heartbeats from the same task, so nothing here waits longer, at a login neither.
+// computer). Phoenix sends its heartbeats from the same task, so nothing here waits longer, but for IDENTIFY while the plugins
+// start (js_lock.h kIdentifyStartupWaitMs).
 constexpr uint32_t kGatewaySendBudgetMs = 100;
 static JsFrameWait g_frame_wait;   // (core/js_lock.h)
 
@@ -3064,12 +3865,30 @@ void cinder_js_presence_unchecked(int op, const char* why) {
     post([] { call_cinder("presenceUnchecked", {}); });
 }
 
+// For the plugins to be loaded, and then to start if one that is on changes IDENTIFY. (One that asks for it only in its start
+// isn't known here.) Within kIdentifyStartupWaitMs.
+static void identify_waits() {
+    const uint64_t t0 = plat::now_ms();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kIdentifyStartupWaitMs);
+    g_startup.wait_loaded(until);
+    bool wanted = !g_plugins_loaded.load(std::memory_order_acquire);   // (JS is off, or the time is over)
+    if (!wanted) {
+        std::lock_guard<std::mutex> lk(g_flux_mu);
+        wanted = rewrites_locked("send:2");   // (Cinder's own stores only watch it)
+    }
+    const bool over = !wanted || g_startup.wait_until(until);
+    vp_log("js: IDENTIFY waited %llu ms for the plugins to %s%s", (unsigned long long)(plat::now_ms() - t0), wanted ? "start" : "load",
+           over ? "" : " and went on before all of them had");
+}
+
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
 // As a waiter for the lock it goes before the JS thread's next job (core/js_lock.h). When JS stays busy, or is cut off,
 // the command goes on without the plugins; a presence that one of them protects goes without its activities then
-// (core/presence_guard.h), also when that plugin isn't loaded or started yet, or failed (cinder.js: "HOLD").
+// (core/presence_guard.h), also when that plugin isn't loaded or started yet, or failed (cinder.js: "HOLD"). IDENTIFY waits
+// for the plugins' startup first (identify_waits). No other command does: a RESUME and heartbeats go on at once.
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     const std::string type = "send:" + std::to_string(op), text((const char*)frame, len);
+    if (op == 2 && g_startup.running()) identify_waits();
     if (!g_plugins_loaded.load(std::memory_order_acquire)) {   // still loading, or JS is off
         bool guarded = false;
         if (op == 2 || op == 3) for (const char* name : kPresenceGuards) guarded = guarded || cinder_plugin_enabled(name, false);
@@ -3164,6 +3983,8 @@ static bool wanted_now(const std::string& type) {
     return wanted_locked(type, true);
 }
 
+constexpr char kPartsAnswer[] = "PARTS";   // cinder.js interceptParts: a list for json_parts::put follows
+
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
     shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
@@ -3217,8 +4038,23 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     }
     {
         // runs on Phoenix's gateway task: keep it short
-        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
-        res = call_cinder("intercept", {type, text});
+        bool cut = false;
+        auto ask = [&](const char* fn) {
+            res = call_cinder(fn, {type, text}, &cut);
+            if (res.rfind(kPartsAnswer, 0) != 0) return;
+            std::string whole;   // only what changed in a big one: put into its text, or all of it anew when that has no place for it
+            const bool put = json_parts::put(text, std::string_view(res).substr(sizeof kPartsAnswer - 1), &whole);
+            res = call_cinder("partsDone", {put ? "1" : ""}, &cut);
+            if (put) res = std::move(whole);
+        };
+        {
+            JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
+            ask("interceptParts");
+        }
+        if (cut && ready && res.empty() && !g_mu.dead()) {   // once more without the plugin that took too long (cinder.js knows which)
+            JsScope js(kGatewayReadyAgainMs);
+            ask("interceptAgain");
+        }
     }
     res = json_for_phoenix(std::move(res));
     if (res.empty()) return {};

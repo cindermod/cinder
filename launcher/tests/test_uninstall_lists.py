@@ -122,7 +122,7 @@ def body(text, start):
 
 
 def test_the_name_of_a_file_never_deletes_a_folder():
-    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
+    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "plugin-data", "userplugins-removed")
     assert all(n in DATA for n in folders)
     assert "$CinderDataFolders = " + ", ".join(f"'{n}'" for n in folders) in PS and "$e.PSIsContainer -ne ($e.Name -in $CinderDataFolders)" in PS
     assert "kDataFolders[] = {" + ", ".join(f'L"{n}"' for n in folders) + "};" in CPP
@@ -463,10 +463,10 @@ def test_a_test_that_copies_functions_of_the_script_notices_a_missing_one():
     took = {}
     for f in [*(ROOT / "install/tests").glob("*.ps1"), *(ROOT / f"launcher/tests/test_uninstall_{n}.py" for n in ("app", "matching"))]:
         text = f.read_text(encoding="utf-8-sig")
-        # The scan report tests copy their own pure helpers from check_defender.ps1.
-        if "install.ps1" in text.lower() and re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
+        # The scan report tests copy their own pure helpers from check_defender.ps1, and one test those of run_windows.ps1.
+        if f.name != "test_run_windows.ps1" and "install.ps1" in text.lower() and re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
             took[f.name] = text
-    assert len(took) == 15 and "test_discord_startup.ps1" in took
+    assert len(took) == 17 and "test_discord_startup.ps1" in took
     for name, text in took.items():
         at = text.find("copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))")
         assert 0 < at < text.index("FunctionDefinitionAst]"), name
@@ -590,10 +590,18 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     dev = ROOT / "runtime/core/dev_files.h"
     assert 'dir = cinder / "plugin-types"' in sources[dev] and 'plugins = cinder / "userplugins"' in sources[dev]
     assert gone("plugin-types", purge=True)
-    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'plugin_folders(plugins)) ok = put(p / "tsconfig.json"',
+    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'ok = put(p / "tsconfig.json"',
                    'plugins / name / "index.tsx"', 'plugins / name / "tsconfig.json"'):
         assert deeper in sources[dev], deeper
         sources[dev] = sources[dev].replace(deeper, "")
+    for deeper in ('folder / ".vscode"', 'folder / "compile_flags.txt"', 'code / "c_cpp_properties.json"'):
+        assert deeper in sources[dev], deeper
+        sources[dev] = sources[dev].replace(deeper, "")
+    # Everything of user plugins with C++ is in a folder of its own.
+    own = ROOT / "runtime/core/native_plugins.cpp"
+    assert 'plugins.parent_path() / "plugin-builds"' in sources[own] and gone("plugin-builds", purge=True)
+    sources[own] = sources[own].replace('g_state->dir() / "running.json"', "")
+    del sources[ROOT / "runtime/core/user_native.cpp"]
     src = "".join(sources.values())
     runtime = set(re.findall(r'[\w)] / L?"([\w-]+\.[\w.-]+)"', src))
     puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))
@@ -604,10 +612,17 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     assert gone(pending, purge=True) and not gone(pending)
     for other in (pending + ".mine", pending.replace("0123", "abc"), pending.replace("0123", "ABCD"), "notes.tmp"):
         assert not gone(other, purge=True)
-    not_written = {"linux.json", "install.sh", "blocked.json"}   # Linux's, and one that is only read
+    # Visual Studio owns the version file beside vcvars64.bat. We read it only to locate cl.exe.
+    version_file = "Microsoft.VCToolsVersion.default.txt"
+    assert 'const auto build = tool.parent_path();' in sources[dev]
+    assert f'const auto file = build / "{version_file}";' in sources[dev] and 'std::ifstream(file) >> version' in sources[dev]
+    assert src.count(f'"{version_file}"') == 1 and not gone(version_file, purge=True)
+    not_written = {"linux.json", "install.sh", "blocked.json", version_file}
     assert not_written <= runtime - puts
     names |= runtime - not_written | {n + ".tmp" for n in puts}   # keep covering older versions
-    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix"]   # files of the user's, and Discord's copy
+    # The updater also reads the original shortcut backups. Leave any that could not be restored.
+    assert "takeover" in named - written and not gone("takeover")
+    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix", "takeover"]
 
 
 def test_what_cinder_says_about_the_end_of_a_discord_goes_with_and_without_the_data():

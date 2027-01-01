@@ -14,6 +14,7 @@ const gets = [], slots = new Map();
 let remote = null;      // the proto GET settings-proto/1 answers with (null: no settings in the answer)
 let enabled = true;
 const posts = [];     // what Discord was asked about pictures
+let heldAssets = null;
 let held = null;        // when set, the GET's answer waits until release()
 const C = bootCinder({
     now: () => Date.now(), pluginEnabled: () => enabled,
@@ -27,12 +28,13 @@ const C = bootCinder({
         } else {
             posts.push(`${method} ${url}`);
             const out = url.endsWith("/external-assets") ? JSON.parse(body).urls.map(u => ({ url: u, external_asset_path: "external/" + u.length })) : {};
-            setImmediate(() => globalThis.__cinderRestDone(id, "200", JSON.stringify(out), ""));
+            const reply = () => globalThis.__cinderRestDone(id, "200", JSON.stringify(out), "");
+            if (heldAssets && url.endsWith("/external-assets")) heldAssets.push(reply); else setImmediate(reply);
         }
         return true;
     },
 });
-const { default: Plugin, setRpc } = await bundle("plugins/customRPC/index.tsx");
+const [{ default: Plugin, setRpc, createActivity, previewActivity, selectProfile }, { renderAll }] = await bundle(["plugins/customRPC/index.tsx", "cinder/ui", "plugins/gameActivityToggle/index.ts", "plugins/ignoreActivities/index.ts"]);
 C.sync();
 Object.assign(Plugin.settings.store, { profiles: [{ id: "a", label: "A", appID: "100000000000000001", appName: "Mine", type: 0 }], selectedProfileId: "a" });
 await setRpc();
@@ -97,6 +99,62 @@ update(SHARING_ON, true); await flush();
 check("sharing is on: asked, and the activity is there", [posts.length > 1, posts.every(p => p.endsWith("/external-assets")), added()], [true, true, true]);
 Plugin.settings.store.profiles = profiles;
 await setRpc();
+
+
+// A switch must stop advertising the previous profile while the new image is pending.
+const second = { id: "b", label: "B", appName: "Next", appID: "100000000000000001", imageBig: "https://img.example/pending.png" };
+const third = { id: "c", label: "C", appName: "Third" };
+Plugin.settings.store.profiles = [...profiles, second, third];
+heldAssets = [];
+selectProfile("b");
+check("a switch retires the previous profile immediately", names(3, "online"), []);
+await flush();
+check("a delayed picture does not keep the old activity", [heldAssets.length, names(3, "online")], [1, []]);
+selectProfile("c");
+check("a different choice is shown", names(3, "online"), ["Third"]);
+for (const answer of heldAssets) answer();
+heldAssets = null;
+await flush();
+check("a late picture cannot replace the latest profile", names(3, "online"), ["Third"]);
+selectProfile("b");
+check("switching back can use the resolved picture immediately", names(3, "online"), ["Next"]);
+
+const change = async patch => {
+    Plugin.settings.store.profiles = [{ ...second, ...patch }, third];
+    heldAssets = [];
+    const result = setRpc();
+    await flush();
+    return async () => {
+        for (const answer of heldAssets) answer();
+        heldAssets = null;
+        await result;
+    };
+};
+const edited = await change({ details: "editing", imageBig: "https://img.example/edit.png" });
+check("an edit of the same app keeps its activity", [heldAssets.length, names(3, "online")], [1, ["Next"]]);
+await edited();
+const switched = await change({ appID: "100000000000000002", appName: "Other", imageBig: "https://img.example/other.png" });
+check("a new application retires the previous one", [heldAssets.length, names(3, "online")], [1, []]);
+await switched();
+check("a new application with its picture", names(3, "online"), ["Other"]);
+Plugin.settings.store.profiles = [{ ...third, imageBig: "https://img.example/third.png" }];
+heldAssets = [];
+selectProfile("c");
+await flush();
+check("deleting the active profile stops showing it", [heldAssets.length, names(3, "online")], [1, []]);
+enabled = false;
+C.sync();
+for (const answer of heldAssets) answer();
+heldAssets = null;
+await flush();
+enabled = true;
+C.sync();
+check("stopping while a picture loads leaves no old activity", names(3, "online"), []);
+Plugin.settings.store.profiles = profiles;
+selectProfile("a");
+ready(SHARING_ON);
+await flush();
+check("the original choice works again", names(3, "online"), ["Mine"]);
 
 // ---- Another account ----
 ready(SHARING_ON, "1");
@@ -174,6 +232,27 @@ await sharingTable({
     tick: async () => { added(); },
 });
 
+
+// A partially filled row cannot lend its address or label to another button.
+const game = { id: "g", label: "Game", appName: "Example", partySize: 2, partyMaxSize: 6 };
+const linkA = "https://example.test/a", linkB = "https://example.test/b";
+for (const build of [createActivity, previewActivity]) {
+    const buttons = async values => {
+        const a = await build({ ...game, ...values });
+        return [a.buttons, a.metadata?.button_urls];
+    };
+    check("one missing link cannot move the next address", await buttons({ buttonOneText: "A", buttonTwoText: "B", buttonTwoURL: linkB }), [["B"], [linkB]]);
+    check("a link without its own label stays out", await buttons({ buttonOneText: "A", buttonTwoURL: linkB }), [undefined, undefined]);
+    check("button two alone", await buttons({ buttonTwoText: "B", buttonTwoURL: linkB }), [["B"], [linkB]]);
+    check("both complete buttons keep their order",
+        await buttons({ buttonOneText: "A", buttonOneURL: linkA, buttonTwoText: "B", buttonTwoURL: linkB }), [["A", "B"], [linkA, linkB]]);
+    check("a blank label does not create a button", await buttons({ buttonOneText: " ", buttonOneURL: linkA }), [undefined, undefined]);
+    check("unusable address in a saved profile", await buttons({ buttonOneText: "A", buttonOneURL: "https://two words" }), [undefined, undefined]);
+    check("the text limit applies to a saved button", await buttons({ buttonOneText: "x".repeat(32), buttonOneURL: linkA }), [undefined, undefined]);
+    check("party size is for Playing", (await build(game)).party?.size, [2, 6]);
+    check("disabled party size stays out of Watching", (await build({ ...game, type: 3 })).party, undefined);
+}
+
 // ---- the form: the preview stands below the fields, so typing never moves them
 Plugin.settings.store.profiles = [{ id: "p", label: "Mine", type: 0, appName: "My game", details: "Level 3" }];
 C.settingsExpanded("CustomRPC", true);
@@ -182,4 +261,132 @@ const form = [...slots].filter(([k]) => k.startsWith("setting:CustomRPC")).map((
 const lastField = form.indexOf("End Timestamp"), preview = form.indexOf('"s":"My game"');
 check("the preview is drawn, and below the last field", [lastField > 0, preview > lastField], [true, true]);
 
+const fields = () => {
+    const collect = n => n.t === "input" ? [n] : (n.c ?? []).flatMap(collect);
+    return [...slots].filter(([k, tree]) => k.startsWith("setting:CustomRPC") && tree)
+        .flatMap(([, tree]) => collect(JSON.parse(tree)));
+};
+const fieldFor = key => fields().find(field => field.id.endsWith("-" + key));
+const inputFor = key => fieldFor(key).id;
+const nativeLabel = fieldFor("label").field;
+const store = Plugin.settings.store;
+const firstName = inputFor("label"), firstImage = inputFor("imageBig");
+C.uiInput(firstName, "First");
+renderAll();
+check("typing keeps the same field", [inputFor("label"), store.profiles[0].label], [firstName, "First"]);
+store.profiles = [{ ...store.profiles[0] }, { id: "q", label: "Second", type: 1, imageBig: "picture" }];
+store.selectedProfileId = "q";
+C.uiInput(firstName, "late before redraw");
+renderAll();
+const otherName = inputFor("label");
+check("a different listener uses the same native field", !!nativeLabel && fieldFor("label").field === nativeLabel, true);
+C.uiInput(firstName, "late after redraw");
+C.uiInput(firstImage, "wrong picture");
+check("typing from the previous profile cannot change this one",
+    [firstName !== otherName, store.profiles[1].label, store.profiles[1].imageBig], [true, "Second", "picture"]);
+C.uiInput(otherName, "Updated");
+store.selectedProfileId = "p";
+renderAll();
+C.uiInput(firstName, "late on return");
+check("returning gets fresh controls", [store.profiles[0].label, store.profiles[1].label], ["First", "Updated"]);
+
+const closed = inputFor("label");
+C.settingsExpanded("CustomRPC", false);
+C.settingsExpanded("CustomRPC", true);
+renderAll();
+C.uiInput(closed, "late on reopen");
+check("reopening reuses the native field and retires its previous listener",
+    [inputFor("label") !== closed, fieldFor("label").field, store.profiles[0].label], [true, nativeLabel, "First"]);
+
+// Empty profile lists end at the bottom of the settings modal. The first action must be visible without expanding a list.
+const profileNodes = () => {
+    const visit = n => [n, ...(n.c ?? []).flatMap(visit)];
+    return [...slots].filter(([k, tree]) => k.startsWith("setting:CustomRPC") && tree)
+        .flatMap(([, tree]) => visit(JSON.parse(tree)));
+};
+const words = n => n.t === "text" ? n.s : (n.c ?? []).map(words).join("");
+const press = text => {
+    const node = profileNodes().find(n => n.click && words(n).trim() === text);
+    if (!node) return false;
+    C.uiClick(node.click, 0);
+    renderAll();
+    return true;
+};
+store.profiles = [];
+store.selectedProfileId = undefined;
+renderAll();
+check("add the first profile directly", [press("Add profile"), store.profiles.length, store.profiles[0]?.label], [true, 1, "New profile"]);
+
+check("a new profile shows both defaults", profileNodes().filter(n => n.click && words(n).includes("▾")).map(n => words(n).replace("▾", "").trim()),
+    ["New profile", "Playing", "None"]);
+check("default Playing enables both party fields", [!!fieldFor("partySize"), !!fieldFor("partyMaxSize")], [true, true]);
+
+check("showing the defaults does not save them", [store.profiles[0].type, store.profiles[0].timestampMode], [undefined, undefined]);
+const hint = () => profileNodes().find(n => n.s?.startsWith("Incomplete button"))?.s;
+C.uiInput(inputFor("buttonOneText"), "First");
+renderAll();
+check("explain the missing address", hint(), "Incomplete button 1. Add text and a valid URL.");
+C.uiInput(inputFor("buttonOneURL"), "https://two words");
+renderAll();
+check("the field rejects the same unusable address", store.profiles[0].buttonOneURL, undefined);
+C.uiInput(inputFor("buttonTwoURL"), linkB);
+renderAll();
+check("explain two incomplete pairs", hint(), "Incomplete buttons 1 and 2. Add text and a valid URL.");
+C.uiInput(inputFor("buttonOneURL"), linkA);
+renderAll();
+check("the other button still has no label", hint(), "Incomplete button 2. Add text and a valid URL.");
+C.uiInput(inputFor("buttonTwoText"), "Second");
+renderAll();
+check("complete pairs need no warning", hint(), undefined);
+
+// The picker used to hide every option after the eighth, including Add profile, with no search box.
+store.profiles = Array.from({ length: 10 }, (_, i) => ({ id: "p" + i, label: "Profile " + i }));
+store.selectedProfileId = "p0";
+renderAll();
+const openProfiles = () => {
+    const node = profileNodes().find(n => n.click && words(n).includes("Profile ") && words(n).includes("▾"));
+    if (!node) return false;
+    C.uiClick(node.click, 0);
+    renderAll();
+    return true;
+};
+check("the selector opens on the first page", openProfiles(), true);
+check("only show options that fit the page", profileNodes().some(n => n.s === "Profile 8"), false);
+check("a plain selector never offers a missing search field", profileNodes().some(n => n.s?.includes("type to search")), false);
+check("move between pages without choosing a profile", [press("Next"), press("Previous"), store.selectedProfileId], [true, true, "p0"]);
+check("select beyond the eighth option", [press("Next"), press("Profile 9"), store.selectedProfileId], [true, true, "p9"]);
+check("reopen at the selected profile and add another", [openProfiles(), press("Add profile"), store.profiles.length], [true, true, 11]);
+check("the new profile is selected", store.selectedProfileId === store.profiles[10]?.id && !!store.selectedProfileId, true);
+
+// CustomRPC never adds an activity to IDENTIFY. Only its own addition to PRESENCE_UPDATE
+// needs filtering. The other two plugins can have seen the presence before it was added.
+C.settingsExpanded("CustomRPC", false);
+const app = "100000000000000001";
+store.profiles = [{ ...game, appID: app }];
+store.selectedProfileId = game.id;
+ready(SHARING_ON);
+await setRpc();
+const gameToggle = C.plugins.find(p => p.name === "GameActivityToggle");
+const ignore = C.plugins.find(p => p.name === "IgnoreActivities");
+const order = [...C.plugins], group = [Plugin, gameToggle, ignore];
+const original = [{ name: "Custom Status", type: 4, state: "Here" }, { name: "Tournament", type: 5 }];
+const visible = () => {
+    const d = { status: "online", activities: original };
+    const out = C.intercept("send:3", JSON.stringify({ op: 3, d }));
+    return (out ? JSON.parse(out).d : d).activities.map(a => a.name);
+};
+for (const sequence of ["012", "021", "102", "120", "201", "210"]) {
+    C.plugins.splice(0, C.plugins.length, ...[...sequence].map(i => group[i]), ...order.filter(p => !group.includes(p)));
+    const got = [], want = [];
+    for (const byType of [false, true]) for (const show of [true, false]) for (const byId of [false, true]) {
+        ignore.settings.store.ignorePlaying = byType;
+        ignore.settings.store.listMode = 1;
+        ignore.settings.store.idsList = byId ? app : "";
+        gameToggle.settings.store.showCurrentGame = show;
+        got.push(visible());
+        want.push(["Custom Status", "Tournament", ...(!byType && show && !byId ? ["Example"] : [])]);
+    }
+    check("activity filters in order " + sequence, got, want);
+}
+C.plugins.splice(0, C.plugins.length, ...order);
 done();

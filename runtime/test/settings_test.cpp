@@ -28,6 +28,7 @@
 #include "core/platform.h"
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/unsaved.h"
 
 nlohmann::json cinder_default_settings() {   // core/plugins.cpp: the registry's defaults
     return {{"plugins", {{"Test", {{"enabled", true}, {"name", "image"}}}}}};
@@ -250,6 +251,33 @@ static void backups(const std::filesystem::path& path) {
         if (entry.path() != path && entry.is_regular_file() && file_bytes(entry.path()) == partial) preserved = true;
     CHECK(preserved);
     CHECK(cinder_settings_warning().empty());
+
+    // Development mode and "Native code (C++)" stay as they are, and all the rest comes from the backup.
+    json kept = json::object();
+    for (const char* key : {"developmentMode", "nativeCode"}) {
+        json theirs = backup;
+        theirs["settings"]["plugins"]["Cinder"] = {{key, true}, {"toasts", false}};
+        theirs["settings"]["enabledThemes"] = {"Dusk"};
+        json want = theirs["settings"];
+        want["plugins"]["Cinder"].erase(key);
+        want["plugins"]["Cinder"].update(kept);
+        CHECK(cinder_settings_import(theirs));
+        CHECK(cinder_setting("Cinder", key).is_null());
+        CHECK(file_json(path) == want);
+        CHECK(cinder_setting_set_bool("Cinder", key, true));     // (maybe not in the file yet)
+        theirs["settings"]["plugins"]["Cinder"][key] = false;
+        CHECK(cinder_settings_import(theirs));
+        want["plugins"]["Cinder"][key] = kept[key] = true;
+        CHECK(cinder_setting_bool("Cinder", key, false));
+        CHECK(file_json(path) == want);
+        CHECK(cinder_settings_import(backup));                   // a file without Cinder's own settings
+        want = backup["settings"];
+        want["plugins"]["Cinder"] = kept;
+        CHECK(file_json(path) == want);
+    }
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << backup["settings"].dump(4);   // for "restart"
+    CHECK(cinder_settings_import(backup));
+    CHECK(file_json(path) == backup["settings"]);
 }
 
 static void compatible(const std::filesystem::path& path, const std::string& which) {
@@ -329,6 +357,7 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
     start(path);
     CHECK(cinder_setting("Test", "name") == "custom");
     CHECK(cinder_settings_warning().find("only reads") != std::string::npos);
+    CHECK(cinder_settings_paused());
     CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true));
     CHECK(!cinder_settings_flush());
     json exported;      // reading is all a backup needs
@@ -985,8 +1014,11 @@ static int run(int argc, char** argv) {
     if (geteuid() == 0) { printf("FAIL: run this as a normal user, root can write to any folder\n"); return 1; }
     fs::permissions(dir, fs::perms::owner_read | fs::perms::owner_exec);
 #endif
+    static std::atomic<int> told[2];   // [failing]: core/unsaved.h's listener
+    unsaved::listen([](unsaved::What what, bool now) { if (what == unsaved::kSettings) told[now]++; });
     auto failing = std::chrono::steady_clock::now();
     cinder_setting_set_string("Test", "name", "pending");
+    CHECK(!unsaved::failing(unsaved::kSettings));   // a file that is held for a moment is no news
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     {
         nlohmann::json j = file_json(path);
@@ -999,6 +1031,8 @@ static int run(int argc, char** argv) {
     CHECK(cinder_setting("Test", "name") == "pending");    // ... under the change not written yet
     while (ms_since(failing) < 6500) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);   // nothing wrote over it meanwhile
+    CHECK(unsaved::failing(unsaved::kSettings) && !cinder_settings_paused() && told[1] == 1 && told[0] == 0);   // the third try failed
+    CHECK(cinder_settings_warning().empty());   // (that is for what a person has to do with the file)
 #ifdef _WIN32
     remove_file(dir / "settings.json.tmp");
 #else
@@ -1011,6 +1045,7 @@ static int run(int argc, char** argv) {
     CHECK(tries >= 2 && tries <= 4);   // at 0, 1 and 3 s (7 s is next); once a second would be 7
     CHECK(logged("cannot write") == 1);
     CHECK(logged("written again") == 1);
+    CHECK(!unsaved::failing(unsaved::kSettings) && told[0] == 1);   // and over
     CHECK(logged(dir.filename().string().c_str()) == 0);   // no path: a folder can have a name in it
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "pending");

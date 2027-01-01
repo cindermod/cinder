@@ -40,6 +40,7 @@ export default definePlugin({
 
             execute: async (args, ctx) => {
                 const invite = await FriendInvites.createFriendInvite();
+                if (!ctx.isCurrent?.()) return;
 
                 sendBotMessage(ctx.channel.id, {
                     content: `
@@ -56,6 +57,7 @@ export default definePlugin({
             inputType: ApplicationCommandInputType.BUILT_IN,
             execute: async (_, ctx) => {
                 const invites = await FriendInvites.getAllFriendInvites();
+                if (!ctx.isCurrent?.()) return;
                 const friendInviteList = invites.map(i =>
                     `
                     _discord.gg/${i.code}_ ·
@@ -75,6 +77,7 @@ export default definePlugin({
             inputType: ApplicationCommandInputType.BUILT_IN,
             execute: async (_, ctx) => {
                 await FriendInvites.revokeFriendInvites();
+                if (!ctx.isCurrent?.()) return;
 
                 sendBotMessage(ctx.channel.id, {
                     content: "All friend invites have been revoked."

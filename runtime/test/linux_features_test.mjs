@@ -57,7 +57,7 @@ for (const d of dirs) {
 }
 check("a plugin whose native.cpp isn't there on Linux says so",
     natives.map(d => patches.find(p => p.dir === d)?.plugin).filter(n => n && states[`hook.${n}`] !== "yes" && !lacks.has(n)), []);
-check("one with every feature it uses says nothing", ["Translate", "NoTrack", "Settings", "ServerListIndicators"].filter(n => lacks.has(n) || !all.some(p => p.name === n)), []);
+check("one with every feature it uses says nothing", ["NoTrack", "Settings", "ServerListIndicators"].filter(n => lacks.has(n) || !all.some(p => p.name === n)), []);
 // By what they need, so that these stay true while Linux gains features.
 for (const [name, f] of [["QuickReply", "keys"], ["VoiceChatDoubleClick", "channel.click"], ["OpenInApp", "links.hook"], ["LoadingQuotes", "loading.quotes"], ["TypingIndicator", "text.channelRow"],
     ["SpotifyControls", "slot.account"], ["MessageLatency", "text.messageHeader"], ["ForceOwnerCrown", "text.memberRow"], ["CustomCommands", "commands"]])
@@ -72,6 +72,12 @@ for (const [name, f] of [["CustomIdle", "hook.CustomIdle"], ["VolumeBooster", "h
     const file = path.join(R, "../docs/linux-plugins.md");
     const sorted = all.map(p => p.name).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
     const off = sorted.filter(n => lacks.get(n)?.off), part = sorted.filter(n => lacks.has(n) && !lacks.get(n).off), full = sorted.filter(n => !lacks.has(n));
+    // What the list can't say by itself. One goes as soon as its plugin isn't in that part any more.
+    const notes = [
+        ["BetterFormatting", part, "**BetterFormatting**'s button opens its menu of formats; the one you pick is copied, to paste into the message box, because Cinder can't read that box here. Text between the wrappers (`^^like this^^`) is changed when you send it."],
+        ["JumpToTop", part, "**JumpToTop** works: its button is in the chat bar instead."],
+        ["KeepCurrentChannel", full, "JumpToTop and **KeepCurrentChannel** (below) go to a channel through Discord's own link handler, so the regular Discord isn't opened for it."],
+    ].filter(([name, list]) => list.includes(name));
     const cell = t => t.replaceAll("|", "\\|");
     const doc = `# Plugins on Linux
 
@@ -95,6 +101,7 @@ ${off.map(n => `| ${n} | ${cell(lacks.get(n).off.replace(/^Does nothing on Linux
 | Plugin | What is missing |
 |---|---|
 ${part.map(n => `| ${n} | ${cell(lacks.get(n).note.split("\n").map(l => l.replace(/^Not available on Linux yet: /, "")).join("; ").replace(/^./, c => c.toUpperCase()))} |`).join("\n")}
+${notes.map(([, , text]) => `\n- ${text}`).join("")}
 
 ## Have all they need
 

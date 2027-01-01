@@ -88,7 +88,10 @@ ALT_WINDOWS = {
     "char_counter_remaining": [{"pattern": ["lea r, m", "mov r, dword ptr m", "mov r, qword ptr m",
                                             "movupd r, xmmword ptr m"], "at": 2, "what": "disp"},
                                {"pattern": ["add r, i", "mov r, dword ptr m", "mov r, qword ptr m",
-                                            "movupd r, xmmword ptr m"], "at": 2, "what": "disp"}],
+                                            "movupd r, xmmword ptr m"], "at": 2, "what": "disp"},
+                               # canary 2.0.102335: what comes with the props are two words now, not a struct
+                               {"pattern": ["mov r, r", "mov r, r", "add r, i", "mov r, dword ptr m", "mov r, qword ptr m",
+                                            "mov qword ptr m, r"], "at": 4, "what": "disp"}],
     # 2.0.101652: counter_state inlined, the props stored field by field
     "char_counter_upsell": [{"pattern": ["mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r",
                                          "mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r"],
@@ -101,7 +104,10 @@ ALT_WINDOWS = {
                                     "mov byte ptr m, r", "mov byte ptr m, r"], "at": 2, "what": "disp"}],
     # 2.0.101652 keeps the view in a register (no reload before the read): the window after it
     "composer_plus_bounds": [{"pattern": ["mov r, qword ptr m", "inc qword ptr m", "je i", "mov byte ptr m, i",
-                                          "lea r, m", "lea r, m", "call i"], "at": 0, "what": "disp"}],
+                                          "lea r, m", "lea r, m", "call i"], "at": 0, "what": "disp"},
+                             # canary 2.0.102335: many drop flags are set there, all from one register
+                             {"pattern": ["call i", "nop ", "mov r, qword ptr m", "inc qword ptr m", "je i", "mov r, i",
+                                          "mov byte ptr m, r", "mov byte ptr m, r"], "at": 2, "what": "disp"}],
 }
 
 _MEM = re.compile(r"\[[^\]]*\]")

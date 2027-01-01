@@ -3,7 +3,8 @@
 // the calls themselves, so that test/user_look_layout_test.cpp can check it without Discord.
 //
 // Each layout belongs to one size of the struct. patcher/look_elements.py puts a size into the map only after it
-// compared the constructor, the setters and the render with these offsets; any other size has no layout here.
+// compared the constructor, the setters and the render with these offsets; any other size has no layout here. A second
+// layout of the same size has a 1 above it (0x10118).
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -23,10 +24,11 @@ struct Sources { Source still, moving; };   // moving: its placeholder is the st
 struct Id { uint8_t kind; uint8_t pad[7]; uint8_t name[0x18]; uint64_t rest; };
 static_assert(sizeof(Id) == 0x28);
 
-struct AvatarLayout { size_t size, scale, id; };
+struct AvatarLayout { size_t size, scale, id; };     // size: as in the map
 struct NameLayout { size_t size, weight, loops, animate, effect, font; };
-constexpr AvatarLayout kAvatars[] = {{0x180, 0x17b, 0x70}, {0x1c0, 0x1bb, 0x98}};
-constexpr NameLayout kNames[] = {{0x110, 0xf4, 0x100, 0x107, 0x108, 0x109}, {0x118, 0xfc, 0x108, 0x10f, 0x110, 0x111}};
+constexpr AvatarLayout kAvatars[] = {{0x180, 0x17b, 0x70}, {0x1c0, 0x1bb, 0x98}, {0x1c8, 0x1c3, 0xa0}};
+constexpr NameLayout kNames[] = {{0x110, 0xf4, 0x100, 0x107, 0x108, 0x109}, {0x118, 0xfc, 0x108, 0x10f, 0x110, 0x111},
+                                 {0x10118, 0xfc, 0x108, 0x110, 0x112, 0x113}};
 // The same in every layout
 constexpr size_t kPicture = 0, kDecoration = 0x20, kMovingDecoration = 0x40, kDecorationMoves = 0x60;
 constexpr size_t kColors = 0x10, kLineHeight = 0x70, kFontSize = 0x78;

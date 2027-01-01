@@ -15,7 +15,7 @@ import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { getGuildAcronym, openImageModal } from "@utils/discord";
 import { useAwaiter } from "@utils/react";
-import { ChannelStore, GuildMemberStore, GuildRoleStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserUtils, useState } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildRoleStore, IconUtils, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserStore, UserUtils, useState } from "@webpack/common";
 
 import { UserRow } from "./UserRow";
 
@@ -61,7 +61,7 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
                     {iconUrl
                         ? <img
                             src={iconUrl}
-                            alt=""
+                            alt="Server icon"
                             style={{ width: 48, height: 48, borderRadius: "50%" }}
                             onClick={() => openImageModal({
                                 url: iconUrl.replace(/size=\d+/, "size=512"),
@@ -105,8 +105,9 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
                 // Vencord: 334px high, 240:135 (the banner's own 16:9, so nothing is cropped).
                 <img
                     src={bannerUrl}
+                    alt="Server banner"
                     style={{ width: 594, height: 334 }}
-                    onClick={() => openImageModal({ url: bannerUrl, width: 1024 })}
+                    onClick={() => openImageModal({ url: bannerUrl, width: 1024, height: 576 })}
                 />
             )}
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -119,20 +120,19 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
     );
 }
 
-// owner may be a plain REST user (UserUtils.getUser), so the avatar URL is built here.
-function avatarUrl(user: any, size: number) {
-    return user.avatar
-        ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.${String(user.avatar).startsWith("a_") ? "gif" : "png"}?size=${size}`
-        : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
-}
-
-function Owner({ owner }: { owner: any; }) {
+// The owner can come from UserUtils without a matching UserStore entry.
+function Owner({ owner, guildId }: { owner: any; guildId: string; }) {
+    const avatar = GuildMemberStore.getMember(guildId, owner.id)?.avatar;
+    const avatarUrl = (size: number) => avatar
+        ? IconUtils.getGuildMemberAvatarURLSimple({ guildId, userId: owner.id, avatar, size, canAnimate: true })
+        : IconUtils.getUserAvatarURL(owner, true, size);
     return (
         <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 3 }}>
             <img
-                src={avatarUrl(owner, 128)}
+                src={avatarUrl(128)}
+                alt="Server owner avatar"
                 style={{ width: 20, height: 20, borderRadius: "50%" }}
-                onClick={() => openImageModal({ url: avatarUrl(owner, 512), height: 512, width: 512 })}
+                onClick={() => openImageModal({ url: avatarUrl(512), height: 512, width: 512 })}
             />
             <span style={{ background: "var(--mention-background, rgba(88, 101, 242, 0.3))", color: "var(--mention-foreground, #c9cdfb)", borderRadius: 3, padding: "0 2px" }}>
                 @{owner.globalName ?? owner.global_name ?? owner.username}
@@ -143,7 +143,7 @@ function Owner({ owner }: { owner: any; }) {
 
 function ServerInfoTab({ guild }: { guild: any; }) {
     const ownerId = field(guild, "ownerId", "owner_id");
-    const [owner, , loading] = useAwaiter(() => UserUtils.getUser(ownerId), {
+    const [owner, , loading] = useAwaiter(() => ownerId ? UserUtils.getUser(ownerId) : Promise.resolve(null), {
         deps: [ownerId],
         fallbackValue: null
     });
@@ -151,13 +151,14 @@ function ServerInfoTab({ guild }: { guild: any; }) {
     const joinedAt = field(guild, "joinedAt", "joined_at");
     const vanity = field(guild, "vanityURLCode", "vanity_url_code");
     // Vencord counts GuildChannelStore's channels: the ones you can see (all of them with
-    // ShowHiddenChannels), threads not included.
+    // ShowHiddenChannels), threads not included. Vencord shows one less, taking off a category Discord no longer counts.
     const showHidden = Settings.plugins.ShowHiddenChannels?.enabled;
     const channels = Object.values(ChannelStore.getMutableGuildChannelsForGuild(guild.id) ?? {})
         .filter((c: any) => !c.isThread?.() && (showHidden || PermissionStore.can(PermissionsBits.VIEW_CHANNEL, c))).length;
 
+    const roles = GuildRoleStore.getSortedRoles(guild.id);
     const Fields = {
-        "Server Owner": owner ? <Owner owner={owner} /> : loading ? "Loading..." : "Couldn't load",
+        "Server Owner": owner && (owner.username || owner.globalName || owner.global_name) ? <Owner owner={owner} guildId={guild.id} /> : loading ? "Loading..." : "Couldn't load",
         "Created At": renderTimestamp(SnowflakeUtils.extractTimestamp(guild.id)),
         "Joined At": joinedAt ? renderTimestamp(new Date(joinedAt).getTime()) : "-", // Not available in lurked guild
         "Vanity Link": vanity ? <span style={{ color: "var(--text-link)" }}>{`discord.gg/${vanity}`}</span> : "-",
@@ -165,20 +166,20 @@ function ServerInfoTab({ guild }: { guild: any; }) {
         "Verification Level": ["None", "Low", "Medium", "High", "Highest"][field(guild, "verificationLevel", "verification_level")] || "?",
         "Server Boosts": `${field(guild, "premiumSubscriberCount", "premium_subscription_count") ?? 0} (Level ${field(guild, "premiumTier", "premium_tier") ?? 0})`,
         "Channels": String(channels || "?"),
-        "Roles": String(GuildRoleStore.getSortedRoles(guild.id).length - 1), // - @everyone
+        "Roles": roles.length ? String(roles.filter(role => role.id !== guild.id).length) : "?",
     };
 
-    // Vencord's grid: two pairs to a row.
+    // Vencord's grid: three pairs to a row.
     const pairs = Object.entries(Fields);
     const rows = [] as (typeof pairs)[];
-    for (let i = 0; i < pairs.length; i += 2) rows.push(pairs.slice(i, i + 2));
+    for (let i = 0; i < pairs.length; i += 3) rows.push(pairs.slice(i, i + 3));
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {rows.map(row => (
                 <div style={{ display: "flex", flexDirection: "row", gap: 16 }}>
                     {row.map(([name, node]) => (
-                        <div style={{ display: "flex", flexDirection: "column", width: 360 }} key={name}>
+                        <div style={{ display: "flex", flexDirection: "column", width: 240 }} key={name}>
                             <Heading className={Margins.bottom8}>{name}</Heading>
                             {typeof node === "string" ? <span>{node}</span> : node}
                         </div>
@@ -190,9 +191,10 @@ function ServerInfoTab({ guild }: { guild: any; }) {
 }
 
 function UserList({ guild, ids, setCount }: { guild: any; ids: string[]; setCount(count: number): void; }) {
-    const members = ids.filter(id => GuildMemberStore.isMember(guild.id, id));
+    const members = ids.filter(id => GuildMemberStore.isMember(guild.id, id) && UserStore.getUser(id));
 
-    useEffect(() => setCount(members.length), [members.length]);
+    // The same list renders for several tabs. Equal totals still need to update the new tab.
+    useEffect(() => setCount(members.length), [setCount, members.length]);
 
     return <>{members.map(id => <UserRow key={id} id={id} guildId={guild.id} />)}</>;
 }

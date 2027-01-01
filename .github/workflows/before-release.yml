@@ -71,7 +71,6 @@ jobs:
           node-version: 26
       - name: Build (Phoenix's glibc floor, and the static scanner)
         run: |
-          npm ci --no-audit --no-fund --prefix runtime/tools
           sh runtime/tools/build_linux_release.sh
           sh scanner/build_release.sh
           python3 install/make_manifest.py --collect dist

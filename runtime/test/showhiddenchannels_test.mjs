@@ -17,7 +17,7 @@ let enabled = true;
 let redraws = 0;
 const closed = [];
 const C = bootCinder({
-    requestRedraw: () => { redraws++; },
+    channelNamesChanged: () => { redraws++; },
     now: () => now, pluginEnabled: name => name !== "ShowHiddenChannels" || enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => "{}", dataSave: () => { },
@@ -73,7 +73,7 @@ const early = gw("INITIAL_GUILD", { id: "9", name: "viewed", owner_id: "7", role
     channels: [{ id: "900", type: 0, name: "lobby", permission_overwrites: [] }, { id: "901", type: 0, name: "mods", permission_overwrites: [{ ...hide, id: "9" }] }],
     members: [{ user: { id: ME, username: "u" }, roles: [] }] });
 check("INITIAL_GUILD before READY: passed on as it came", mine(early.channels[1]), null);
-gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), ...["9", "19"].map(id => ({ id, name: "viewed", owner_id: "7", roles: [{ id, permissions: VIEW }] }))], merged_members: [[{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }]] });
+gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), ...["19", "29", "9"].map(id => ({ id, name: "viewed", owner_id: "7", roles: [{ id, permissions: VIEW }] }))], merged_members: Array(4).fill([{ user_id: ME, roles: [] }]) });
 check("READY without its channels: the guild revealed before it stays marked", C.channelListName("191", "mods"), "[icons/Lock.svg] mods");
 injected.length = 0;
 await advance(50);

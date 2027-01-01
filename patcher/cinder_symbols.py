@@ -36,7 +36,7 @@ GROUPS = [
         ("gateway_on_message", "wlm", "wl"),
         ("gateway_decode_text", "wlm", "wl"),
         ("gateway_poll", "wlm", "wl"),
-        ("gateway_ws_next", "wm", "w"),
+        ("gateway_ws_next", "wlm", "w"),
         ("gateway_utf8_got", "l", "l"),
         ("gateway_utf8_ret_a", "l", "l"),
         ("gateway_utf8_ret_b", "l", "l"),
@@ -58,7 +58,9 @@ GROUPS = [
         ("loading_tip_text", "w", ""),
     ]),
     ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
-        ("asset_embedded_get", "w", ""),
+        ("asset_embedded_get", "wl", ""),
+        ("boost_peek_lottie", "wl", ""),               # ui/theme_boost.cpp, as the next one
+        ("boost_row_lottie", "wl", ""),
     ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
@@ -73,6 +75,7 @@ GROUPS = [
         ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wlm", ""),
+        ("message_menu_collect_direct", "wl", ""),        # 2.0.102307 (Linux 2.0.102221): in its place where the builder gets ctx, not &ctx
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),
@@ -85,7 +88,7 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
-        ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
+        ("settings_page_has_view", "wl", ""),          # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
         ("settings_page_subnav", "wl", ""),            # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
@@ -122,6 +125,10 @@ GROUPS = [
         ("ui_select_option_new", "wm", ""),
         ("ui_select_option_new_str", "l", ""),
         ("ui_field_state_new", "wlm", ""),
+        ("ui_field_state_new_multi", "w", ""),         # a text setting of several lines; without it one line
+        ("ui_text_area_new", "w", ""),                 # its box; the four are used together or not at all
+        ("ui_text_area_placeholder", "w", ""),
+        ("ui_child_text_area", "w", ""),
         ("ui_field_state_text", "wlm", ""),
         ("ui_text_input_new", "wlm", ""),
         ("ui_text_input_placeholder", "wlm", ""),
@@ -131,7 +138,7 @@ GROUPS = [
         ("ui_field_set_value_vtable", "m", ""),
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
-        ("ui_app_notify", "lm", ""),
+        ("ui_app_notify", "wlm", ""),
         ("scroll_handle_new", "wl", ""),
     ]),
     ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
@@ -158,6 +165,11 @@ GROUPS = [
         ("theme_rebuild_derived", "wlm", ""),
         ("theme_builtin", "wl", ""),
         ("theme_tokens_json", "wl", ""),
+        ("settings_body", "wl", ""),                   # ui/theme_pages.cpp, as the next four
+        ("settings_body_background", "wl", ""),
+        ("chat_column", "wl", ""),
+        ("chat_column_background", "wl", ""),
+        ("friends_page", "wl", ""),
         ("toast_show", "wlm", ""),
         ("smolstr_new", "wm", ""),                     # core/smolstr.cpp
     ]),
@@ -166,6 +178,13 @@ GROUPS = [
         ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
         ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
         ("ui_site_typing", "wlm", ""),
+        ("ui_site_channel_toolbar", "w", ""),
+        ("member_list_child_call", "w", ""),          # a call site: plugin elements above the member list
+        ("member_list_child", "w", ""),               # what it calls
+        ("user_panels_child_node_call", "w", ""),     # canary 2.0.102318: the same two places, made of nodes
+        ("user_panels_child_node", "w", ""),
+        ("member_list_child_node_call", "w", ""),
+        ("member_list_child_node", "w", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
         ("ui_site_chatbar_sticker", "wlm", ""),
@@ -175,8 +194,9 @@ GROUPS = [
         ("ui_site_settings_footer", "wlm", ""),
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
-        ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
-        ("rail_remeasure", "l", ""),
+        ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
+        ("rail_render_direct", "wl", ""),              # 2.0.102307 (Linux: 2.0.102305): in its place where it returns what it made
+        ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -189,7 +209,7 @@ GROUPS = [
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
     ]),
     ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
-        ("deep_link_open", "w", ""),
+        ("deep_link_open", "wl", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
         ("click_row_render", "wlm", ""),
@@ -200,27 +220,38 @@ GROUPS = [
         ("chat_pane_type_id", "wl", ""),
     ]),
     ("Opened spoilers (ui/spoilers.cpp)", [
-        ("spoiler_is_open", "w", ""),
+        ("spoiler_is_open", "wl", ""),
+    ]),
+    ("Message hover bar: plugins' buttons over a message (ui/message_popover.cpp)", [
+        ("hover_bar_quick", "w", ""),                  # its field: hover_bar_quick_id
     ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
-        ("msg_text_build", "wm", ""),
-        ("ui_node_new_node", "wm", ""),
-        ("ui_node_add_cached", "wm", ""),
-        ("ui_node_keyed_element", "wm", ""),
+        ("msg_text_build", "wlm", ""),
+        ("ui_node_new_node", "wlm", ""),
+        ("ui_node_add_cached", "wlm", ""),
+        ("ui_node_keyed_element", "wlm", ""),
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
+        ("header_time_build_21", "w", ""),             # 2.0.102307: in its place, with one more argument
         ("header_author_name", "wm", ""),
+        ("member_list_view", "w", ""),                 # which view shows the member list, to draw it anew
+        ("member_list_rows", "w", ""),                 # ... and its rows, which it keeps
+        ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew
         ("member_row_a", "wm", ""),
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
         ("dm_row_render", "wm", ""),
+        ("dm_row_render_view", "w", ""),             # 2.0.102307: in its place, with the row and the DM in one
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
         ("paint_image", "wlm", ""),
+        ("tile_paint", "wl", ""),                      # a theme's picture on the Home button (ui/theme_home.cpp)
+        ("tile_paint_5", "wl", ""),                    # canary 2.0.102335: in its place, with 5 arguments instead of 8
+        ("paint_quad", "wl", ""),                       # for pictures behind a page; nothing uses it yet
         ("div_element_paint", "l", ""),               # Linux: grey pictures (platform/linux/grey_images.cpp)
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
         ("display_name_paint_40", "w", ""),          # the same where its glyphs are 0x40 bytes (2.0.101989)
@@ -232,6 +263,8 @@ GROUPS = [
         ("voice_user_row", "wm", ""),
         ("voice_name_leaf", "wm", ""),
         ("role_text_color", "wm", ""),
+        ("voice_name_leaf_in_place", "w", ""),       # 2.0.102307: these two change the element in its place
+        ("role_text_color_in_place", "w", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wm", ""),
@@ -250,6 +283,8 @@ GROUPS = [
         ("picker_enter", "w", ""),                     # Enter with a row of the "/" picker highlighted
         ("picker_move", "w", ""),
         ("composer_sticker_draft", "w", ""),           # ui/composer_sticker.cpp
+        ("staged_files", "w", ""),                     # the files of the message, asked for at Enter
+        ("staged_files_drop", "w", ""),
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
         ("menu_user_build", "wlm", ""),
@@ -277,19 +312,19 @@ GROUPS = [
         ("menu_chain_set_click", "wl", ""),
         ("menu_chain_push", "wl", ""),
         ("menu_chain_alloc", "l", ""),                 # Linux: __rust_alloc(size, align), where Windows has rc_alloc
-        ("menu_emoji_open", "w", ""),                  # the emoji menu of server menu records (2.0.101989)
-        ("menu_emoji_click", "w", ""),
+        ("menu_emoji_open", "wl", ""),                 # the emoji menu of server menu records (since 2.0.101989)
+        ("menu_emoji_click", "wl", ""),
         ("menu_role_item", "wl", ""),
         ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),
         ("user_profile_open", "w", ""),
         ("menu_search_result_build", "wlm", ""),
-        ("context_menu_open", "w", ""),
+        ("context_menu_open", "wl", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
         ("channel_list_item", "wm", ""),
-        ("channel_list_click", "w", ""),               # ui/channel_click.cpp
+        ("channel_list_click", "w", ""),                # ui/channel_click.cpp
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
         ("slider_new", "w", ""),                       # volumeBooster
@@ -303,6 +338,7 @@ GROUPS = [
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
         ("gif_picker_chat_pick", "w", ""),             # gifPaste
         ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_new_cx6", "w", ""),                  # 2.0.102307: in its place, where cx is argument 6
         ("gif_tab_view_store", "w", ""),               # an instruction, not a function
         ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
@@ -310,28 +346,34 @@ GROUPS = [
         ("profile_roles_section", "wm", ""),
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
-        ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
+        ("voice_call_idle_check", "wl", ""),            # disableCallIdle: an instruction, not a function
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
         ("emoji_search", "w", ""),                     # noServerEmojis
+        ("emoji_search_scoped", "w", ""),              # 2.0.102335: in its place, for a channel or a server
         ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
+        ("reply_quote_b", "w", ""),                    # 2.0.102307: a second copy of it
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
-        ("forum_default_layout", "w", ""),             # overrideForumDefaults
-        ("forum_default_sort", "w", ""),
+        ("forum_default_layout", "wl", ""),             # overrideForumDefaults
+        ("forum_default_sort", "wl", ""),
+        ("quick_reactions_list", "w", ""),             # moreQuickReactions
+        ("quick_reactions_take", "w", ""),
+        ("quick_reactions_ret", "w", ""),              # a return address, not a function
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
+        ("typing_dots_anim_r9", "w", ""),              # 2.0.102307: in its place, with its spec in r9 instead of rdx
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
-        ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
-        ("sound_play", "w", ""),                       # notificationVolume
-        ("sound_send", "w", ""),
-        ("voice_sound_play", "w", ""),
-        ("voice_sound_loop", "w", ""),
+        ("ringtone_secret_roll", "wl", ""),             # secretRingTone: an instruction, not a function
+        ("sound_play", "wl", ""),                       # notificationVolume
+        ("sound_send", "wl", ""),
+        ("voice_sound_play", "wl", ""),
+        ("voice_sound_loop", "wl", ""),
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
@@ -339,13 +381,16 @@ GROUPS = [
         ("masked_link_download_warning", "w", ""),     # alwaysTrust
         ("masked_link_download_ret", "w", ""),         # a return address, not a function
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
-        ("pending_friends_row", "w", ""),              # noPendingCount
-        ("pending_home_total", "w", ""),
-        ("message_requests_count", "w", ""),           # called, not hooked
-        ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("pending_friends_row", "wl", ""),              # noPendingCount
+        ("pending_home_total", "wl", ""),
+        ("message_requests_count", "wl", ""),
+        ("message_requests_badge_ret", "wl", ""),       # a return address, not a function
+        ("tray_icon_load", "wl", ""),                  # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
+        ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
+        ("idle_state_set", "w", ""),                   # customIdle (remain in idle)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
@@ -360,6 +405,9 @@ GROUPS = [
     ("Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)", [
         ("rust_panic_cleanup", "l", ""),               # without it the panic's memory stays behind
     ]),
+    ("Access gate: the answer behind Discord's No Access page (core/app_access.h); Windows changes it in the program instead", [
+        ("app_access_answer", "l", ""),                # without it Discord's page stays
+    ]),
 ]
 
 # Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
@@ -371,6 +419,7 @@ LINUX_RUST_ONLY = (
     "ui_child_switch",
     "message_menu_entry_item",
     "message_menu_collect",
+    "message_menu_collect_direct",
     "menu_user_build",
     "menu_user_collect",
     "menu_user_kind_build",
@@ -396,6 +445,8 @@ LINUX_RUST_ONLY = (
     "menu_chain_set_click",
     "menu_chain_push",
     "menu_chain_alloc",
+    "menu_emoji_open",
+    "menu_emoji_click",
     "toast_show",
     "ui_task_post",
     "app_update_end",
@@ -412,18 +463,73 @@ LINUX_RUST_ONLY = (
     "settings_page_subnav",
     "a11y_node_set",
     "rail_render",
+    "rail_render_direct",
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "deep_link_open",
+    "gateway_ws_next",
+    "context_menu_open",
+    "settings_body",
+    "settings_body_background",
+    "chat_column",
+    "chat_column_background",
+    "friends_page",
+    "asset_embedded_get",
+    "paint_quad",
+    "voice_sound_play",
+    "voice_sound_loop",
+    "boost_peek_lottie",
+    "boost_row_lottie",
+    "tray_icon_load",
+    "tile_paint",
+    "tile_paint_5",
+    "app_access_answer",
+    "msg_text_build",
+    "ui_node_new_node",
+    "ui_node_add_cached",
+    "ui_node_keyed_element",
+    "spoiler_is_open",
+    "pending_friends_row",
+    "pending_home_total",
+    "message_requests_count",
+    "message_requests_badge_ret",
+    "forum_default_layout",
+    "forum_default_sort",
+    "voice_call_idle_check",
+    "ringtone_secret_roll",
+    "sound_play",
+    "sound_send",
 )
+# Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
+# finder of any other field stops the map (tools/mapplatforms.py).
+LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "voice_sound_bytes", "window_view_stack")
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
+    # since 2.0.102221: the layouts of the menus' items
+    "menu_item_label",
+    "menu_item_id",
+    "menu_item_icon",
+    "menu_item_icon_2",
+    "menu_item_disabled",
+    "menu_item_danger",
+    "menu_record_label",
+    "menu_record_id",
+    "menu_record_disabled",
+    "menu_record_danger",
+    "menu_record_icon",
+    "menu_record_icon_2",
+    "menu_chain_item",
+    "menu_chain_slot",
+    "menu_chain_menu",
+    "menu_chain_icon_2",
     "listeners_mouse_move",
     "row_message_id",
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "render_image_shift",
     "a11y_label",
     "a11y_role",
     "a11y_node_role",
@@ -432,6 +538,10 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "ws_message_tag",
+    "voice_sound_bytes",
+    "window_view_stack",
+    "content_props_message_id",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

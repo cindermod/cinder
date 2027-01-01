@@ -30,13 +30,25 @@ function Get-Blocker($Status, $Settings) {
     if ($Settings.MAPSReporting -ne 0 -or $Settings.SubmitSamplesConsent -ne 2) { return 'the cloud part of Defender is not off, so it could send the files to Microsoft' }
     ''
 }
-# Require a detection for this exact path. Neither a write error nor exit code 2
-# distinguishes a detection from an unrelated failure.
+# Require a detection for this exact path, or for something packed in that file ("a.zip->b.exe"). Neither a write error
+# nor exit code 2 distinguishes a detection from an unrelated failure.
 function Test-DetectionPath($Detection, [string]$Path) {
     foreach ($resource in $Detection.Resources) {
-        if (($resource -replace '^(?:file|containerfile):_?', '') -ieq $Path) { return $true }
+        $at = $resource -replace '^(?:file|containerfile):_?', ''
+        if ($at -ieq $Path -or $at.StartsWith("$Path->", [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
+}
+# What a scan says it found, from the lines it printed. With -DisableRemediation that is the only place: Windows writes
+# no event and no entry for Get-MpThreatDetection then (Microsoft's page on MpCmdRun).
+function Get-ScanFindings([string[]]$Lines) {
+    $threat = $null
+    foreach ($line in $Lines) {
+        if ($line -match '^\s*Threat\s+:\s*(\S.*?)\s*$') { $threat = $Matches[1] }
+        elseif ($threat -and $line -match '^\s*(file|containerfile)\s+:\s*(\S.*?)\s*$') {
+            [pscustomobject]@{ Threat = $threat; Resources = @("$($Matches[1]):$($Matches[2])") }
+        }
+    }
 }
 function Get-Verdict([int]$Code, [int]$Gone, [int]$Findings, [bool]$Live, [int]$Files) {
     if ($Findings) { return @{ exit = 1; line = "FOUND: Defender reported something in the final files (code $Code, $Gone files gone, $Findings findings)." } }
@@ -82,7 +94,12 @@ $live = Test-Live $status
 
 $engine = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
 if (-not $engine) { $engine = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
-function Invoke-Scan([string]$Path) { & $engine -Scan -ScanType 3 -File $Path -DisableRemediation | Out-Host; $LASTEXITCODE }
+function Invoke-Scan([string]$Path) {
+    $said = @(& $engine -Scan -ScanType 3 -File $Path -DisableRemediation)
+    $code = $LASTEXITCODE
+    $said | Out-Host
+    @{ code = $code; findings = @(Get-ScanFindings $said) }
+}
 
 $proof = Join-Path $env:RUNNER_TEMP ('proof-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $proof | Out-Null
@@ -91,21 +108,24 @@ $sample = Join-Path $proof 'sample.com'
 $text = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
 try {
     [IO.File]::WriteAllText($sample, $text)
-    $proofCode = Invoke-Scan $sample
+    $proofScan = Invoke-Scan $sample
+    $proofCode = $proofScan.code
 } catch [IO.IOException], [UnauthorizedAccessException] {
+    $proofScan = @{ findings = @() }
     $proofCode = 'file unavailable'
 }
-# Real-time protection can act before the explicit scan. Allow time for its report.
+# Real-time protection can act before the explicit scan, and only that is in Windows' own list. Allow time for its report.
 for ($attempt = 0; $attempt -lt 6; $attempt++) {
     if ($attempt) { Start-Sleep -Seconds 2 }
-    $proofHits = @(Get-MpThreatDetection | Where-Object { Test-DetectionPath $_ $sample })
+    $proofHits = @(@($proofScan.findings) + @(Get-MpThreatDetection) | Where-Object { $_ -and (Test-DetectionPath $_ $sample) })
     if ($proofHits.Count) { break }
 }
 if (-not $proofHits.Count) { Exit-NotRun "no confirmed detection for the test file ($proofCode)" }
 
-$code = Invoke-Scan $Folder
+$scan = Invoke-Scan $Folder
+$code = $scan.code
 $gone = @($before | Where-Object { -not (Test-Path -LiteralPath $_.Path) })
-$found = @(foreach ($hit in Get-MpThreatDetection) {
+$found = @($scan.findings) + @(foreach ($hit in Get-MpThreatDetection) {   # (only these files were scanned: all it printed counts)
     foreach ($file in $files) {
         if (Test-DetectionPath $hit $file.FullName) { $hit; break }
     }

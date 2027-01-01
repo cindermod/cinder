@@ -69,7 +69,9 @@ export function fetchUserLook(id: string, options?: {
     size?: number;
 }): Promise<UserLook | undefined>;
 /** Asks Discord for somebody's profile. `undefined` if it refuses, as it does for many people you share nothing with. */
-export function fetchUserProfile(id: string, options?: Record<string, unknown>): Promise<UserProfile | undefined>;
+export function fetchUserProfile(id: string, options?: Record<string, unknown>,
+    /** clicked: a person asked for this one just now. It may then be asked for once while Cinder asks for nobody after a refusal. */
+    asked?: { clicked?: boolean; }): Promise<UserProfile | undefined>;
 /** The profiles that `fetchUserProfile()` got in the last 10 minutes. It never asks Discord and never tells of changes. */
 export const UserProfileStore: {
     getUserProfile(id: string): UserProfile | undefined;

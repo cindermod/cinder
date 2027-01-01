@@ -61,6 +61,8 @@ def test_a_map_whose_loader_wants_the_old_name_is_not_used(tmp_path, monkeypatch
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
     monkeypatch.setattr(update, "map_dirs", lambda out: [str(maps)])
     monkeypatch.setenv("CINDER_MAP_URL", "off")
+    (tmp_path / "Discord").mkdir()
+    (tmp_path / "Discord" / ".cinder-phoenix").write_text(f"{BUILD}\nstable\n")
     found, _ = update.try_map(str(tmp_path / "Discord"), str(tmp_path), f"phoenix-{BUILD}", None)
     assert (found is not None) == used
     assert (f"runtime was called {OLD}" in capsys.readouterr().out) == (not used)

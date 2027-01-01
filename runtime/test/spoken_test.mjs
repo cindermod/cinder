@@ -25,6 +25,9 @@ openModal(() => C.h("div", { "aria-label": "Not clicked" },
     C.h("img", { src: "https://example.com/a.png", alt: "A lantern", ...click }),
     C.h("div", { "aria-label": "Hidden", "aria-hidden": true, ...click }, icon()),
     C.h("div", { "aria-label": "Only hovered", onMouseEnter() {} }, "text"),
+    C.h("div", { "aria-label": "a".repeat(198) + "🇳🇴 tail", ...click }, icon()),
+    C.h("div", { "aria-label": "b".repeat(198) + "👍🏾 tail", ...click }, icon()),
+    C.h("div", { "aria-label": "c" + "\u0301".repeat(250), ...click }, icon()),
     C.h("div", { "aria-label": "x".repeat(500), ...click }, icon()),
     C.h("div", { "aria-label": "x".repeat(199) + "\u{1F525}", ...click }, icon())));
 await settle();
@@ -32,6 +35,8 @@ const all = nodes(JSON.parse([...slots].findLast(([k]) => k.startsWith("modal:")
 const told = n => [n.al ?? null, n.link ?? 0];
 check("what is clicked", all.filter(n => n.ptr).map(told), [
     ["Send without typing", 0], ["Raw text", 0], ["Remove", 0], ["From the title", 0], [null, 1], ["Named link", 1], [null, 0],
-    ["A lantern", 0], [null, 0], ["x".repeat(200), 0], ["x".repeat(199), 0]]);
-check("nothing else has a name or is a link", all.filter(n => !n.ptr && (n.al || n.link)), []);
+    ["A lantern", 0], [null, 0], ["a".repeat(198), 0], ["b".repeat(198), 0],
+    ["c" + "\u0301".repeat(199), 0], ["x".repeat(200), 0], ["x".repeat(199), 0]]);
+check("what is hidden is left out, but clicked as before", all.filter(n => n.ah).map(n => [n.ptr, n.click > 0, ...told(n)]), [[1, true, null, 0]]);
+check("nothing else has a name or is a link", all.filter(n => !n.ptr && (n.al || n.link || n.ah)), []);
 done();

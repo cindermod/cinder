@@ -254,6 +254,39 @@ def linux_program_warnings(found, version, head):
     return [w for w in out if w]
 
 
+def committed(paths, head):
+    """{path: its bytes in the commit head, None when it isn't there}. ValueError when git can't tell."""
+    r = subprocess.run(["git", "-C", REPO, "cat-file", "--batch"], input="".join(f"{head}:{p}\n" for p in paths).encode(), capture_output=True)
+    out, stream = {}, io.BytesIO(r.stdout)
+    for path in paths:
+        said = stream.readline().split()
+        if r.returncode or not said:
+            raise ValueError(f"git can't read commit {head}")
+        if said[-1] == b"missing":
+            out[path] = None
+            continue
+        data = stream.read(int(said[2]))
+        stream.read(1)
+        out[path] = data if said[1] == b"blob" else None
+    return out
+
+
+def linux_source_warnings(found, head):
+    """Which files that the Linux bundle has from the repository aren't the release commit's, byte for byte."""
+    name = "cinder-linux-x86_64.tar.gz"
+    if name not in found:
+        return []
+    sources = {n: os.path.relpath(path, make_manifest.REPO).replace(os.sep, "/") for n, path in make_manifest.linux_patcher().items()}
+    sources |= {n: n for n in ("LICENSE", "THIRD_PARTY_NOTICES.md")}
+    try:
+        there = committed(list(sources.values()), head or "HEAD")
+        with tarfile.open(found[name], "r:gz") as t:
+            other = [n for n, source in sources.items() if (t.extractfile(n) or io.BytesIO()).read() != there[source]]
+    except (OSError, EOFError, KeyError, ValueError, tarfile.TarError, zlib.error) as e:
+        return [f"{name}: could not compare its files with the commit ({e.__class__.__name__}: {e})"]
+    return [f"{name}: not the files of commit {(head or 'HEAD')[:12]}: {', '.join(sorted(other))} (collect it again from this commit)"] if other else []
+
+
 # ---- the QuickJS each runtime was built with ---------------------------------------------------
 # core/js.cpp carries "CINDER-QUICKJS-COMMIT:<commit>" (runtime/tools/qjs_stamp.py header). A build
 # that reused QuickJS objects of an older submodule commit would ship the old engine silently.
@@ -487,10 +520,11 @@ def check_linux_bundle(path, name):
                 key = entry.name
                 while key.startswith("./"):
                     key = key[2:]
-                if key in required:
-                    if key in members:
-                        raise SystemExit(f"{name}: duplicate {key}")
-                    members[key] = entry
+                if key not in required:
+                    raise SystemExit(f"{name}: {entry.name!r} doesn't belong in it (make_manifest.py --collect puts no such file there)")
+                if key in members:
+                    raise SystemExit(f"{name}: duplicate {key}")
+                members[key] = entry
             for key in required:
                 entry = members.get(key)
                 if not entry or not entry.isfile() or not entry.size:
@@ -657,7 +691,7 @@ def build(args):
         "base": dl_page.LINUX_BASE if linux else dl_page.BASE, "linux": linux, "others": others, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
         "warnings": version_warnings(found, version, head) + linux_program_warnings(found, version, head)
-                    + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
+                    + linux_source_warnings(found, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
                     + debug_warnings(found, debug) + pin_problem(manifest) + notes_warnings(notes),
         "out": out, "dl": dl, "notes": notes, "manifest": manifest,
         "manifest_missing": [k for k in manifest["missing"] if k.startswith("linux-") == linux], "dirty": build_id.endswith("-dirty"), "version_source": source,

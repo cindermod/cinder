@@ -24,6 +24,7 @@ import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
+import { accountCertain, currentLogin } from "cinder/stores";
 import { ChannelStore, GuildStore, Menu, PermissionsBits, PermissionStore, ReadStateStore, RestAPI } from "@webpack/common";
 
 const logger = new Logger("ReadAllNotificationsButton");
@@ -33,7 +34,9 @@ const SELECTABLE_OR_VOCAL = new Set([0, 5, 15, 16, 2, 13]);
 const THREADS = new Set([10, 11, 12]);
 const CHUNK = 100;
 
-let busy = false;
+type Login = ReturnType<typeof currentLogin>;
+let busy: { login: Login; } | undefined;
+let revision = 0;
 
 function unreadChannels() {
     const channels: { channel_id: string; message_id: string; read_state_type: number; }[] = [];
@@ -56,9 +59,11 @@ function unreadChannels() {
     return channels;
 }
 
-async function onClick() {
-    if (busy) return;
-    busy = true;
+async function onClick(login: Login, version: number) {
+    if (!login || currentLogin() !== login || !accountCertain() || version !== revision || busy?.login === login) return;
+    const run = busy = { login };
+    // A reply from the previous login must neither mark this account's channels read nor start another batch.
+    const current = () => busy === run && currentLogin() === login && accountCertain();
     try {
         const channels = unreadChannels();
         if (!channels.length) {
@@ -68,19 +73,26 @@ async function onClick() {
 
         let done = 0;
         for (let i = 0; i < channels.length; i += CHUNK) {
+            if (!current()) return;
             const read_states = channels.slice(i, i + CHUNK);
             try {
                 await RestAPI.post({ url: "/read-states/ack-bulk", body: { read_states } });
+                if (!current()) return;
                 done += read_states.length;
                 // Cinder's read states, as if Discord had sent the MESSAGE_ACKs (it may not echo them).
-                for (const { channel_id, message_id } of read_states)
+                for (const { channel_id, message_id } of read_states) {
+                    const seen = ReadStateStore.ackMessageId(channel_id);
+                    if (seen && BigInt(seen) >= BigInt(message_id)) continue;   // already read farther while waiting
                     (globalThis as any).__cinder.storeFeed?.("MESSAGE_ACK", { channel_id, message_id });
+                }
             } catch (e: any) {
+                if (!current()) return;
                 logger.error("ack-bulk failed:", e);
                 break;
             }
         }
 
+        if (!current()) return;
         showNotification({
             title: "Read All",
             body: done === channels.length
@@ -88,20 +100,28 @@ async function onClick() {
                 : `Marked ${done} of ${channels.length} channels as read; the rest failed`,
         });
     } finally {
-        busy = false;
+        if (busy === run) busy = undefined;
     }
 }
 
-const addItem = (children: any[]) =>
-    children.push(<Menu.MenuItem id="vc-ranb" label="Read All Notifications (All Servers)" icon="DoubleCheckmark" action={onClick} />);
+function addItem(children: any[]) {
+    const login = currentLogin(), version = revision;
+    children.push(<Menu.MenuItem id="vc-ranb" label="Read All Notifications (All Servers)" icon="DoubleCheckmark"
+        freshNavAction freshMessageAction disabled={!accountCertain()} action={() => onClick(login, version)} />);
+}
 
 export default definePlugin({
     name: "ReadAllNotificationsButton",
-    description: "Read all server notifications with a single button click!",
+    description: "Mark unread channels in all servers as read from the server menu. If server menus are unavailable, use a message menu.",
     tags: ["Notifications", "Shortcuts"],
     authors: [Devs.kemo],
     privacy: [],
     security: [],
+
+    stop() {
+        revision++;
+        busy = undefined;
+    },
 
     contextMenus: {
         "guild-context"(children) { addItem(children); },

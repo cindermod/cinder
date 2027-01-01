@@ -169,7 +169,7 @@ check("a setting's onChange while its plugin is off: its timer runs, as no plugi
 restQueue.length = 0;
 const saves = dataSaves;
 enabled.add("Sharer"); C.syncOne("Sharer");
-stop("Sharer");   // stopped before the emoji load (0 ms) was due
+stop("Sharer");   // before JS jobs or the emoji store's timer can run
 await after(300);
 check("DataStore's save, first asked for by a plugin that then stopped, still happens", dataSaves - saves, 1);
 check("the emoji store's first load, started from a plugin's start(), still happens", restQueue.some(r => r.url === "/users/@me/settings-proto/2"), true);

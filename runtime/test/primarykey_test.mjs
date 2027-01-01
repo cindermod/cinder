@@ -77,7 +77,7 @@ for (const [platform, name, mods] of [["macos", "Cmd", 8], ["windows", "Ctrl", 1
     const [{ default: QR }, { default: MCA }] = await bundle(["plugins/quickReply/index.ts", "plugins/messageClickActions/index.ts"]);
     C.sync();
     const said = [QR.description, MCA.settings.def.requireModifier.description];
-    check(`${platform}: QuickReply names ${name}`, QR.description, `Reply to (${name} + up/down) and edit (${name} + shift + up/down) messages via keybinds`);
+    check(`${platform}: QuickReply names ${name}`, QR.description, `Reply to (${name} + up/down) and edit (${name} + Shift + up/down) messages via keybinds`);
     check(`${platform}: MessageClickActions names ${name}`, MCA.settings.def.requireModifier.description, `Only do double click actions when shift/${name} is held`);
     check(`${platform}: no other key named`, said.some(t => new RegExp(name === "Cmd" ? "ctrl" : "cmd", "i").test(t)), false);
     check(`${platform}: QuickReply's keys are that key (Up, mods ${mods})`, wants.has(`38:${mods}`), true);

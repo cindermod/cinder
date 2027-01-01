@@ -10,7 +10,7 @@
 //   - category header and page titles: Cinder's names; icon table: Cinder's icons,
 //   - body dispatcher: the borrowed pages get an empty body (the jump-table entries point at the
 //     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself,
-//   - Linux, where Phoenix has views of their own for the borrowed pages (2.0.102218): it is told
+//   - where Phoenix has views of their own for the borrowed pages (Linux 2.0.102218, Windows 2.0.102307): it is told
 //     that they have none, or it would show those views and never call the body dispatcher.
 //   - sub-entries (newer builds list a page's sections under it): none for the borrowed pages.
 // Accounts that already see the real pages (staff, or a build that shows them) get Cinder's pages
@@ -35,6 +35,8 @@
 #include "core/context_menu.h"
 #include "core/settings_entry.h"
 #include "ui/native_page.h"
+#include "ui/theme_pages.h"
+#include "ui/themes.h"
 #include "core/settings.h"
 #include "core/hook_batch.h"
 #include "core/symbols.h"
@@ -68,7 +70,7 @@ Dispatch g_dispatch = nullptr;
 // The same as a closure (Linux, and Windows from 2.0.102180 on): (out, id, &{state, data, vtable, window, cx}) -> out
 using DispatchClosure = void* (*)(void* out, uint32_t id, void** caps);
 DispatchClosure g_dispatch_closure = nullptr;
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
 // Whether a page is drawn by a view of its own (contains_key of the map from page to view).
 using HasView = bool (*)(const void* views, const uint8_t* page);
 HasView g_has_view = nullptr;
@@ -285,22 +287,20 @@ void hook_changed(uint8_t* state, void* cx) {
 // the original runs and the jump-table patch gives the borrowed page an empty body.
 #ifdef _WIN32
 void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
-    if (ours() && native_page_widgets()) {
-        int i = index_of(state[g_page_off]);
-        if (i >= 0 && native_page_build(i, out, window, cx)) return out;
-    }
+    const int i = ours() ? index_of(state[g_page_off]) : -1;
+    theme_pages::SettingsColour colour(i);   // the bar that stays at the top of the page has the page's colour
+    if (i >= 0 && native_page_widgets() && native_page_build(i, out, window, cx)) return out;
     return g_dispatch(out, state, data, vt, window, cx);
 }
 #endif
 void* hook_dispatch_closure(void* out, uint32_t id, void** caps) {
-    if (ours() && native_page_widgets()) {
-        int i = index_of(((uint8_t*)caps[0])[g_page_off]);
-        if (i >= 0 && native_page_build(i, out, caps[3], caps[4])) return out;
-    }
+    const int i = ours() ? index_of(((uint8_t*)caps[0])[g_page_off]) : -1;
+    theme_pages::SettingsColour colour(i);   // the bar that stays at the top of the page has the page's colour
+    if (i >= 0 && native_page_widgets() && native_page_build(i, out, caps[3], caps[4])) return out;
     return g_dispatch_closure(out, id, caps);
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
 bool hook_has_view(const void* views, const uint8_t* page) {
     return settings_view_answer(ours() && index_of(*page) >= 0, g_has_view(views, page));
 }
@@ -477,8 +477,8 @@ void settings_entry_install() {
     }
     const bool drawn = settings_pages_drawn(g_jump, g_pages, g_npages);
     bool can_take = drawn;
-#ifdef __linux__
-    can_take = drawn || cinder_symbol("settings_page_has_view");   // then Discord can be told to have the dispatcher draw them
+#if defined(__linux__) || defined(_WIN32)
+    can_take = drawn || cinder_symbol_opt("settings_page_has_view");   // then Discord can be told to have the dispatcher draw them
 #endif
     if (!can_take) {
         vp_log("settings entry: this Discord draws the borrowed pages somewhere else, no Cinder category");
@@ -493,7 +493,7 @@ void settings_entry_install() {
         vp_log("settings entry: a hook failed, no Cinder category");
         return;
     }
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
     if (!drawn && !cinder_hook("settings_page_has_view", (void*)&hook_has_view, (void**)&g_has_view)) {
         vp_log("settings entry: Discord's own views of these pages cannot be left out, no Cinder category");
         return;
@@ -517,4 +517,5 @@ void settings_entry_install() {
         vp_log("settings entry: sub-entries hook failed, Discord's own show under Cinder's page");
     g_active = true;
 }
+int settings_entry_shown() { return g_shown; }
 bool settings_entry_on() { return g_active && g_body && native_page_widgets(); }

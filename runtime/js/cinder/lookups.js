@@ -5,6 +5,7 @@
 //   - after a refusal nobody is asked about for a while, longer each time. That survives a restart. Only a profile that
 //     this account may not see is no reason for it
 //   - whoever asks meanwhile gets an error at once (paused: true), so nothing hangs and nothing is asked later by itself
+//   - a person who clicks (clicked: true) may still ask once about somebody who wasn't refused in this pause, if it was a 403
 // Only these requests wait, no others. Answers are kept in memory only; the pause on disk names nobody.
 import * as DataStore from "@api/DataStore";
 import { setTimeout } from "cinder/timers";
@@ -25,6 +26,8 @@ const answers = new Map();   // account and address -> { at, promise }
 let line = Promise.resolve(), waiting = 0, lastAt = -Infinity;
 let silent = 0, silentUntil = -Infinity;
 let pause = { until: -Infinity, step: 0 }, loaded;   // (N.now()'s clock. Only the file has the time of day)
+const refused = new Set();   // who was refused since the shortest pause: in memory only
+const whoIn = url => url.split("?")[0].split("/")[2];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const no = (why, more) => Object.assign(new Error(`looking somebody up: ${why}`), { ok: false, status: 0, ...more });
 
@@ -33,11 +36,12 @@ const load = () => loaded ??= Promise.race([sleep(READ), DataStore.get(KEY).then
     if (!(kept?.until > 0)) return;
     const step = Math.min(Math.max(Math.trunc(kept.step) || 0, 0), REFUSED.length);
     const until = N.now() + Math.min(kept.until - Date.now(), REFUSED[REFUSED.length - 1]);
-    if (until > pause.until) pause = { until, step };   // (read too late, there can be a newer one)
+    if (until > pause.until) pause = { until, step, status: kept.status };   // (read too late, there can be a newer one)
 }).catch(() => { })]);
 
-function checkPause() {
-    const left = Math.max(pause.until, silentUntil) - N.now();
+function checkPause(url, clicked) {
+    const mayAsk = clicked && pause.status === 403 && !refused.has(whoIn(url));
+    const left = Math.max(mayAsk ? -Infinity : pause.until, silentUntil) - N.now();
     if (left > 0) throw no(`not now, Discord refused or didn't answer (${Math.ceil(left / 1000)} s left)`, { paused: true, transient: pause.until <= N.now() });
 }
 
@@ -53,8 +57,10 @@ function learn(url, e) {
         const step = now - pause.until > HOUR ? 0 : Math.min(pause.step, REFUSED.length - 1);
         const asked = Number(e.body?.retry_after) * 1000 || 0;
         const ms = Math.max(REFUSED[step], Math.min(asked, HOUR));
-        pause = { until: now + ms, step: step + 1 };
-        void DataStore.set(KEY, { until: Date.now() + ms, step: pause.step }).catch(() => { });
+        if (!step) refused.clear();
+        refused.add(whoIn(url));
+        pause = { until: now + ms, step: step + 1, status };
+        void DataStore.set(KEY, { until: Date.now() + ms, step: pause.step, status }).catch(() => { });
         const code = Number.isInteger(e.body?.code) ? `, code ${e.body.code}` : "";
         console.warn(`Discord refused to look somebody up (HTTP ${status}${code}): nobody is looked up for ${ms / 1000} s`);
     } else if (status === 0 || status === 408 || status >= 500) silentUntil = now + SILENT[Math.min(silent++, SILENT.length - 1)];
@@ -70,9 +76,9 @@ function confirmAccount(gen, error) {
 }
 
 // signedIn: until when to wait for that, from when it was asked: who waits in line doesn't wait for it again.
-async function turn(gen, signedIn, url, send) {
+async function turn(gen, signedIn, url, send, clicked) {
     await load();
-    checkPause();
+    checkPause(url, clicked);
     const gap = lastAt + GAP - N.now();
     if (gap > 0) await sleep(gap);
     // Sign-in and the stored pause can both change during the gap. Check again at dispatch.
@@ -81,7 +87,7 @@ async function turn(gen, signedIn, url, send) {
         await sleep(250);
     }
     if (gen !== C.accountGeneration()) throw no("another account signed in");
-    checkPause();
+    checkPause(url, clicked);
     const same = () => gen === C.accountGeneration();
     let answer;
     try {
@@ -113,15 +119,16 @@ const own = (promise, gen) => promise.then(answer => {
     throw Object.assign(new Error(e.message), e, e.text !== undefined && { body: parsed(e.text) });
 });
 
-// send() makes the request.
-export function lookup(url, send) {
+// send() makes the request. clicked: a person asked for it just now.
+export function lookup(url, send, clicked = false) {
     const gen = C.accountGeneration(), key = `${gen} ${url}`;
     const hit = answers.get(key);
     if (hit && (hit.at === null || N.now() - hit.at < KEPT)) return own(hit.promise, gen);
-    if (waiting >= MOST_WAITING) return Promise.reject(no("too many at once", { paused: true }));
+    // No request was sent. A card can try once later, but never treat a known refusal as a busy queue.
+    if (waiting >= MOST_WAITING) return Promise.reject(no("too many at once", { paused: true, transient: pause.until <= N.now() }));
     waiting++;
     const entry = { at: null };   // (null: still on its way)
-    const signedIn = N.now() + SIGN_IN, mine = line.then(() => turn(gen, signedIn, url, send));
+    const signedIn = N.now() + SIGN_IN, mine = line.then(() => turn(gen, signedIn, url, send, clicked));
     line = mine.catch(() => { });
     entry.promise = mine.then(answer => { entry.at = N.now(); return answer; }, e => {
         if (isNo(e)) entry.at = N.now();

@@ -6,7 +6,7 @@
     python tools/checks.py run  [--base origin/develop]        the same, and runs those that this system can run
     python tools/checks.py run  --all                          every test that this system can run (the nightly run)
     python tools/checks.py pick --files runtime/js/@api/Http.js tools/version.py      as if these had changed
-    options: --only js,py,sh,native,ps1   --json FILE   --list (names every test that is left out)
+    options: --only js,py,sh,native,ps1   --at-once 3 (sh and Python tests side by side)   --json FILE   --list (names every test that is left out)
 
 A test counts as affected when the changed file is one it reaches: it imports it, includes it or names it, or something it
 imports does. When that can't be told, more is picked:
@@ -21,6 +21,7 @@ runners, tests that install, uninstall or stop programs are not run at all (ONLY
 """
 import argparse
 import collections
+import concurrent.futures
 import functools
 import io
 import json
@@ -35,7 +36,7 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KINDS = ("js", "py", "sh", "native", "ps1", "cargo", "website")
 # No application or site inputs. Keep the title, commit and privacy checks even when only these change.
-METADATA = re.compile(r"\.github/(ISSUE_TEMPLATE/[^/]+\.ya?ml|dependabot\.yml|pull_request_template\.md|workflows/discord-(events|push)\.yml)")
+METADATA = re.compile(r"\.github/(ISSUE_TEMPLATE/[^/]+\.ya?ml|dependabot\.yml|pull_request_template\.md)")
 SITE_WORKFLOW = ".github/workflows/website.yml"
 ALL = re.compile(r"""^\.github/|conftest\.py$|pytest\.ini$|\.gitmodules$|runtime/third_party/|tools/(checks|testguard)\.
     |runtime/test/(harness|quickjs_env|test_folder|run_all|keep_in_folder)\.|runtime/tools/(package(-lock)?\.json|core_facts|plugin_syntax)
@@ -59,6 +60,8 @@ THEMES = "runtime/test/theme_cases_test.sh"   # the C++ reader checks the websit
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
 START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library: picked with anything that goes into it
+# File types read by sources_in() in runtime/core/user_native.cpp, including nested headers.
+NATIVE_PLUGIN_INPUT = re.compile(r"runtime/plugins/[^/]+/.+\.(cpp|cc|cxx|h|hpp|hh|hxx|inl|ipp|inc)", re.I)
 # Both installers use make_fixtures.py and make_manifest.py, including the two scripts and Debian packaging.
 FIXTURES = re.compile(r"install/(install\.ps1|install\.sh|compat\.json|linux-pkg/.*|tests/make_fixtures\.py|make_manifest\.py|dl_page\.py)$|tools/version\.py$")
 INSTALL = {"linux": re.compile(r"install/tests/(run_sh|own_home|test_uninstall_keeps)\.sh$|patcher/[^/]+\.py$"),
@@ -80,7 +83,7 @@ NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap icon_after_update inherited installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "broken_download distros found_discord no_terminal ready_message real_wget update_channel".split()},
           "install/tests/test_full_disk.py": "linux",   # needs /dev/full
-          "install/tests/test_open_discord.py": "linux",
+          **{"install/tests/test_" + n + ".py": "linux" for n in "folded_text open_discord uninstall_rest".split()},
           "tools/test_own_cinder.py": "unix",
           **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
                                                                   "linux_start_lock linux_steps sanitize_preload url_handler").split()},
@@ -105,6 +108,16 @@ WINDOWS_TOO = {"install/tests/test_make_manifest.py", "runtime/tools/test_cl_bui
 # runs with the others: the three then need about the same time.
 LONGEST = {"launcher/tests/test_second_start.py", "launcher/tests/test_uninstall_last.py"}
 WITH_THE_REST = {"launcher/tests/test_app_swap.py"}
+# With --at-once, Python files run side by side. Each is a process with a home and a temporary folder of its own (testguard.py), its
+# servers take any free port, and it stops only programs from its own folders. These files take longest, the longest first: they start
+# before the others, or one of them would still run alone at the end. A file that isn't here runs after them: that costs time at most.
+SLOWEST = [f"{folder}/test_{name}.py" for folder, name in (one.split(":") for one in (
+    "patcher/tests:linux_discord install/tests:broken_download patcher/tests:linux_replace tools:checks patcher/tests:linux_steps "
+    "patcher/tests:linux_sync patcher/tests:linux_check_deadline install/tests:update_channel tools:mapai patcher/tests:linux_crash "
+    "launcher/tests:updater_stage patcher/tests:linux_update patcher/tests:linux_install tools:release launcher/tests:updater_steps "
+    "tools:own_cinder install/tests:open_discord").split())]
+# These need the computer for themselves and run one by one after the others: they check that something is over within a second or a few.
+ALONE = {"patcher/tests/test_linux_maps.py", "patcher/tests/test_hosted_maps.py", "install/tests/test_real_wget.py"}
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
@@ -264,17 +277,20 @@ def family(path):
 
 
 @functools.lru_cache(None)
-def closure(test):
+def closure(test, *, linux_updater=False):
     """Every file a test stands on: what it names, and what those import or include, step by step. A file of another
     language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers.
     A page counts only for the test that names it and for one that uses the code that reads it directly. Code further away
     can import the reader for something else: release.py reads docs/install.md, and half of the tools import release.py.
     A Python test can take its helpers from another one that it imports, and stands on what that one uses too. A tool that only
     has the name of a test in a list doesn't run it."""
-    # The selector classifies example paths. It does not run the files in its tables.
+    # The two planners classify example paths. They do not run the files in their tables.
     # A missing file still picks every test through the deletion rule in pick().
-    examples = test == "tools/test_checks.py"
-    roots = imports(test) if examples else reaches(test, True)
+    examples = test in ("tools/test_checks.py", "tools/test_update_levels.py")
+    # This test bundles only the plugin definitions. Expanding a TypeScript import to the whole
+    # plugin folder would count the switch test as coverage for its native.cpp as well.
+    definitions = test == "runtime/test/native_controls_test.mjs"
+    roots = imports(test) if examples else reaches(test, not definitions)
     if test in UNREAD:
         return frozenset(files())
     near = {test, *roots}
@@ -291,8 +307,12 @@ def closure(test):
         mine = family(f)
         if f not in followed and mine and by in (None, mine) and (mine == "py" or not kind_of(f)):
             followed.add(f)
-            dependencies = imports(f) if f == "tools/checks.py" else reaches(f, False)
+            dependencies = imports(f) if f in ("tools/checks.py", "tools/update_levels.py") else reaches(f, False)
             for g in dependencies:
+                # The Linux installation carries updater.py without shortcut.py.
+                # Its icons_back returns before this local import outside Windows.
+                if linux_updater and f == "launcher/updater.py" and g == WIN_SHORTCUT:
+                    continue
                 # A Python source check reads the C++ file. It does not execute the runtime's
                 # list of scripts. A script read directly by the test is still in roots.
                 if mine == "c" and kind_of(test) == "py" and family(g) == "js":
@@ -348,10 +368,19 @@ def changed(base):
 NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
     ("launcher/tests", "cinder_mac doctor_mac launcher uninstall_lists updater"),
     ("patcher/tests", "arm_discord linux_check_deadline linux_crash linux_desktop linux_discord linux_found linux_install "
-                      "linux_launcher_starts linux_maps linux_official linux_replace linux_steps linux_update linux_whole_files "
-                      "mapapply stale_maps symbol_decls"),
+                      "linux_launcher_starts linux_maps linux_official linux_replace linux_stale_map linux_steps linux_update "
+                      "linux_whole_files mapapply pkg_hints stale_maps symbol_decls"),
     ("tools", "mapai mapneeds own_cinder release"),
 ) for name in names.split()}
+
+
+# These Linux fixtures inspect temporary installations or the patcher sources.
+# They do not walk the Windows launcher tests. Other readers still count.
+WIN_SHORTCUT = "launcher/shortcut.py"
+LINUX_LAUNCHER = {f"patcher/tests/test_linux_{name}.py" for name in (
+    "check_deadline", "crash", "discord", "launcher_starts", "modules", "replace",
+    "start_lock", "steps", "update", "whole_files",
+)}
 
 
 def comes_past(test, path, modified=()):
@@ -359,7 +388,13 @@ def comes_past(test, path, modified=()):
     made. One that looks into the repository's own lies in that part, or has its name in a path."""
     top, said = path.split("/")[0], text(test)
     known = "/" in path and any(p.startswith(top + "/") for p, _ in PARTS)
+    # A change in place keeps the script and inventory entry. Its .cmd and .sh tests,
+    # and any reader that names the source, were already selected by their dependencies.
+    native_test = (path in modified and re.fullmatch(r"runtime/test/\w+_test\.cpp", path) and
+                   any(script in tests() and path in closure(script) for script in (path[:-4] + ".cmd", path[:-4] + ".sh")))
     if test == "tools/test_checks.py":
+        if native_test:
+            return False
         # Its os.walk and git ls-files snippets exercise this heuristic. The real walk
         # checks test names, platform markers and job coverage (including unknown test kinds).
         # An existing JS test keeps its job, but the selector also checks that
@@ -370,6 +405,13 @@ def comes_past(test, path, modified=()):
                 or bool(re.search(r"(^|/)(test_\w+|\w+_test)\.[^/]+$", path)))
     if not known or test.startswith(top + "/") or WALKS_ALL.search(said):
         return True
+    if test in LINUX_LAUNCHER and path in modified and (
+            path == WIN_SHORTCUT or re.fullmatch(r"launcher/tests/test_\w+\.py", path) and path in tests()):
+        return False
+    # The installation fixtures and production source walks above do not inspect
+    # native test bodies. Keep the one that searches the entire runtime tree.
+    if native_test and test in NATIVE_OR_DATA and test != "tools/test_mapai.py":
+        return False
     if test in NATIVE_OR_DATA and path.startswith(("runtime/plugins/", "runtime/js/", "runtime/test/")) and family(path) == "js":
         return False
     return re.search(r"""["'`/\\]""" + re.escape(top) + r"""["'`/\\]""", said) is not None
@@ -412,6 +454,11 @@ def pick(now, gone, modified=()):
             continue
         near = closure(t)
         hits = changed_files.intersection(near)
+        # Ignore just the shared updater's Windows import on an edit in place.
+        # Another route to the shortcut module still selects the test.
+        if (WIN_SHORTCUT in hits and WIN_SHORTCUT in modified and t in LINUX_LAUNCHER and
+                WIN_SHORTCUT not in closure(t, linux_updater=True)):
+            hits.remove(WIN_SHORTCUT)
         covered.update(hits)
         hit = min(hits, default=None)
         if hit:
@@ -424,6 +471,13 @@ def pick(now, gone, modified=()):
         for t, k in every.items():
             if k in part:
                 out.setdefault(t, f)
+    # user_native_test builds the bundled C++ examples it can use on each platform. A JS test
+    # reaching the same plugin can skip that build. Keep both drivers in addition to the fallback.
+    sample = next((f for f in now if NATIVE_PLUGIN_INPUT.fullmatch(f)), None)
+    if sample:
+        for t in ("runtime/test/user_native_test.cmd", "runtime/test/user_native_test.sh"):
+            if t in every:
+                out.setdefault(t, sample)
     built = next((f for f in now if goes_into_build(f, "linux")), None)
     if built and START in every:
         out.setdefault(START, built)
@@ -612,16 +666,31 @@ def cargo_counts(said):
     return "{} passed, {} failed, {} ignored".format(*(sum(map(int, c)) for c in zip(*counts))) if counts else ""
 
 
+def plugin_counts(what, said):
+    """The Windows native runner puts its single test's numbers one line above '1 green'."""
+    if what not in ("runtime/test/translate_test.cmd", "runtime/test/user_native_test.cmd",
+                    "runtime/test/native_plugins_test.cmd", "runtime/test/user_await_test.cmd"):
+        return ""
+    lines = said.strip().splitlines()
+    if len(lines) < 2 or lines[-1] != "1 green":
+        return ""
+    name = re.escape(os.path.basename(what)[:-4])
+    match = re.fullmatch(rf"green\s+{name}\s+\d+\.\d+ s\s+(\d+/\d+ (?:checks )?passed, [A-Za-z0-9., /]+)", lines[-2])
+    return match[1] if match else ""
+
+
 def limit(what, minutes):
     """Minutes for this command."""
     return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
 
 
-def run(picked, minutes, within=None):
+def run(picked, minutes, within=None, at_once=1):
     """Prints one line per command. Returns ([failed], [(not run, why)]). within: minutes for all of them together. What is
-    left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job."""
+    left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job.
+    at_once: how many of the sh and the Python tests run side by side. Each keeps to files of its own. Most of an sh test's time
+    is one compiler, and most of a slow Python test's is waiting. The log has the sh tests in their order, and a Python file when it is done."""
     bad, not_run = [], []
-    end = time.monotonic() + within * 60 if within else float("inf")
+    end = [time.monotonic() + within * 60 if within else float("inf")]
     by_kind = collections.defaultdict(list)
     for t in sorted(picked):
         k = tests()[t]
@@ -631,34 +700,63 @@ def run(picked, minutes, within=None):
         else:
             by_kind[k].append(t)
     for kind in KINDS:
-        for what, command, folder in commands(kind, by_kind[kind]) if by_kind[kind] else ():
-            began = time.monotonic()
-            if began >= end:
-                bad.append(f"{what}: not started, the {within} minutes for all tests were over")
-                continue
-            remaining = end - began
-            seconds = min(limit(what, minutes) * 60, remaining)
-            code, said = start(command, folder, seconds)
-            if code is None:
-                code = f"stopped after {seconds / 60:.1f} minutes"
-                # A Windows wait can time out just before the clock reaches the deadline.
-                if seconds == remaining:
-                    end = began
-            # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
-            result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
-            last = (cargo_counts(said) if kind == "cargo" else "") or (result or said.strip().splitlines() or [""])[-1][:120]
-            skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
-            state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
-            print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
-            if kind == "py" and state == "ok":      # (else they are in what it said, below)
-                for line in slowest(said):
-                    print(f"{'':<8}{line}", flush=True)
-            if skipped:
-                bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
-            if skipped or code != 0:
-                bad.append(what if isinstance(code, int) else f"{what}: {code}")
-                print(f"---- {what}: {code}\n{shortened(said)}", flush=True)
+        for some, workers in turns(kind, by_kind[kind], at_once):
+            with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+                try:
+                    going = [pool.submit(run_one, kind, one, minutes, within, end) for one in commands(kind, some)]
+                    for done in concurrent.futures.as_completed(going) if kind == "py" and workers > 1 else going:
+                        said, wrong = done.result()
+                        if said:
+                            print(said, flush=True)
+                        bad += wrong
+                except BaseException:      # Ctrl+C: what hasn't started stays out
+                    end[0] = float("-inf")
+                    raise
     return bad, not_run
+
+
+def turns(kind, todo, at_once):
+    """[(tests, how many of them side by side)], one after another. Every test is in exactly one."""
+    if kind != "py" or at_once == 1:
+        return [(todo, at_once if kind == "sh" else 1)] if todo else []
+    place = {t: n for n, t in enumerate(SLOWEST)}
+    shared = sorted((t for t in todo if t not in ALONE), key=lambda t: place.get(t, len(place)))      # (the others keep their order)
+    return [(some, n) for some, n in ((shared, at_once), ([t for t in todo if t in ALONE], 1)) if some]
+
+
+def run_one(kind, one, minutes, within, end):
+    """(what to print, [failed]) of one of commands(). end: [when the time for all of them is over]."""
+    what, command, folder = one
+    began = time.monotonic()
+    if began >= end[0]:
+        return "", [f"{what}: not started, the {within} minutes for all tests were over"]
+    remaining = end[0] - began
+    seconds = min(limit(what, minutes) * 60, remaining)
+    code, said = start(command, folder, seconds)
+    if code is None:
+        code = f"stopped after {seconds / 60:.1f} minutes"
+        # A Windows wait can time out just before the clock reaches the deadline.
+        if seconds == remaining:
+            end[0] = began
+    # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
+    result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
+    detail = cargo_counts(said) if kind == "cargo" else ""
+    if kind == "native" and code == 0:
+        detail = plugin_counts(what, said)
+        if not detail and what in ("runtime/test/native_plugins_test.cmd", "runtime/test/user_await_test.cmd"):
+            code = "missing final plugin test result"
+    last = (detail or (result or said.strip().splitlines() or [""])[-1])[:120]
+    skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
+    state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
+    lines, bad = [f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}"], []
+    if kind == "py" and state == "ok":      # (else they are in what it said, below)
+        lines += [f"{'':<8}{line}" for line in slowest(said)]
+    if skipped:
+        bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
+    if skipped or code != 0:
+        bad.append(what if isinstance(code, int) else f"{what}: {code}")
+        lines.append(f"---- {what}: {code}\n{shortened(said)}")
+    return "\n".join(lines), bad
 
 
 def main(argv=None):
@@ -674,7 +772,10 @@ def main(argv=None):
     ap.add_argument("--list", action="store_true", help="name every test that is left out")
     ap.add_argument("--minutes", type=float, default=15, help="for one command")
     ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
+    ap.add_argument("--at-once", type=int, default=1, help="how many of the sh and the Python tests run side by side")
     a = ap.parse_args(argv)
+    if a.at_once < 1:
+        ap.error("--at-once takes 1 or more")
     if isinstance(sys.stdout, io.TextIOWrapper):
         # A log that is watched shows each line at once. A sign that Windows' code page lacks is a "?" there: what a test
         # said must not stop the others, nor the list of what failed.
@@ -728,7 +829,7 @@ def main(argv=None):
         print(f"FAILED: {t}: picked, and no job of .github/workflows/checks.yml runs it")
     if a.do != "run":
         return 1 if lost else 0
-    bad, not_run = run(mine, a.minutes, a.within)
+    bad, not_run = run(mine, a.minutes, a.within, a.at_once)
     for t, why in not_run:
         print(f"not run: {t}: {why}")
     print(f"\n{len(mine) - len(not_run)} picked and run, {len(not_run)} not run, {len(left)} left out, {len(bad)} failed" + "".join(f"\nFAILED: {b}" for b in bad))

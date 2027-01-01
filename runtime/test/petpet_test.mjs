@@ -40,7 +40,7 @@ const C = bootCinder({
     },
 }, { allowErrors: /executing command "petpet" / });   // the refused big file
 const [{ default: Plugin }, { FluxDispatcher, UploadAttachmentStore, DraftType }, { contentTypeOf }] = await bundle(["plugins/petpet/index.ts", "@webpack/common", "@api/Upload"]);
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "5", username: "me" }, users: [{ id: "222222222222222222", username: "alice", avatar: "abc" }] } }));
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "5", username: "me" }, users: [{ id: "222222222222222222", username: "alice", avatar: "abc" }, { id: "333333333333333333", username: "bob", avatar: "a_face" }] } }));
 C.sync();
 
 const bot = [];
@@ -94,6 +94,8 @@ await run("/petpet url:https://example.com/y.png");
 check("url: no dialog", [dialogs, fetched.includes("https://example.com/y.png"), sentGif()], [[], true, ["petpet.gif"]]);
 await run("/petpet user:<@222222222222222222>");
 check("user: their avatar as PNG at 2048", fetched.filter(u => u.includes("/avatars/222222222222222222/")), ["https://cdn.discordapp.com/avatars/222222222222222222/abc.png?size=2048"]);
+await run("/petpet user:<@333333333333333333>");
+check("animated user: still a plain PNG for the decoder", fetched.filter(u => u.includes("/avatars/333333333333333333/")), ["https://cdn.discordapp.com/avatars/333333333333333333/a_face.png?size=2048"]);
 await run("/petpet url:https://example.com/y.png delay:10");
 check("delay below 20: Vencord's message", bot, ["Delay must be at least 20."]);
 await run("/petpet");

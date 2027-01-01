@@ -5,6 +5,7 @@ modules such as js/@utils/types.js for `import ... from "@utils/types"`) and eve
 plugin under out/gen/plugins/<name>/index.js (made by tools/build_plugins.mjs from
 plugins/<name>/index.ts(x)), stored as "js/..." and "plugins/<name>/index.js".
 """
+import json
 import os
 import sys
 
@@ -30,6 +31,44 @@ for d, dirs, names in os.walk(types):
         rel = os.path.relpath(os.path.join(d, n), types).replace("\\", "/")
         if n.endswith(".d.ts") or rel.startswith("user/"):
             files.append((("" if rel.startswith("user/") else "types/") + rel, open(os.path.join(d, n), "rb").read().replace(b"\r\n", b"\n")))
+
+# The headers that a user plugin's C++ is compiled with (core/user_native.h), packed: 3 bytes of size and a 0, then raw deflate.
+import zlib
+for line in open(os.path.join(root, "native", "headers.txt"), encoding="utf-8"):
+    words = line.split()
+    if not words or words[0].startswith("#") or (words[0].startswith("linux/") and not sys.platform.startswith("linux")): continue
+    data = open(os.path.join(root, words[1]), "rb").read().replace(b"\r\n", b"\n")
+    pack = zlib.compressobj(9, zlib.DEFLATED, -15)
+    files.append(("native/" + words[0], len(data).to_bytes(4, "little") + pack.compress(data) + pack.flush()))
+
+# The TypeScript of Cinder's own plugins (core/plugin_sources.h): a folder of the user's that has only some of a plugin's files
+# gets the others from here. One pack for each, "sources/<folder>/<plugin's name>", in the same form as the headers: its files
+# one after the other, each as "<length of its name>:<name><length>:<text>".
+import re
+plugins = os.path.join(root, "plugins")
+for folder in sorted(os.listdir(plugins)):
+    texts = {}
+    for d, dirs, names in os.walk(os.path.join(plugins, folder)):
+        dirs[:] = sorted(x for x in dirs if x != "test")
+        for n in sorted(names):
+            if n.endswith((".ts", ".tsx", ".jsx", ".js")):
+                p = os.path.join(d, n)
+                texts[os.path.relpath(p, os.path.join(plugins, folder)).replace("\\", "/")] = open(p, "rb").read().replace(b"\r\n", b"\n")
+    index = next((n for n in ("index.tsx", "index.ts", "index.jsx", "index.js") if n in texts), None)
+    if not index: continue   # C++ only
+    called = re.search(rb"\bdefinePlugin\(\{\s*name:\s*[\"']([^\"'\\]+)[\"']", texts[index])
+    if not called: sys.exit(f"plugins/{folder}/{index}: definePlugin({{ has to start with name: \"...\"")
+    # A library from npm, as the file beside index.tsx that it is for a user's plugin.
+    for text in list(texts.values()):
+        for lib in re.findall(rb"""^(?:import|export)\b[\w\s{},*$]*?\bfrom\s*["']([^"'./@][^"']*)["']""", text, re.M):
+            lib = lib.decode()
+            if lib.startswith("cinder/") or lib == "electron" or lib + ".js" in texts: continue
+            package = os.path.join(root, "tools", "node_modules", lib)
+            main = json.load(open(os.path.join(package, "package.json"), encoding="utf-8"))
+            texts[lib + ".js"] = open(os.path.join(package, main.get("module") or main["main"]), "rb").read().replace(b"\r\n", b"\n")
+    data = b"".join(b"%d:%s%d:%s" % (len(n.encode()), n.encode(), len(t), t) for n, t in sorted(texts.items()))
+    pack = zlib.compressobj(9, zlib.DEFLATED, -15)
+    files.append((f"sources/{folder}/{called[1].decode()}", len(data).to_bytes(4, "little") + pack.compress(data) + pack.flush()))
 
 # js/cinder/version.js: Cinder's version and the commit it was built from (the settings footer's
 # "Cinder <version> (<hash>)" line, as Vencord's).

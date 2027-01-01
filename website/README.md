@@ -212,7 +212,9 @@ Merge the site changes into main, then start the Website workflow by hand
 It runs the site tests, checks the JavaScript and builds from the latest main.
 It compares the result with the separate site-dist branch, publishes only
 changed files and removes obsolete files in the same commit. Starting it again
-retries a failed deployment. Do not merge site-dist into main.
+retries a failed deployment. Building and publishing are two jobs, and only the
+second may write. It stops when main has changed since the build: start the
+workflow again then. Do not merge site-dist into main.
 
 The server checks for a new build ten minutes after the last check finishes.
 The workflow waits up to 15 minutes for the public content digest at
@@ -245,6 +247,10 @@ The Linux steps are written already. To see them, add `"linux"` to `systems` in
 your copy, and a number as `linuxVersion`. `test_site.py` checks that their
 commands and options exist in `install.sh` and `cinder`. They also link the
 package next to `install.sh`, `/dl/linux/cinder-setup_<linuxVersion>_all.deb`.
+When the site offers Linux, the Website workflow also checks the published
+`v<linuxVersion>-linux` manifest. Run `python3 website/release_day.py --check-linux path/to/linux/manifest.json`
+to compare the version, x86_64 bundle and install script entries locally.
+This checks metadata only. Verify the signed files and Debian package separately.
 Upload the `/dl` or `/dl/linux` tree first, then merge the change and publish
 the site.
 On Windows the home page and /install ask first whether people have Discord's new app, because the installer needs it and

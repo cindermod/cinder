@@ -35,6 +35,137 @@ TEST_FILES = {
 }
 
 
+# Shared state can survive a reconnect. A startup check alone misses retained records
+# and requests that finish for an earlier session. These are isolated runner inputs.
+STORE_SOURCES = {"runtime/js/cinder/stores.js", "runtime/js/cinder.js",
+                 "runtime/core/js.cpp", "runtime/core/js_memory.h"}
+LOOKUP_SOURCES = {"runtime/js/cinder/credits.js", "runtime/js/cinder/lookups.js",
+                  "runtime/js/cinder/userLook.js", "runtime/js/cinder/rest.js",
+                  "runtime/js/@components/UserLook.js"}
+SESSION_SOURCES = {"runtime/js/cinder/accounts.js"}
+
+
+def session_checks(paths, tests, extra):
+    stores = STORE_SOURCES & paths
+    if not stores and paths.isdisjoint(LOOKUP_SOURCES | SESSION_SOURCES):
+        return
+    files = ["accountswitch_test.mjs", "two_accounts_test.mjs", "session_stores_test.mjs"]
+    if stores:
+        files.extend(["flux_steps_test.mjs", "stores_bounds_test.mjs", "stores_memory_test.sh",
+                      "js_memory_test.sh", "relationshipnotifier_start_test.mjs"])
+        extra.add("compare peak and retained memory across ten large synthetic sign-ins")
+        extra.add("check plugin recovery after reconnecting in a long desktop session")
+    files.extend(["lookups_test.mjs", "credit_arrival_test.mjs", "userlook_test.mjs"])
+    tests["L2"].extend("runtime/test/" + name for name in files)
+
+
+# A shared dispatcher change can affect several plugins at once. Keep the
+# smaller selections for individual plugins, including their helper files.
+SEND = ("guardorder", "desktopcancel", "silentmessage", "later", "sendtimestamps")
+MENU = ("menus", "message_menus", "menu_details")
+CHAT_BUTTONS = {"betterFormatting", "jumpToTop", "previewMessage", "sendTimestamps",
+                "silentMessageToggle", "silentTyping", "translate"}
+PLUGIN_CHECKS = {
+    "silentMessageToggle": SEND,
+    "sendTimestamps": SEND,
+    "pinDms": ("pindms",),
+    "whoReacted": MENU + ("whoreacted",),
+    "unitConverter": MENU + ("unitconverter",),
+    "fullSearchContext": MENU + ("fullsearchcontext",),
+    "inRole": MENU + ("inrole",),
+    "blockKeywords": ("blockkeywords", "keywordnotify"),
+    "keywordNotify": ("blockkeywords", "keywordnotify"),
+    "toneIndicators": ("toneindicators",),
+}
+
+
+def interaction_checks(paths):
+    selected = set()
+    shared = bool(paths & (STORE_SOURCES | SESSION_SOURCES))
+    ui = "runtime/js/cinder/ui.js" in paths
+    menus = "runtime/js/@api/ContextMenu.js" in paths
+    buttons = {"runtime/js/@api/ChatButtons.js", "runtime/js/@api/Settings.js",
+               "runtime/js/@webpack/common.js", "runtime/ui/ui_inject.cpp"}
+    if shared or ui or paths & buttons or any(
+            path.startswith(f"runtime/plugins/{name}/") for path in paths for name in CHAT_BUTTONS):
+        selected.add("chat_buttons")
+    if "runtime/js/@api/MessageEvents.js" in paths:
+        selected.update(SEND)
+    for plugin, names in PLUGIN_CHECKS.items():
+        if shared or ui or (menus and "menus" in names) or any(
+                path.startswith(f"runtime/plugins/{plugin}/") for path in paths):
+            selected.update(names)
+    return [f"runtime/test/{name}_test.mjs" for name in sorted(selected)]
+
+
+# File approval, editing and native reload use different parts of the user plugin host.
+# Name the actual isolated runner entry points, including both desktop wrappers.
+def user_plugin_checks(paths):
+    shared = {
+        "runtime/core/plugins.cpp", "runtime/core/plugins.h", "runtime/core/dev_files.h",
+        "runtime/core/user_plugins.h", "runtime/core/user_folder.h", "runtime/ui/native_page.cpp",
+    }
+    broad = bool(paths & shared)
+    files = set()
+    ui = {"runtime/ui/settings_ui.cpp", "runtime/js/cinder/ui.js", "runtime/js/@webpack/common.js",
+          "runtime/js/@utils/modal.js", "runtime/js/@components/Button.js", "runtime/js/@components/CodeBlock.js"}
+    if paths & (STORE_SOURCES | SESSION_SOURCES | ui):
+        files.add("userplugins_test.mjs")
+    if broad or paths & {
+        "runtime/js/cinder/userplugins.js", "runtime/js/@api/PluginManager.js",
+        "runtime/core/plugin_notes.h", "runtime/core/plugin_start_notes.h",
+        "runtime/core/user_modules.h", "runtime/core/user_questions.h", "runtime/core/plugin_data.h",
+        "runtime/core/platform.h", "runtime/core/platform_win.cpp",
+        "runtime/platform/linux/platform_linux.cpp", "runtime/platform/mac/platform_mac.mm",
+        "runtime/core/user_remove.h", "runtime/core/user_add.h",
+    }:
+        files.update(("userplugins_test.mjs", "user_plugins_test.cmd", "user_plugins_test.sh",
+                      "user_modules_test.sh", "watch_folder_test.cmd", "watch_folder_test.sh"))
+    if paths & {"runtime/core/starter_click.h", "runtime/core/plugin_data.h"}:
+        files.update(("dev_files_test.cmd", "dev_files_test.sh"))
+    if broad or paths & {
+        "runtime/core/user_add.h", "runtime/core/user_link.h", "runtime/core/user_remove.h",
+        "runtime/core/user_zips.h", "runtime/core/zip_read.h", "runtime/core/zip_read.cpp",
+    }:
+        files.update(("dev_files_test.cmd", "dev_files_test.sh", "user_zips_test.cmd", "user_zips_test.sh"))
+    if broad or "runtime/tools/new-plugin.mjs" in paths or any(p.startswith("runtime/types/") for p in paths):
+        files.update(("dev_files_test.cmd", "dev_files_test.sh", "new_plugin_test.mjs", "plugin_types_test.mjs"))
+    if broad or paths & {
+        "runtime/core/run_tool.cpp", "runtime/core/run_tool.h", "runtime/core/broken.cpp", "runtime/core/broken.h",
+        "runtime/core/user_native.cpp", "runtime/core/user_native.h", "runtime/core/plugin_start_notes.h",
+        "runtime/core/native_plugins.cpp", "runtime/core/native_plugins.h",
+        "runtime/core/plugin_api.cpp", "runtime/core/plugin_api.h",
+    }:
+        files.update(("native_plugins_test.cmd", "native_plugins_test.sh", "user_native_test.cmd",
+                      "user_native_test.sh", "broken_test.cmd", "broken_test.sh"))
+    if paths & {"runtime/core/zip_read.h", "runtime/core/zip_read.cpp", "runtime/core/js_bundle.h"}:
+        files.update(("native_plugins_test.cmd", "native_plugins_test.sh"))
+    if paths & {"runtime/core/settings.cpp", "runtime/core/settings.h", "runtime/core/symbols.cpp",
+                "runtime/core/symbols.h", "runtime/core/platform.h", "runtime/core/platform_win.cpp",
+                "runtime/platform/linux/platform_linux.cpp", "runtime/platform/mac/platform_mac.mm"}:
+        files.update(("broken_test.cmd", "broken_test.sh"))
+    return ["runtime/test/" + name for name in sorted(files)]
+
+
+def startup_checks(paths, tests, extra):
+    """The installer can change without a new client. Keep its checks separate in that case."""
+    if paths & {"launcher/cinder.py", "launcher/updater.py", "launcher/shortcut.py"}:
+        tests["L3"].extend(["launcher/tests/test_shortcuts.py", "launcher/tests/test_icon_after_update.py"])
+    if "launcher/cinder.py" in paths:
+        tests["L3"].append("launcher/tests/test_sign_in_entry.py")
+    if "install/install.ps1" in paths:
+        tests["L3"].extend(["install/tests/test_discord_startup.ps1", "install/tests/test_restore_shortcuts.ps1",
+                           "install/tests/test_entry_points_last.ps1", "install/tests/test_swap_recovery.ps1",
+                           "launcher/tests/test_app_swap.py", "launcher/tests/test_uninstall_lists.py"])
+    if "Windows installer" in extra:
+        tests["Windows installer"] = ["launcher/tests/test_installer_swap.py", "launcher/tests/test_uninstall_last.py",
+                                      "installer/tests/phoenix_test.cmd"]
+        if "install/install.ps1" not in paths:
+            tests["Windows installer"].append("launcher/tests/test_uninstall_lists.py")
+    if "runtime/core/updater_native.cpp" in paths or any(p.startswith("runtime/plugins/updater/") for p in paths):
+        tests["L2"].extend(["runtime/test/updater_test.mjs", "runtime/test/updater_toast_test.mjs"])
+
+
 def map_checks(target, before, after):
     """Distinguish a replacement from the absence of a map on the new server."""
     name = target + ".json"
@@ -120,6 +251,11 @@ def plan(paths, urgent=False, indexes=None):
         extra.add("compare map indexes to identify affected builds")
     # Keep the more specific checks too, even for a release with a higher level.
     tests = {level: list(TEST_FILES[level]) for level in sorted(by_level)}
+    session_checks(paths, tests, extra)
+    if "L2" in tests:
+        tests["L2"].extend(interaction_checks(paths))
+        tests["L2"].extend(user_plugin_checks(paths))
+    startup_checks(paths, tests, extra)
     per_build = [map_checks(target, before, after) for target in sorted(targets)]
     withdrawn_only = bool(per_build) and all(row["action"] == "withdrawn" for row in per_build)
     checks = list(dict.fromkeys(check for level in sorted(by_level)

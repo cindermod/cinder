@@ -28,12 +28,11 @@ The applier holds update.lock while it swaps app\\ and patches; update.json "app
 what it was doing, so a round after a crash can finish the rollback (handoff_rollback). Between the
 swap's two renames there is no app\\ and nothing that could look: way_back() covers that moment.
 """
-import base64, contextlib, hashlib, json, os, re, shutil, stat, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+import base64, contextlib, hashlib, json, os, re, shutil, stat, sys, tempfile, time, urllib.parse, uuid
 
 if not getattr(sys, "frozen", False):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
 import buildinfo  # noqa: E402
-import net  # noqa: E402  (every https request)
 from buildinfo import discord_in as _discord_in, is_link as _is_link  # noqa: E402
 
 SCHEMA = 1
@@ -310,17 +309,21 @@ def local_ok():
 
 # ---------------------------------------------------------------- fetching (https only)
 
-class _HttpsOnly(net.HttpsOnly):
-    """Keeps the chain of redirects (chain[0] is the URL asked for)."""
+def _HttpsOnly(url):
+    """Load the network stack only for an update. A normal launch needs just the local state."""
+    import net
 
-    def __init__(self, url):
-        super().__init__()
-        self.chain = [url]
+    class Redirects(net.HttpsOnly):
+        def __init__(self, address):
+            super().__init__()
+            self.chain = [address]
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        self.chain.append(newurl)
-        return new
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
+            self.chain.append(newurl)
+            return new
+
+    return Redirects(url)
 
 
 def named_url(chain):
@@ -338,6 +341,8 @@ def open_url(url, timeout=60):
     """A readable response for an https:// URL (redirects only to https), or a local file when
     CINDER_ALLOW_LOCAL=1 (testing). Returns (stream, the URL that names the file (named_url) or path)."""
     if url.lower().startswith("https://"):
+        import net
+        import urllib.request
         handler = _HttpsOnly(url)
         opener = net.build_opener(handler)
         r = opener.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=timeout)
@@ -969,6 +974,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     try:
         m, fbase = read_manifest(base, opener)
     except Exception as e:   # network, TLS, JSON: try again at the next interval
+        import net
         # A release already downloaded stays ready to install.
         st.update(state="staged" if resume and _verified_stage(paths, st, discord_build) else "failed",
                   error=f"Cinder could not check for updates.\n{net.why(e)}")
@@ -1152,6 +1158,7 @@ def stage(paths, m, fbase, opener=open_url):
 
 
 def _unpack_launcher(files, dl, app):
+    import zipfile
     with zipfile.ZipFile(os.path.join(dl, files["app"]["name"])) as z:
         for n in z.namelist():
             p = os.path.normpath(os.path.join(app, n))
@@ -1482,6 +1489,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         try:
             stage(paths, m, fbase, opener)
         except Exception as e:
+            import net
             st = load_state(paths)
             st.update(state="failed", error=f"download failed: {net.why(e)}")
             save_state(paths, st)

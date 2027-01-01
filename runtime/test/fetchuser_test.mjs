@@ -40,4 +40,31 @@ check("not in the store", UserStore.getUser("11"), undefined);
 check("... so ValidUser still offers to fix the mention", offered(), 1);
 check("... and not asked for again", [(await UserUtils.getUser("11")).tag === user.tag, asked.filter(a => /users\/\d/.test(a))], [true, ["GET /users/11"]]);
 check("nobody has that id: an error, and nobody in the store", [await wait(UserUtils.getUser("12")).then(() => "found", e => e.status), UserStore.getUser("12")], [404, undefined]);
+
+// A user fetched separately can still have a server picture. Check the current membership on every call.
+const dispatch = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
+const member = avatar => dispatch("GUILD_MEMBER_UPDATE", { guild_id: "10", user: { id: "11" }, roles: [], avatar });
+const cdn = "https://cdn.discordapp.com";
+const globalPicture = cdn + "/avatars/11/abc.webp?size=32";
+const picture = cdn + "/guilds/10/users/11/avatars/";
+member("a_red");
+check("a fetched user uses the server avatar", [user.hasAvatarForGuild("10"), user.getAvatarURL("10", 32)],
+    [true, picture + "a_red.webp?size=32&animated=true"]);
+check("a still server avatar", user.getAvatarURL("10", 40, false), picture + "a_red.webp?size=40");
+check("scoped to one server", [user.hasAvatarForGuild("12"), user.getAvatarURL("12", 32), user.getAvatarURL(null, 32)],
+    [false, globalPicture, globalPicture]);
+member("blue");
+check("an updated avatar on a copy", { ...user }.getAvatarURL("10", 64), picture + "blue.webp?size=64");
+member(null);
+check("the account avatar when cleared", [user.hasAvatarForGuild("10"), user.getAvatarURL("10", 32)], [false, globalPicture]);
+member("green");
+dispatch("GUILD_MEMBER_REMOVE", { guild_id: "10", user: { id: "11" } });
+check("the account avatar after leaving", [user.hasAvatarForGuild("10"), user.getAvatarURL("10", 32)], [false, globalPicture]);
+const animated = { ...user, avatar: "a_account" };
+check("animation can be disabled", [animated.getAvatarURL(), animated.getAvatarURL(undefined, 128, false)],
+    [cdn + "/avatars/11/a_account.gif?size=128", cdn + "/avatars/11/a_account.webp?size=128"]);
+const missing = { ...user, id: "29360128", avatar: null, discriminator: "0014" };
+check("legacy default avatar", missing.getAvatarURL("10"), cdn + "/embed/avatars/4.png");
+check("modern default avatar", { ...missing, discriminator: "0" }.getAvatarURL(), cdn + "/embed/avatars/1.png");
+check("no extra requests for avatar choices", asked.filter(a => /users\/\d/.test(a)), ["GET /users/11", "GET /users/12"]);
 done();

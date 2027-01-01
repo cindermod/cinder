@@ -18,6 +18,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
+import { accountCertain, accountGeneration, currentLogin, MessageStore } from "cinder/stores";
 import { Menu } from "@webpack/common";
 
 const enum ReplaceElements {
@@ -28,7 +29,7 @@ const enum ReplaceElements {
 
 const settings = definePluginSettings({
     hideButton: {
-        description: "Hides the Dearrow button from YouTube embeds",
+        description: "Hide Dearrow and Restore Original in the message menu.",
         type: OptionType.BOOLEAN,
         default: false,
         restartNeeded: true
@@ -59,7 +60,10 @@ type Branding = { title?: string; thumb?: string; } | null;
 // video id -> what DeArrow has for it (null: nothing, or the lookup failed), or the lookup underway.
 const brandings = new Map<string, Branding | Promise<Branding>>();
 // message id -> its channel, whether it is dearrowed now, and its embeds as Discord sent them.
-const dearrowed = new Map<string, { channelId: string; enabled: boolean; embeds: any[]; }>();
+type State = { channelId: string; enabled: boolean; embeds: any[]; };
+const dearrowed = new Map<string, State>();
+const pending = new Map<string, { embeds: any[]; }>();
+let owner = -1;
 
 const remember = <K, V>(map: Map<K, V>, key: K, value: V) => {
     map.delete(key);
@@ -95,7 +99,10 @@ async function lookup(id: string): Promise<Branding> {
 function branding(id: string): Branding | Promise<Branding> {
     let b = brandings.get(id);
     if (b === undefined) {
-        b = lookup(id).then(r => (remember(brandings, id, r), r));
+        b = lookup(id).then(r => {
+            if (brandings.get(id) === b) remember(brandings, id, r);
+            return r;
+        });
         remember(brandings, id, b);
     }
     return b;
@@ -115,35 +122,86 @@ function withBranding(embeds: any[]) {
 }
 const copy = (x: any) => JSON.parse(JSON.stringify(x));
 
-// Discord's copy of a message we know: kept as the original, and dearrowed in place if it is.
-// True if it changed.
+function currentAccount() {
+    if (!started || !accountCertain()) return false;
+    if (owner !== accountGeneration()) {
+        owner = accountGeneration();
+        dearrowed.clear();
+        pending.clear();
+        brandings.clear();
+        hook();
+    }
+    return true;
+}
+
+function forget(id: string) {
+    pending.delete(id);
+    if (dearrowed.delete(id)) hook();
+}
+
+function sameVideos(msg: any, state: State) {
+    return state.channelId === msg.channel_id && videoIds(msg).join(",") === videoIds(state).join(",");
+}
+
+// Discord may omit embeds on a text-only edit. Keep the toggle when all
+// the same video links remain, including short links and links with a time.
+function keepsVideos(content: string, tracked: { embeds: any[]; }) {
+    const links = content.matchAll(/https?:\/\/(?:(?:www|m|music)\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^\s#]*&)?v=|(?:shorts|embed|live)\/))([\w-]{11})(?![\w-])/gi);
+    const remaining = new Set(Array.from(links, match => match[1]));
+    return videoIds(tracked).every(id => remaining.has(id));
+}
+
+// Restore only while the original or its replacement is still present. The
+// stores can see either one depending on when the history response was read.
+function stillPresent(id: string, state: State) {
+    const current = MessageStore.getMessage(state.channelId, id);
+    if (!current || current.deleted || !Array.isArray(current.embeds)) return false;
+    const shown = JSON.stringify(current.embeds);
+    return shown === JSON.stringify(state.embeds) || shown === JSON.stringify(withBranding(state.embeds));
+}
+
+// Keep Discord's latest original when it updates the same videos. A different
+// video needs its own lookup and will be handled by see().
 function rewrite(msg: any) {
     const state = dearrowed.get(msg?.id);
-    if (!state || !Array.isArray(msg.embeds) || !videoIds(msg).length) return false;
+    if (!state || !Array.isArray(msg.embeds) || !currentAccount() || dearrowed.get(msg.id) !== state || !sameVideos(msg, state)) return false;
     state.embeds = copy(msg.embeds);
     if (!state.enabled) return false;
     msg.embeds = withBranding(msg.embeds);
     return true;
 }
 
-// A message as Discord sent it: look up its YouTube embeds, then hand Phoenix the dearrowed copy.
-function see(msg: any, channelId = msg?.channel_id) {
-    if (!msg?.id || !channelId || dearrowed.has(msg.id)) return;
+function see(msg: any) {
+    const id = msg?.id, channelId = msg?.channel_id;
+    if (!id || !channelId || !currentAccount()) return;
+    if (msg.embeds === undefined) {
+        // A text edit can remove the link before a separate embed update arrives.
+        const tracked = dearrowed.get(id) ?? pending.get(id);
+        if (tracked && typeof msg.content === "string" && !keepsVideos(msg.content, tracked)) forget(id);
+        return;
+    }
+    const previous = dearrowed.get(id);
+    if (previous && sameVideos(msg, previous)) return;   // includes our own update
+    forget(id);
     const ids = videoIds(msg);
     if (!ids.length) return;
-    const embeds = copy(msg.embeds);
+    const login = currentLogin(), embeds = copy(msg.embeds);
+    const request = { embeds };
+    remember(pending, id, request);
     Promise.all(ids.map(branding)).then(found => {
-        if (!started || dearrowed.has(msg.id) || !found.some(Boolean)) return;
-        const enabled = !!settings.store.dearrowByDefault;
-        remember(dearrowed, msg.id, { channelId, enabled, embeds });
+        if (pending.get(id) !== request) return;
+        pending.delete(id);
+        if (!found.some(Boolean) || login !== currentLogin() || !currentAccount()) return;
+        const state = { channelId, enabled: !!settings.store.dearrowByDefault, embeds };
+        if (!stillPresent(id, state)) return;
+        remember(dearrowed, id, state);
         hook();
-        if (enabled) updateMessage(channelId, msg.id, { embeds: withBranding(embeds) });
+        if (state.enabled) updateMessage(channelId, id, { embeds: withBranding(embeds) });
     });
 }
 
-function toggle(messageId: string) {
-    const state = dearrowed.get(messageId);
-    if (!state) return;
+function toggle(messageId: string, state: State) {
+    if (!currentAccount() || dearrowed.get(messageId) !== state || !stillPresent(messageId, state)) return;
     state.enabled = !state.enabled;
     updateMessage(state.channelId, messageId, { embeds: state.enabled ? withBranding(state.embeds) : state.embeds });
 }
@@ -173,7 +231,10 @@ export default definePlugin({
     settings,
 
     flux: {
+        CONNECTION_OPEN() { currentAccount(); },
         MESSAGE_CREATE({ message }: any) { see(message); },
+        MESSAGE_DELETE({ id }: any) { forget(id); },
+        MESSAGE_DELETE_BULK({ ids }: any) { for (const id of ids ?? []) forget(id); },
         MESSAGE_UPDATE({ message }: any) { see(message); },
     },
 
@@ -192,13 +253,14 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             const state = dearrowed.get(message?.id);
-            if (!state || settings.store.hideButton) return;
+            if (!state || settings.store.hideButton || !currentAccount() || dearrowed.get(message.id) !== state || !stillPresent(message.id, state)) return;
             children.push(
                 <Menu.MenuItem
                     id="vc-dearrow-toggle"
                     label={state.enabled ? "Restore Original" : "Dearrow"}
                     icon="Image"
-                    action={() => toggle(message.id)}
+                    freshMessageAction
+                    action={() => toggle(message.id, state)}
                 />
             );
         },
@@ -206,12 +268,18 @@ export default definePlugin({
 
     start() {
         started = true;
+        owner = accountGeneration();
     },
 
     // Vencord's patch goes with the plugin, so embeds show as sent: here Phoenix gets them back.
     stop() {
         started = false;
-        for (const [id, { channelId, enabled, embeds }] of dearrowed) if (enabled) updateMessage(channelId, id, { embeds });
+        pending.clear();
+        if (accountCertain() && owner === accountGeneration()) {
+            for (const [id, state] of dearrowed) if (state.enabled && stillPresent(id, state))
+                updateMessage(state.channelId, id, { embeds: state.embeds });
+        }
+        brandings.clear();
         dearrowed.clear();
         hook();
     },

@@ -130,8 +130,72 @@ static void the_limit() {
     assert(d.start(now + d.minute_full_for(now)));
 }
 
+// Pictures that are no longer shown give their memory back.
+static void giving_back() {
+    struct Slot { size_t bytes = 0; uint64_t used = 0; Time keep_until = (Time::min)(); bool free = true; };
+    constexpr size_t mb = 1u << 20;
+    Slot slots[6];
+    uint64_t access = 0;
+    std::vector<int> gone;
+    const auto look = [&](Time now) {
+        gone.clear();
+        image_policy::give_back(slots, [](const Slot& s) { return s.free; },
+                                [&](Slot& s) { gone.push_back((int)(&s - slots)); s.bytes = 0; }, now);
+    };
+    Time now{};
+    look(now);
+    assert(gone.empty());
+    // Few: they stay, however long nothing is painted.
+    for (int i = 0; i < 4; i++) { slots[i].bytes = 2 * mb; image_policy::touch(slots[i], access, now); }
+    look(now + 24h);
+    assert(gone.empty());
+    // More: the ones not used for `idle` go, and none Phoenix still holds.
+    image_policy::few = 0;
+    for (int i = 0; i < 4; i++) { slots[i].bytes = mb; image_policy::touch(slots[i], access, now); }
+    slots[1].free = false;
+    look(now + image_policy::idle);
+    assert(gone.empty());
+    now += 1min;
+    image_policy::touch(slots[2], access, now);
+    now += image_policy::idle;
+    look(now - 1min + image_policy::kept);
+    assert((gone == std::vector<int>{0, 3}));
+    look(now - 1min + image_policy::kept);
+    assert(gone.empty() && slots[1].bytes == mb && slots[2].bytes == mb);
+    // Too much: the longest unused go until it fits, but not what is on the screen.
+    slots[1].free = true;
+    for (int i : {4, 1, 0, 2, 3, 5}) { now += 10s; slots[i].bytes = 20 * mb; image_policy::touch(slots[i], access, now); }
+    now += image_policy::kept;
+    look(now);
+    assert((gone == std::vector<int>{4, 1, 0}));
+    for (int i = 0; i < 6; i++) { slots[i].bytes = 20 * mb; image_policy::touch(slots[i], access, now); }
+    look(now);
+    assert(gone.empty());
+    // ... and stop at `few`.
+    image_policy::few = 50 * mb;
+    look(now + 1h);
+    assert((gone == std::vector<int>{0, 1, 2, 3}));
+}
+
+// One redraw for the first picture, then one for all that arrive within `gap`.
+static void few_redraws() {
+    using Do = image_policy::Redraws::Do;
+    image_policy::Redraws r;
+    Time now{};
+    assert(r.arrived(now) == Do::now);
+    now += 10ms;
+    assert(r.arrived(now) == Do::later && r.arrived(now) == Do::nothing);
+    now += r.gap;
+    r.waited(now);
+    assert(r.arrived(now + 10ms) == Do::later);
+    r.waited(now + 10ms + r.gap);
+    assert(r.arrived(now + 1s) == Do::now);
+}
+
 int main() {
     floods();
+    giving_back();
+    few_redraws();
     blank_rows_recover();
     the_limit();
     using namespace image_policy;
@@ -164,6 +228,7 @@ int main() {
     fetch.finish(false, 503, now + 2s);
     assert(!fetch.loading);
     assert(!fetch.begin(false, now + 31s));
+    assert(!fetch.may_begin(now + 31s) && fetch.may_begin(now + 32s));
     assert(fetch.begin(false, now + 32s));  // hits did not extend the cooldown
     assert(!fetch.begin(false, now + 32s));
     fetch.finish(true, 200, now + 33s);

@@ -9,6 +9,6 @@ cd "$(dirname "$0")/.."
 . test/sanitize.inc
 [ -n "$SAN_FLAGS" ] && export ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 # shellcheck disable=SC2086
-${CXX:-g++} -O1 -std=c++20 -Wall -Wextra $SAN_FLAGS -Ithird_party/quickjs test/stores_memory_test.cpp \
+${CXX:-g++} -O1 -std=c++20 -Wall -Wextra $SAN_FLAGS -I. -Ithird_party/quickjs test/stores_memory_test.cpp \
   out/qjs/quickjs.o out/qjs/libregexp.o out/qjs/libunicode.o out/qjs/dtoa.o -lm -lpthread -o out/stores_memory_test
 exec out/stores_memory_test .

@@ -27,7 +27,7 @@ void vp_log(const char* format, ...) {
     g_log += line;
 }
 void cinder_health(const char*, const char*, bool, const std::string&) {}
-uint64_t plat::now_ms() { return 1; }
+uint64_t plat::now_ms() { static uint64_t now = 0; return ++now; }
 bool gateway_can_inject() { return false; }
 void gateway_inject(std::string) {}
 std::string msglog_on_event(const std::string&, const uint8_t*, size_t) { return {}; }
@@ -96,8 +96,28 @@ int main() {
         const std::string b = run(other, rewrites);
         ok("another account's: its own answer", b.find("100000000000000002") != std::string::npos && b.find("100000000000000001") == std::string::npos && (b != other) == rewrites, b);
         ok("... and plugins are told", g_event.find("100000000000000002") != std::string::npos, g_event);
-        ok("... the first one's again", run(first, rewrites) == a && g_event.find("100000000000000001") != std::string::npos, g_event);
-        run(other, rewrites);   // (the next round begins with another frame)
+        ok("... the first one's again: still its own, and plugins aren't told twice", run(first, rewrites) == a && g_event.empty() && g_asked.empty(), g_event);
+        for (const char* id : {"3", "4", "5", "6"}) run(ready(id, ""), rewrites);   // (the next round begins anew)
+    }
+    // Phoenix checks READY again when the connection ends soon after it: READY_SUPPLEMENTAL was checked twice by then.
+    const std::string rest = R"({"t":"READY_SUPPLEMENTAL","s":2,"op":0,"d":{"guilds":[]}})", small = R"({"t":"TYPING_START","s":3,"op":0,"d":{}})";
+    for (bool rewrites : {true, false}) {
+        printf("-- READY checked again after other frames%s\n", rewrites ? ", changed by a plugin" : "");
+        const std::string a = run(first, rewrites), b = run(rest, rewrites);
+        ok("plugins are told of READY_SUPPLEMENTAL", g_type == "READY_SUPPLEMENTAL" && (a != first) == rewrites && (b != rest) == rewrites, g_type);
+        ok("READY again: the same answer, plugins aren't told twice", run(first, rewrites) == a && g_event.empty() && g_asked.empty(), g_event);
+        ok("READY_SUPPLEMENTAL again after that: the same", run(rest, rewrites) == b && g_event.empty() && g_asked.empty(), g_event);
+        run(small, rewrites);
+        ok("READY after one more frame: the same", run(first, rewrites) == a && g_event.empty() && g_asked.empty(), g_event);
+        run(other, rewrites);
+        run(rest, rewrites);
+        ok("a new session's READY_SUPPLEMENTAL can have the same text: plugins are told", g_type == "READY_SUPPLEMENTAL");
+        for (const char* id : {"3", "4", "5", "6"}) run(ready(id, ""), rewrites);   // (the next round begins anew)
+    }
+    {   // so many changed frames that READY's answer is gone, and another frame may be at its address
+        const std::string a = run(first, true);
+        for (int i = 0; i < 9000; i++) run(small.substr(0, small.size() - 2) + "\"n\":" + std::to_string(i) + "}}", true);
+        ok("READY again when its answer isn't kept any more: never another frame's", run(first, true) == a);
     }
     bool each = true;   // wherever the difference is
     for (size_t n = 0; n < 9; n++) {

@@ -13,6 +13,7 @@
 import { definePluginSettings } from "@api/Settings";
 import { EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { hideSpoilers } from "cinder/markdown";
 
 import indicatorsDefault from "./indicators";
 
@@ -41,11 +42,16 @@ function indicators() {
 
     // (an alias has "_" in front of it in the list)
     const meanings = new Map([...indicatorsDefault].map(([name, desc]) => [name.replace(/^_/, ""), desc]));
+    // An explicit name takes precedence over its _alias in either order.
+    const direct = new Map<string, string>();
     for (const entry of custom.split(";")) {
-        const [name, ...rest] = entry.split("=");
-        const desc = rest.join("=").trim();
-        if (name.trim() && desc) meanings.set(name.trim().toLowerCase().replace(/^_/, ""), desc);
+        const [raw, ...rest] = entry.split("=");
+        const name = raw.trim().toLowerCase(), desc = rest.join("=").trim();
+        if (!name || name === "_" || !desc) continue;
+        if (name.startsWith("_")) meanings.set(name.slice(1), desc);
+        else direct.set(name, desc);
     }
+    for (const [name, desc] of direct) meanings.set(name, desc);
     // Longest first, or "/srs" would be read as "/s".
     const names = [...meanings.keys()].sort((a, b) => b.length - a.length).map(escapeRegex);
     // A prefix that means something in markdown is often typed with a backslash.
@@ -58,11 +64,15 @@ function indicators() {
 // The indicators in a message, each once, in their order: [["srs", "Serious"], ...].
 export function findIndicators(content: string): [string, string][] {
     const { meanings, regex } = indicators();
-    const text = content.replace(/```[\s\S]*?```|`[^`\n]*`/g, " ` ");
+    // The label is always visible. Skip spoilers and code (including double
+    // backticks), keeping escaped punctuation for custom prefixes.
+    const text = hideSpoilers(content, " ").replace(/\\.|(`{1,3})(?!`)[\s\S]*?\1/g,
+        (part, ticks) => ticks ? " " : part);
     const found = new Map<string, string>();
     for (const m of text.matchAll(regex)) {
         const name = m[1].toLowerCase();
-        found.set(name, meanings.get(name)!);
+        const desc = meanings.get(name);
+        if (desc) found.set(name, desc);
     }
     return [...found];
 }

@@ -21,7 +21,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "MinHook.h"
 #include "core/asset_overrides.h"
 #include "core/log.h"
 #include "core/plugins.h"
@@ -66,6 +65,24 @@ std::vector<const Table*> g_retired;
 constexpr size_t kMaxRetired = 16;
 std::vector<Entry> g_js;                    // the JS overrides, as last set
 std::vector<Entry> g_native;                // the native ones whose plugin was on at install
+std::vector<Entry> g_theme;                 // those of the themes that are on
+
+// The file behind the Home button's icon, as Discord was given it (asset_overrides.h). One that changes while Discord runs (a
+// plugin's override) is another one; Discord keeps the first it loaded, so all stay. Never freed.
+constexpr std::string_view kHomeIcon = "icons/Clyde.svg";
+std::atomic<const std::string*> g_home[4];
+
+void keep_home_icon(const uint64_t* out) {
+    const char* p = (const char*)out[1];
+    const size_t n = out[2];
+    if (out[0] == kNotFound || !p || !n || n > kMaxData || asset_is_home_icon(p, n)) return;
+    const std::string* mine = new std::string(p, n);
+    for (auto& place : g_home) {
+        const std::string* none = nullptr;
+        if (place.compare_exchange_strong(none, mine)) return;
+    }
+    delete mine;
+}
 
 const Entry* find(const Table* t, std::string_view path) {
     auto it = std::lower_bound(t->entries.begin(), t->entries.end(), path,
@@ -73,7 +90,18 @@ const Entry* find(const Table* t, std::string_view path) {
     return it != t->entries.end() && it->path == path ? &*it : nullptr;
 }
 
-uint64_t* __fastcall hook_get(uint64_t* out, void* bundle, const char* path, size_t len) {
+// Discord keeps the login picture that it gets first. So the log says when it asks, and for which one it is in time.
+std::atomic<int> g_login_times{0};
+void login_asked(const char* path, size_t len) {
+    static constexpr std::string_view login = "auth/welcome-background.svg";
+    if (len != login.size() || !path || std::string_view(path, len) != login || g_login_times.load(std::memory_order_relaxed) >= 3) return;
+    g_login_times.fetch_add(1, std::memory_order_relaxed);
+    if (asset_overridden(path, len)) vp_log("asset overrides: Discord asks for the login picture and gets another one");
+    else vp_log("asset overrides: Discord asks for the login picture and gets its own");
+}
+
+uint64_t* look_up(uint64_t* out, void* bundle, const char* path, size_t len) {
+    login_asked(path, len);
     if (!g_any.load(std::memory_order_relaxed) || !path || !len || len > kMaxPath) return g_orig(out, bundle, path, len);
     // Only the table lookup and the copy out of it hold the reader guard, not Phoenix's own lookup
     // (decompressing an asset), so a JS change waits for a copy at most.
@@ -103,6 +131,12 @@ uint64_t* __fastcall hook_get(uint64_t* out, void* bundle, const char* path, siz
     return g_orig(out, bundle, path, len);   // not overridden, or not in this bundle: the asset as it is
 }
 
+uint64_t* __fastcall hook_get(uint64_t* out, void* bundle, const char* path, size_t len) {
+    uint64_t* r = look_up(out, bundle, path, len);
+    if (path && len == kHomeIcon.size() && !memcmp(path, kHomeIcon.data(), len)) keep_home_icon(out);
+    return r;
+}
+
 // Frees the retired tables once no detour can hold one (see g_table). Caller holds g_set_mu.
 void reclaim() {
     if (g_retired.empty()) return;
@@ -119,14 +153,15 @@ bool path_ok(const std::string& p) {
     return !p.empty() && p.size() <= kMaxPath && p.find('\0') == std::string::npos;
 }
 
-// The JS overrides and the native ones (a JS one wins for a path both name).
+// The JS overrides, the native ones and the themes' (for a path that two name, the one first in this order wins).
 const Table* make_table() {
     auto* t = new Table();
     for (const Entry& e : g_js) t->entries.push_back(e);
-    for (const Entry& n : g_native) {
-        bool taken = std::any_of(t->entries.begin(), t->entries.end(), [&](const Entry& e) { return e.path == n.path; });
-        if (!taken) t->entries.push_back(n);
-    }
+    for (const auto* more : {&g_native, &g_theme})
+        for (const Entry& n : *more) {
+            bool taken = std::any_of(t->entries.begin(), t->entries.end(), [&](const Entry& e) { return e.path == n.path; });
+            if (!taken) t->entries.push_back(n);
+        }
     std::sort(t->entries.begin(), t->entries.end(), [](const Entry& a, const Entry& b) { return a.path < b.path; });
     return t;
 }
@@ -196,4 +231,38 @@ bool asset_overrides_set(const std::string& json) {
     return publish() && dropped == 0;
 }
 
+bool asset_overrides_theme(const std::string& path, const std::string& data) {
+    if (!path_ok(path) || data.size() > kMaxData || !g_alloc) return false;
+    std::lock_guard<std::mutex> lk(g_set_mu);
+    for (const Entry& e : g_theme) if (e.path == path && e.data == data) return g_on;      // (there already)
+    std::erase_if(g_theme, [&](const Entry& e) { return e.path == path; });
+    if (!data.empty()) g_theme.push_back({path, "", data});
+    return g_on && publish();
+}
+
+bool asset_overridden(const char* path, size_t len) {
+    if (!g_any.load(std::memory_order_relaxed) || !path) return false;
+    g_readers.fetch_add(1);      // (as hook_get: the table stays for as long as this reads it)
+    const Table* t = g_table.load();
+    const bool there = t && find(t, std::string_view(path, len));
+    g_readers.fetch_sub(1);
+    return there;
+}
+
+bool asset_login_asked() { return g_login_times.load(std::memory_order_relaxed) > 0; }
+
 bool asset_overrides_active() { return g_on; }
+
+bool asset_is_home_icon(const void* data, size_t len) {
+    for (const auto& place : g_home) {
+        const std::string* s = place.load(std::memory_order_acquire);
+        if (!s) return false;
+        if (s->size() == len && !memcmp(s->data(), data, len)) return true;
+    }
+    return false;
+}
+
+size_t asset_home_icon_size(size_t k) {
+    const std::string* s = k < std::size(g_home) ? g_home[k].load(std::memory_order_acquire) : nullptr;
+    return s ? s->size() : 0;
+}

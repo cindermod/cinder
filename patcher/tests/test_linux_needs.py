@@ -437,7 +437,7 @@ def test_the_offer_in_a_terminal(system, yes, answer, runs):
     import pty
     system.libs([n for n in LIBRARIES if n != "libpulse.so.0"])
     system.tool("pacman", "exit 0")
-    system.tool("sudo", f'echo "$*" >>"{system.home}/sudo.log"')
+    system.tool("sudo", f'echo PASSWORD; echo "$*" >>"{system.home}/sudo.log"; exec "$@"')
     run = os.path.join(system.home, "run.sh")
     with open(run, "w") as f:
         f.write(system.script("is_linux_here() { dsys=$CINDER_TEST_SYSTEM; }; discord_needs", dry_run="", yes=yes))
@@ -463,6 +463,7 @@ def test_the_offer_in_a_terminal(system, yes, answer, runs):
     if runs:
         with open(log) as f:
             assert "pacman -S --needed --noconfirm libpulse" in f.read()
+        assert "PASSWORD" in said and "Installing them now." in said.split("PASSWORD")[1] and said.count("Installing them now.") == 1, said
 
 
 @pytest.mark.parametrize("where", [("LD_LIBRARY_PATH", None), (None, "usr/lib/x86_64-linux-gnu"), (None, "usr/lib64")])
@@ -544,10 +545,11 @@ def test_the_doctor_prints_it(system, monkeypatch, capsys):
 
 
 def test_the_checks_come_before_the_download():
-    """In do_install: the system before the manifest is loaded, the rest before the plan; nothing is unpacked by then."""
+    """In do_install: whether Discord can run here before the manifest is loaded, the folders before the plan, and what has to be
+    installed right after it: the plan says what that is for. Nothing is downloaded by then."""
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
         body = f.read().partition("\ndo_install() {\n")[2].partition("\n}\n")[0]
-    at = [body.index(w) for w in ("discord_can_run", "\n   load_manifest", "\n   discord_folders", "discord_needs", "# ---- the plan")]
+    at = [body.index(w) for w in ("discord_can_run", "\n   load_manifest", "\n   discord_folders", "# ---- the plan", "plain_plan", "then linux_preflight", "discord_needs", "Install Cinder?", "draw_plan")]
     assert at == sorted(at), at
 
 

@@ -1,5 +1,5 @@
-// A change to a plugin's data reaches the file writer before the call that made it returns, with no timer in between: when
-// Discord quits, only what the writer has is written. The saved texts stand in for the file; a new bundle is the next start.
+// DataStore promises must cover the handoff to the file writer even when there is no next timer.
+// Synthetic writer snapshots stand in for the last native flush. Reopen through a fresh module.
 // Run: node runtime/test/datastore_latesave_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
@@ -16,46 +16,51 @@ const C = bootCinder({
 });
 const data = await bundle("@api/DataStore");
 C.sync();
-// (read at once: a tick here would hide the fault)
-const saved = () => JSON.parse(saves.at(-1) ?? "{}").VencordStore ?? {};
-
+// Snapshot synchronously, before bundle can run more JS. A tick here would mask the bug.
+const snapshot = () => JSON.parse(saves.at(-1) ?? "{}").VencordStore ?? {};
 await data.set("k", "v1");
-check("a change is with the writer when set() returns", saved().k, "v1");
+check("edit reaches the writer before the caller resumes", snapshot().k, "v1");
 await data.del("remove");
-check("so is a deletion", [saved().k, "remove" in saved()], ["v1", false]);
-check("the next start has both", await (await bundle("@api/DataStore")).getMany(["k", "remove", "other"]), ["v1", undefined, "keep"]);
+check("a delete survives an immediate quit", [snapshot().k, snapshot().remove], ["v1", undefined]);
+check("quit without advancing time", await (await bundle("@api/DataStore")).getMany(["k", "remove", "other"]),
+    ["v1", undefined, "keep"]);
 
-let before = saves.length;
-await Promise.all(Array.from({ length: 100 }, (_, i) => data.set("n", i)));
-check("100 changes at once are one save", saves.length - before, 1);
-check("with the last value", saved().n, 99);
-await data.setMany([["a", 1], ["b", 2]]);
-check("setMany", [saved().a, saved().b], [1, 2]);
+const before = saves.length;
+const burst = Array.from({ length: 100 }, (_, i) => data.set("n", i));
+await Promise.all(burst);
+check("a synchronous burst hands off one snapshot", saves.length - before, 1);
+check("the burst saves its last value", snapshot().n, 99);
+await data.setMany([["a", 1], ["b", 2], [1, "number"], ["1", "string"]]);
+check("a batch is ready without a tick", [snapshot().a, snapshot().b], [1, 2]);
 await data.update("b", n => n + 4);
-check("update", saved().b, 6);
-await data.delMany(["a"]);
-check("delMany", ["a" in saved(), saved().b], [false, 6]);
+check("an update is ready without a tick", snapshot().b, 6);
+await data.delMany(["a", "1"]);
+check("batch deletion preserves numeric keys", await (await bundle("@api/DataStore")).getMany(["a", 1, "1", "other"]),
+    [undefined, "number", undefined, "keep"]);
 
 let last;
 C.timers.setTimeout(() => { last = data.set("fromTimer", 42); }, 0);
 C.tick();
 await last;
-check("a change made in a timer needs no second one", saved().fromTimer, 42);
-before = saves.length;
-now += 1000;
+check("a write from a timer needs no second tick", snapshot().fromTimer, 42);
+const stopped = data.set("last", "stopped");
+for (const fn of C.removed) fn("fixture");
+check("unloading hands off even an unawaited write", snapshot().last, "stopped");
+const afterRemoval = saves.length;
+await stopped;
+now += 300;
 C.tick();
-check("nothing is saved again later", saves.length, before);
-await data.del("not there");
-check("nor for a deletion of nothing", saves.length, before);
-
-const own = data.createStore("test", "one");
-await data.set("foo", true, own);
-await data.clear(own);
-const next = await bundle("@api/DataStore");
-check("clearing one store leaves the others", [await next.keys(own), await next.get("other")], [[], "keep"]);
-
+check("a stale save cannot run twice", saves.length, afterRemoval);
+const local = data.createStore("test", "one");
+await data.set("foo", true, local);
+await data.clear(local);
+const opened = await bundle("@api/DataStore");
+check("clearing one store leaves the others intact", [await opened.keys(local), await opened.get("other")], [[], "keep"]);
 failNext = true;
-check("a save the writer refuses is told to its caller", await data.set("retry", 1).then(() => "", e => e.message), "writer unavailable");
-await data.set("after", 2);
-check("and the next one has both changes", [saved().retry, saved().after], [1, 2]);
+const failed = data.set("retry", "first");
+for (const fn of C.removed) fn("fixture");
+const retry = data.set("retry", "second");
+check("a failed handoff at removal rejects the original write", await failed.then(() => "", e => e.message), "writer unavailable");
+await retry;
+check("the next write reaches the writer", snapshot().retry, "second");
 done();

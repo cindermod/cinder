@@ -183,15 +183,17 @@ fn rich_text_glyph_runs(s: &Scan) -> R<u64> {
     let mut hits = BTreeSet::new();
     for c in s.call_sites(runs) {
         let (b, e) = s.func_of(c)?;
-        if s.disasm(b, e)?.iter().any(|x| x.mnemonic == "add" && x.op_str == "rdi, 0x28") {
+        // The span's text, at +0x28 of the span.
+        if s.disasm(b, e)?.iter().any(|x| (x.mnemonic == "add" && x.op_str == "rdi, 0x28")
+            || (x.mnemonic == "lea" && rmatch(r"rdi, \[(rbx|rbp|r1[2-5]) \+ 0x28\]$", &x.op_str).is_some())) {
             hits.insert(b);
         }
     }
     one(hits, "rich_text_glyph_runs")
 }
 
-/// `_lx_paint_svg(img)`.
-fn paint_svg(s: &Scan) -> R<u64> {
+/// gpui's Window::paint_svg itself, with nine arguments; `paint_svg` is the small wrapper around it that leaves one out.
+fn paint_svg_inner(s: &Scan) -> R<u64> {
     let mut calls: BTreeMap<u64, usize> = BTreeMap::new();
     for f in s.location_funcs_any(&format!("{LX_GPUI}elements/svg.rs")) {
         let (b, e) = s.func_of(f)?;
@@ -209,7 +211,12 @@ fn paint_svg(s: &Scan) -> R<u64> {
             inner.insert(b);
         }
     }
-    let inner = one(inner, "paint_svg (9 arguments)")?;
+    one(inner, "paint_svg (9 arguments)")
+}
+
+/// `_lx_paint_svg(img)`.
+fn paint_svg(s: &Scan) -> R<u64> {
+    let inner = paint_svg_inner(s)?;
     let mut wrap = BTreeSet::new();
     for c in s.call_sites(inner) {
         let (b, e) = s.func_of(c)?;

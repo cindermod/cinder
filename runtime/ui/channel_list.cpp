@@ -14,8 +14,10 @@
 // as a SmolStr at +0x28 and the channel id at +0x70. For those Cinder puts a SmolStr of the plugin's
 // name there for the call and puts Phoenix's back afterwards.
 //
-// Rows are rebuilt when Phoenix redraws the list; plugins call N.requestRedraw() when their answer
-// changes. Answers are cached briefly per channel; the JS runtime is only asked when it is free.
+// Phoenix builds the text rows once and keeps them, through a forced frame too, until the list's view is notified. Its id
+// comes from what builds a row (channel_list_row); plugins call N.channelNamesChanged() when their answer changes, which
+// notifies that view (modal_redraw_channels). Without that symbol, rows change when Phoenix builds them again.
+// Answers are cached briefly per channel; the JS runtime is only asked when it is free.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -27,10 +29,13 @@
 #include "MinHook.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/refresh_gate.h"
 
 #include "core/log.h"
 #include "core/hook_batch.h"
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out);   // core/js.cpp
+void modal_note_channel_list(uint64_t view);   // ui/modal.cpp
+bool modal_redraw_channels();
 void cinder_channel_list_rows_set(int rows);                                                           // core/js.cpp
 
 namespace {
@@ -46,7 +51,9 @@ std::atomic<bool> g_failed{false};
 
 constexpr ULONGLONG kTtlMs = 250;   // short: answers change while the list is open (typing)
 
-struct Entry { std::string text; ULONGLONG at = 0; };
+struct Entry { std::string text; ULONGLONG at = 0; uint32_t gen = 0; };
+std::atomic<uint32_t> g_gen{1};   // a new one with each change of the names: what was cached before it is asked again
+DecoRetry g_retry;                // a row that found JS busy after a change
 std::mutex g_mu;
 std::unordered_map<std::string, Entry> g_cache;   // "id:name" -> answer
 
@@ -75,20 +82,23 @@ bool read_arc_str(u64 arc, u64 len, std::string* out) {
 std::string name_for(u64 channel, const std::string& name) {
     std::string key = std::to_string(channel) + ":" + name;
     ULONGLONG now = GetTickCount64();
+    const uint32_t gen = g_gen.load();
     {
         std::lock_guard<std::mutex> lk(g_mu);
         auto it = g_cache.find(key);
-        if (it != g_cache.end() && now - it->second.at < kTtlMs) return it->second.text;
+        if (it != g_cache.end() && it->second.gen == gen && now - it->second.at < kTtlMs) return it->second.text;
     }
     std::string text;
     bool asked = cinder_js_channel_list_name(channel, name, text);
     std::lock_guard<std::mutex> lk(g_mu);
     if (!asked) {   // JS busy: keep the last answer
         auto it = g_cache.find(key);
-        return it != g_cache.end() ? it->second.text : std::string();
+        const bool had = it != g_cache.end();
+        if (g_retry.missed(had ? it->second.gen : 0)) modal_redraw_channels();
+        return had ? it->second.text : std::string();
     }
     if (g_cache.size() >= 2000) g_cache.clear();
-    g_cache[key] = {text, now};
+    g_cache[key] = {text, now, gen};
     return text;
 }
 
@@ -194,8 +204,24 @@ u64 __fastcall item_hook(ARGS8) {
     return r;
 }
 
+// ---- one row, voice or text: which view the list is (phxpatch.py _channel_row)
+using row_t = u64(__fastcall*)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);
+row_t g_row_orig = nullptr;
+size_t g_row_view = 0;
+u64 __fastcall row_hook(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12) {
+    u64 view = 0;   // a WeakEntity starts with its entity's id
+    const u64 weak = g_row_view ? a2 + g_row_view : a1;
+    if (weak >= 0x10000 && read_u64((const uint8_t*)weak, &view) && view) modal_note_channel_list(view);
+    return g_row_orig(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
+}
 
 }  // namespace
+
+// From any thread (core/js.cpp): a plugin's names changed. False: the caller asks for a frame.
+bool channel_list_changed() {
+    g_retry.changed(++g_gen);
+    return modal_redraw_channels();
+}
 
 bool channel_list_install() {
     uint8_t* exe = cinder_exe_base();
@@ -223,5 +249,11 @@ bool channel_list_install() {
         if (si == MH_OK) rows |= 2;
     } else vp_log("channel list: sidebar item builder not found, plugin names on text rows off");
     cinder_channel_list_rows_set(rows);
+    if (rows) {
+        const int64_t view = cinder_field_opt("channel_row_view", -1);
+        if (view >= 0 && view < 0x1000 && cinder_symbol_opt("channel_list_row")) g_row_view = (size_t)view;
+        else { vp_log("channel list: the list's rows not found, changed names show when Phoenix builds a row again"); return true; }
+        if (!cinder_hook("channel_list_row", (void*)&row_hook, (void**)&g_row_orig)) vp_log("channel list: row hook failed");
+    }
     return rows != 0;
 }

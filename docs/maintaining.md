@@ -110,6 +110,16 @@ patcher or bundle change is L3. Changes to the Windows installer download alone 
 Unknown paths get the full set of checks. If a map changes, the report lists the exact Discord builds to try.
 
 Use `test_files` to find the focused tests for each changed level in isolated CI. The list is additive.
+For account and profile changes it includes the session and credit regressions. For changes to the stores
+or JavaScript runtime, compare peak memory and memory still in use after each of ten large synthetic
+sign-ins. Check plugin recovery after a long desktop session on each affected platform.
+The list includes user plugin tests for approval and reload, file imports, editor setup or native code,
+depending on the changed files. For a shared plugin host change, run all four groups. Use each desktop
+test on its isolated runner. Chat button changes include the thread permission cases.
+For Windows updates, the report lists tests for shortcut repair, startup, rollback and the upgrade
+notice according to the files that changed. The separate `Windows installer` group in `test_files`
+does not raise the client level. Check the actual restart in both Replace and Alongside with Discord
+startup on and off, including a switch between modes and a repair after upgrading from 1.0.1.
 The planner does not run tests, replace regular CI or certify a release.
 Pass `--map-indexes OLD NEW` to get a `map_checks` row for each affected build. Check the signature
 and record one live start for each new or changed map. For a withdrawn map check the index and
@@ -160,6 +170,10 @@ The tree and what a client takes from it: [patch-maps.md](patch-maps.md#hosted-m
   - A map older than the one in the tree (`made`) is not copied over it, so the job's `maps/` folder can't undo a rebuild.
   - Maps already in the tree stay, so clients on older Discord builds keep finding theirs; a map in the tree that no longer passes those checks is left out of the index.
   - `index.json` is written last, and `--to` copies the maps first and `index.json` last (rsync when the host has it, else scp), so the server never has an index naming a map it doesn't have. It sends only `index.json` and the maps it lists (so make `--out` a copy of the tree that is online first: a map that isn't in it drops out of the index there), each checked again (sha256 as indexed, signed with the key) into a staging folder first; anything else left in the tree, such as a map `publish` refused, stays behind, and an index that doesn't check stops the upload before anything is sent. Nothing is deployed unless `--to` is given.
+
+**Correcting a Windows map:** never only withdraw a published Windows map that has a mistake. Publish a corrected one that was made again, with a newer `made` time.
+Cinder on Windows keeps using the map it has when that map is gone from the index, and replaces it only with one that [supersedes](patch-maps.md#stale-maps) it.
+It looks for one about every six hours and uses it from Discord's next start. What the corrected map leaves out has to be in its `removed`. Functions that Cinder can't do without can't be taken out like that: if one has no right place in that build, it takes a new version of Cinder.
 
 ## Releasing
 
@@ -229,10 +243,11 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
    `git fetch --tags` and `python tools/version.py --release` there (`--release --linux` for Linux). It prints the number, and says so when that one is out
    already: then don't build. The number also has to be higher than every test build that was handed out
    ([why, and how to set it](#setting-the-version)). On each machine,
-   `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
+   `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names. The Linux bundle's files have the commit's
+   time and fixed modes, so the same built programs and the same commit give the same bytes.
    - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
-     `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or
-     brotli is not frozen into Cinder.exe). The program that starts Cinder.exe is compiled here too, from
+     `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or has another
+     version ([a newer one](#the-packages-of-the-windows-build)), or brotli is not frozen into Cinder.exe). The program that starts Cinder.exe is compiled here too, from
      PyInstaller's source (`installer/starter.py`): the first build downloads that archive and checks its hash;
      without a connection, put it into `installer/out/starter`. Gives `cinder-windows-x86_64.zip`, `cindercore-windows-x86_64.dll` and
      `CinderInstaller-windows-x86_64.exe`.
@@ -451,14 +466,14 @@ there. Only a local folder needs no signature. That is for tests: a dry run or `
 For every release:
 
 1. Make the folder (`tools/release.py`) and test it, as a local folder (`CINDER_ALLOW_LOCAL=1`).
-2. `python install/sign_release.py look OUT/dl` prints the code of the tested folder. It is the SHA-256 of
-   `SHA256SUMS`, so it changes with every file.
+2. `python install/sign_release.py look OUT/dl` prints what the folder is (version, build, systems, and the manifest's files with
+   their SHA-256) and the code of the tested folder. The code is the SHA-256 of `SHA256SUMS`, so it changes with every file.
 3. `python install/sign_release.py sign OUT/dl --tested CODE` checks that nothing changed since, that both
    manifests say the same as the files, and that the installers and the Linux updater in the folder know this
    key. It looks at the release that is online at the same address and stops when this one would take a system away (`--drop SYSTEM` when that is
    meant). On a machine without internet, `--online ../rel/online` reads the copy instead. Only then it asks for the private key, from the clipboard or pasted. It shows and stores nothing of it.
    It has to be an OpenSSH key without a passphrase. Then it signs, and checks both signatures with the public
-   key, with its own code and with OpenSSH. The last line is `ALL GOOD: ...`, or `STOP: ...` with the reason.
+   key, with its own code and with OpenSSH. Right before the key it prints the same as `look`: compare it with what you mean to sign. The last line is `ALL GOOD: ...`, or `STOP: ...` with the reason.
 4. Upload the whole folder with `manifest.json.sig` and `manifest.txt.sig`, and switch it over at once. They are
    not in `SHA256SUMS`, which was there first.
 5. Install and update from the server once before it is announced.
@@ -524,9 +539,23 @@ GitHub has a workflow for it, beside those in [building.md](building.md#tests):
   Windows and on the Linux distributions of `install/tests/distros`, with stand-ins for Discord, and scans the files with Windows Defender.
 
 Nothing that GitHub builds is signed today. Before that ever changes, everything the build downloads has to be pinned by its
-hash: the packages in `installer/requirements-build.txt`, and the packages that the Linux build installs in its containers. The
+hash. The packages of the Windows build are (below). The packages that the Linux build installs in its containers are not yet. The
 images themselves, and with them Rust, are pinned in `runtime/tools/build_linux_release.sh` and `scanner/build_release.sh`, which
 say how to get a newer one.
+
+### The packages of the Windows build
+
+`installer/requirements-build.txt` names every Python package of the build with its exact version and the hashes of its files for
+Windows x64 and Python 3.12 to 3.14. pip refuses any other file, and `installer/build.py` any other version. Look at it before a
+release: a package with a fix for a security problem should go in. For a newer version, change the number and the hashes:
+
+```
+pip download --no-deps --only-binary :all: --platform win_amd64 --python-version 3.12 -d new numpy==<version>
+pip hash new/*.whl
+```
+
+(once for each Python version when the files differ). When pip then says that a package is missing, PyInstaller needs a new one: add
+it to the second part. PyInstaller's version is in `installer/starter.py` too. Build, and run a scan and an install with the result.
 
 ## Milestones and the version
 

@@ -25,6 +25,8 @@ BATCHES = ("gateway", "rest", "Cinder")       # Windows puts its hooks in in the
 PAGES_OFF = ("native pages off", "Cinder pages stay empty")
 # core/rest.cpp and rest_mac.cpp: the log has "ready" once Discord has made its first request itself
 REQUESTS = (("rest: ready",), ("RestAPI off", "REST off", "REST hooks off", "own requests off", "no tokio runtime"))
+# core/inline_icons.cpp: a line of text is what they are drawn with, so it says it again when that hook is off
+PICTURES = (("inline icons: paint_image found",), ("images are left blank",))
 ENTRY = ("hook settings_page_title", "hook settings_category_header", "hook settings_page_visible")
 
 
@@ -35,7 +37,8 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
-# "emojimenu", "voicerows", "wake" and "parts" are only here: a map without them can still be signed, but a test should see that they're off.
+# "emojimenu", "voicerows", "wake", "parts" and "pictures" are only here: a map without them can still be signed, but a test should see that
+# they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -49,12 +52,13 @@ LINES = {
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (hooks("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")
                  + ("inline icons: paint_svg found",), ("icons in text are left blank", "icons and images in text off")),
-        "menu": (("hook message_menu_collect|hook message_menu_next",), ("plugin menu items off", "menu patches off")),
+        "menu": (("hook message_menu_collect|hook message_menu_collect_direct|hook message_menu_next",), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
         "notices": (("notice: ready",), ("notices fall back to notifications",)),
         "requests": REQUESTS,
         "emojimenu": (("menus: emoji menu: ready",), ("no plugin items in the emoji menu",)),
         "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
+        "pictures": (PICTURES[0], PICTURES[1] + ("icons and images in text off",)),
     },
     "linux": {
         "gateway": (hooks("gateway_utf8", "ws_buffer_frame_a", "ws_buffer_frame_b") + ("hooks: Discord's session is hooked before ",),
@@ -65,9 +69,10 @@ LINES = {
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (("inline icons: paint_line hook ",), ("icons in text are left blank",)),
         "modals": (("modal: ready",), ("modals off",)),
-        "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
+        "menu": (("hook message_menu_entry_item", "hook message_menu_collect|hook message_menu_collect_direct"), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
         "requests": REQUESTS,
+        "pictures": PICTURES,
         "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
         # what core/features.h says of every part, also of those that no line above is about
         "parts": (("features: every part that Cinder has for this platform is in",), ("features: not in this version of Discord: ",)),
@@ -90,7 +95,7 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
          "voicerows": "Plugin names on voice channels", "wake": "Toasts and changes at once while Discord is idle",
-         "parts": "Everything else that plugins use"}
+         "parts": "Everything else that plugins use", "pictures": "Pictures in plugins' parts"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.
 IN_GROUPS = {"win": {
@@ -107,7 +112,8 @@ STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name 
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
   1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
   2. The bottom of the settings list: does Cinder's version stand there?
-  3. A server with PlatformIndicators on: are there icons, not words, next to the names?"""
+  3. A server with PlatformIndicators on: are there icons, not words, next to the names?
+  4. "Server Info" in a server's menu (ServerInfo): are there the server's icon and people's pictures, in their colours?"""
 
 
 def last_start(text, platform):

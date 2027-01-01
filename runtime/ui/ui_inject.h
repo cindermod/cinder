@@ -11,6 +11,8 @@ void ui_inject_set(const std::string& slot, const std::string& json);
 void ui_inject_hover_end();
 // Clicks on plugin elements: (click id, button 0 left / 2 right).
 void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
+// The keys held now, asked during a click: 1 ctrl, 2 shift, 4 alt, 8 the Windows key. Always 0 on macOS.
+int ui_inject_held_mods();
 // From a message row's render (ui/click_actions.cpp): the slot "message:<id>" below the row.
 void ui_inject_message(void* sret, uint64_t message_id);
 // From a DM row's render (ui/dm_row.cpp): the slot "dm-top:<channel id>" above the row.
@@ -26,15 +28,18 @@ const char* ui_inject_current_site();
 bool ui_inject_tip_host();
 // The open message box's text, as of the last time the chat bar was built ("" before that).
 std::string ui_inject_draft();
+std::string ui_inject_draft_in(uint64_t channel);   // that of the chat with this channel open, if two are
+bool ui_inject_chat_unsure();                      // a press was in one of two chats, and not certain in which
 // Adds text at the end of the open message box (applied on the UI thread at the next chat bar
 // build, within 2 s or not at all).
 bool ui_inject_can_write_draft();
-void ui_inject_append_draft(const std::string& text);
+bool ui_inject_append_draft(const std::string& text, const std::string& expected_channel);
 // Replaces the open message box's text with `text` if it still holds `expected` (the next frame).
-void ui_inject_replace_draft(const std::string& expected, const std::string& text);
+bool ui_inject_replace_draft(const std::string& expected, const std::string& text, const std::string& expected_channel);
 // Called (from the UI thread) when the message box becomes empty or stops being empty.
 void ui_inject_set_draft_listener(void (*fn)(bool empty));
 // Called (UI thread) when the channel of the open chat pane changes, as the chat bar is built; never
 // with 0. Phoenix opens a channel from its cache without any request Cinder could see, so this is
-// how SelectedChannelStore knows it.
-void ui_inject_set_channel_listener(void (*fn)(uint64_t channel));
+// how SelectedChannelStore knows it. With a thread beside its channel: when the pane in use changes
+// (ui/chat_panes.h). pointed: somebody only points at something of Cinder's in that pane.
+void ui_inject_set_channel_listener(void (*fn)(uint64_t channel, bool pointed));

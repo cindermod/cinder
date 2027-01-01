@@ -5,16 +5,23 @@
 pub mod access;
 pub mod clicks;
 pub mod clipboard;
+pub mod compared;
+pub mod compared_calls;
 pub mod footer;
+pub mod gate;
 pub mod gateway;
+pub mod layout;
 pub mod links;
 pub mod menus;
+pub mod message_top;
 pub mod misc;
 pub mod modal;
 pub mod native;
 pub mod navigation;
 pub mod navmenus;
 pub mod net;
+pub mod pages;
+pub mod quads;
 pub mod panics;
 pub mod pictures;
 pub mod rail;
@@ -23,6 +30,7 @@ pub mod settings;
 pub mod sites;
 pub mod tasks;
 pub mod text;
+pub mod theme_media;
 pub mod themes;
 pub mod toast;
 pub mod util;
@@ -133,6 +141,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ui_child_switch", "native", native::symbol),
     ("message_menu_entry_item", "menus", menus::symbol),
     ("message_menu_collect", "menus", menus::symbol),
+    ("message_menu_collect_direct", "menus", menus::symbol),   // since 2.0.102221, in place of message_menu_collect
     ("menu_user_build", "navmenus", navmenus::symbol),
     ("menu_user_collect", "navmenus", navmenus::symbol),
     ("menu_user_kind_build", "navmenus", navmenus::symbol),
@@ -158,6 +167,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("menu_chain_set_click", "navmenus", navmenus::symbol),
     ("menu_chain_push", "navmenus", navmenus::symbol),
     ("menu_chain_alloc", "navmenus", navmenus::symbol),
+    ("menu_emoji_open", "navmenus", navmenus::symbol),     // since 2.0.101989
+    ("menu_emoji_click", "navmenus", navmenus::symbol),
     ("toast_show", "toast", toast::symbol),
     ("ui_task_post", "tasks", tasks::symbol),
     ("app_update_end", "tasks", tasks::symbol),
@@ -174,9 +185,43 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("settings_page_subnav", "settings", settings::symbol),
     ("a11y_node_set", "access", access::symbol),
     ("rail_render", "rail", rail::symbol),
+    ("rail_render_direct", "rail", rail::symbol),          // since 2.0.102305, in place of rail_render
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("deep_link_open", "clipboard", links::symbol),
+    ("gateway_ws_next", "gateway", gateway::symbol),
+    ("context_menu_open", "navmenus", modal::symbol),      // the role menu's opener names the slot
+    ("settings_body", "pages", pages::symbol),
+    ("settings_body_background", "pages", pages::symbol),
+    ("chat_column", "pages", pages::symbol),
+    ("chat_column_background", "pages", pages::symbol),
+    ("friends_page", "pages", pages::symbol),
+    ("asset_embedded_get", "pages", pages::symbol),
+    ("paint_quad", "pages", quads::symbol),
+    ("voice_sound_play", "theme_media", theme_media::symbol),
+    ("voice_sound_loop", "theme_media", theme_media::symbol),
+    ("boost_peek_lottie", "theme_media", theme_media::symbol),
+    ("boost_row_lottie", "theme_media", theme_media::symbol),
+    ("tray_icon_load", "theme_media", theme_media::symbol),
+    ("tile_paint", "theme_media", theme_media::symbol),
+    ("tile_paint_5", "theme_media", theme_media::symbol),
+    ("app_access_answer", "gate", gate::symbol),
+    ("msg_text_build", "message_top", message_top::symbol),
+    ("ui_node_new_node", "message_top", message_top::symbol),
+    ("ui_node_add_cached", "message_top", message_top::symbol),
+    ("ui_node_keyed_element", "message_top", message_top::symbol),
+    ("spoiler_is_open", "compared", compared::symbol),
+    ("pending_friends_row", "compared", compared::symbol),
+    ("pending_home_total", "compared", compared::symbol),
+    ("message_requests_count", "compared", compared::symbol),
+    ("message_requests_badge_ret", "compared", compared::symbol),
+    ("forum_default_layout", "compared", compared::symbol),
+    ("forum_default_sort", "compared", compared::symbol),
+    ("voice_call_idle_check", "compared_calls", compared_calls::symbol),
+    ("ringtone_secret_roll", "compared_calls", compared_calls::symbol),
+    ("sound_play", "compared_calls", compared_calls::symbol),
+    ("sound_send", "compared_calls", compared_calls::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -198,14 +243,23 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     // cinder-scan only (LINUX_RUST_ONLY_FIELDS), after the Python scan's fields
     (menus::fields, Some("menus")),           // menu_ctx_message
     (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
+    // Only where the layout is none the runtime knows by its size (2.0.102221):
+    (navmenus::item_fields, Some("navmenus")),     // menu_item_label, _id, _icon, _icon_2, _disabled, _danger
+    (navmenus::record_fields, Some("navmenus")),   // menu_record_label, _id, _disabled, _danger, _icon, _icon_2
+    (navmenus::chain_fields, Some("navmenus")),    // menu_chain_item, _slot, _menu, _icon_2
     (clicks::row_fields, Some("menus")),      // row_message_id
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (pictures::fields, Some("native")),       // render_image_shift
     (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
     (rail::fields, Some("rail")),             // rail_list
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
+    (gateway::fields, Some("gateway")),       // ws_message_tag
+    (theme_media::fields, Some("theme_media")),   // voice_sound_bytes
+    (misc::view_stack, None),                 // window_view_stack
+    (message_top::fields, Some("message_top")), // content_props_message_id
 ];
 
 pub struct Found {
@@ -227,6 +281,15 @@ pub enum Progress<'a> {
     Look(usize, usize, &'a str),
     /// Found a symbol (when its finder ends, so not in Look's order).
     Hit(&'a str, u64),
+}
+
+/// A field that Cinder can do without (cinder_symbols.LINUX_EXTRA_FIELDS): when its finder fails, the scan says so under
+/// the field's own name and goes on, and the map is made without it. Any other field finder that fails stops the map.
+pub fn extra(s: &Scan, field: &str, f: impl FnOnce(&Scan) -> R<i64>) -> R<Fields> {
+    Ok(match guarded(field, || f(s)) {
+        Ok(v) => vec![(field.into(), v)],
+        Err(Miss::Absent(m) | Miss::Error(m)) => { s.note(field, &m); vec![] }
+    })
 }
 
 /// Runs one finder. A panic (a bug in a finder, or a build shaped in a way it never expected)
@@ -485,6 +548,22 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn a_field_cinder_can_do_without_fails_alone() {
+        let img = crate::image::Elf::open(std::env::current_exe().unwrap().to_str().unwrap(), 1).unwrap();   // (any program does)
+        let s = Scan::new(&img);
+        assert_eq!(extra(&s, "a", |_| Ok(0)).ok().unwrap(), vec![("a".to_string(), 0)]);
+        std::panic::set_hook(Box::new(|_| {}));
+        for f in [(|_| Err(Miss::Error("two places".into()))) as fn(&Scan) -> R<i64>, |_| Err(Miss::Absent("gone".into())), |_| panic!("bug")] {
+            assert!(extra(&s, "b", f).ok().unwrap().is_empty());
+        }
+        let _ = std::panic::take_hook();
+        let notes = s.notes();
+        assert!(notes.len() == 3 && notes.iter().all(|(n, _)| n == "b"), "{notes:?}");
+        assert!(["two places", "gone", "internal error in cinder-scan: bug"].iter().all(|w| notes.iter().any(|(_, m)| m.contains(w))), "{notes:?}");
+    }
+
+    #[test]
     fn a_panicking_finder_becomes_its_error() {
         std::panic::set_hook(Box::new(|_| {}));
         let r: R<u64> = guarded("ui_div", || { let v: Vec<u64> = Vec::new(); Ok(v[3]) });
@@ -553,11 +632,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_174() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 174);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 174);
     }
 }

@@ -12,7 +12,8 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
   OUT/<version>/manifest.json            the same manifest, kept for the page's older versions
   OUT/SHA256SUMS                         sha256 of every file in OUT, for people checking by hand
   OUT/cinder-setup_<version>_all.deb     the no-terminal installer for Debian/Ubuntu (linux-pkg/make_deb.py):
-                                         a "Cinder" menu entry that runs install.sh --window
+                                         a "Cinder" menu entry that runs install.sh --window. It is in the manifest
+                                         (role "setup") for the people who check it: no installer or update reads it
   OUT/<version>/<asset>                  the release's files
 
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
@@ -39,7 +40,7 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
+import argparse, datetime, gzip, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -94,6 +95,31 @@ def cinder_version():
     short = subprocess.run([sys.executable, tool], capture_output=True, text=True, check=True).stdout.strip()
     full = subprocess.run([sys.executable, tool, "--full"], capture_output=True, text=True, check=True).stdout.strip()
     return short, full
+
+
+def commit_time():
+    """When this checkout's commit was made, 0 without git. The files of the Linux bundle have this time: the same for
+    everybody who builds the commit, and another one in the next release (an installed libcinder.so is known by its
+    size, time and place: linux.py stamp)."""
+    try:
+        r = subprocess.run(["git", "-C", REPO, "log", "-1", "--format=%ct"], capture_output=True, text=True)
+    except OSError:
+        return 0
+    return int(r.stdout) if r.returncode == 0 and r.stdout.strip() else 0
+
+
+def write_bundle(path, entries, when):
+    """A .tar.gz of entries: (name, mode, bytes or the path of a file). It has nothing of the machine it is made on
+    (user, modes, times), so the same files give the same bytes."""
+    with open(path, "wb") as f, gzip.GzipFile(filename="", fileobj=f, mode="wb", mtime=when) as z, \
+            tarfile.open(fileobj=z, mode="w") as t:
+        for name, mode, data in entries:
+            if isinstance(data, str):
+                with open(data, "rb") as source:
+                    data = source.read()
+            info = tarfile.TarInfo(name)     # (no user: the numbers are 0 and the names empty)
+            info.size, info.mode, info.mtime = len(data), mode, when
+            t.addfile(info, io.BytesIO(data))
 
 
 def classify(name):
@@ -308,27 +334,14 @@ def collect(dist):
         if source and mapplatforms.built_from(scan) != source:
             raise SystemExit(f"{scan} was built from other source than scanner/ has now: build it again with scanner/build_release.sh")
 
-        def nobodys(ti, mode=None):   # (else the release says which user built it)
-            ti.uid = ti.gid = 0
-            ti.uname = ti.gname = ""
-            ti.mode = mode or ti.mode
-            return ti
-
-        with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
-            t.add(so, "libcinder.so", filter=nobodys)
-            # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
-            # needs it, but a bundle unpacked by hand should run as it is.
-            t.add(scan, "cinder-scan", filter=lambda ti: nobodys(ti, 0o755))
-            # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
-            for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-                t.add(os.path.join(REPO, doc), doc, filter=nobodys)
-            for name, path in linux_patcher().items():
-                t.add(path, name, filter=nobodys)
-            data = (full + "\n").encode()
-            info = tarfile.TarInfo("VERSION")
-            info.size = len(data)
-            info.mode = 0o644
-            t.addfile(info, io.BytesIO(data))
+        # cinder-scan is 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
+        # needs it, but a bundle unpacked by hand should run as it is. Its Capstone (BSD) wants its notice with the
+        # binary; the rest come along.
+        write_bundle(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), [
+            ("libcinder.so", 0o755, library), ("cinder-scan", 0o755, scan),
+            *((doc, 0o644, os.path.join(REPO, doc)) for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md")),
+            *((name, 0o644, path) for name, path in linux_patcher().items()),
+            ("VERSION", 0o644, (full + "\n").encode())], commit_time())
         note("cinder-linux-x86_64.tar.gz")
         shutil.copy2(so + ".debug", os.path.join(dist, DEBUG_FILE))
         note(DEBUG_FILE)
@@ -379,6 +392,13 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         write_script(os.path.join(HERE, name), dst)
         files.append({"name": name, "os": "any", "arch": "any", "role": "script", "size": os.path.getsize(dst),
                       "sha256": sha256_file(dst), "url": name})
+    bundles = [f["arch"] for f in files if f["role"] == "bundle"]
+    if bundles:     # one package, at the top of out: its name has the version. It is listed with x86_64 when there is one
+        sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
+        import make_deb
+        deb = make_deb.build(version, out)
+        files.append({"name": os.path.basename(deb), "os": "linux", "arch": max(bundles), "role": "setup", "size": os.path.getsize(deb),
+                      "sha256": sha256_file(deb), "url": os.path.basename(deb)})
     have = {f"{f['os']}-{f['arch']}" for f in files if f["os"] != "any"}
     manifest = {
         "schema": 1,
@@ -404,10 +424,6 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         f.write("\n")
     with open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(manifest_text(manifest))
-    if "linux-x86_64" in have or "linux-aarch64" in have:
-        sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
-        import make_deb
-        make_deb.build(version, out)
     if flat:
         dl_page.write_sums(out)
     else:

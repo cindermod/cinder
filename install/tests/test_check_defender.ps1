@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot 'check_defender.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: check_defender.ps1 doesn't parse: $($err[0])"; exit 1 }
-foreach ($name in 'Test-Live', 'Wait-Live', 'Get-Blocker', 'Test-DetectionPath', 'Get-Verdict') {
+foreach ($name in 'Test-Live', 'Wait-Live', 'Get-Blocker', 'Test-DetectionPath', 'Get-ScanFindings', 'Get-Verdict') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: check_defender.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -49,6 +49,25 @@ $proofPath = 'X:\mock\sample.com'
 Check 'confirmed detection for this sample' (Test-DetectionPath @{ Resources = @("file:_$proofPath") } $proofPath) 'True'
 Check 'similar file name is unrelated' (Test-DetectionPath @{ Resources = @("file:_$proofPath.bak") } $proofPath) 'False'
 Check 'write error without a detection proves nothing' (Test-DetectionPath @{ Resources = @() } $proofPath) 'False'
+Check 'something packed in the file' (Test-DetectionPath @{ Resources = @('file:X:\mock\a.zip->b.exe') } 'X:\mock\a.zip') 'True'
+Check 'something packed in another file' (Test-DetectionPath @{ Resources = @('file:X:\mock\a.zip.zip->b.exe') } 'X:\mock\a.zip') 'False'
+# What MpCmdRun printed on GitHub on 2027-01-01, and nothing of it was in Get-MpThreatDetection
+$printed = @('Scan starting...', 'Scan finished.', 'Scanning D:\a\_temp\proof\sample.com found 1 threats.', '',
+    '<===========================LIST OF DETECTED THREATS==========================>',
+    '----------------------------- Threat information ------------------------------',
+    'Threat                  : Virus:DOS/EICAR_Test_File', 'Resources               : 1 total',
+    '    file                : D:\a\_temp\proof\sample.com',
+    '-------------------------------------------------------------------------------')
+$hits = @(Get-ScanFindings $printed)
+Check 'the finding in the printed list' "$($hits.Count) $($hits[0].Threat) $($hits[0].Resources)" '1 Virus:DOS/EICAR_Test_File file:D:\a\_temp\proof\sample.com'
+Check '... is a detection of that file' (Test-DetectionPath $hits[0] 'D:\a\_temp\proof\sample.com') 'True'
+Check '... and of no other' (Test-DetectionPath $hits[0] 'D:\a\_temp\proof\other.com') 'False'
+$two = @(Get-ScanFindings ($printed + @('Threat                  : Trojan:Win32/Mock', 'Resources               : 2 total',
+    '    containerfile       : X:\mock\a b.zip', '    file                : X:\mock\a b.zip->b.exe')))
+Check 'two threats, one in an archive with a space in its name' (($two | ForEach-Object { "$($_.Threat) $($_.Resources)" }) -join '; ') 'Virus:DOS/EICAR_Test_File file:D:\a\_temp\proof\sample.com; Trojan:Win32/Mock containerfile:X:\mock\a b.zip; Trojan:Win32/Mock file:X:\mock\a b.zip->b.exe'
+foreach ($none in @('Scan starting...', 'Scan finished.', 'Scanning X:\mock found no threats.'), @(), @('CmdTool: Failed with hr = 0x80508023. Check C:\mock\MpCmdRun.log for more information')) {
+    Check "no finding in: $($none -join ' ')" @(Get-ScanFindings $none).Count 0
+}
 foreach ($live in $true, $false) {
     Check 'ambiguous scan code' ((Say 2 0 0 $live) -like '3 NOT RUN:*') 'True'
     Check 'missing file without detection' ((Say 0 1 0 $live) -like '3 NOT RUN:*') 'True'

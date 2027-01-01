@@ -54,6 +54,7 @@ export default function Directory({ records, said, date }: { records: Plugin[]; 
   const site = useSite();
   const hidden = new Set<string>(site.hiddenPlugins);
   const notes: Record<string, string> = site.pluginNotes;
+  const describe = (name: Plugin[number], fallback: Plugin[number]) => notes[String(name)] || fallback;
   const [query, search] = useState('');
   const [system, setSystem] = useState(0);
   const [rating, setRating] = useState('');
@@ -66,7 +67,12 @@ export default function Directory({ records, said, date }: { records: Plugin[]; 
     ([name, description, states, authors]) =>
       !hidden.has(String(name)) &&
       (!rating || states[system] === rating) &&
-      [name, spelled(String(name)), description, ...credits(String(name), authors as string[]).map((a) => a.name)]
+      [
+        name,
+        spelled(String(name)),
+        describe(name, description),
+        ...credits(String(name), authors as string[]).map((a) => a.name),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -144,7 +150,7 @@ export default function Directory({ records, said, date }: { records: Plugin[]; 
                 {name}
                 {spelled(String(name)) !== name && <span> {spelled(String(name))}</span>}
               </h2>
-              <p>{notes[String(name)] || description}</p>
+              <p>{describe(name, description)}</p>
               <Authors list={credits(String(name), authors as string[])} loading={site.authors === 'loading'} />
               <Notes list={notesFor(said[String(name)], privacy) as [string, string[]][]} />
             </div>

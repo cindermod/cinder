@@ -23,6 +23,7 @@
 // paint_line hook sees every line with its text and the same runs, and asks render_line_runs for the
 // runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them. It also tells
 // which lines belong to a deleted message, so what has no mark turns red there too (redden_row).
+#include "core/counter_color.h"
 #include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/word_mark.h"
@@ -184,31 +185,8 @@ bool recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
 // (core/header_color.h) gets the colour plugins give it.
 volatile LONG g_headers = 0, g_header_colors = 0;
 thread_local header_color::Row g_row;
-bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const header_color::Place* at) {
-    if (!runs || nruns == 0 || nruns > 4) { g_row.other(); return false; }
-    float* first = (float*)(runs + kRunColor);
-    if (g_row.painted((const char*)t, n, first, at, [](const char* name, size_t len) { return role_colors_name("roleHeader", name, len) > 0; })) {
-        uint32_t rgba = header_color::rgba_of(first);
-        std::string tokens = themes_header_color(rgba);
-        if (InterlockedIncrement(&g_header_colors) <= 6) vp_log("render: role headers have the colour #%06x (%s)", rgba >> 8, tokens.c_str());
-    }
-    if (header_color::count((const char*)t, n)) {
-        // Linux: a header's name is only coloured where one was seen. This one was painted before that was known.
-        const header_color::Place* seen = g_row.header();
-        if (seen && seen->any_line && header_color::add_column(seen->x)) native_page_request_redraw();
-        return false;
-    }
-    // Phoenix paints the name and the " — N" count as separate texts; "Name — N" in one text is
-    // matched too. JS only answers for names of the open server's hoisted roles.
-    size_t dash = n;
-    for (size_t i = 1; i + 5 <= n; i++)
-        if (t[i] == ' ' && t[i + 1] == 0xE2 && t[i + 2] == 0x80 && t[i + 3] == 0x94 && t[i + 4] == ' ') { dash = i; break; }
-    if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return false;   // "Name — 12"
-    if (t[0] == ' ' || memchr(t, '\n', dash)) return false;
-    if (!header_color::is(first, at)) return false;
-    int32_t rgb = role_colors_name("roleHeader", (const char*)t, dash);
-    if (rgb <= 0) return false;
-    header_color::confirm(first);
+thread_local int32_t g_header_rgb = -1;   // the role's colour, if the last text was a header's name that has it: for its count
+void tint_runs(uint8_t* runs, size_t nruns, int32_t rgb) {
     float h, sat, l;
     rgb_to_hsl(rgb, &h, &sat, &l);
     for (size_t i = 0; i < nruns; i++) {
@@ -221,7 +199,66 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, con
             c[0] = h; c[1] = sat; c[2] = l;
         }
     }
+}
+// Whether the colour (h s l) is rgb: a text that was coloured in an earlier frame and laid out only once.
+bool has_color(const float* c, int32_t rgb) {
+    float own[3];
+    mention_color::to_rgb(c, own);
+    return mention_color::same(own, (uint32_t)rgb << 8 | 0xff);
+}
+bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const header_color::Place* at) {
+    const int32_t named = g_header_rgb;
+    g_header_rgb = -1;
+    if (!runs || nruns == 0 || nruns > 4) { g_row.other(); return false; }
+    float* first = (float*)(runs + kRunColor);
+    const bool after_name = g_row.beside(at);
+    if (g_row.painted((const char*)t, n, first, at, [&](const char* name, size_t len) {
+            const int32_t rgb = role_colors_name("roleHeader", name, len);
+            return rgb > 0 && !has_color(first, rgb);   // the role's colour, put there before, is not the headers'
+        })) {
+        uint32_t rgba = header_color::rgba_of(first);
+        std::string tokens = themes_header_color(rgba);
+        if (InterlockedIncrement(&g_header_colors) <= 6) vp_log("render: role headers have the colour #%06x (%s)", rgba >> 8, tokens.c_str());
+    }
+    if (header_color::count((const char*)t, n)) {
+        // Linux: a header's name is only coloured where one was seen. This one was painted before that was known.
+        const header_color::Place* seen = g_row.header();
+        if (seen && seen->any_line && header_color::add_column(seen->x)) native_page_request_redraw();
+        if (named <= 0 || !after_name || !header_color::known(first)) return false;
+        tint_runs(runs, nruns, named);   // as Vencord, which colours the whole header
+        return true;
+    }
+    // Phoenix paints the name and the " — N" count as separate texts; "Name — N" in one text is
+    // matched too. JS only answers for names of the open server's hoisted roles.
+    size_t dash = n;
+    for (size_t i = 1; i + 5 <= n; i++)
+        if (t[i] == ' ' && t[i + 1] == 0xE2 && t[i + 2] == 0x80 && t[i + 3] == 0x94 && t[i + 4] == ' ') { dash = i; break; }
+    if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return false;   // "Name — 12"
+    if (t[0] == ' ' || memchr(t, '\n', dash)) return false;
+    const bool grey = header_color::is(first, at);
+    if (!grey && !at) return false;
+    int32_t rgb = role_colors_name("roleHeader", (const char*)t, dash);
+    if (rgb <= 0) return false;
+    if (!grey) {
+        if (has_color(first, rgb)) g_header_rgb = rgb;   // coloured before; its count may be laid out anew
+        return false;
+    }
+    g_header_rgb = rgb;
+    header_color::confirm(first);
+    tint_runs(runs, nruns, rgb);
     if (InterlockedIncrement(&g_headers) <= 2) vp_log("render: role header coloured (%06x, %s)", rgb, at ? "place known" : "no place");
+    return true;
+}
+
+// CharacterCounter's number. The texts of messages have no place here, so one that reads the same keeps its colour.
+bool recolor_counter(uint8_t* runs, size_t nruns) {
+    int32_t rgb = counter_color::shown().rgb;
+    uint32_t muted;
+    if (rgb == counter_color::kMuted) {
+        if (!themes_colour("text-muted", &muted) || !(muted & 255)) return false;
+        rgb = (int32_t)(muted >> 8);
+    }
+    for (size_t i = 0; i < nruns; i++) color_run(runs + i * kRunSize, rgb);
     return true;
 }
 
@@ -229,8 +266,9 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, con
 // part of a message or whose place isn't known.
 bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const header_color::Place* at) {
     if (!runs || !nruns || nruns > 4096 || n > (1u << 20)) return false;
+    if (at && counter_color::is(t, n)) { g_row.other(); return recolor_counter(runs, nruns); }
     bool changed = false;
-    if (n > 100 || (n && t[0] == '@')) g_row.other();
+    if (n > 100 || (n && t[0] == '@')) { g_row.other(); g_header_rgb = -1; }
     if (n >= 12 && n <= kTypingMax && !memcmp(t + n - 9, "typing...", 9)) changed = role_colors_names() && recolor_typing(t, n, runs, nruns);
     else if (n >= 2 && n <= 100 && t[0] == '@') changed = role_colors_names() && recolor_mention(t, n, runs, nruns);
     else if (n >= 1 && n <= 100) changed = role_colors_names() && recolor_header(t, n, runs, nruns, at);

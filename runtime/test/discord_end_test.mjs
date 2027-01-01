@@ -64,6 +64,7 @@ check("Update now", [calls, !!currentNotice(), !!stored], [["get", "get"], false
 tellEnd(info({ getting: true }), NOW(3.9));
 tellEnd(info({ ready: "2.0.9" }), NOW(3.9));
 check("and then: ready", shown.at(-1), [soon + " The new version is ready. It opens the next time you start Discord.", "Restart now"]);
+check("a Windows notification doesn't promise a restart", currentNotice().notificationButton, "OK");
 currentNotice().onNotificationClick();
 check("a click on a Windows notification doesn't close Discord", calls, ["get", "get"]);
 stopEnd();

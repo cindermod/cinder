@@ -32,7 +32,8 @@ static std::string changed(Write&& write) {
 static bool cdn(const std::string& s) { return cdn_picture(s.data(), s.size()); }
 
 int main() {
-    CHECK(layout(kAvatars, 0x180) && layout(kAvatars, 0x1c0) && layout(kNames, 0x110) && layout(kNames, 0x118));
+    CHECK(layout(kAvatars, 0x180) && layout(kAvatars, 0x1c0) && layout(kNames, 0x110) && layout(kNames, 0x118) && layout(kAvatars, 0x1c8) && layout(kNames, 0x10118));
+    CHECK(layout(kNames, 0x118)->font == 0x111 && layout(kNames, 0x10118)->font == 0x113);   // two layouts of one size
     for (int64_t size : {(int64_t)0, (int64_t)-1, (int64_t)0x178, (int64_t)0x188, (int64_t)0x120, INT64_MIN}) CHECK(!layout(kAvatars, size) && !layout(kNames, size));
 
     CHECK(avatar_scale(16) == 0 && avatar_scale(40) == 4 && avatar_scale(56) == 7 && avatar_scale(152) == 12);
@@ -66,9 +67,9 @@ int main() {
         memset(a, 0xcc, sizeof a);
         fill_avatar(a, l, id, 7, face, &deco, &moving);
         CHECK(!memcmp(a, &face, 0x20) && !memcmp(a + 0x20, &deco, 0x20) && !memcmp(a + 0x40, &moving, 0x20) && a[0x60] == 1 && a[l.scale] == 7 && !memcmp(a + l.id, &id, sizeof id));
-        CHECK(changed([&](uint8_t* to) { fill_avatar(to, l, id, 7, face, &deco, &moving); }) == (l.size == 0x180 ? "0+61 70+28 17b+1" : "0+61 98+28 1bb+1") && l.scale < l.size && l.size <= kMost);
+        CHECK(changed([&](uint8_t* to) { fill_avatar(to, l, id, 7, face, &deco, &moving); }) == (l.size == 0x180 ? "0+61 70+28 17b+1" : l.size == 0x1c0 ? "0+61 98+28 1bb+1" : "0+61 a0+28 1c3+1") && l.scale < l.size && l.size <= kMost);
         // A moving decoration without a still one is none
-        CHECK(changed([&](uint8_t* to) { fill_avatar(to, l, id, 0, face, nullptr, &moving); }) == (l.size == 0x180 ? "0+20 70+28 17b+1" : "0+20 98+28 1bb+1"));
+        CHECK(changed([&](uint8_t* to) { fill_avatar(to, l, id, 0, face, nullptr, &moving); }) == (l.size == 0x180 ? "0+20 70+28 17b+1" : l.size == 0x1c0 ? "0+20 98+28 1bb+1" : "0+20 a0+28 1c3+1"));
     }
     CHECK(arc[0] == 1 && arc[1] == 1 && arc[2] == 1);   // the references are the caller's work
 
@@ -85,10 +86,11 @@ int main() {
         CHECK(size == 18 && line == 23 && d[0x70] == 1 && d[0x78] == 1);
         CHECK(d[l.weight] == 1 && d[l.weight + 2] == (700 & 255) && d[l.weight + 3] == 700 >> 8);
         CHECK(d[l.loops] == 1 && d[l.animate] == 2 && d[l.effect] == 1 && d[l.font] == 6);
-        CHECK(changed([&](uint8_t* to) { fill_name(to, l, colors, 2, 1, 6, true, 18, 23, 700); }) == (l.size == 0x110 ? "10+18 70+10 f4+4 100+1 107+3" : "10+18 70+10 fc+4 108+1 10f+3") && l.font < l.size && l.size <= kMost);
+        CHECK(changed([&](uint8_t* to) { fill_name(to, l, colors, 2, 1, 6, true, 18, 23, 700); }) == (l.size == 0x110 ? "10+18 70+10 f4+4 100+1 107+3" : l.size == 0x118 ? "10+18 70+10 fc+4 108+1 10f+3" : "10+18 70+10 fc+4 108+1 110+1 112+2")
+              && l.font < (l.size & 0xffff) && (l.size & 0xffff) <= kMost);
         memset(d, 0xcc, sizeof d);
         fill_name(d, l, nullptr, 0, 0, 0, false, 16, 20, 0);   // no colours, no weight: the constructor's own stay
-        CHECK(changed([&](uint8_t* to) { fill_name(to, l, nullptr, 0, 0, 0, false, 16, 20, 0); }) == (l.size == 0x110 ? "70+10 100+1 107+3" : "70+10 108+1 10f+3") && d[l.animate] == 1);
+        CHECK(changed([&](uint8_t* to) { fill_name(to, l, nullptr, 0, 0, 0, false, 16, 20, 0); }) == (l.size == 0x110 ? "70+10 100+1 107+3" : l.size == 0x118 ? "70+10 108+1 10f+3" : "70+10 108+1 110+1 112+2") && d[l.animate] == 1);
     }
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;

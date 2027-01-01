@@ -14,7 +14,7 @@
 // undone. A listener that returns { cancel: true } stops the message: the listeners after it aren't
 // asked, and it isn't sent. Where the host can stop a request
 // (__cinder.host.full()) it stops it; the desktop core can't, so there js/cinder.js refuses it: the
-// body becomes "{}", which Discord turns down, so Phoenix shows the message as failed and nothing of
+// body becomes "{}" (on Windows no request is made then, elsewhere Discord turns it down), so Phoenix shows the message as failed and nothing of
 // it leaves (C.protectFailed, httpStep). At Enter the desktop core keeps it in the box (preSend).
 // A listener that fails or runs out of time only loses its own changes: what the listeners before it
 // changed stays (on a phone, the body after each finished listener is handed to js/cinder.js
@@ -263,14 +263,14 @@ const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft,
 // "nothing" that doesn't clear the box: the text, attachments and reply bar stay).
 // One run: the listeners run at Enter in their order (protecting ones first) until one needs what
 // only the request knows (the reply target options.messageReference, the stickers
-// options.stickerIds, props.hasAttachments / hasStickers) or is an ordinary one that answers later
+// options.stickerIds, props.hasStickers, and props.hasAttachments where the core can't tell) or is an ordinary one that answers later
 // (a promise: Translate): that one and the rest run on the request, as everywhere else, with what
 // the ones at Enter changed already in the body (enterSend, the first handler of all).
 // This runs on Phoenix's UI thread, so it never waits long: a protecting listener that answers
 // later gets ENTER_WAIT_MS. Not there by then, the message stays in the box and the run goes on in
 // the background (one per channel); when it is through, a toast asks to press Enter again, and that
 // Enter (the same text in the same channel) sends it with what the run did. It doesn't send by
-// itself: the hook sees only the text, not the attachments or the reply target, and it can send
+// itself: the hook sees only the text and whether there are files, not the reply target, and it can send
 // only from inside Phoenix's own Enter. Failed, or not through PROTECT_MS after Enter: the toast
 // that it wasn't sent, and the text stays.
 // Text that starts with "/" may be a command of Discord or a bot, which only Phoenix knows: at Enter
@@ -305,8 +305,8 @@ const settleFor = (v, ms, o) => C.waitHere(v, ms, [o], 10);
 // once it finished (keep), as on the request (run above). A listener counts only in the start of
 // its plugin it was called in: switched off while it works, it is left out however that ends;
 // switched on again meanwhile, it runs once more (once). run.ran: listener -> the start it ran in.
-function newRun(text, channelId) {
-    const run = { channelId, typed: text, ran: new Map(), steps: [], rerun: new Set(), carry: null, state: "", entry: null, began: nowMs(), deadline: nowMs() + PROTECT_MS };
+function newRun(text, channelId, files) {
+    const run = { channelId, typed: text, files, ran: new Map(), steps: [], rerun: new Set(), carry: null, state: "", entry: null, began: nowMs(), deadline: nowMs() + PROTECT_MS };
     // (the listeners get it as the request will have it: "@silent " off, the silent flag on)
     run.m = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
     run.o = { allowedMentions: DEFAULT_MENTIONS(), flags: 0 };
@@ -330,14 +330,14 @@ function slowest(run) {
     return run?.most?.o ?? run?.busy?.o ?? null;
 }
 
-// Copies for one listener. What only the request knows (the reply target, stickers, attachments)
-// reads as none here, and rd notes that it was read: its answer then counts only for a message that
-// has none (fits), else it is asked again on the request. Setting the reply target or the stickers
+// Copies for one listener. What only the request knows (the reply target, stickers, and the files where the core
+// can't tell, run.files) reads as none here, and rd notes that it was read: its answer then counts only for a message that
+// has none (fits), else it is asked again on the request. One that saw files counts only for a message with files. Setting the reply target or the stickers
 // (rd.set) can't be done here: it is asked again on the request (the rest still have their say here). An answer that is still to come
 // when the request takes it (rd.real: that request's body) reads the request's own from then on,
 // so a listener that looks after an await sees what is really sent, and is asked once.
 function fresh(run) {
-    const rd = { reply: false, stickers: false, files: false, set: false, real: null };
+    const rd = { reply: false, stickers: false, files: false, sawFiles: false, set: false, real: null };
     const m = clone(run.m);
     const o = {
         get messageReference() { if (rd.real) return toCamelRef(rd.real.message_reference); rd.reply = true; return undefined; },
@@ -349,7 +349,7 @@ function fresh(run) {
     const props = {
         content: m.content, channel: run.channel,
         get hasStickers() { if (rd.real) return !!rd.real.sticker_ids?.length; rd.stickers = true; return false; },
-        get hasAttachments() { if (rd.real) return !!rd.real.attachments?.length; rd.files = true; return false; },
+        get hasAttachments() { if (rd.real) return !!rd.real.attachments?.length; if (run.files === "1") return rd.sawFiles = true; rd.files = true; return false; },
         openWarningPopout() { },
     };
     return { m, o, rd, base: baseOf(run), args: [run.channelId, m, o, props] };
@@ -378,7 +378,8 @@ function once(r) {
 // Whether an answer given at Enter holds for the request's body: nothing set that only the request
 // has, and none of what it read as "none" is there.
 const fits = (rd, body) => !rd.set && !(rd.reply && body.message_reference) &&
-    !(rd.stickers && body.sticker_ids?.length) && !(rd.files && body.attachments?.length);
+    !(rd.stickers && body.sticker_ids?.length) && !(rd.files && body.attachments?.length) &&
+    !(rd.sawFiles && !body.attachments?.length);
 // A listener at Enter finished with v on copies c (the message was before before it); the run goes on
 // with the next, so every listener that can be asked at Enter has its say there. Its answer counts
 // for a message without what it read as none (fits), else it is asked again on the request (the
@@ -526,6 +527,14 @@ function later(run, i, r, c, o, st, before) {
 
 let entering = null;   // the run the current (or last) Enter works on
 
+// A second account can send the same text in the same channel. Start its
+// checks from scratch. Pending callbacks already require their waiting entry.
+C.discardPreparedSends = () => {
+    prepared.length = 0;
+    waiting.clear();
+    entering = null;
+};
+
 // Enter precedes the upload reservation. Keep its decision attached to the
 // reservation even when the same caption is sent again before the upload ends.
 function rememberEnter(entry) {
@@ -558,7 +567,7 @@ addHttpInterceptor("response", reservation, (body, { path, uploadId }) => {
     else prepared[i].uploads = new Set(names);
 });
 
-function preSend(text, channelId) {
+function preSend(text, channelId, files) {
     entering = null;
     for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > FILES_MS) prepared.splice(i, 1);
     if (prepared.length > 100) prepared.splice(0, prepared.length - 100);
@@ -566,7 +575,7 @@ function preSend(text, channelId) {
     const w = waiting.get(channelId);
     let again = false;
     if (w) {
-        if (w.typed.trim() === text.trim()) {
+        if (w.typed.trim() === text.trim() && w.files === files) {
             entering = w;
             if (w.state === "pending" && w.pending && !w.pending.live()) w.pending.skip();   // never held for one that is off
             // Still at work: one waiting send per channel. Past its deadline it is gone: the core cut it
@@ -586,9 +595,9 @@ function preSend(text, channelId) {
                 return "";
             }
             again = true;
-        } else waiting.delete(channelId);   // other text: what was checked doesn't count (a late answer is dropped)
+        } else waiting.delete(channelId);   // other text, or files that came or went: what was checked doesn't count (a late answer is dropped)
     }
-    const run = newRun(text, channelId);
+    const run = newRun(text, channelId, files);
     run.again = again;
     entering = run;
     const out = step(run, 0, true);
@@ -878,6 +887,8 @@ export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(
 export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); return listener; }
 export function removeMessagePreSendListener(listener) { return sendListeners.delete(listener); }
 export function removeMessagePreEditListener(listener) { return editListeners.delete(listener); }
+
+C.removed?.add(name => { for (const set of [sendListeners, editListeners]) for (const l of [...set]) if (C.isOf(l, name)) set.delete(l); });
 
 // Message clicks: called with (message, channel, event) after the plugins' onMessageClick, for the
 // clicks those get (core: __cinder.messageClick).

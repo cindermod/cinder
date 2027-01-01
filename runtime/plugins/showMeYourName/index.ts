@@ -7,7 +7,7 @@
 /*
  * Cinder port of Vencord's ShowMeYourName (Devs.Rini, Devs.TheKodeToad, Devs.rae).
  * Phoenix draws message headers itself; the plugin gives it the name to show through Cinder's
- * messageAuthorName hook, so, as on Vencord, only the author name above messages changes. The
+ * messageAuthorName hook, and the one above a reply through messageReplyName ("In Replies"). The
  * suffix is not styled separately (Vencord shows it dimmer).
  */
 
@@ -41,6 +41,11 @@ const settings = definePluginSettings({
         description: "Use display names in place of usernames",
         default: false
     },
+    inReplies: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Also apply functionality to reply previews",
+    },
 });
 
 // `shown` is the name Phoenix resolved for the header (server nick, display name or username): messages
@@ -48,6 +53,9 @@ const settings = definePluginSettings({
 function renderName(d: any, shown?: string): string | undefined {
     const author = d?.author;
     if (!author?.username || author.bot || d.webhook_id) return;
+    // Do not expand an already masked header to a username or friend nickname.
+    // Cinder gets the displayed name here, not a streamer mode setting.
+    if (shown && /^.?(?:\*{3,}|•{3,}|…|\.{3})$/u.test(shown)) return;
     const { mode, friendNicknames, displayNames } = settings.store;
     let username = author.username;
     if (displayNames) username = author.global_name || username;
@@ -78,5 +86,12 @@ export default definePlugin({
 
     messageAuthorName(message: any, name: string) {
         return renderName(message, name);
+    },
+
+    messageReplyName(answered: any, name: string) {
+        if (!settings.store.inReplies) return;
+        const at = name.startsWith("@") ? "@" : "";   // a reply that mentions
+        const ours = renderName(answered, name.slice(at.length));
+        return ours && at + ours;
     },
 });

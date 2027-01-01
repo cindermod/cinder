@@ -21,7 +21,14 @@
 // its next wake. Timeout 0 writes 2^40 ms (~35 years): never, without wrapping the deadline
 // arithmetic. Any other is at least a minute: each change between idle and active is a presence
 // update, and Discord limits how many a client may send.
+//
+// "Remain in idle" (index.ts): when you come back, Phoenix sends one presence with "online", which index.ts changes to
+// idle; Phoenix itself is active from then on and sends no other until something in it changes. So to go online when you
+// click the notice's button, Phoenix has to send one more: goOnline() makes the next input count as "gone idle"
+// (idle_state_set with state 1 in place of 0), which sends idle, and the input after that as coming back, which sends
+// online. Phoenix looks at input at most every 5 seconds while it is active, so that is how long it can take.
 #include <windows.h>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <mutex>
@@ -107,6 +114,25 @@ uint64_t __fastcall poll_hook(uint8_t* self, void* cx) {
     return g_poll(self, cx);
 }
 
+// presence.rs's set_idle(out, &client, state, reason): state 1 idle, 0 active again, 2 as it was; input comes with reason 1.
+using set_idle_t = void*(__fastcall*)(void* out, void* client, uint8_t state, uint8_t reason);
+set_idle_t g_set_idle = nullptr;
+std::atomic<bool> g_go_online{false};
+
+void* __fastcall set_idle_hook(void* out, void* client, uint8_t state, uint8_t reason) {
+    if (state == 0 && reason == 1 && g_go_online.exchange(false)) {
+        vp_log("CustomIdle: going online");
+        state = 1;
+    }
+    return g_set_idle(out, client, state, reason);
+}
+
+// Looked up once, like the timer below.
+uint8_t* idle_state_set() {
+    static uint8_t* const fn = cinder_symbol_opt("idle_state_set");
+    return fn;
+}
+
 // The idle timer of this build: its poll (null when not found) and the timeout's offset. Looked up
 // once, from the symbol map: index.ts asks before start() has run, and once hooked the poll's first
 // bytes no longer match the map.
@@ -126,6 +152,14 @@ const Found& idle_timer() {
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
+    if (uint8_t* set = idle_state_set()) {
+        MH_STATUS st = MH_CreateHook(set, (void*)&set_idle_hook, (void**)&g_set_idle);
+        if (st == MH_OK) st = cinder_enable_hook(set, "idle_state_set");
+        vp_log("CustomIdle: idle state hook @ +%#llx: %s", (unsigned long long)(set - exe), MH_StatusToString(st));
+    } else {
+        cinder_symbol_unchecked("idle_state_set");
+        vp_log("CustomIdle: the idle state's function not found on this build, no \"remain in idle\"");
+    }
     auto [fn, off] = idle_timer();
     if (!fn) {
         cinder_symbol_unchecked("idle_timer_poll");   // (looked up once, maybe before: said again for core/features.h)
@@ -148,3 +182,6 @@ void start() {
 static NativePatch reg{"CustomIdle", start, true};
 // index.ts offers other timeouts than 0 only where this is true.
 static NativeHelper found{"CustomIdle", "timerFound", [](const nlohmann::json&) -> nlohmann::json { return idle_timer().poll != nullptr; }, true};
+// ... and "remain in idle" only where this is.
+static NativeHelper remain{"CustomIdle", "canRemain", [](const nlohmann::json&) -> nlohmann::json { return idle_state_set() != nullptr; }, true};
+static NativeHelper online{"CustomIdle", "goOnline", [](const nlohmann::json&) -> nlohmann::json { g_go_online = g_set_idle != nullptr; return g_set_idle != nullptr; }, true};

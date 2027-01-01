@@ -26,20 +26,31 @@ std::mutex g_mu;   // for the list, never while a step runs
 void (*g_asked[kMost])();
 int g_count = 0;
 bool g_ran = false;
+std::atomic<pid_t> g_runs{0};      // the thread that runs the steps
+std::atomic<bool> g_done{false};   // they are over
 std::atomic<pid_t> g_process{0};   // the one that loaded the library: a child made with fork() has the list too
 __attribute__((constructor)) void loaded() { g_process = getpid(); }
 
 void run_all() noexcept {
     if (getpid() != g_process.load()) return;
-    int n;
+    const pid_t me = (pid_t)syscall(SYS_gettid);
+    int n = -1;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (g_ran) return;
-        g_ran = true;   // (from here on atexit() refuses, so the list stays as it is)
-        n = g_count;
+        if (!g_ran) {
+            g_ran = true;   // (from here on atexit() refuses, so the list stays as it is)
+            g_runs = me;
+            n = g_count;
+        }
+    }
+    if (n < 0) {
+        // Another thread quits already. Ending the process now would cut its steps off. Not for good: they may wait for this one.
+        if (g_runs != me) for (int i = 0; i < 500 && !g_done; i++) usleep(10000);
+        return;
     }
     while (n-- > 0)
         try { g_asked[n](); } catch (...) {}
+    g_done = true;
 }
 }  // namespace
 

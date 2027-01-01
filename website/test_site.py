@@ -252,6 +252,28 @@ class SiteTests(unittest.TestCase):
         self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
 
+    def test_updater_page_in_catalog(self):
+        def updater():
+            return next(row for row in build.catalog() if row[0] == 'Updater')
+
+        _, mark, note = next(row for row in build.table('Updates and versions') if row[0] == 'Updater page')
+        windows, mac, _ = build.ratings(mark, note)
+        linux = build.linux_plugins()['updater'] or windows
+        self.assertEqual(updater()[2], (windows, mac, linux))
+
+        table = build.table
+
+        def changed(title):
+            if title == 'Updates and versions':
+                return [['Updater page', '✅', 'Available.']]
+            return table(title)
+
+        with mock.patch.object(build, 'table', side_effect=changed):
+            self.assertEqual(updater()[2], ('Ported', 'Unconfirmed', build.linux_plugins()['updater'] or 'Ported'))
+        with mock.patch.object(build, 'PROGRESS', build.PROGRESS.replace('| Updater page |', '| Other page |')):
+            with self.assertRaisesRegex(ValueError, 'Updater page'):
+                updater()
+
     def test_linux_ratings(self):
         # Every plugin is in one of the lists. One that lacks nothing on Linux is rated as on Windows.
         states = {name: rating for name, _, rating in build.catalog()}

@@ -1044,7 +1044,7 @@ def test_a_redirect_chain_keeps_the_url_that_names_the_manifest():
     assert updater.named_url(chain) == TAG + "/manifest.json"
     assert updater.files_base(updater.named_url(chain)) == TAG
     h = updater._HttpsOnly(chain[0])
-    import urllib.request
+    import urllib.error, urllib.request
     req = urllib.request.Request(chain[0])
     for u in chain[1:]:
         h.redirect_request(req, None, 302, "Found", {}, u)
@@ -1052,7 +1052,7 @@ def test_a_redirect_chain_keeps_the_url_that_names_the_manifest():
     try:
         h.redirect_request(req, None, 302, "Found", {}, "http://evil.test/manifest.json")
         assert False
-    except updater.urllib.error.URLError:
+    except urllib.error.URLError:
         pass
 
 
@@ -1112,7 +1112,7 @@ def test_open_partial_directory_explains_how_to_retry():
     def locked(path, *args, **kwargs):
         if path == work:
             error = FileExistsError(17, "[WinError 183] Cannot create a file when that file already exists", path)
-            error.winerror = 183
+            setattr(error, "winerror", 183)  # Simulate the Windows-only attribute on every platform.
             raise error
         return makedirs(path, *args, **kwargs)
 

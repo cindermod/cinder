@@ -12,8 +12,8 @@
  *
  * Logging happens on Phoenix's gateway task and in its message painting, so it is native
  * (logger.cpp, render.cpp, run by core while the plugin is enabled). The edit history is drawn
- * from that cache as a message accessory (under the message's content: Phoenix offers no place
- * above it yet). It is never written into the message's text, so Phoenix's edit box and whatever
+ * from that cache above the message's text, or as a message accessory under it where that place
+ * isn't found (ui/message_top.cpp). It is never written into the message's text, so Phoenix's edit box and whatever
  * it sends to Discord never contain it; logger.cpp's guard also takes any history text Cinder ever
  * wrote out of an outgoing message. The context menus are Vencord's: the message menu ("Toggle
  * Deleted Highlight", "Clear Message History") and the channel menu's "Clear Message Log". They
@@ -23,9 +23,11 @@
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccessories";
 import { definePluginSettings } from "@api/Settings";
+import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, GuildStore, Menu, Modal, openModal, TabBar, Timestamp, UserStore, useState } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, Menu, Modal, openModal, TabBar, Timestamp, UserStore, useState } from "@webpack/common";
+import { hideSpoilers } from "cinder/markdown";
 
 interface Entry {
     edits: { content: string; timestamp?: string; }[];
@@ -42,9 +44,9 @@ const Native = VencordNative.pluginHelpers.MessageLogger as {
     clearHistory(messageId: string): boolean;
     historyIds(channelId: string): string[];
     entries(channelId: string): Record<string, Entry> | undefined;
-    entriesVersion?(): string;   // another one when entries() may give something else, for any channel
+    entriesVersion?(shownChannelId: string): string;   // another one when entries() may give something else, for any channel
     ownDelete(messageId: string): void;
-    remember(messages: any[]): void;
+    remember(messages: any[], direct: boolean): void;
     guardOutgoing(method: string, path: string, body: string): any;
 };
 
@@ -94,19 +96,19 @@ const settings = definePluginSettings({
     },
     ignoreUsers: {
         type: OptionType.STRING,
-        description: "Comma-separated list of user IDs to ignore",
+        description: "List of user IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
     ignoreChannels: {
         type: OptionType.STRING,
-        description: "Comma-separated list of channel IDs to ignore",
+        description: "List of channel IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
     ignoreGuilds: {
         type: OptionType.STRING,
-        description: "Comma-separated list of guild IDs to ignore",
+        description: "List of guild IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
@@ -141,7 +143,7 @@ function entries(channelId: string) {
     if (had && now - had.at <= 20) return had.data;
     let version: string, data: Record<string, Entry> = {};
     try {
-        version = Native.entriesVersion?.() ?? "";   // (before the entries: what changes in between is read the next time)
+        version = Native.entriesVersion?.(channelId) ?? "";   // (before the entries: what changes in between is read the next time)
         data = had && version && version === had.version ? had.data : Native.entries(channelId) ?? {};
     } catch { version = ""; }
     cache.delete(channelId);
@@ -218,13 +220,15 @@ function entryOf(message: any) {
 
 // The old versions, oldest first. Drawn above the message text, under the author, as Vencord
 // does (MessageAccessories' { top: true }; under the message where this build can't).
+// showEdits: Cinder's old name for inlineEdits, still honoured when turned off.
+const inlineEdits = () => settings.store.inlineEdits && (settings.store as any).showEdits !== false;
+
 function renderEdits({ message }: { message: any; }) {
     const entry = entryOf(message);
-    // showEdits: Cinder's old name for inlineEdits, still honoured when turned off.
-    if (!entry?.edits.length || !settings.store.inlineEdits || (settings.store as any).showEdits === false) return null;
+    if (!entry?.edits.length || !inlineEdits()) return null;
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={edit.content ?? ""} guildId={message.guild_id}
+            {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={hideSpoilers(edit.content ?? "", "[spoiler]")} guildId={message.guild_id}
                 onEdited={() => openHistoryModal(message, entry)} />)}
         </div>
     );
@@ -252,10 +256,14 @@ export function historyTabs(message: any, entry: Entry) {
 
 function HistoryModal({ modalProps, message, entry }: { modalProps: any; message: any; entry: Entry; }) {
     const [currentTab, setCurrentTab] = useState(entry.edits.length);
+    const [revealed, setRevealed] = useState(false);
     const { sent, unlogged, timestamps, contents } = historyTabs(message, entry);
+    const original = contents[currentTab] ?? "";
+    // Mask the whole version before splitting it into lines. A spoiler can cross a line break.
+    const masked = hideSpoilers(original, "[spoiler]");
     return (
         <Modal {...modalProps} size="lg" title="Message Edit History">
-            <TabBar type="top" look="brand" selectedItem={currentTab} onItemSelect={setCurrentTab}>
+            <TabBar type="top" look="brand" selectedItem={currentTab} onItemSelect={(tab: number) => { setRevealed(false); setCurrentTab(tab); }}>
                 {unlogged && (
                     // Vencord's tooltip: "This edit state was not logged so it can't be displayed."
                     <TabBar.Item id={-1} disabled>
@@ -268,8 +276,13 @@ function HistoryModal({ modalProps, message, entry }: { modalProps: any; message
                     </TabBar.Item>
                 ))}
             </TabBar>
+            {masked !== original && (
+                <Button size="small" variant="secondary" data-click-revision={currentTab} onClick={() => setRevealed(!revealed)}>
+                    {revealed ? "Hide spoilers" : "Show spoilers"}
+                </Button>
+            )}
             <div style={{ paddingTop: 20 }}>
-                <EditedVersion k={"h" + currentTab + ":"} content={contents[currentTab] ?? ""} guildId={message.guild_id} plain />
+                <EditedVersion k={"h" + currentTab + ":"} content={revealed ? original : masked} guildId={message.guild_id} plain />
             </div>
         </Modal>
     );
@@ -305,12 +318,17 @@ const buttonsToRemove = [
 ];
 
 const REMOVE_HISTORY_ID = "ml-remove-history";
+const EDIT_HISTORY_ID = "ml-edit-history";
 const TOGGLE_DELETE_STYLE_ID = "ml-toggle-style";
+
+const hasHistory = (message: any) => !!message.deleted || !!message.editHistory?.length || Native.historyIds(message.channel_id).includes(message.id);
+const clearMessageHistory = (id: string) => { Native.clearHistory(id); redraw(); };
+const HistoryIcon = ({ width = 20 }: { width?: number; }) => <PhoenixIcon name="Clock" size={width} />;
 
 const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { message }) => {
     const { deleted, id } = message;
 
-    if (!deleted && !message.editHistory?.length && !Native.historyIds(message.channel_id).includes(id)) return;
+    if (!hasHistory(message)) return;
 
     if (deleted) {
         for (const id of buttonsToRemove) {
@@ -327,10 +345,25 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
                 key={TOGGLE_DELETE_STYLE_ID}
                 label="Toggle Deleted Highlight"
                 icon="Eye"
+                freshMessageAction
                 action={() => { Native.toggleHighlight(id); redraw(); }}
             />
         ));
     }
+
+    // Vencord opens the history with a click on Discord's own "(edited)", which plugins can't see here. The one Cinder draws
+    // under the old versions does it, so without those it is in the menu.
+    const entry = inlineEdits() ? null : entryOf(message);
+    if (entry?.edits.length) children.push((
+        <Menu.MenuItem
+            id={EDIT_HISTORY_ID}
+            key={EDIT_HISTORY_ID}
+            label="View Edit History"
+            icon="Clock"
+            freshMessageAction
+            action={() => openHistoryModal(message, entry)}
+        />
+    ));
 
     children.push((
         <Menu.MenuItem
@@ -339,7 +372,8 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
             label="Clear Message History"
             icon="Clock"
             color="danger"
-            action={() => { Native.clearHistory(id); redraw(); }}
+            freshMessageAction
+            action={() => clearMessageHistory(id)}
         />
     ));
 };
@@ -356,7 +390,7 @@ const patchChannelContextMenu: NavContextMenuPatchCallback = (children, { channe
             label="Clear Message Log"
             icon="Clock"
             color="danger"
-            action={() => {
+            freshNavAction action={() => {
                 for (const id of Native.historyIds(channel.id)) Native.clearHistory(id);
                 redraw();
             }}
@@ -376,11 +410,11 @@ export default definePlugin({
     hidesMenuItems: buttonsToRemove,
 
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
-    // soon as the delete request succeeds, so tell the native side to add it back.
+    // soon as the delete request succeeds, so tell the native side to keep it, or to add it back.
     // Channel history Phoenix loads: cached too, so deleting or editing an older message is logged.
     httpResponse: {
         "GET /channels/:id/messages"(body: any, { status }: { status: number }) {
-            if (status === 200 && Array.isArray(body)) Native.remember(body);
+            if (status === 200 && Array.isArray(body)) Native.remember(body, !!(ChannelStore.getChannel(body[0]?.channel_id) as any)?.isPrivate());
         },
     },
 
@@ -410,5 +444,13 @@ export default definePlugin({
         "thread-context": patchChannelContextMenu,
         "user-context": patchChannelContextMenu,
         "gdm-context": patchChannelContextMenu
+    },
+
+    messagePopoverButton: {
+        icon: HistoryIcon,
+        render(message: any) {
+            if (!hasHistory(message)) return null;
+            return { label: "Clear history", icon: HistoryIcon, onClick: () => clearMessageHistory(message.id) };
+        },
     },
 });

@@ -18,7 +18,7 @@ static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
 
 static std::string g_build;
-static uint8_t g_fn[0xb7];
+static uint8_t g_fn[0xc1];
 static bool g_found = true;
 static MH_STATUS g_enable = MH_OK;
 static int g_removed = 0;
@@ -47,7 +47,7 @@ static bool open(uint64_t id, uint16_t index = 0) {
 }
 
 int main() {
-    for (const char* b : {"", "phoenix-2.0.101652", "phoenix-2.0.1019890", "phoenix-2.0.10217"}) { g_build = b; CHECK(!spoilers_install()); }
+    for (const char* b : {"", "phoenix-2.0.101652", "phoenix-2.0.1019890", "phoenix-2.0.10217", "linux-000000000000"}) { g_build = b; CHECK(!spoilers_install()); }
     g_build = "phoenix-2.0.101989";
     g_found = false;
     CHECK(!spoilers_install() && !g_hook && !spoilers_reveal({5}));
@@ -61,7 +61,15 @@ int main() {
     g_enable = MH_ERROR_MEMORY_ALLOC;
     CHECK(!spoilers_install() && g_removed == 1 && !spoilers_reveal({5}));
     g_enable = MH_OK;
-    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.101989"}) { g_build = b; CHECK(spoilers_install()); }
+    for (const char* b : {"phoenix-2.0.102344", "phoenix-2.0.102335", "phoenix-2.0.102170", "phoenix-2.0.101989"}) { g_build = b; CHECK(spoilers_install()); }
+    // Linux's: the same lookup with its arguments in other registers.
+    const uint8_t lx_start[] = {0x48, 0x83, 0x7f, 0x18, 0x00, 0x0f, 0x84, 0xa6, 0x00, 0x00, 0x00, 0x41, 0x56, 0x53, 0x50};
+    const uint8_t lx_compare[] = {0x49, 0x3b, 0x7b, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x45, 0x3b, 0x43, 0xf8, 0x74, 0x2c};
+    g_build = "linux-7d70c30ec215";
+    memcpy(g_fn, lx_start, sizeof lx_start);
+    CHECK(!spoilers_install());                                  // the start alone isn't it
+    memcpy(g_fn + 0x7c, lx_compare, sizeof lx_compare);
+    CHECK(spoilers_install());
 
     CHECK(!open(5) && !open(7, 0) && open(7, 1) && !open(0));
     CHECK(spoilers_reveal({5, 0, 5}));

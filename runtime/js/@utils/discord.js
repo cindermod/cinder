@@ -7,7 +7,7 @@
 // Vencord: src/utils/discord.tsx, the parts that make sense on Phoenix.
 import { RestAPI, showToast } from "@webpack/common";
 import { copyWithToast as copyThenToast } from "@utils/clipboard";
-import { ChannelStore, GuildStore, SelectedChannelStore, SelectedGuildStore } from "cinder/stores";
+import { ChannelStore, GuildStore, SelectedChannelStore, SelectedGuildStore, shownChannelId } from "cinder/stores";
 import { ConfirmModal } from "@components/ConfirmModal";
 import { hasModalOpen, ModalRoot, ModalSize, openModal } from "@utils/modal";
 
@@ -27,10 +27,12 @@ export async function copyWithToast(text, toastMessage = "Copied to clipboard!")
 export const openPrivateChannel = userId => open(`https://discord.com/users/${userId}`);
 export const openUserProfile = async id => open(`https://discord.com/users/${id}`);
 export const openInviteModal = async code => open(`https://discord.gg/${code}`);
+// channelId: whose message box, the one in use when not given (a thread beside its channel has its own).
 // Vencord inserts at the cursor; Cinder adds the text at the end of the open message box (the
 // clipboard where this Phoenix build can't be written).
-export const insertTextIntoChatInputBox = text => {
-    if (globalThis.__native.appendDraftText?.(String(text))) return;
+export const insertTextIntoChatInputBox = (text, channelId = shownChannelId()) => {
+    const result = globalThis.__native.appendDraftText?.(String(text), channelId ?? "");
+    if (result === null || result) return; // null means the chat changed
     copyThenToast(text, "Copied to clipboard (paste it into the message box)");
 };
 export { fetchUserProfile } from "cinder/userLook";
@@ -62,17 +64,20 @@ export function confirmAction({ variant, confirmText, title, cancelText, subtitl
     });
 }
 // Discord's image viewer: the picture, fitted into 800 x 560, with "Open in Browser" under it. A
-// click outside closes it. Returns the modal key.
+// click outside closes it. Returns the modal key. Where Cinder can't draw pictures (Linux), the
+// browser opens at once: the viewer would be empty.
 export function openImageModal(item) {
     const url = typeof item === "string" ? item : item?.url;
     if (!url) return;
+    const inBrowser = () => open(item?.original ?? url);
+    if (globalThis.__cinder.host?.works("image.paint") === false) { inBrowser(); return; }
     const w0 = +item?.width || 512, h0 = +item?.height || 512;
     const k = Math.min(1, 800 / w0, 560 / h0);
     const width = Math.max(1, Math.round(w0 * k)), height = Math.max(1, Math.round(h0 * k));
     const h = globalThis.__cinder.h;
     return openModal(props => h(ModalRoot, { ...props, size: ModalSize.DYNAMIC, style: { background: "transparent", gap: 6, maxHeight: undefined, overflowY: undefined } },
         h("img", { src: url, alt: "", style: { width, height, borderRadius: 4 } }),
-        h("span", { style: { color: "#ffffff", fontSize: 14, fontWeight: 500 }, onClick: () => open(item?.original ?? url) }, "Open in Browser"),
+        h("span", { style: { color: "#ffffff", background: "#000000b3", borderRadius: 4, padding: "4px 8px", fontSize: 14, fontWeight: 500 }, onClick: inBrowser }, "Open in Browser"),
     ));
 }
 // Vencord: sendMessage(channelId, data, waitForChannelReady, extra). Sent through Phoenix's own

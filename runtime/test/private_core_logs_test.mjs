@@ -17,6 +17,7 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 // a failure, and paths of Cinder's own files. Put nothing here that is the name of a person, a server, a channel, a file or
 // a theme, or that somebody typed or received: log how many or how long instead.
 const KNOWN = {
+    "core/plugin_api.cpp": [`line ? line : ""`],   // what the C++ of the user's own plugin logs: only in development mode, for its author
     "core/asset_overrides.cpp": ["why"],
     "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()", "icon.c_str()"],
     // place(): a module and an offset, a number below 0x10000, or one of two words (test/crashlog_test.cpp)
@@ -55,11 +56,12 @@ const KNOWN = {
         'str_of(st, "latest", "?").c_str()'],
     "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date", "cinder_release()",   // (cinder_release: Discord's version number)
         // why: utf8_install()'s off() is only called with fixed string literals
-        // what: the literals that session_hooks() calls its step() with ("settings", "message log", ...)
-        "why", "what"],
+        // what: the literals that start_step() is called with, in session_hooks() as step() ("settings", "message log", ...)
+        // kept: a line that another vp_log() call made (each is looked at here) before the log was open
+        "why", "what", "kept"],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
-    "ui/message_top.cpp": ["why", "f.sym"],
+    "ui/node_slots.cpp": ["slot.what", "what", "f.sym", "why"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
     "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
         // why: os_open_path()'s, one of a few fixed texts and an exit status
@@ -70,9 +72,13 @@ const KNOWN = {
         '!lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known"'],
     "ui/role_colors.cpp": ["sym"],
     // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
-    "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
+    // note: a page's fixed name and why its picture isn't there, fixed texts and limits of page_picture.cpp, page_gif.cpp and gif_frames.cpp
+    "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()", "note.c_str()"],
+    "ui/login_first.cpp": ["why"],   // one of the fixed texts there
+    "ui/theme_pages.cpp": ["on.c_str()"],   // the pages' fixed names, each on or off
+    "ui/theme_sounds.cpp": ["symbol"],   // the two functions' names in the map
     "ui/tooltip.cpp": ["why"],
-    "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
+    "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym", "what"],
     // argv[0]: wl-copy, xclip or xsel. why: fixed texts
     "platform/linux/clipboard.cpp": ["argv[0]", "why.c_str()"],
     // the kind of an error: one of dbus.cpp's fixed texts or a D-Bus error's name, never what a service says
@@ -174,6 +180,7 @@ for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     check(`${f}: only the time and the cleaned line are written`, [[...s.matchAll(/log_q\(\)\.add\((.*)\);/g)].map(m => m[1]), [...s.matchAll(/cinder_log_put\((.*)\);/g)].map(m => m[1]), /f(?:printf|write|puts?|putc)\((?!stdout|stderr)[^;]*g_log/.test(s)],
         [["at, strlen(at), line, len"], ["g_log_fd, text, n"], false]);
 }
+ok("on Linux the user's own home folder goes first", /#ifdef __linux__\n +for \(const char\* home : g_log_home\) len = cinder_log_clean_home\(line, len, home\);\n#endif\n +len = cinder_log_clean\(line, len, /.test(source("core/vpcore.cpp")));
 // A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
 for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(cinder_wide(dir.native())"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {
     const s = source(f);

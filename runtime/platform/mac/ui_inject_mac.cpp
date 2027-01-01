@@ -12,6 +12,7 @@
 // (ui_site_chatbar_*): the slot "chatbar-buttons" (ChatBarButton API) left of the first button
 // drawn, as on Windows. Clicks on plugin elements: a mouse-down listener pushed into the element's
 // Div (ui_inject_add_press, below); onMouseEnter / onMouseLeave a mouse-move listener (ui_inject_add_hover).
+#include "core/drawn_messages.h"
 #include "core/symbols.h"
 #include "json.hpp"
 #include "platform/mac/guard_mac.h"
@@ -150,9 +151,11 @@ std::atomic<int> g_message_slots{0};
 std::atomic<bool> g_message_top{false};   // the slot "message-top" (elements above messages wanted)
 
 void row_post(void* out, const uint8_t* row) {
-    if (g_failed || g_message_slots.load(std::memory_order_relaxed) <= 0 || !native_page_ready()) return;
+    if (g_failed || !native_page_ready()) return;
     uint64_t id = 0;
     if (!mac_safe_read(&id, row + g_row_id, 8) || (id >> 22) == 0) return;
+    cinder_message_drawn(id);
+    if (g_message_slots.load(std::memory_order_relaxed) <= 0) return;
     char name[40];
     snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
     auto node = slot(name);
@@ -199,6 +202,7 @@ void on_press(void* data, const uint8_t* ev, uint32_t phase, const void* hitbox,
     // The settings pages' own links (ui/native_page.cpp) first, then JS.
     if (!native_page_press(id, button == kButtonLeft ? 0 : 2)) {
         if (!g_click) return;
+        native_tree_report_typing();
         g_click(id, button == kButtonLeft ? 0 : 2);
     }
     app[g_propagate] = 0;   // cx.stop_propagation()
@@ -318,6 +322,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
 bool ui_inject_message_top_wanted() { return g_message_top.load(std::memory_order_relaxed); }
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
+int ui_inject_held_mods() { return 0; }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
 // On when the element trees get their full style here (native_tree_style_ok: the map has this

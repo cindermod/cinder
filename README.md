@@ -74,8 +74,8 @@ On Linux, PinDMs and FavoriteEmojiFirst don’t work yet, and SilentTyping and S
 On Windows and Linux, try [a small JSON theme](docs/themes.md). In **Cinder Settings → Themes**, choose
 **Open Themes Folder**, put the file there, choose **Reload Themes** and switch it on.
 
-The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 86 as done,
-9 built into Cinder and 52 with partial support. These ratings refer to Windows unless a row says otherwise.
+The [progress table](PROGRESS.md) covers 203 plugins and features. It counts 86 as done,
+9 built into Cinder and 53 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy
@@ -84,7 +84,9 @@ Cinder leaves the original Discord app files in place. On Windows and macOS it r
 separate copy. On Linux it loads Cinder when you start Discord through the launcher.
 
 Discord opens Phoenix to some accounts only. On Windows, both installers change that check in Cinder’s copy, on the
-versions the patch was made for. You can turn that off: a checkbox in the installer window, a question or `-Gate Leave` in `install.ps1`. On Linux and Mac, Cinder doesn’t change the check. [SECURITY.md](SECURITY.md) has the details.
+versions the patch was made for. You can turn that off: a checkbox in the installer window, a question or `-Gate Leave` in `install.ps1`. On Linux, Cinder changes it in
+the running Discord, where it finds the exact place, and leaves Discord’s files alone. The installer says so before it downloads anything.
+`~/.local/bin/cinder --app-access off` keeps Discord’s check, from Discord’s next start on. On Mac, Cinder doesn’t change it. [SECURITY.md](SECURITY.md) has the details.
 
 For a source build, the Windows launcher gives you a separate way to open Cinder.
 On Linux, use `./install-linux.sh --desktop-id none` to leave your current menu entry

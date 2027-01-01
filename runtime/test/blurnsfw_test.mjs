@@ -14,7 +14,7 @@ const C = bootCinder({
     dataLoad: () => "{}", dataSave: () => { },
     inject: frame => { injected.push(JSON.parse(frame)); return true; },
 });
-const { default: Plugin } = await bundle("plugins/blurNsfw/index.ts");
+const [{ default: Plugin }, { MessageStore }] = await bundle(["plugins/blurNsfw/index.ts", "cinder/stores"]);
 C.sync();
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 1000; C.tick?.(); };
@@ -111,6 +111,54 @@ check("start after login: NSFW channels found in the stores, hooked", hooked(), 
 check("start: loaded messages in NSFW channels marked", injected.some(f => f.d.id === "16" && f.d.attachments[0].flags === 8), true);
 check("start: other channels left", injected.some(f => f.d.channel_id === "100"), false);
 
+// Edits can make a spoiler the author's own. Only undo the marks we still own.
+{
+    const send = (id, attachments, type = "MESSAGE_UPDATE") => gw(type, msg(id, "200", { attachments }));
+    const saved = id => MessageStore.getRawMessage("200", id);
+    const flags = id => saved(id).attachments.map(a => a.flags ?? null);
+    const file = (id, flags) => att(id, { flags });
+    const forward = (type, attachments) => gw(type, msg("45", "200", {
+        attachments: [], message_snapshots: [{ message: { content: "", attachments } }]
+    }));
+
+    for (const id of ["40", "41", "42", "43", "44", "46"]) send(id, [file(id, 32)], "MESSAGE_CREATE");
+    send("40", [file("40", 40)]);
+    send("41", [att("41", { filename: "SPOILER_41.png", flags: 64 })]);
+    gw("MESSAGE_UPDATE", { id: "42", channel_id: "200", content: "text only" });
+    send("43", [file("43", 40)]);
+    send("43", [file("43", 64)]);
+    check("removing a spoiler gets the blur again", flags("43"), [72]);
+    send("44", [file("44", 32), att("other")]);
+    // A forward can still carry the same attachment after the original is edited.
+    forward("MESSAGE_CREATE", [file("44", 32), att("forwarded")]);
+    send("44", [file("44", 40), att("other")]);
+    forward("MESSAGE_UPDATE", [file("44", 32), file("forwarded", 8)]);
+    http("/channels/:id/messages", "/channels/200/messages", [msg("46", "200", { attachments: [file("46", 40)] })]);
+
+    Plugin.settings.store.blurAmount = 0;
+    await settle();
+    check("an edit added a spoiler flag", flags("40"), [40]);
+    check("an edit added a spoiler prefix and changed other flags", names(saved("41").attachments), [["SPOILER_41.png", 64]]);
+    check("text-only edits keep the original flags to restore", flags("42"), [32]);
+    check("an edit removed the spoiler: restore the newest flags", flags("43"), [64]);
+    check("only the first file became a spoiler", flags("44"), [40, null]);
+    check("only the second file in the forward became a spoiler",
+        names(saved("45").message_snapshots[0].message.attachments), [["44.png", 32], ["forwarded.png", 8]]);
+    check("a history refresh can also add a spoiler", flags("46"), [40]);
+
+    Plugin.settings.store.blurAmount = 20;
+    await settle();
+    check("reapply to loaded attachments", flags("44"), [40, 8]);
+    send("47", [file("47", 32)], "MESSAGE_CREATE");
+    send("47", [file("47", 40)]);
+    Plugin.stop();
+    check("stop keeps an edited spoiler", flags("47"), [40]);
+    check("stop restores our own marks after reapplying", [flags("42"), flags("43"), flags("44")], [[32], [64], [40, null]]);
+    Plugin.settings.store.blurAmount = 10;
+    Plugin.start();
+    await settle();
+}
+
 // ---- no NSFW channels: nothing to do
 gw("READY", { user: { id: "8", username: "u" }, guilds: [{ id: "1", name: "g", channels: [{ ...channels[0] }, { ...channels[1], nsfw: false }] }, { id: "2", name: "g2", channels: [{ id: "300", type: 0, name: "nsfw-test", nsfw: false }] }] });
 check("channel no longer NSFW: hook gone", hooked(), 0);
@@ -138,5 +186,25 @@ check("no NSFW channel left: no message hook", hooked(), 0);
 gw("INITIAL_GUILD", { id: "9", name: "viewed", channels: [{ id: "910", type: 0, name: "late-night", nsfw: true }] });
 check("an NSFW channel of the guild sent as INITIAL_GUILD: hooked again", hooked(), 2);
 check("...and blurred", names(gw("MESSAGE_CREATE", msg("90", "910")).attachments), [["a90.png", 8]]);
+
+// ---- threads and a changed age restriction, for messages that are loaded
+const blurredNow = async (channel, change) => {
+    injected.length = 0;
+    change();
+    await settle();
+    return injected.filter(f => f.d.channel_id === channel && f.d.attachments).map(f => [f.d.id, f.d.attachments[0].flags ?? null]);
+};
+gw("CHANNEL_CREATE", { id: "700", guild_id: "1", type: 0, name: "late", nsfw: true });
+gw("THREAD_CREATE", { id: "710", guild_id: "1", type: 11, parent_id: "700", name: "t" });
+gw("MESSAGE_CREATE", msg("731", "710"));
+check("ignoring the channel: its thread's messages as sent", await blurredNow("710", () => { Plugin.settings.store.ignoredChannels = "700"; }), [["731", null]]);
+check("no longer ignored: blurred again in the thread", await blurredNow("710", () => { Plugin.settings.store.ignoredChannels = ""; }), [["731", 8]]);
+const restrict = nsfw => () => gw("CHANNEL_UPDATE", { id: "700", guild_id: "1", type: 0, name: "late", nsfw });
+gw("MESSAGE_CREATE", msg("732", "700"));
+check("no longer age-restricted: as sent at once", await blurredNow("700", restrict(false)), [["732", null]]);
+check("age-restricted: blurred at once", await blurredNow("700", restrict(true)), [["732", 8]]);
+restrict(false)(); await settle();
+check("and in its thread", await blurredNow("710", restrict(true)), [["731", 8]]);
+check("an update that changes nothing of it: nothing sent", await blurredNow("700", restrict(true)), []);
 
 done();

@@ -29,6 +29,7 @@ const FIELDS = {
   onOpenLink: ['Runs before a link is opened. You can return another address.', 'onOpenLink(url) {\n    |\n},'],
   renderMessageDecoration: ['Adds short text after the time of a message.', 'renderMessageDecoration({ message, channel, author }) {\n    |\n},'],
   messageAuthorName: ['Shows a different name above a message.', 'messageAuthorName(message, name) {\n    |\n},'],
+  listUserName: ['Shows a different name in the member list and in private chats.', 'listUserName(user, name, { guildId, channelId }) {\n    |\n},'],
   channelListName: ['Shows a different name in the channel list.', 'channelListName(channel, name) {\n    |\n},'],
   userColor: ['Gives a name a different colour.', 'userColor(kind, { guildId, userId, name }) {\n    |\n},'],
   stickerToDraft: ['Decides whether a sticker you pick goes into the message box first.', 'stickerToDraft(channelId) {\n    |\n},'],

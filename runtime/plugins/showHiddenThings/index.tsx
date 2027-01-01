@@ -65,7 +65,7 @@ function invitesPaused(guild: any) {
 export default definePlugin({
     name: "ShowHiddenThings",
     searchTerms: ["ShowTimeouts", "ShowInvitesPaused", "ShowModView", "DisableDiscoveryFilters"],
-    description: "Displays various hidden & moderator-only things regardless of permissions.",
+    description: "Show member timeouts in chat and paused invites in the server menu.",
     tags: ["Servers", "Utility"],
     authors: [Devs.Dolfies],
     privacy: [],

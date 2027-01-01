@@ -30,7 +30,8 @@
 #include <unistd.h>
 #endif
 #include <deque>
-#include <list>
+#include <map>
+#include <set>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -47,25 +48,40 @@ using json = nlohmann::json;
 
 namespace {
 
-constexpr size_t kMaxCached = 5000;
-constexpr size_t kMaxEdits = 100;   // of one message, to draw
+// What is kept, and in which order it goes. Most messages are never deleted: when there are more than kMaxCached of those, the
+// oldest of a server's goes. Those of DMs and groups and those of the channels on screen go only when they are more than
+// kMaxDirect and kMaxShown; of the two channels, the one with more gives way, so that a busy one doesn't push a quiet one's
+// out. The few that are deleted, have an edit history or keep an attachment have places of their own, so that busy servers
+// don't push them out; each old version of an edited message takes one as well. When all of those are taken, a message that is
+// edited once more gives up its own old versions but the last kFewVersions: a handful of bots that edit a message every few
+// seconds would push out all the others.
+enum class Place : uint8_t { Server, Direct, Shown, Beside, Kept };   // Shown, Beside: g_shown[0] and [1]
+constexpr size_t kMaxCached = 5000, kMaxDirect = 1500, kMaxShown = 1000, kMaxKept = 2000, kMaxVersions = 500, kFewVersions = 20;
 
 struct Cached {
     json full;                              // the message object as Discord sent it (latest)
     std::string original;                   // content before any of our markers
-    std::list<std::string>::iterator lru;
+    bool direct = false;                    // from a DM or a group
+    Place place = Place::Server;
+    uint64_t key = 0;                       // its place in that order
+    size_t weight = 0;                      // of the kept places
 };
 
 std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
-std::list<std::string> g_order;             // front = newest
-// The few cached messages that are deleted, have an edit history or keep an attachment: they are asked for several times a
-// second to be drawn, all others are not looked at for that. May hold some that lost it (with_history).
-std::unordered_set<std::string> g_with_history;
-// Goes up with everything that can change what msglog_entries_json gives: whoever draws the histories reads them
-// again only then. touched(id) is called wherever a cached message changes or goes, for those that have a history.
+// By Place, oldest first. The kept ones: the one deleted or edited first. The others by their ids, which are times: an
+// older page of a channel's history can come after newer messages and in either order, and pushes none of them out.
+std::set<std::pair<uint64_t, std::string>> g_order[5];
+uint64_t g_changes = 0;
+size_t g_kept_weight = 0;
+auto& order_of(Place p) { return g_order[(size_t)p]; }
+// The channels on screen (one, and a thread beside it): the last two whose histories were asked for to be drawn or whose
+// messages were loaded (show), and which of them was the last.
+std::string g_shown[2];
+int g_shown_last = 0;
+// Goes up with everything that can change what msglog_entries_json gives (changed, forget): whoever draws the histories
+// reads them again only then.
 unsigned g_history_version = 1;
-void touched(const std::string& id) { if (g_with_history.count(id)) g_history_version++; }
 std::filesystem::path g_log_path;
 // msglog.jsonl at this size becomes msglog.jsonl.old, in place of the one before it: the newest
 // records are kept, in at most about twice this. A purge removes both by their exact names.
@@ -73,6 +89,8 @@ std::atomic<long> g_log_limit{10 << 20};
 MsgLogStats g_stats;
 std::string g_self_id;
 std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (msglog_mark_own_delete)
+std::unordered_set<std::string> g_own_gone;      // those of them Phoenix has dropped its copy of (msglog_keep_own)
+bool g_keeps_own = false;                        // msglog_set_keeps_own
 // Channel id -> its parent (a channel's category, a thread's channel), from READY and the channel
 // events: Vencord's ignoreChannels also ignores a channel whose parent is listed.
 std::unordered_map<std::string, std::string> g_parent;
@@ -105,7 +123,7 @@ void say_unreadable(const char* ignore_setting) {
     std::lock_guard<std::mutex> lk(mu);
     if (said.insert(ignore_setting).second) vp_log("msglog: what is saved for MessageLogger.%s can't be read, so all it could mean is ignored", ignore_setting);
 }
-// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids. A saved list that can't be
+// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: ids separated by commas or lines. A saved list that can't be
 // read lists everyone: who should have been ignored isn't known, and logging them can't be taken back.
 bool listed(const char* key, const std::string& id) {
     if (id.empty()) return false;
@@ -115,7 +133,7 @@ bool listed(const char* key, const std::string& id) {
     const std::string s = v.get<std::string>();
     size_t pos = 0;
     while (pos <= s.size()) {
-        size_t comma = s.find(',', pos);
+        size_t comma = s.find_first_of(",\r\n", pos);
         std::string part = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
         size_t a = part.find_first_not_of(" \t\r\n"), b = part.find_last_not_of(" \t\r\n");
         if (a != std::string::npos && part.substr(a, b - a + 1) == id) return true;
@@ -130,19 +148,21 @@ std::string str(const json& j, const char* k) {
     return (it != j.end() && it->is_string()) ? it->get<std::string>() : std::string();
 }
 
-size_t kept_attachments(const json& full);
+bool in_channel(const Cached& c, const std::string& channel_id) {
+    auto it = c.full.find("channel_id");
+    return it != c.full.end() && it->is_string() && it->get_ref<const std::string&>() == channel_id;
+}
 
 // fn(id, message, deleted, history) for every cached message of the channel that is deleted, was edited
-// or keeps an attachment an edit took out.
+// or keeps an attachment an edit took out. (Asked for several times a second: all others are not looked at.)
 template <class F>
 void with_history(const std::string& channel_id, F fn) {
-    for (auto it = g_with_history.begin(); it != g_with_history.end();) {
-        auto at = g_cache.find(*it);
-        const bool deleted = at != g_cache.end() && at->second.full.value("_cinder_deleted", false);
-        const json hist = at != g_cache.end() ? at->second.full.value("_cinder_history", json::array()) : json::array();
-        if (!deleted && hist.empty() && (at == g_cache.end() || !kept_attachments(at->second.full))) { it = g_with_history.erase(it); continue; }
-        if (str(at->second.full, "channel_id") == channel_id) fn(at->first, at->second, deleted, hist);
-        ++it;
+    for (const auto& [key, id] : order_of(Place::Kept)) {
+        const Cached& c = g_cache.at(id);
+        if (!in_channel(c, channel_id)) continue;
+        static const json none = json::array();
+        auto hist = c.full.find("_cinder_history");
+        fn(id, c, c.full.value("_cinder_deleted", false), hist != c.full.end() ? *hist : none);
     }
 }
 
@@ -206,21 +226,25 @@ Cached* find(const std::string& id) {
 // Deleted messages whose highlight is on. A lock of its own: the UI thread asks for every row it
 // draws, and g_mu is held while READY is read.
 std::mutex g_red_mu;
-std::unordered_set<uint64_t> g_red;
+// Phoenix can still display a deleted row after its history has left g_cache.
+// Keep the newest marked IDs separately so ordinary traffic does not clear
+// those rows. Each index has the same limit as the ordinary cached messages.
+std::set<uint64_t> g_red;
 bool (*g_can_overlay)() = nullptr;
 void set_red(const std::string& id, bool on) {
     const uint64_t n = strtoull(id.c_str(), nullptr, 10);
     if (!n) return;
     std::lock_guard<std::mutex> lk(g_red_mu);
-    if (on) g_red.insert(n);
-    else g_red.erase(n);
+    if (on) {
+        g_red.insert(n);
+        if (g_red.size() > kMaxCached) g_red.erase(g_red.begin());
+    } else g_red.erase(n);
 }
 // The pictures and videos of the messages an edit took one out of (keep_attachments): under g_red_mu too.
-std::unordered_map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
+std::map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
 bool (*g_can_grey)() = nullptr;
 bool (*g_can_red_row)() = nullptr;
 void note_gone(const std::string& id, const json& full) {
-    if (kept_attachments(full)) g_with_history.insert(id);
     const uint64_t n = strtoull(id.c_str(), nullptr, 10);
     std::vector<GreyAttachment> pictures;
     bool gone = false;
@@ -232,28 +256,85 @@ void note_gone(const std::string& id, const json& full) {
         }
     }
     std::lock_guard<std::mutex> lk(g_red_mu);
-    if (n && gone) g_gone_of[n] = std::move(pictures);
-    else g_gone_of.erase(n);
+    if (n && gone) {
+        g_gone_of[n] = std::move(pictures);
+        if (g_gone_of.size() > kMaxCached) g_gone_of.erase(g_gone_of.begin());
+    } else g_gone_of.erase(n);
 }
 
-void put(const std::string& id, json full) {
-    set_red(id, false);
-    note_gone(id, full);
-    touched(id);
-    if (Cached* c = find(id)) {
-        g_order.erase(c->lru);
-        g_cache.erase(id);
-    }
-    g_order.push_front(id);
-    std::string original = str(full, "content");
-    g_cache.emplace(id, Cached{std::move(full), std::move(original), g_order.begin()});
-    while (g_cache.size() > kMaxCached) {
-        touched(g_order.back());
-        g_with_history.erase(g_order.back());
-        g_cache.erase(g_order.back());
-        g_order.pop_back();
+// Into the order it belongs to now; and out of the one it is in.
+void file(const std::string& id, Cached& c) {
+    auto hist = c.full.find("_cinder_history");
+    const size_t versions = hist != c.full.end() && hist->is_array() ? hist->size() : 0;
+    const bool kept = versions || c.full.value("_cinder_deleted", false) || kept_attachments(c.full);
+    c.place = kept ? Place::Kept : in_channel(c, g_shown[0]) ? Place::Shown : in_channel(c, g_shown[1]) ? Place::Beside : c.direct ? Place::Direct : Place::Server;
+    c.key = kept ? ++g_changes : strtoull(id.c_str(), nullptr, 10);
+    c.weight = kept ? 1 + versions : 0;
+    g_kept_weight += c.weight;
+    if (kept) g_history_version++;
+    order_of(c.place).emplace(c.key, id);
+}
+void unfile(const std::string& id, Cached& c) {
+    if (c.place == Place::Kept) g_history_version++;
+    g_kept_weight -= c.weight;
+    order_of(c.place).erase({c.key, id});
+}
+void forget(const std::string& id) {
+    auto it = g_cache.find(id);
+    if (it == g_cache.end()) return;
+    unfile(id, it->second);
+    g_cache.erase(it);
+}
+// but: never this one, whoever changed it still needs it.
+void forget_oldest(const std::string& but = {}) {
+    auto& kept = order_of(Place::Kept);
+    while (g_kept_weight > kMaxKept && kept.size() > 1) forget(std::string(kept.begin()->second));
+    auto &server = order_of(Place::Server), &direct = order_of(Place::Direct), &shown = order_of(Place::Shown), &beside = order_of(Place::Beside);
+    while (server.size() + direct.size() + shown.size() + beside.size() > kMaxCached) {
+        auto oldest = (shown.size() + beside.size() > kMaxShown ? (shown.size() > beside.size() ? shown : beside) : direct.size() > kMaxDirect ? direct : server).begin();
+        if (oldest->second == but) ++oldest;
+        forget(std::string(oldest->second));
     }
 }
+// Another channel is on screen, in place of the one before the last: the messages of both change places.
+void show(const std::string& channel_id) {
+    if (channel_id.empty() || channel_id == g_shown[g_shown_last]) return;
+    g_shown_last = 1 - g_shown_last;
+    if (channel_id == g_shown[g_shown_last]) return;   // the two in turns
+    const std::string left = std::exchange(g_shown[g_shown_last], channel_id);
+    std::vector<std::string> ids;
+    auto those = [&](Place p, const std::string& channel) {
+        for (const auto& [key, id] : order_of(p)) if (in_channel(g_cache.at(id), channel)) ids.push_back(id);
+    };
+    those(Place::Server, channel_id);
+    those(Place::Direct, channel_id);
+    if (!left.empty()) those(g_shown_last ? Place::Beside : Place::Shown, left);
+    for (const std::string& id : ids) {
+        Cached& c = g_cache.at(id);
+        unfile(id, c);
+        file(id, c);
+    }
+}
+// After every change of a cached message: with a history, or without one any more, it belongs to another order. The message
+// itself is never the one that goes for it.
+void changed(const std::string& id, Cached& c) {
+    if (c.place != Place::Kept && !c.full.contains("_cinder_history") && !c.full.contains("_cinder_deleted") && !kept_attachments(c.full)) return;
+    unfile(id, c);
+    file(id, c);
+    forget_oldest(id);
+}
+
+void put(const std::string& id, json full, bool direct) {
+    set_red(id, false);
+    note_gone(id, full);
+    forget(id);
+    std::string original = str(full, "content");
+    Cached& c = g_cache.emplace(id, Cached{std::move(full), std::move(original), direct}).first->second;
+    file(id, c);
+    forget_oldest();
+}
+// Discord's gateway names the server in every message of one.
+void put(const std::string& id, const json& d) { put(id, d, str(d, "guild_id").empty()); }
 
 void emit(const json& rec) {
     if (g_log_path.empty() || !opt("logToFile", false)) return;
@@ -541,10 +622,9 @@ json deleted_message(const std::string& id, Cached* c, bool can_mark = true) {
     // The fallback's history stays in a deleted message only where it was already in its content.
     if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
     c->full["_cinder_deleted"] = true;
-    g_with_history.insert(id);
     set_red(id, !c->full.value("_cinder_hl_off", false));
     c->full["_cinder_marked"] = can_mark && g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
-    touched(id);
+    changed(id, *c);
     json d = clean(c->full);
     d["content"] = content_for(id, c, can_mark);
     return d;
@@ -555,7 +635,7 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     json rec = {{"type", "delete"}, {"at", now_iso()}, {"id", id}, {"channel_id", channel}};
     if (!guild.is_null()) rec["guild_id"] = guild;
     Cached* c = find(id);
-    bool own = g_own_deletes.erase(id) > 0;
+    const bool own = g_own_deletes.erase(id) > 0, gone = g_own_gone.erase(id) > 0 || (own && !g_keeps_own);
     if (!c) {
         rec["uncached"] = true;
         g_stats.deletes_uncached++;
@@ -569,7 +649,7 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     g_stats.deletes_logged++;
     if (c->full.value("_cinder_deleted", false)) return {};
     json d = deleted_message(id, c);
-    json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
+    json out = {{"t", gone ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
     if (frame.contains("s")) out["s"] = frame["s"];
     g_stats.frames_rewritten++;
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
@@ -607,6 +687,7 @@ std::string on_bulk_delete(const json& frame, std::vector<std::string>& inject, 
     std::string out;
     for (const std::string& id : keep) {
         Cached* c = find(id);
+        if (!c) continue;   // one deleted long before lost its place to those here
         const bool in_place = left.empty() && out.empty();
         json now;
         if (c->full.value("_cinder_deleted", false)) {   // deleted before: only a frame in the bulk delete's place is needed
@@ -763,14 +844,14 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
             // embed unfurl etc.: merge so the cached copy stays current
             for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
             note_gone(id, c->full);
-            touched(id);
+            changed(id, *c);
             return pass(d, kept);
         }
         std::string before = c->original, after = d["content"].get<std::string>();
         json prev_edited = c->full.value("edited_timestamp", json());   // when `before` was written
         for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
         note_gone(id, c->full);
-        touched(id);
+        changed(id, *c);
         if (before == after) return pass(d, kept);
         c->original = after;
         // Discord's text goes to Phoenix as it is (the frame passes through), so no history is in
@@ -783,21 +864,21 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
         emit(rec);
         g_stats.edits_logged++;
         // Vencord's makeEdit: the old text, stamped with the time of the edit that replaced it.
-        json hist = c->full.value("_cinder_history", json::array());
+        json& hist = c->full["_cinder_history"];
+        if (!hist.is_array()) hist = json::array();
         // Vencord's firstEditTimestamp: when the oldest logged version was written (the message's
         // own time unless it had been edited before Cinder saw it).
         if (hist.empty() && !c->full.contains("_cinder_first_edit"))
             c->full["_cinder_first_edit"] = prev_edited.is_string() ? prev_edited : c->full.value("timestamp", json());
         json at = d.value("edited_timestamp", json());
         hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
-        // All of it is copied and drawn again with every edit. The oldest stay in the log file.
-        if (hist.size() > kMaxEdits) {
-            c->full["_cinder_first_edit"] = hist[0]["timestamp"];   // when the next one was written
-            hist.erase(hist.begin());
+        const size_t most = g_kept_weight < kMaxKept ? kMaxVersions : kFewVersions;
+        if (hist.size() > most) {   // the oldest go, and the next one was written when the last of them was replaced
+            const auto first = hist.end() - (ptrdiff_t)most;
+            c->full["_cinder_first_edit"] = (first - 1)->value("timestamp", json());
+            hist.erase(hist.begin(), first);
         }
-        c->full["_cinder_history"] = hist;
-        g_with_history.insert(id);
-        touched(id);
+        changed(id, *c);
         // The history is drawn under the message (index.tsx), never written into its text: Phoenix's
         // edit box starts from the stored content, so history there would be sent to Discord with
         // the next edit. The editsInContent fallback (off by default) writes it into other people's
@@ -867,7 +948,7 @@ static std::string handle(const std::string& t, json frame) {
 // Whether ignoreChannels lists anything: the channels' parents matter only then.
 static bool ignores_channels() {
     json v = cinder_setting("MessageLogger", "ignoreChannels");
-    return v.is_string() && v.get<std::string>().find_first_not_of(" ,") != std::string::npos;
+    return v.is_string() && v.get<std::string>().find_first_not_of(" ,\t\r\n") != std::string::npos;
 }
 
 // The frames waiting for Cinder's background thread, oldest first.
@@ -1047,7 +1128,7 @@ std::string msglog_toggle_highlight(const std::string& id) {
     if (!c || !c->full.value("_cinder_deleted", false)) return {};
     bool off = !c->full.value("_cinder_hl_off", false);
     c->full["_cinder_hl_off"] = off;
-    touched(id);
+    changed(id, *c);
     set_red(id, !off);
     // Without the paint hook the red is index.tsx's label, which reads the flag: nothing to send.
     if (!c->full.value("_cinder_marked", false)) return {};
@@ -1060,14 +1141,12 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
     if (!c) return {};
-    touched(id);
     if (c->full.value("_cinder_deleted", false) && can_remove) {
         // Vencord: a deleted message leaves the chat. Forgotten here at once (its label and history
         // go on the next draw); the MESSAGE_DELETE removes the row.
         json d = {{"id", id}, {"channel_id", str(c->full, "channel_id")}};
         if (c->full.contains("guild_id")) d["guild_id"] = c->full["guild_id"];
-        g_order.erase(c->lru);
-        g_cache.erase(id);
+        forget(id);
         set_red(id, false);
         note_gone(id, json::object());
         return dump_frame("MESSAGE_DELETE", d);
@@ -1086,6 +1165,7 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
         c->full["attachments"] = std::move(left);
         note_gone(id, c->full);
     }
+    changed(id, *c);
     if (!c->full.value("_cinder_in_content", false) && !gone) return {};
     c->full.erase("_cinder_in_content");
     json d = clean(c->full);
@@ -1109,9 +1189,10 @@ struct Drawn {
     bool shown = msglog_overlay() || (g_styled && g_can_red_row && g_can_red_row());
 };
 
-std::string msglog_entries_version() {
+std::string msglog_entries_version(const std::string& channel_id) {
     const Drawn drawn{};
     std::lock_guard<std::mutex> lk(g_mu);
+    show(channel_id);
     return std::to_string(g_history_version) + (drawn.grey ? "g" : "") + (drawn.shown ? "s" : "");
 }
 
@@ -1199,14 +1280,15 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
     return text;
 }
 
-void msglog_remember(const json& messages) {
+void msglog_remember(const json& messages, bool direct) {
     if (!messages.is_array()) return;
     std::lock_guard<std::mutex> lk(g_mu);
     for (const json& m : messages) {
         if (!m.is_object()) continue;
         std::string id = str(m, "id");
         if (id.empty() || find(id)) continue;   // the gateway's copy (with its edit history) wins
-        put(id, m);
+        show(str(m, "channel_id"));             // opened or scrolled through: not the first to go, however old they are
+        put(id, m, direct);
         g_stats.cached++;
     }
 }
@@ -1215,6 +1297,23 @@ void msglog_mark_own_delete(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_own_deletes.size() > 500) g_own_deletes.clear();
     g_own_deletes.insert(id);
+}
+
+void msglog_set_keeps_own(bool on) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_keeps_own = on;
+}
+
+bool msglog_keep_own(const std::string& id) {
+    if (!cinder_plugin_enabled("MessageLogger", false)) return false;
+    std::lock_guard<std::mutex> lk(g_mu);
+    const Cached* c = find(id);
+    if (c && c->full.value("_cinder_deleted", false)) return true;   // the gateway was first
+    if (!g_own_deletes.count(id)) return false;
+    if (c && !ignored(c->full) && log_deletes()) return true;
+    if (g_own_gone.size() > 500) g_own_gone.clear();
+    g_own_gone.insert(id);
+    return false;
 }
 
 // ---- Helpers for index.tsx (VencordNative.pluginHelpers.MessageLogger) -------------------------
@@ -1237,10 +1336,10 @@ json h_clear(const json& args) { send(msglog_clear_history(arg_id(args), can_inj
 json h_ids(const json& args) { return msglog_history_ids(arg_id(args)); }
 // entries(channelId): {id: {edits: [{content, timestamp}], deleted, label}} for drawing.
 json h_entries(const json& args) { return json::parse(msglog_entries_json(arg_id(args)), nullptr, false); }
-// entriesVersion(): another one when entries() may give something else, for any channel.
-json h_version(const json&) { return msglog_entries_version(); }
-// remember(messages): channel history Phoenix loaded over REST.
-json h_remember(const json& args) { if (args.is_array() && !args.empty()) msglog_remember(args[0]); return nullptr; }
+// entriesVersion(channelId): another one when entries() may give something else, for any channel. The channel is on screen.
+json h_version(const json& args) { return msglog_entries_version(arg_id(args)); }
+// remember(messages, direct): channel history Phoenix loaded over REST, which doesn't say whether it is a DM's or group's.
+json h_remember(const json& args) { if (args.is_array() && !args.empty()) msglog_remember(args[0], args.size() > 1 && args[1] == true); return nullptr; }
 // ownDelete(messageId): the user is deleting the message (index.tsx's httpRequest).
 json h_own_delete(const json& args) { msglog_mark_own_delete(arg_id(args)); return nullptr; }
 // guardOutgoing(method, path, body): the body without Cinder's history text, or null if unchanged.

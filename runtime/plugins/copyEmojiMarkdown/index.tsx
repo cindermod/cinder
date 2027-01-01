@@ -28,13 +28,8 @@ interface Target {
     firstChild: { src: string; };
 }
 
-function getEmojiMarkdown(target: Target, copyUnicode: boolean): string {
+function getEmojiMarkdown(target: Target): string {
     const { id: emojiId, name: emojiName } = target.dataset;
-
-    if (!emojiId) {
-        // Phoenix's menu does not say which standard emoji it is for; the item is not shown for those.
-        return copyUnicode ? emojiName : `:${emojiName}:`;
-    }
 
     const url = new URL(target.firstChild.src);
     const hasParam = url.searchParams.get("animated") === "true";
@@ -46,14 +41,15 @@ function getEmojiMarkdown(target: Target, copyUnicode: boolean): string {
 const settings = definePluginSettings({
     copyUnicode: {
         type: OptionType.BOOLEAN,
-        description: "Copy the raw unicode character instead of :name: for default emojis (👽)",
+        description: "Copy standard emoji as Unicode instead of a shortcode.",
+        unavailable: "Not on Cinder yet. Discord's picker only identifies custom emoji.",
         default: true,
     },
 });
 
 export default definePlugin({
     name: "CopyEmojiMarkdown",
-    description: "Allows you to copy emojis as formatted string (<:blobcatcozy:1026533070955872337>)",
+    description: "Copy a custom emoji as Discord markdown from the emoji picker menu.",
     tags: ["Emotes", "Utility"],
     authors: [Devs.HappyEnderman, Devs.Vishnya],
     privacy: [],
@@ -68,9 +64,9 @@ export default definePlugin({
                 <Menu.MenuItem
                     id="vc-copy-emoji-markdown"
                     label="Copy Emoji Markdown"
-                    action={() => {
+                    freshNavAction action={() => {
                         copyWithToast(
-                            getEmojiMarkdown(target, settings.store.copyUnicode),
+                            getEmojiMarkdown(target),
                             "Success! Copied emoji markdown."
                         );
                     }}

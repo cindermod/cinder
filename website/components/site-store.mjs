@@ -7,12 +7,18 @@ export const initial = { ...defaults, authors: 'loading' };
 export const place = 'site-settings';
 let value;
 let sent = false;
+let revision = -1;
 const listeners = new Set();
 
-function known({ settings }) {
+function known({ settings, revision: incoming }) {
+  // A visibility change can start a second request before the first one finishes.
+  const next = Number.isSafeInteger(incoming) && incoming >= 0 ? incoming : -1;
+  if (next < revision) return value;
   // An older service doesn't know about authors. Then nobody can tell who wants to be left out.
   const authors = settings.pluginAuthors && settings.pluginCredits ? 'ready' : 'failed';
-  return { ...publishedSettings(settings), authors };
+  const snapshot = { ...publishedSettings(settings), authors };
+  revision = next;
+  return snapshot;
 }
 
 /** Changes only when new settings come, so React can compare it. */
@@ -45,6 +51,7 @@ function change(next) {
 }
 
 export async function refresh() {
+  get(); // Read the revision delivered with the page before accepting any response.
   let next;
   try {
     const r = await fetch('/api/site', { cache: 'no-store', signal: AbortSignal.timeout(10000) });

@@ -3,11 +3,11 @@
 // copied when a platform has no link. After an account switch nothing of the first account is left. Run: node runtime/test/showconnections_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-let now = 1000, held = false;
+let now = 1000, held = false, enabled = true;
 const rest = [], notes = [];
 const stored = new Map(), opened = [], copied = [];
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, changesHeld: () => held,
+    now: () => now, pluginEnabled: () => enabled, changesHeld: () => held,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url) => { rest.push({ id, url }); return true; }, notify: (title, body) => { notes.push(body); }, appFocused: () => true,
     openUrl: url => { opened.push(url); return true; }, copy: text => { copied.push(text); return true; },
@@ -34,7 +34,7 @@ const accounts = [
 ];
 C.http("res:GET /users/:id/profile", "/users/8/profile", 200, JSON.stringify({ user: { id: "8" }, connected_accounts: accounts }));
 const menu = JSON.parse(C.messageMenu("ShowConnections", JSON.stringify({ id: "5", channel_id: "c", content: "x", author: { id: "8" } })));
-const items = menu.add.filter(i => i.id.startsWith("vc-sc-") && i.id !== "vc-sc-connections");   // submenu items come as "Connections: ..."
+const items = menu.add.filter(i => i.label.startsWith("Connections: "));   // submenu items come as "Connections: ..."
 check("labels: Discord's platform names", items.map(i => i.label.replace(/^Connections: /, "")), [
     "Twitch: some streamer", "YouTube: Chan", "Bluesky: me.bsky.social \u2713", "Skype: me", "Steam: gamer", "Twitter: old_handle",
     "X: new_handle", "Spotify: Spot", "Roblox: rob", "Letterboxd: film fan", "Mastodon: @me@mastodon.social", "Domain: example.com",
@@ -55,10 +55,10 @@ const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { use
 const ROUTE = "GET /users/:id/profile", PROFILE = "/users/8/profile?with_mutual_guilds=true";
 const phoenixAsks = () => C.http(`req:${ROUTE}`, PROFILE, 0, "");
 const phoenixGets = name => C.http(`res:${ROUTE}`, PROFILE, 200, JSON.stringify({ user: { id: "8" }, connected_accounts: [{ type: "github", id: "1", name }] }));
-const shown = () => JSON.parse(C.messageMenu("ShowConnections", JSON.stringify({ id: "5", channel_id: "c", content: "x", author: { id: "8" } })))
-    .add.filter(i => i.id.startsWith("vc-sc-") && i.id !== "vc-sc-connections").map(i => i.label.replace(/^Connections: /, ""));
+const entries = () => JSON.parse(C.messageMenu("ShowConnections", JSON.stringify({ id: "5", channel_id: "c", content: "x", author: { id: "8" } }))).add;
+const shown = () => entries().map(i => i.label.replace(/^Connections: /, ""));
 const LOAD = ["Connections"];   // the item that loads them: nothing is known
-const load = async () => { shown(); C.menuAction("ShowConnections", "vc-sc-load"); await settle(); return rest.findLast(r => /users\/\d/.test(r.url)); };
+const load = async () => { C.menuAction("ShowConnections", entries().find(i => i.label === "Connections").id); await settle(); return rest.findLast(r => /users\/\d/.test(r.url)); };
 const answer = (r, status = 200) => globalThis.__cinderRestDone(r.id, status, JSON.stringify({ user: { id: "8" }, connected_accounts: [{ type: "github", id: "1", name: "own" }] }), status === 200 ? "" : "failed");
 
 login("1");
@@ -150,7 +150,8 @@ const sent = rest.length;
 await load();
 now += 11_000;
 await settle();
-check("two accounts connected: the plugin asks for nothing, and says so", [rest.length - sent, notes], [0, ["Could not load this user's profile"]]);
+check("two accounts connected: disabled without a request or a failure notice",
+    [entries().find(i => i.label === "Connections").disabled, rest.length - sent, notes], [true, 0, []]);
 phoenixAsks();
 phoenixGets("one");
 check("nor is a profile kept that comes then", shown(), LOAD);
@@ -161,5 +162,21 @@ check("nor one asked for then and answered after it", shown(), LOAD);
 phoenixAsks();
 phoenixGets("two");
 check("once only one is connected it is", shown(), ["GitHub: two"]);
+
+// Turned off and on again while the plugin's own request is out.
+login("1");
+notes.length = 0;
+now += 60_000;
+own = await load();
+for (enabled of [false, true]) C.syncOne("ShowConnections");
+answer(own);
+await settle();
+check("asked for before the plugin was turned off: not kept, nothing said", [shown(), notes], [LOAD, []]);
+
+// Somebody without connections: the entry stays, greyed out.
+login("1");
+phoenixAsks();
+C.http(`res:${ROUTE}`, PROFILE, 200, JSON.stringify({ user: { id: "8" }, connected_accounts: [] }));
+check("no connections: said in the menu", entries().map(i => [i.label, i.disabled]), [["No Connected Accounts", true]]);
 
 done();

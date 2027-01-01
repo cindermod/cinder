@@ -21,6 +21,7 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { IconComponent, OptionType } from "@utils/types";
+import { accountGeneration } from "cinder/stores";
 
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
 
@@ -35,6 +36,24 @@ const UPLOAD_MS = 60 * 60000;
 // The messages sent silently (their nonce, which stays the same when one is tried again).
 const silentNonces = new Set<string>();
 const audibleNonces = new Set<string>();
+
+// The same channel, attachment name or retry can occur on another account.
+let owner = -1;
+function reset() {
+    lastState = false;
+    enabledIn = undefined;
+    uploads = [];
+    silentNonces.clear();
+    audibleNonces.clear();
+}
+function currentAccount() {
+    const next = accountGeneration();
+    if (owner !== next) {
+        reset();
+        owner = next;
+    }
+    return next;
+}
 
 // A retry belongs to one channel. Never match a missing nonce or a malformed value.
 function retryKey(channelId: string, nonce: unknown) {
@@ -109,12 +128,13 @@ const SilentMessageIcon: IconComponent = ({ height = 20, width = 20, className, 
 const SilentMessageToggle: ChatBarButtonFactory = ({ isMainChat, channel }) => {
     const channelId = channel?.id;
     if (!isMainChat || !channelId) return null;
+    const generation = currentAccount();
     const enabled = isEnabled(channelId);
 
     return (
         <ChatBarButton
             tooltip={enabled ? "Disable Silent Message" : "Enable Silent Message"}
-            onClick={() => setEnabledValue(channelId, !enabled)}
+            onClick={() => { if (currentAccount() === generation) setEnabledValue(channelId, !enabled); }}
         >
             {enabled ? <SilentMessageIcon /> : <SilentMessageDisabledIcon />}
         </ChatBarButton>
@@ -130,17 +150,12 @@ export default definePlugin({
     tags: ["Chat", "Utility"],
     settings,
 
-    stop() {
-        lastState = false;
-        enabledIn = undefined;
-        uploads = [];
-        silentNonces.clear();
-        audibleNonces.clear();
-    },
+    stop: reset,
 
     httpResponse: {
         "POST /channels/:id/attachments"(body: any, { path, uploadId }: any) {
             if (!Array.isArray(body?.attachments)) return;
+            currentAccount();
             const channelId = channelOf(path);
             body.attachments.forEach((file: any, i: number) => {
                 const upload = file?.upload_filename;
@@ -156,8 +171,10 @@ export default definePlugin({
 
     // (these run before onBeforeMessageSend does on the same request)
     httpRequest: {
-        "POST /channels/:id/attachments"(body: any, { path, uploadId }: any) {
+        "POST /channels/:id/attachments"(body: any, { path, uploadId, sendGeneration }: any) {
             if (!Array.isArray(body?.files)) return;
+            if (sendGeneration !== undefined && sendGeneration !== accountGeneration()) return;
+            currentAccount();
             const channelId = channelOf(path);
             const at = Date.now(), enabled = isEnabled(channelId);
             body.files.forEach((file: any, i: number) => {
@@ -168,6 +185,7 @@ export default definePlugin({
         },
         "POST /channels/:id/messages"(body: any, { path }: any) {
             if (!body || typeof body !== "object") return;
+            currentAccount();
             const channelId = channelOf(path);
             const key = retryKey(channelId, body.nonce);
             if (audibleNonces.has(key)) return;
@@ -205,6 +223,7 @@ export default definePlugin({
     },
 
     onBeforeMessageSend(channelId: string, _message: any, options: any) {
+        currentAccount();
         const key = retryKey(channelId, options.nonce);
         if (audibleNonces.has(key) || silentNonces.has(key) || !isEnabled(channelId)) return;   // (silent already, above)
         noteSilent(key);

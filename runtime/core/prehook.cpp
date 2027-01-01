@@ -43,4 +43,3 @@ void* make_prehook_stub(void* cb, uintptr_t id, void** target_trampoline_slot) {
     FlushInstructionCache(GetCurrentProcess(), m, 160);
     return m;
 }
-

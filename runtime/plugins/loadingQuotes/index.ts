@@ -14,6 +14,7 @@
 
 import { loadingQuotesPlatformSupported, removeLoadingQuotes, setLoadingQuotes } from "@api/LoadingQuotes";
 import { definePluginSettings } from "@api/Settings";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
@@ -27,12 +28,24 @@ const logger = new Logger("LoadingQuotes");
 let running = false;
 
 // The pool as Vencord's mutateQuotes makes it, minus Discord's own (kept natively: discord flag).
-export function quotePool(s: { enableDiscordPresetQuotes: boolean; enablePluginPresetQuotes: boolean; additionalQuotes: string; additionalQuotesDelimiter: string; }) {
+interface QuoteSettings {
+    enableDiscordPresetQuotes: boolean;
+    enablePluginPresetQuotes: boolean;
+    additionalQuotes: string;
+    additionalQuotesDelimiter: string;
+}
+
+function configuredQuotes(s: QuoteSettings) {
     const quotes: string[] = [];
     if (s.enablePluginPresetQuotes) quotes.push(...presetQuotes);
-    quotes.push(...(s.additionalQuotes ?? "").split(s.additionalQuotesDelimiter || "|").filter(Boolean));
-    if (!quotes.length && !s.enableDiscordPresetQuotes) quotes.push(noQuotesQuote);
+    for (const q of (s.additionalQuotes ?? "").split(s.additionalQuotesDelimiter || "|")) if (q) quotes.push(q);
     return { quotes, discord: !!s.enableDiscordPresetQuotes };
+}
+
+export function quotePool(s: QuoteSettings) {
+    const pool = configuredQuotes(s);
+    if (!pool.quotes.length && !pool.discord) pool.quotes.push(noQuotesQuote);
+    return pool;
 }
 
 function apply() {
@@ -49,6 +62,30 @@ function apply() {
     }
 }
 
+// Mirror the native pool's limits without cutting multibyte text or rewriting the setting.
+function QuoteLimits() {
+    const config = settings.store;
+    const messages: string[] = [];
+    if (!config.additionalQuotesDelimiter) messages.push("An empty delimiter uses | between quotes.");
+    const { quotes, discord } = configuredQuotes(config);
+    if (!discord && !quotes.length) {
+        messages.push("With no quotes selected, Cinder shows a fallback quote.");
+    }
+
+    let usable = 0, tooLong = false;
+    const encoder = new TextEncoder();
+    for (const q of quotes) {
+        // A UTF-16 code unit needs at most three UTF-8 bytes.
+        if (q.length > 1000 || (q.length > 333 && encoder.encode(q).length > 1000)) tooLong = true;
+        else ++usable;
+        if (tooLong && usable > 1000) break;
+    }
+    if (tooLong) messages.push("Quotes longer than 1,000 UTF-8 bytes are skipped.");
+    if (tooLong && !usable && !discord) messages.push("With none left, Discord's own tips can appear.");
+    if (usable > 1000) messages.push("Only the first 1,000 valid quotes across plugins can appear.");
+    return messages.length ? Paragraph({ children: messages.join(" ") }) : null;
+}
+
 const settings = definePluginSettings({
     enablePluginPresetQuotes: {
         description: "Enable the quotes preset by this plugin",
@@ -57,29 +94,33 @@ const settings = definePluginSettings({
         onChange: apply
     },
     enableDiscordPresetQuotes: {
-        description: "Enable Discord's preset quotes (including event quotes, during events)",
+        description: "Include Discord's own connecting tips",
         type: OptionType.BOOLEAN,
         default: false,
         onChange: apply
     },
     additionalQuotes: {
-        description: "Additional custom quotes to possibly appear, separated by the below delimiter",
+        description: "Separate quotes with the delimiter below",
         type: OptionType.STRING,
         default: "",
         multiline: true,
         onChange: apply
     },
     additionalQuotesDelimiter: {
-        description: "Delimiter for additional quotes",
+        description: "Delimiter for additional quotes (default |)",
         type: OptionType.STRING,
         default: "|",
         onChange: apply
+    },
+    limits: {
+        type: OptionType.COMPONENT,
+        component: QuoteLimits
     },
 });
 
 export default definePlugin({
     name: "LoadingQuotes",
-    description: "Replace Discords loading quotes",
+    description: "Choose the quotes shown while Discord connects.",
     tags: ["Appearance", "Fun", "Customisation"],
     authors: [Devs.Ven, Devs.KraXen72, Devs.UlyssesZhan],
     requires: ["loading.quotes"],

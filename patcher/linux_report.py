@@ -52,7 +52,8 @@ def starts(root, conf, lx):
     if stock[0] == key:
         return "no (failed scan)" if stock[1:] and stock[1].startswith(lx.SCAN_FAILED) else "no (crashes)"
     ready = key in (lines("runtime", "stamp")[0], lines("runtime", "stamp.retry")[0])
-    return "yes" if ready and os.path.isfile(os.path.join(root, "runtime", "libcinder.so")) else "no (not ready for this Discord yet)"
+    made = all(os.path.isfile(os.path.join(root, "runtime", name)) for name in ("libcinder.so", "vp-symbols.json"))
+    return "yes" if ready and made else "no (not ready for this Discord yet)"
 
 
 def crashes(root, conf, lx):

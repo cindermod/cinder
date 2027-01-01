@@ -96,6 +96,8 @@ const seen = await DataStore.get("MyPlugin_seen") ?? [];
 
 All plugins share one store. Start your keys with the name of your plugin, or create your own store.
 
+The number `1` and the text `"1"` are separate keys. Older versions saved both as text, so either key reads an old value until you write or delete it. Writing a number keeps the original text key too.
+
 ### Functions
 
 - `get(key, store)`: the value saved under a key, or `undefined`.
@@ -113,23 +115,30 @@ All plugins share one store. Start your keys with the name of your plugin, or cr
 
 ## `@api/Upload`
 
-Sends files. A file is `{ name, data }`, or what `openFile` gives you.
+Sends files. A file is `{ name, data }`, or what `openFile` gives you. If the login changes during the selection, `openFile` returns `null`.
 
 ```ts
-import { openFile, sendFiles } from "@api/Upload";
+import { openFile, sendFiles, uploadSession } from "@api/Upload";
 
+const current = uploadSession();
 const file = await openFile({ title: "Choose a picture" });
-if (file) await sendFiles(channelId, [file], "Look at this");
+if (file && current()) await sendFiles(channelId, [file], "Look at this");
 ```
 
 ### Functions
 
+- `uploadSession()` {since: 1.1.0}: gives you a function to call after a wait. It returns `false` if the account changed or became uncertain.
 - `openFile`: lets the user choose a file. You get `null` if they close the window.
+- `saveFile({ name, data })` {since: 1.1.0}: lets the user choose where to save a file. You get `false` if they close the window.
 - `sendFiles(channelId, files, content, extra)`: sends a message with files.
-- `addFilesToMessage(channelId, messageId, files)`: adds files to one of your own messages.
+- `addFilesToMessage(channelId, messageId, files)`: adds files to a message you sent. Cinder finishes edits to the same message one at a time, checking the current attachments before each save. If the files no longer fit, the edit fails.
 - `uploadFiles(channelId, files)`: only uploads the files, and gives you what you need to add them to a message.
 - `fetchMessage(channelId, messageId)`: loads one message from Discord.
 - `contentTypeOf(name)`: the file type based on the file extension, for example `image/png`.
+
+### Attachment limit
+
+- `MAX_ATTACHMENTS` {since: 1.1.0}: a message can have up to 10 attachments, including the ones already on it.
 
 ## `@api/Gateway`
 
@@ -139,6 +148,7 @@ The `gateway` and `gatewaySend` fields as functions, for when you only need them
 
 - `addGatewayInterceptor(type, fn)`: runs `fn` before Discord handles this event. It gives you a function that removes it.
 - `removeGatewayInterceptor(type, fn)`: removes it by hand.
+- `onlyChanged(places)` {since: 1.1.0}: what a handler gives back instead of `data` when it changed only some places of a big event, for example `onlyChanged([["user"]])` for `READY`. Discord then waits half as long.
 - `addGatewaySendInterceptor(op, fn)`: the same for what Discord sends. It also gives you a function that removes it.
 - `GatewayOpcodes`: the names of what Discord sends, for example `PRESENCE_UPDATE`.
 - `watchGatewayDispatch` {inner}: only reads an event. In a plugin, use `flux` for that.

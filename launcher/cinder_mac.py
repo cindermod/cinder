@@ -699,6 +699,8 @@ def start_patched(build_dir, discord_args, urls=()):
     dylib = os.path.join(build_dir, "libcinder.dylib")
     running = running_copy_list(os.path.dirname(build_dir))
     if running:
+        if not urls and list(discord_args) == ["--start-minimized"]:
+            return  # A late login item must not raise an existing window.
         # One Discord: the copy that runs comes to the front (no second instance).
         cmd = activate_command(app_of(running[0][1]) or app, urls)
     else:
@@ -710,12 +712,15 @@ def start_patched(build_dir, discord_args, urls=()):
         raise RuntimeError(f"open failed: {(r.stderr or r.stdout).strip()[:300]}")
 
 
-def start_stock(urls=()):
+def start_stock(urls=(), *, minimized=False):
     """Stock Discord, on purpose: the redirect watcher lets this start through."""
     host = next((a for a in STOCK_HOSTS if os.path.isdir(a)), None)
     if host:
         takeover.allow_stock()
-        run(["/usr/bin/open", "-a", host, *urls] if urls else ["/usr/bin/open", host])
+        if minimized and not urls:
+            run(["/usr/bin/open", "-g", host, "--args", "--start-minimized"])
+        else:
+            run(["/usr/bin/open", "-a", host, *urls] if urls else ["/usr/bin/open", host])
 
 
 # ---------------------------------------------------------------- main flow
@@ -798,7 +803,7 @@ def launch_checked(a):
         log.info("Cinder is paused for %s until a release supports it: starting stock Discord", name)
         report_result("paused", name)
         if gui:
-            start_stock(a.urls)
+            start_stock(a.urls, minimized=a.discord_args == ["--start-minimized"])
         return 0
     phash = map_hash()
     try:
@@ -893,6 +898,12 @@ def parse_args(argv):
     argv = [x for x in argv if not x.startswith("-psn_")]
     argv, urls = takeover.split_urls(argv)   # from Cinder Link or the redirect watcher
     diagnostic = any(x.partition("=")[0] in ("--doctor", "--share") for x in argv)
+    # Both the login item and the redirect watcher can pass this flag without a separator.
+    # Match the full spelling only. Leave diagnostics and arguments after -- alone.
+    if not diagnostic and "--start-minimized" in argv:
+        argv = [x for x in argv if x != "--start-minimized"]
+        if "--start-minimized" not in extra:
+            extra.insert(0, "--start-minimized")
     # Help includes local paths, and standard argparse errors can quote private arguments.
     ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.",
                                  epilog="Use --doctor for local diagnostics or --doctor --share for a support report.",

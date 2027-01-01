@@ -361,6 +361,28 @@ def test_required_symbol_or_field_failure_fails_the_scan():
             mp.make_map(stock_folder(d), "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
 
 
+@pytest.mark.parametrize("extra", ["render_image_shift", "voice_sound_bytes"])
+def test_a_field_cinder_can_do_without_costs_only_itself(extra):
+    """RenderImage in another shape (cinder_symbols.LINUX_EXTRA_FIELDS), or the sounds: the map is made without them, says so, and
+    isn't stale. Beside it, a must-have still stops the map."""
+    import allmaps
+    import map_notes
+    import mapapply
+    fields = {k: v for k, v in found()[1].items() if k != extra}
+    with tempfile.TemporaryDirectory() as d, scanners(d, fields=fields, errors=[(n, "gone") for n in map_notes.EXTRAS]):
+        assert mp.make_map(stock_folder(d), "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")[1]["not_in_this_build"] == map_notes.EXTRAS
+    with tempfile.TemporaryDirectory() as d, scanners(d, fields=fields, errors=[(extra, "the constructors' layout: 0 places")]):
+        path, m = mp.make_map(stock_folder(d), "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64", os.path.join(d, "scratch"))
+        assert extra not in m["fields"] and extra not in m["missing"] and m["not_in_this_build"][extra] == map_notes.EXTRAS[extra]
+        assert extra not in mapapply.not_looked_for({**m, "symbols": {**m["symbols"], "paint_image": {}}})
+        assert map_notes.extras_off(m) == [f"{extra} was not found: {map_notes.EXTRAS[extra]}. The map is made without it."]
+        assert ("field:" + extra, "the constructors' layout: 0 places") in allmaps._errors_in(os.path.join(d, "scratch"), "warnings")
+    for bad in [("fields", "no settings table"), ("rail_list", "two places")]:
+        with tempfile.TemporaryDirectory() as d, scanners(d, fields=fields, errors=[(extra, "gone"), bad]):
+            with pytest.raises(RuntimeError, match=f"{bad[0]}: {bad[1]}"):
+                mp.make_map(stock_folder(d), "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
+
+
 def test_stock_folder_must_name_the_build():
     with tempfile.TemporaryDirectory() as d, scanners(d):
         stock = os.path.join(d, "discord-phoenix")

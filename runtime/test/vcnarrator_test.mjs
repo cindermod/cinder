@@ -77,6 +77,19 @@ Plugin.settings.store.joinMessage = "{{USER}} joined";
 check("an empty template says nothing", (Plugin.settings.store.leaveMessage = "", vs(BOB, null), texts()), []);
 Plugin.settings.store.leaveMessage = "{{USER}} left";
 
+// Names are cleaned as before, but the result is never itself a template.
+Plugin.settings.store.joinMessage = "{{DISPLAY_NAME}} / {{NICKNAME}} / {{DISPLAY_NAME}} / {{OTHER}}";
+vs(BOB, VC1, { member: { user: { id: BOB, username: "bob_the_builder", global_name: "{{NICKNAME}} ✨" }, nick: "B__ob" } });
+check("literal display name with a repeated field", texts(), ["{{NICKNAME}} / B_ob / {{NICKNAME}} / {{OTHER}}"]);
+vs(BOB, null); texts();
+flux("CHANNEL_UPDATE", { guild_id: G, id: VC1, type: 2, name: "{{DISPLAY_NAME}}" });
+Plugin.settings.store.joinMessage = "{{USER}} / {{CHANNEL}} / {{DISPLAY_NAME}}";
+vs(BOB, VC1, { member: { user: { id: BOB, username: "bob_the_builder", global_name: "Bob" }, nick: "Bobby" } });
+check("literal channel name beside a display name", texts(), ["bob_the_builder / {{DISPLAY_NAME}} / Bob"]);
+vs(BOB, null); texts();
+flux("CHANNEL_UPDATE", { guild_id: G, id: VC1, type: 2, name: "General" });
+Plugin.settings.store.joinMessage = "{{USER}} joined";
+
 sent(VC1, false, false); said = [];
 check("you mute (Phoenix sends the toggle)", (sent(VC1, true, false), texts()), [" muted"]);
 check("you unmute", (sent(VC1, false, false), texts()), [" unmuted"]);

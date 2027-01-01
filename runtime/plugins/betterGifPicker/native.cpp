@@ -108,6 +108,7 @@ constexpr uint8_t kTabFrontPage = 0xff, kTabFavorites = 1;
 uint32_t g_tab_view = 0;   // from gif_tab_view_store
 using tab_new_t = u64(__fastcall*)(u64 out, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6);
 tab_new_t g_tab_orig = nullptr;
+bool g_tab_cx6 = false;    // gif_tab_new_cx6 (canary 2.0.102307)
 // The query: Option<(String, bool track)>, String {cap, ptr, len} (None: cap = -1).
 struct TabQuery { uint64_t cap, ptr, len; uint8_t track; uint8_t pad[7]; };
 using tab_load_t = void(__fastcall*)(u64 self, const TabQuery* query, u64 cx);
@@ -136,13 +137,14 @@ bool tab_load_favorites(u64 tab, u64 cx) {
 }
 
 // Stack arguments past the fourth are passed on as they are (new() reads none on 2.0.101989).
-// a4 is new()'s cx.
+// a4 is new()'s cx, or a6 in gif_tab_new_cx6.
 u64 __fastcall tab_new_hook(u64 out, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6) {
     u64 r = g_tab_orig(out, a2, a3, a4, a5, a6);
     bool on = cinder_plugin_enabled("BetterGifPicker", false);
     int before = out ? read_tab_byte((const uint8_t*)out) : -1;
-    bool set = on && out && a4 && tab_open_favorites((uint8_t*)out);
-    bool loaded = set && tab_load_favorites(out, a4);
+    const u64 cx = g_tab_cx6 ? a6 : a4;
+    bool set = on && out && cx && tab_open_favorites((uint8_t*)out);
+    bool loaded = set && tab_load_favorites(out, cx);
     static int logged = 0;   // the UI thread only
     if (logged < 4) {
         logged++;
@@ -172,7 +174,9 @@ bool read_tab_view(const uint8_t* at, uint32_t* view) {
 }
 
 void start_tab(uint8_t* exe) {
-    uint8_t* fn = cinder_symbol_opt("gif_tab_new");
+    uint8_t* cx6 = cinder_symbol_opt("gif_tab_new_cx6");
+    uint8_t* fn = cx6 ? cx6 : cinder_symbol_opt("gif_tab_new");
+    g_tab_cx6 = cx6 != nullptr;
     uint8_t* store = cinder_symbol_opt("gif_tab_view_store");
     uint8_t* load = cinder_symbol_opt("gif_tab_load_favorites");
     if (!fn || !store || !load) { vp_log("BetterGifPicker: no GIF tab on this build"); return; }

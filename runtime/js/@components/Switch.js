@@ -6,7 +6,7 @@
 
 // Vencord: src/components/Switch.tsx. A pill with a knob; a click toggles it.
 const C = globalThis.__cinder;
-export function Switch({ checked, onChange, disabled }) {
+export function Switch({ checked, onChange, disabled, "data-click-revision": revision }) {
     const knob = C.h("div", { style: { width: 16, height: 16, borderRadius: 8, background: checked ? "#ffffff" : "var(--switch-thumb-background-default, #ffffff)" } });
     return C.h("div", {
         style: {
@@ -15,6 +15,7 @@ export function Switch({ checked, onChange, disabled }) {
                 : `var(--slider-track-background, ${disabled ? "#3a3c42" : "#72767d"})`,
             justifyContent: checked ? "flex-end" : "flex-start",
         },
+        "data-click-revision": revision,
         onClick: disabled ? undefined : () => onChange?.(!checked),
     }, checked ? [C.h("div", { style: { width: 16 } }), knob] : knob);
 }

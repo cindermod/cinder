@@ -10,7 +10,7 @@
 One line per test: green, RED, NOT BUILT, built (not run), or skipped with the reason. What each one said is in
 runtime\\out\\native-tests. Exit code 0: nothing is red, not built or unknown. 1: something is. 2: it did not start.
 
-qjs_smoke and first_events_win_test need runtime\\build.cmd first. A new test needs a script (NAME.cmd, or NAME.sh when it only works on Linux)
+qjs_smoke, first_events_win_test, js_timezone_test and user_await_test need runtime\\build.cmd first. A new test needs a script (NAME.cmd, or NAME.sh when it only works on Linux)
 and a line here. test/native_list_test.sh checks that in CI too.
 """
 import argparse, ctypes, os, re, subprocess, sys, time
@@ -25,11 +25,12 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 
 # Harmless on any PC: they write at most into runtime\out.
 RUN = {T + n for n in """
-    arm64_reasons_test broken_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test features_test fetch_policy_test
+    arm64_reasons_test broken_test character_counter_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test drawn_messages_test experiment_override_test features_test fetch_policy_test
     fetch_win_test first_events_win_test gateway_events_test gateway_frame_test hook_batch_test hook_names_test http_private_test http_url_test
-    identify_state_test inline_images_test js_lock_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
-    oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_sent_test rest_test
-    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test user_plugins_test user_zips_test
+    identify_state_test inline_images_test js_lock_test memberrow_native_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
+    oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test http_refuse_test rest_sent_test rest_test
+    js_timezone_test
+    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_icons_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test native_plugins_test user_await_test user_native_test user_plugins_test user_zips_test watch_folder_test
 """.split()}
 # Only with --vm, and why.
 VM = {
@@ -55,6 +56,7 @@ BUILD = {
 SCRIPTS = {LOGGER: L + "build.cmd", SETTINGS_UI: T + "build_settings_ui_test.cmd"}   # the others: NAME.cmd
 # Where a script puts its program, when that isn't runtime\out\NAME.exe. None: it is gone after the run.
 PROGRAMS = {
+    T + "watch_folder_test": "runtime/out/watch_folder_test_*/watch_folder_test.exe",
     LOGGER: L + "logger_test.exe", SETTINGS_UI: T + "settings_ui_test.exe",
     T + "broken_test": "runtime/out/broken_test_*/broken_test.exe",
     T + "minhook_detours_test": "runtime/test/out/mhd/minhook_detours_test.exe",
@@ -70,25 +72,26 @@ ELSEWHERE = {T + n for n in """
     fetch_mac_test fetch_test flux_slices_test gateway_main_test grey_rules_test guarded_test held_keys_test
     hook_stack_args_test hover_colors_test http_guard_test image_policy_test js_budget_test json_get_test
     linux_crash_trace_test
-    js_lacks_test js_busy_test
-    json_head_test key_settle_test linux_image_test linux_minhook_test linux_modes_test linux_notify_test linux_spawn_test
-    linux_vcnarrator_test log_clean_test log_file_test menu_item_style_test modal_queue_test name_colors_test
-    stores_memory_test js_memory_test kept_frames_test
+    js_lacks_test js_busy_test js_bytes_test js_identify_test
+    json_head_test json_parts_test key_settle_test linux_image_test linux_minhook_test linux_modes_test linux_notify_test linux_spawn_test
+    linux_vcnarrator_test log_clean_test log_file_test menu_item_style_test menu_layout_test modal_queue_test modal_parts_test name_colors_test
+    stores_memory_test js_memory_test sign_in_memory_test kept_frames_test ready_rewrite_test
     js_message_menu_test
     linux_start_test
     linux_links_test
-    update_mode_test
-    nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
-    overrideforumdefaults_native_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
+    update_mode_test update_quit_test
+    message_popover_native_test nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
+    chat_panes_test overrideforumdefaults_native_test page_gif_host_test page_gif_test painting_view_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
     owned_body_test
-    rest_request_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
-    entity_slot_test frame_wake_test ui_task_test plugin_texts_test
+    rest_request_test return_stub_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
+    entity_slot_test frame_wake_test gif_frames_test ui_task_test plugin_texts_test
     safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
-    a11y_text_test card_colors_test rail_heights_test user_look_layout_test
+    a11y_text_test card_colors_test dm_row_test rail_heights_test user_look_layout_test voice_name_test role_names_test replytimestamp_native_test
     open_channel_test
+    page_title_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
-    file_writer_test log_queue_test no_throw_test settings_slow_test text_pool_test theme_cases_test theme_files_test
+    file_writer_test log_queue_test login_first_test no_throw_test settings_slow_test slider_track_test text_pool_test theme_assets_test theme_boost_test theme_cases_test theme_files_test theme_home_test theme_lottie_test theme_pages_test theme_sounds_test theme_tray_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
 NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "fake_libxcb.c", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp",

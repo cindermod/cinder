@@ -21,15 +21,19 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
 3. ran(), after Discord ended (linux.py --exited): the new one crashing at its start CRASH_LIMIT times
    puts the old one back. When there is none that still works, and it crashed with plugins off too, the next look
    gets another build as soon as there is one ("crashed" in the state; install.sh --update reads it too).
+   A cut in the middle of the way back is no harm: start() finishes it.
+
+install.sh (swap_note) writes the state for a Discord that somebody put in by hand, so 2 and 3 count for that one too.
 
 <data>/discord.json is the state. "state" in it: "" (nothing waits), "ready" (unpacked and scanned),
-"swapping" (between the renames: start() finishes it or puts the old app back), "trial" (the new one
-is in, the old one still there)."""
-import calendar, contextlib, errno, glob, hashlib, html, itertools, json, os, re, shutil, subprocess, sys, tarfile, time
+"swapping" (between the renames: start() finishes it or puts the old app back; without "ready" it is the way back that
+is not finished), "trial" (the new one is in, the old one still there)."""
+import calendar, contextlib, errno, glob, hashlib, html, itertools, json, os, re, shutil, signal, subprocess, sys, tarfile, time
 import urllib.error
 import urllib.request
 
 import buildinfo
+import linux_desktop
 import linux_update as LU
 import net
 from linux_update import U
@@ -598,7 +602,9 @@ def need_room(folder, size, have=0):
     d = os.path.dirname(folder)
     need, free = size * UNPACKED - have, shutil.disk_usage(d).free
     if free < need:
-        raise NoRoom(f"not enough free space for a new Discord in {d}: it needs {need / 1e9:.1f} GB, {free / 1e9:.1f} GB is free")
+        needs, there = f"{need / 1e9:.1f} GB", f"{free / 1e9:.1f} GB"   # (never the same number twice)
+        raise NoRoom(f"not enough free space for a new Discord in {d}: it needs {needs}, "
+                     + (f"{there} is free" if there != needs else f"and {max((need - free) / 1e6, 1):.0f} MB of that is missing"))
 
 
 def _sha256(path):
@@ -715,6 +721,12 @@ def _place(dest, name):
     return os.path.join(dest, *parts)
 
 
+def _inside(dest, path):
+    """Whether path is in dest, with the links on the way followed as the system would."""
+    real = os.path.realpath(dest)
+    return os.path.commonpath([real, os.path.realpath(path)]) == real
+
+
 def unpack(package, decode, dest):
     """The package's files/ into dest: a brotli-compressed tar, which the command decode undoes. Plain files, folders and
     links inside it only."""
@@ -724,6 +736,7 @@ def unpack(package, decode, dest):
         p = subprocess.Popen(decode, stdin=f, stdout=subprocess.PIPE)
     tar = p.stdout
     assert tar
+    links = []
     try:
         with tarfile.open(fileobj=tar, mode="r|") as t:
             for m in t:
@@ -731,6 +744,8 @@ def unpack(package, decode, dest):
                 if not name.startswith("files/") or not name[6:].strip("/"):
                     continue
                 path = _place(dest, name[6:])
+                if not _inside(dest, os.path.dirname(path)):   # (by the links that are unpacked already)
+                    raise BadPackage(f"Discord's package has an entry outside its folder: {name[:200]}")
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 if m.isdir():
                     os.makedirs(path, exist_ok=True)
@@ -748,8 +763,12 @@ def unpack(package, decode, dest):
                 elif m.issym():
                     _place(dest, os.path.normpath(os.path.join(os.path.dirname(name[6:]), m.linkname)))
                     os.symlink(m.linkname, path)
+                    links.append((path, name))
                 else:
                     raise BadPackage(f"Discord's package has something that is no file: {name[:200]}")
+        for path, name in links:   # (at the end: a later link can change where an earlier one leads)
+            if not _inside(dest, path):
+                raise BadPackage(f"Discord's package has a link that leads out of its folder: {name[:200]}")
         while tar.read(1 << 20):   # (what tar doesn't read, or the decoder would stop on a closed pipe)
             pass
     except tarfile.TarError as e:
@@ -869,15 +888,32 @@ def _screen():
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
+READY_TITLE, ENDED_TITLE = "A new Discord is ready", "This Discord no longer connects"
+
+
+def close_windows(*titles):
+    """Closes the user's windows of tell() that have one of these titles: what they say is no longer so, or is said again."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        with contextlib.suppress(OSError):
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = f.read().decode(errors="replace").split("\0")[:-1]
+            text = args[-1].removeprefix("--text=") if "--info" in args or "--msgbox" in args else ""
+            if ("--title=Cinder" in args or "Cinder" in args) and text.startswith(tuple(t + "\n\n" for t in titles)):
+                os.kill(int(pid), signal.SIGTERM)
+
+
 def tell(title, body, window=False):
     """A notification. window, or no notify-send that works: a window that nobody has to answer."""
     said = False
     if shutil.which("notify-send"):
         with contextlib.suppress(OSError, subprocess.TimeoutExpired):   # (a start can wait for this)
-            said = subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL,
+            said = subprocess.call(["notify-send", "-a", "Cinder", "-i", linux_desktop.NAME, title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL,
                                    timeout=NOTIFY_SECS) == 0
     if (said and not window) or not _screen():
         return
+    close_windows(title)
     for cmd in (["zenity", "--info", "--title=Cinder", "--width=420", "--no-markup", f"--timeout={ASK_SECS}", f"--text={title}\n\n{body}"],
                 ["kdialog", "--title", "Cinder", "--msgbox", f"{title}\n\n{body}"]):
         if shutil.which(cmd[0]):
@@ -906,7 +942,7 @@ def ask(title, body, yes):
 
 def _warning(end, now):
     if end <= now:
-        return "This Discord no longer connects", f"Discord stops every version 14 days after it was made. Yours ended on {day(end)}."
+        return ENDED_TITLE, f"Discord stops every version 14 days after it was made. Yours ended on {day(end)}."
     return (f"Discord stops connecting {in_days(end - now)}",
             f"Discord stops every version 14 days after it was made. Yours ends on {day(end)}.")
 
@@ -969,7 +1005,7 @@ def _refresh(root, lx, opener, now, say, question):
         due, ended = left <= WARN or bad, left <= 0
         if st.get("state") == READY:
             if _still_ready(root, lx, st, folder, current, now, patcher):
-                if left <= 0:
+                if left <= 0 and in_use(folder):   # (else this very start puts it in)
                     _say_ready(st, say, window=True)
                 save(root, st)
                 return 0
@@ -1010,7 +1046,7 @@ def _refresh(root, lx, opener, now, say, question):
         if not _wanted(root, lx, offer, end, now, bad, say, question, off):
             return 0
         say("Downloading a new Discord", "This takes a few minutes. You can go on using Discord meanwhile.")
-    elif left > 0:
+    elif left > 0 and (not broken or in_use(folder)):   # (else no Discord opens that it could slow down)
         time.sleep(max(0, LET_START - running_for(folder)))
     with lock(root, timeout=60):   # (a yes isn't lost to another look, which takes a moment)
         st = load(root)
@@ -1096,7 +1132,7 @@ def _wanted(root, lx, offer, end, now, bad, say, question, off):
 def _say_ready(st, say, window=False, how=None):
     """how: Cinder did it by itself, and yours still connects: (Cinder's command, why it did)."""
     version = st["ready"]["version"]
-    say("A new Discord is ready", f"Cinder downloaded Discord {version}, because {how[1]}. It goes in the next time Discord starts. "
+    say(READY_TITLE, f"Cinder downloaded Discord {version}, because {how[1]}. It goes in the next time Discord starts. "
         f"To be asked before the next download, run `{how[0]} --updates notify`." if how and not window else
         " ".join(filter(None, (f"Quit Discord and open it again to get Discord {version}.", st["ready"].get("less")))), window)
 
@@ -1206,18 +1242,23 @@ def start(root, lx, now=None, say=None):
 def _start(root, lx, now, say):
     st = load(root)
     folder = lx.install_conf(root).get("phoenix_owned")
-    if st.get("state") not in (READY, SWAPPING) or not folder or not os.path.isabs(folder):
+    if not folder or not os.path.isabs(folder):
+        return 0
+    old, new, r = aside(folder), beside(folder), st.get("ready") or {}
+    if not os.path.lexists(folder) and marker(old):   # (cut short between two renames, whatever the state says)
+        os.rename(old, folder)
+    if st.get("state") not in (READY, SWAPPING):
         return 0
     if st["state"] == READY and LU.mode_now(LU.config(U.Paths(root))) == "off":   # (the next look deletes it)
         return 0
-    old, new, r = aside(folder), beside(folder), st.get("ready") or {}
     if st["state"] == SWAPPING:
-        if not os.path.lexists(folder) and marker(old):
-            os.rename(old, folder)
+        if not r:
+            return lx.EXIT_RELAUNCH if _go_back(root, lx, st, folder, say) else 0
         have = marker(folder)
         if have and have[0] == r.get("version"):
             return _swapped(root, lx, st, folder, now, say)
-        st["state"] = READY if marker(new) else ""
+        tried = have and have[0] == (st.get("trial") or {}).get("version") and marker(old)   # (install.sh had not begun yet)
+        st["state"] = READY if marker(new) else TRIAL if tried else ""
         save(root, st)
     binary = lx.load_conf(root).get("phoenix")
     there = marker(folder)
@@ -1249,10 +1290,15 @@ def _swapped(root, lx, st, folder, now, say):
     st.update(state=TRIAL, trial={"version": r["version"], "from": r.get("from"), "old_end": r.get("old_end") or 0, "crashes": 0}, error=None)
     st.pop("warned_at", None)
     st.pop("crashed", None)
-    _point_at(root, lx, folder)
+    if own_folder(root, lx, lx.load_conf(root).get("phoenix")):   # (else `cinder --phoenix` took another one since install.sh put it in)
+        _point_at(root, lx, folder)
     save(root, st)
+    drop(folder)   # (what waited while install.sh put in this one)
     write_end(root, r.get("end"))
     _log(f"Discord {r['version']} is in (it was {r.get('from')})")
+    close_windows(READY_TITLE, ENDED_TITLE)
+    if not r.get("patcher"):   # (install.sh put it in, so the person knows)
+        return lx.EXIT_RELAUNCH
     end = r.get("old_end") or 0
     say("You have a new Discord", f"Cinder put Discord {r['version']} in place of {r.get('from')}"
         + (f", which {'stopped' if end <= now else 'stops'} connecting on {day(end)}." if end else ".") + (" " + r["less"] if r.get("less") else ""))
@@ -1285,6 +1331,111 @@ def settle(root, st, folder, say):
     _log("the new Discord runs: the old one is deleted")
 
 
+def _whole(lx, path):
+    """An app that can go back in: a delete that was cut short leaves a part of it, with the marker."""
+    return bool(marker(path) and lx.phoenix_binary(path))
+
+
+def closes_at_start(root, lx):
+    """The version of the Discord that Cinder starts, when that closes right after its start and none was there to go back to. Else ""."""
+    folder = own_folder(root, lx, lx.load_conf(root).get("phoenix"))
+    here = (marker(folder) or ("",))[0] if folder else ""
+    return here if here and load(root).get("crashed") == here else ""
+
+
+def no_better(root, lx, rc, say=None):
+    """linux.py --exited-without: a broken Discord closed right after its start without Cinder too, so none opens. True: look for
+    another one now."""
+    here = closes_at_start(root, lx)
+    if not here or lx.exit_kind(rc) == "killed":
+        return False
+    looks = LU.mode_now(LU.config(U.Paths(root))) != "off"
+    _log(f"Discord {here} closed right after its start without Cinder too")
+    (say or tell)("This Discord doesn't work", f"Discord {here} closes right after its start, also without Cinder. "
+                  + (f"Cinder {WAITS}." if looks else f"To get another one, run {LU.command(root, lx)} --update in a terminal."))
+    return looks
+
+
+def _way_back(lx, st, trial, folder, patcher, now):
+    """Whether the Discord from before the trial could go back in and works."""
+    return _whole(lx, aside(folder)) and not 0 < trial.get("old_end", 0) <= now and not refused(st, trial.get("from"), patcher, False)
+
+
+def first_crash(root, lx, rc, now=None):
+    """(title, text) once a new Discord has closed right after its start for the first time, with the code rc (linux.py exited), else None."""
+    st = load(root)
+    t, folder = st.get("trial") or {}, lx.install_conf(root).get("phoenix_owned")
+    if st.get("state") != TRIAL or t.get("crashes") != 1 or not folder or rc in (0, QUIT_HUNG):
+        return None
+    back = _way_back(lx, st, t, folder, lx.patcher_hash(), time.time() if now is None else now)
+    return ("The new Discord closed right after its start", "Open Discord again. If that happens once more, "
+            + ("Cinder puts the old one back." if back else "Cinder tries it with your plugins and themes off." if lx.exit_kind(rc) == "crash"
+               else f"run {LU.command(root, lx)} --update in a terminal to look for another one."))
+
+
+def _go_back(root, lx, st, folder, say):
+    """The old Discord comes back for the one on trial, which crashes. What this does is saved before the first rename (see
+    "swapping"), so that start() can finish it wherever it is cut short. True when the old one is in."""
+    t, old, here = st.get("trial") or {}, aside(folder), (marker(folder) or ("",))[0]
+    if here and here == t.get("version") and _whole(lx, old):
+        if in_use(folder, old):
+            return False
+        refuse(st, here, lx.patcher_hash(), CRASHED, cinder=LU.installed_build(root))
+        st.update(state=SWAPPING, error=f"Discord {here} {WONT_DO} ({CRASHED})")
+        st.pop("ready", None)
+        save(root, st)
+        bad = next(path for path in failed(folder) if not os.path.lexists(path))
+        try:
+            os.rename(folder, bad)
+            os.rename(old, folder)
+        except OSError:   # (the next crash tries it again)
+            if not os.path.lexists(folder):
+                os.rename(bad, folder)
+            st["refused"].pop(here)
+            st.update(state=TRIAL, error=None)
+            save(root, st)
+            raise
+    elif not here or here != t.get("from"):   # (the old one is gone, or somebody put another one in)
+        st.pop("trial", None)
+        st["state"] = ""
+        save(root, st)
+        return False
+    _point_at(root, lx, folder)
+    st.pop("trial")
+    st["state"] = ""
+    save(root, st)
+    write_end(root, t.get("old_end"))
+    clear_failed(root, st, folder, say)
+    drop(folder)
+    _log(f"Discord {t['version']} closed {t.get('crashes')} times right after its start: Discord {t['from']} is back")
+    say("The old Discord is back", f"Discord {t['version']} closed right after it started, so Cinder put Discord {t['from']} back.")
+    return True
+
+
+def _note_crash(root, lx, st, version):
+    """The installed Discord crashes at its start, and no older one can go back in: the next look gets another one."""
+    patcher = lx.patcher_hash()
+    if st.get("crashed") == version and crashed(st, version, patcher):   # (else it was noted for another Cinder)
+        return
+    refuse(st, version, patcher, CRASHED, cinder=LU.installed_build(root))
+    st["crashed"] = version
+    save(root, st)
+    _again_in(root, 0)
+    _log(f"Discord {version} closes right after its start, and there is no older one that works: the next look gets another one")
+
+
+def crashes(root, lx):
+    """--exited: Discord crashed with plugins off too, also when it isn't on trial. `cinder --update` takes a newer one then."""
+    try:
+        folder = own_folder(root, lx, lx.load_conf(root).get("phoenix"))
+        found = marker(folder) if folder else None
+        if found:
+            with lock(root, timeout=15):
+                _note_crash(root, lx, load(root), found[0])
+    except (TimeoutError, OSError, ValueError) as e:
+        _log(f"could not note that Discord crashes: {e}")
+
+
 def ran(root, lx, rc, secs, now=None, say=None):
     """--exited, while a new Discord is on trial. True when the old one is back: start again."""
     now = time.time() if now is None else now
@@ -1315,39 +1466,15 @@ def ran(root, lx, rc, secs, now=None, say=None):
                 return False
             t["crashes"] = t.get("crashes", 0) + 1
             save(root, st)
-            old, patcher = aside(folder), lx.patcher_hash()
+            patcher = lx.patcher_hash()
             if t["crashes"] < lx.CRASH_LIMIT:
                 return False
-            if not marker(old) or 0 < t.get("old_end", 0) <= now or refused(st, t.get("from"), patcher, False):
+            if not _way_back(lx, st, t, folder, patcher, now):
                 # Nothing works that could go back in. (The start after CRASH_LIMIT crashes has plugins off: they may be at fault.)
-                if t["crashes"] > lx.CRASH_LIMIT and st.get("crashed") != t["version"]:
-                    refuse(st, t["version"], patcher, CRASHED, cinder=LU.installed_build(root))
-                    st["crashed"] = t["version"]
-                    save(root, st)
-                    _again_in(root, 0)
-                    _log(f"Discord {t['version']} closed {t['crashes']} times right after its start, and the one before it doesn't work "
-                         "any more: the next look gets another one")
+                if t["crashes"] > lx.CRASH_LIMIT:
+                    _note_crash(root, lx, st, t["version"])
                 return False
-            if in_use(folder, old):
-                return False
-            bad = next(path for path in failed(folder) if not os.path.lexists(path))
-            os.rename(folder, bad)
-            try:
-                os.rename(old, folder)
-            except OSError:
-                os.rename(bad, folder)
-                raise
-            _point_at(root, lx, folder)
-            refuse(st, t["version"], patcher, CRASHED, cinder=LU.installed_build(root))
-            st.pop("trial")
-            st.update(state="", error=f"Discord {t['version']} {WONT_DO} ({CRASHED})")
-            save(root, st)
-            write_end(root, t.get("old_end"))
-            clear_failed(root, st, folder, say or tell)
-            drop(folder)
-            _log(f"Discord {t['version']} closed {t['crashes']} times right after its start: Discord {t['from']} is back")
-            (say or tell)("The old Discord is back", f"Discord {t['version']} closed right after it started, so Cinder put Discord {t['from']} back.")
-            return True
+            return _go_back(root, lx, st, folder, say or tell)
     except (TimeoutError, OSError, ValueError) as e:
         _log(f"could not look after the new Discord: {e}")
         return False

@@ -18,7 +18,7 @@
     // be a thrown text or an answer, so it is only named.
     // Modules of Vencord's that Cinder doesn't have, for whoever brings a plugin over.
     const VENCORD_ONLY = new Set(Object.entries({
-        "@api": "HeaderBar MessagePopover NicknameIcons Styles Themes UserSettings index",
+        "@api": "NicknameIcons Styles Themes UserSettings index",
         "@components": "BaseText CheckedTextInput DonateButton ExpandableHeader Icons index",
         "@utils": "ChangeList Queue css dependencies guards index intlHash lazy lazyReact localStorage margins mergeDefaults native onlyOnce patches settingsSync text updater",
         "@webpack": "index patcher types",
@@ -55,12 +55,12 @@
     // are defined in, added when they are.
     const FILES = new Map(Object.entries({
         "": "@webpack cinder",
-        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
+        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway HeaderBar Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessagePopover MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
         "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook margins",
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate credits fallbackNames fileTypes host iconUtils keys lookups markdown offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -107,6 +107,8 @@
     const wrongs = new Map();       // a plugin -> when it went wrong
     const throwers = new WeakMap();   // an error -> the plugin whose code threw it (runAs)
     let thrown = null;              // the last one: also for what is no object
+    let dataTurn = 0;
+    const dataWaits = new Map();     // files of plugins that are being written: id -> what is called then
     const throwerOf = e => e !== null && typeof e === "object" ? throwers.get(e) : thrown?.e === e ? thrown.by : undefined;
     function wentWrong(name, e) {
         if (!name || !fromUser.has(name) || !byName.get(name)?.started) return;
@@ -131,7 +133,7 @@
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
         ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
-        ["settings.component", "uiSet pointerInside", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
+        ["settings.component", "uiSet pointerInside largeText", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
         ["fetch", "fetch", "The plugin’s own web requests"],
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
@@ -159,13 +161,16 @@
         ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
         ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
         ["modal", "modalOpen modalClose", "A plugin’s own window: an element tree, text fields, pictures"],
-        ["commands", "", "Slash commands: run them when sent, and list them while typing"],
+        ["commands", "", "Run plugin slash commands when you submit them"],
         ["composer.text", "draftText appendDraftText replaceDraftText", "Read, add to and replace the text in the message box"],
         ["composer.refuse", "", "Keep a typed message from being sent"],
         ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
-        ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
+        ["slot.channelToolbar", "", "Buttons at the top of a channel"],
+        ["slot.message", "messageTopSlot drawnMessages", "Elements under a message, or above its text"],
+        ["slot.messagePopover", "messagePopoverWant", "Buttons in the bar over a message under the mouse"],
         ["slot.serverList", "", "Elements in the server list"],
+        ["slot.memberList", "", "Elements above the member list"],
         ["slot.account", "", "Elements above the account panel"],
         ["slot.settingsFooter", "", "Text under Discord’s settings list"],
         ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
@@ -180,7 +185,8 @@
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
         ["color.voice", "", "The colour of names in a voice channel’s list"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
-        ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
+        ["color.memberRow", "", "The colour of a name in the member list"],
+        ["redraw", "requestRedraw decorationsChanged channelNamesChanged", "Draw again after something a plugin shows has changed"],
         ["spoilers.reveal", "revealSpoilers", "Show the spoilers in a message’s text as opened"],
         ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
         ["image.paint", "", "Pictures in what Cinder shows: avatars, icons and previews"],
@@ -338,7 +344,7 @@
         flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
         httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
-        chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
+        chatBarButton: "slot.chatbar", messagePopoverButton: "slot.messagePopover", headerBarButton: "slot.channelToolbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
         renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
         userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
@@ -444,7 +450,7 @@
         return lines;
     }
     const host = {
-        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
+        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, works: f => there(hostSays(f)), full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes, offWanted, absentWanted, savedProtectors,
     };
@@ -454,9 +460,40 @@
     // core/plugins.h), as Vencord exposes a plugin's native.ts exports. Calls are synchronous and
     // return the value itself; `await Native.fn()` works the same.
     const helperCache = new Map();
+    // The user's own plugins have a native.ts instead, as in Vencord: its exports, which get an event (an empty object) before
+    // the arguments and answer with a promise. It is ordinary plugin code; what it can do more is "cinder/native".
+    const nativeSides = new Map();   // plugin -> the exports
+    let nativeOfFile = null;         // those of the file that is being loaded: index.tsx may ask for them before its definePlugin
+    let nativeLoad = 0;
+    let declaredNative = new Set();
+    function sideFor(plugin, load) {
+        // Only objects requested by the incoming file can see its exports. endUser clears staged
+        // before stopping the previous version, which may look up a helper again in stop().
+        if (staged && load === nativeLoad) {
+            const replacing = olds.has(plugin) || replaces.has(plugin);
+            if (nativeOfFile && declaredNative.has(plugin) && (!byName.has(plugin) || replacing)) return nativeOfFile;
+            if (!nativeOfFile && replacing) return undefined;   // the new index may cache the compiled helpers instead
+        }
+        return nativeSides.get(plugin);
+    }
+    // A saved function follows a reload without keeping the old module alive.
+    function nativeCall(plugin, name, load) {
+        return (...args) => new Promise(done => {
+            const side = sideFor(plugin, load);
+            if (typeof side?.[name] !== "function") throw new Error("This plugin helper is no longer available.");
+            done(runAs(plugin, side[name], undefined, {}, ...args));
+        });
+    }
+    const nativeFns = (plugin, load) => new Proxy({}, { get(_, name) {
+        const now = sideFor(plugin, load);
+        if (typeof name !== "string" || typeof now?.[name] !== "function") return undefined;
+        return nativeCall(plugin, name, load);
+    } });
     function pluginHelpers(plugin) {
+        if (sideFor(plugin, nativeLoad)) return nativeFns(plugin, nativeLoad);
         if (helperCache.has(plugin)) return helperCache.get(plugin);
         const names = JSON.parse(N.nativeHelpers(plugin) ?? "[]");
+        if (!names.length) return nativeFns(plugin, nativeLoad);
         const obj = {};
         for (const name of names)
             obj[name] = (...args) => {
@@ -498,9 +535,21 @@
     // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
     // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
     function claim(fn, o = owner) {
-        if (typeof fn === "function" && !fnOwners.has(fn)) fnOwners.set(fn, o ?? null);
+        if (typeof fn === "function" && !fnOwners.has(fn)) { fnOwners.set(fn, o ?? null); loadingFile?.fns.push(fn); }
         return fn;
     }
+    // What a file of the user's registers while it loads belongs to no plugin yet. When its plugin is taken away, or a newer
+    // file takes its place, that goes too.
+    let loadingFile = null;            // { fns, timers, load } between beginUser and endUser
+    const fileOf = new Map();          // plugin -> { fns: WeakSet, timers }
+    const isOf = (fn, name) => (ownerOf(fn) === name || !!fileOf.get(name)?.fns.has(fn));
+    // A badge or an override can be added without a callback, or with a
+    // callback shared by several plugins. Track who added the entry itself.
+    // Plugin names are strings. A file being evaluated has a number, so a
+    // failed edit can be removed without touching the previous version.
+    const registrationSource = () => owner ?? loadingFile?.load ?? null;
+    const registeredBy = (source, name) => source === name || (typeof source === "number" && source === fileOf.get(name)?.load);
+    const removed = new Set();         // (name, replacing) => {}: the shared modules' part of forget()
     const unowned = fn => claim(fn, null);
     const ownerOf = fn => fnOwners.get(fn) ?? null;
     // Calls a kept callback under the owner it was added under (null if never claimed).
@@ -532,6 +581,7 @@
         const wait = every ? Math.max(1, +ms || 0) : Math.max(0, +ms || 0);
         // by: the plugin whose code set it (an unowned timer of a shared module it called included)
         timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null, by: o ?? owner });
+        loadingFile?.timers.push(id);
         N.wake();
         return id;
     }
@@ -646,6 +696,10 @@
             decode(buf) {
                 if (buf == null) return "";
                 const b = buf instanceof Uint8Array ? buf : ArrayBuffer.isView(buf) ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : new Uint8Array(buf);
+                // The desktop core does it at once (core/js_bytes.h). Here 250 KB take 150 ms, and a plugin that answers
+                // Discord's request with them (GifProviderSwitcher's search) is cut off before that.
+                const text = N.utf8Text?.(b);
+                if (typeof text === "string") return text;
                 let out = "";
                 for (let i = 0; i < b.length;) {
                     let c = b[i++], n = 0;
@@ -933,19 +987,38 @@
         return wrap(root);
     }
 
+    const restrictedOptions = new Set(), optionGenerations = new Map();
+    let inactiveOptions = new Set();   // the page is for a user plugin that has not run
+    function clearOptionState(name) {
+        optionGenerations.delete(name);
+        if (restrictedOptions.delete(name)) N.optionState(name, '{"hidden":[],"disabled":[]}');
+    }
     // Vencord's isSettingHidden / isSettingDisabled for settings with a hidden() or disabled()
     // function: the keys they hide or disable now go to the settings page (N.optionState). Static
     // `hidden` options are left out in describe(). An option with unavailable: "why", for something of
     // Vencord's that Cinder doesn't have, is always disabled.
     function refreshHidden(s) {
-        if (!s?.pluginName || !N.optionState) return;
+        if (!s?.pluginName || !N.optionState || inactiveOptions.has(s.pluginName) || byName.get(s.pluginName)?.settings !== s) return;
         const keysWhere = prop => Object.entries(s.def).filter(([key, d]) => {
             if (prop === "disabled" && d?.unavailable) return true;
             if (typeof d?.[prop] !== "function") return false;
             try { return !!runAs(settingsOwner(s.pluginName), d[prop], s); } catch (e) { report(`${s.pluginName} setting ${key} ${prop}`, e); return false; }
         }).map(([key]) => key);
-        if (!Object.values(s.def).some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function" || d?.unavailable)) return;
-        N.optionState(s.pluginName, JSON.stringify({ hidden: keysWhere("hidden"), disabled: keysWhere("disabled") }));
+        const fields = Object.values(s.def);
+        if (fields.some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function"))
+            optionGenerations.set(s.pluginName, N.settingsGen?.());
+        else {
+            optionGenerations.delete(s.pluginName);
+            if (!fields.some(d => d?.unavailable)) return clearOptionState(s.pluginName);
+        }
+        const hidden = keysWhere("hidden"), disabled = keysWhere("disabled");
+        if (hidden.length || disabled.length) restrictedOptions.add(s.pluginName);
+        else restrictedOptions.delete(s.pluginName);
+        N.optionState(s.pluginName, JSON.stringify({ hidden, disabled }));
+    }
+    function refreshPageOptions(name) {
+        try { refreshHidden(byName.get(name)?.settings); }
+        catch (e) { report(`${name}: which settings it hides`, e); }
     }
 
     function definePluginSettings(def, checks) {
@@ -970,8 +1043,9 @@
             const obj = has ? value : JSON.parse(JSON.stringify(value));
             const entry = { raw: has ? raw : null, proxy: null };
             entry.proxy = savingProxy(obj, () => {
-                N.settingSet(s.pluginName, key, JSON.stringify(obj));
+                const ok = N.settingSet(s.pluginName, key, JSON.stringify(obj));
                 entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
+                if (ok !== false) redrawPluginRows(s.pluginName);
             });
             cache.set(key, entry);
             return entry.proxy;
@@ -993,9 +1067,10 @@
                 set: (_, key, value) => {
                     if (!s.pluginName) return false;
                     cache.delete(key);
-                    N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
+                    const ok = N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
                     try { if (def[key]?.onChange) runAs(settingsOwner(s.pluginName), def[key].onChange, def[key], value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
                     refreshHidden(s);
+                    if (ok !== false) redrawPluginRows(s.pluginName);
                     return true;
                 },
                 has: (_, key) => key in def,
@@ -1069,6 +1144,9 @@
     let defining = null, usersOnly = false;
     let replaces = new Map();   // Cinder's own plugins that this file may replace: the user's answer named them (core/user_plugins.h)
     function definePlugin(p) {
+        // Once user files start, only a staged load or an explicit developer reload can register a plugin.
+        // A continuation from a file that failed to load may still resume after its registrations were removed.
+        if (usersOnly && !loadingFile && !reloading) return p;
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
         // (the core would know it under another name, and its switch would do nothing)
@@ -1079,22 +1157,36 @@
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
         const old = byName.get(name);
-        const instead = !!old && !reloading && !fromUser.has(name) && replaces.has(name) && replaces.get(name) === p.version;
-        if (old && !reloading && !instead) throw mistake(fromUser.has(name) || !usersOnly ? `definePlugin: duplicate plugin ${p.name}`
-            : `definePlugin: duplicate plugin ${p.name}: Cinder has its own. To replace it, name and version have to stand in definePlugin as plain text, with a higher version`);
+        const newer = !!staged && olds.has(name) && !staged.some(([s]) => s.name === name);
+        const instead = !!old && !newer && !reloading && !fromUser.has(name) && replaces.has(name);
+        if ((old && !reloading && !instead && !newer) || staged?.some(([s]) => s.name === name)) throw mistake(fromUser.has(name) || !usersOnly ? `definePlugin: duplicate plugin ${p.name}`
+            : `definePlugin: duplicate plugin ${p.name}: Cinder has its own. To replace it, its name has to stand in definePlugin as plain text`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
+        if (staged) { staged.push([p, hides]); return p; }
+        return place(p, hides, instead);
+    }
+    // Into the list, in the place of the one with its name.
+    function place(p, hides, instead) {
+        const old = byName.get(p.name);
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
-            if (instead) { replaces.delete(name); fromUser.add(name); defining?.push(name); }
+            if (instead) { replaces.delete(p.name); fromUser.add(p.name); defining?.push(p.name); covered.set(p.name, { own: old, native: nativeSides.get(p.name) }); }
         } else {
             plugins.push(p);
             if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
         }
+        return enlist(p, hides);
+    }
+    function enlist(p, hides) {
+        // A built-in may be covered by a file with the same keys but no conditions.
+        clearOptionState(p.name);
+        if (fromUser.has(p.name)) inactiveOptions.delete(p.name);
         byName.set(p.name, p);
+        globalThis.__cinder.refreshSettingComponents?.(p.name);
         try { checkProtects(p); } catch { console.error(`plugin ${p.name}: protects can't be read`); }
         const sends = type => handlerOf(p, "gatewaySend", type);
         if (protects(p.name) && !sends("send:2") !== !sends("send:3"))
@@ -1104,6 +1196,51 @@
         reloading?.push(p.name);
         try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
         return p;
+    }
+
+    // A plugin of the user's whose files changed runs in place of the one from before, once its file got to its end.
+    let staged = null, olds = new Set();   // [plugin, what it hides]; the names of the ones from before
+    const covered = new Map();             // name -> Cinder's own, while one of the user's is in its place
+    // Everything that it registered and didn't take away itself.
+    function forget(name, replacing = false) {
+        const p = byName.get(name);
+        if (p) stopPlugin(p);
+        const sweep = (map, unwant) => { for (const [key, set] of map) for (const fn of [...set]) if (isOf(fn, name) && set.delete(fn)) unwant?.(key); };
+        sweep(fluxListeners, N.fluxUnwant); sweep(httpInterceptors, N.gatewayUnwant); sweep(gatewayInterceptors, N.gatewayUnwant);
+        for (const fn of [...messageClickListeners]) if (isOf(fn, name)) messageClickListeners.delete(fn);
+        for (const set of menuPatches.values()) for (const e of [...set]) if (e.plugin === name || isOf(e.fn, name)) set.delete(e);
+        let drawn = false;
+        for (const [id, fn] of [...decorationsFactories]) if (isOf(fn, name)) drawn = decorationsFactories.delete(id);
+        for (const [id, d] of [...memberListDecorators]) if (isOf(d.render, name)) drawn = memberListDecorators.delete(id);
+        if (drawn) N.decorationsChanged?.();
+        for (const [id, t] of [...timers]) if (t.owner === name || t.by === name) timers.delete(id);
+        for (const id of fileOf.get(name)?.timers ?? []) timers.delete(id);
+        for (const fn of removed) try { fn(name, replacing); } catch (e) { report("a plugin was taken away", e); }
+        clearOptionState(name);
+        fileOf.delete(name);
+        unread.delete(name); helperCache.delete(name);
+    }
+    function removeUser(name) {
+        const p = byName.get(name);
+        if (!p || !fromUser.has(name)) return;
+        forget(name, covered.has(name));
+        fromUser.delete(name);
+        nativeSides.delete(name);
+        const { own, native } = covered.get(name) ?? {};
+        covered.delete(name);
+        if (own) {
+            if (native) nativeSides.set(name, native);
+            own.cinderFailed = own.cinderCut = false;
+            plugins[plugins.indexOf(p)] = own;
+            enlist(own, hideable(own));
+            refreshPageOptions(name);
+            return;
+        }
+        plugins.splice(plugins.indexOf(p), 1);
+        byName.delete(name);
+        hidden.delete(name);
+        colorPlugins = colorPlugins.filter(x => x !== p);
+        try { noteGuarded(); } catch { }
     }
 
     // Plugin `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` and
@@ -1356,6 +1493,7 @@
         stopping.delete(p.name); unreadHeld.delete(p.name);
         if (!p.started) return;
         p.started = false;
+        retireMessageActions(p);
         const left = timersOf(p.name);
         busy.add(p.name);
         try { runAs(p.name, p.stop ?? noop, p); } catch (e) { report(`${p.name} stop`, e); }
@@ -1546,6 +1684,29 @@
     const guardsSend = (p, type) => !!protects(p.name) && isEnabled(p) && !!handlerOf(p, "gatewaySend", type);
     let heldTold = false;
     const BIG_FRAME = 1 << 19;   // characters
+    let cutHandler = null;   // the plugin that ran when a call was cut off, until the next frame (interceptAgain)
+    let wholeAnswer = null;   // the whole text of the answer given as "PARTS", until partsDone
+    // A handler that changed little of a big event can say what: onlyChanged([["user"], ["guilds", 3, "name"]]) as its answer
+    // stands for d with these places changed. Writing a whole READY anew is the longest part of its rewrite.
+    const changesOf = new WeakMap();   // that answer -> its places
+    function onlyChanged(places) {
+        const answer = Object.freeze({});
+        changesOf.set(answer, places);
+        return answer;
+    }
+    // These places with what is there now: "PARTS[place,value,place,value,...]" (core/json_parts.h). "" when one isn't there.
+    // One that a plugin added isn't in Discord's text: the core says so then (partsDone).
+    function partsText(d, places) {
+        const list = new Map();
+        for (const place of places) {
+            let value = d;
+            for (const key of place) value = value?.[key];
+            const text = JSON.stringify(value);
+            if (text === undefined) return "";
+            list.set(JSON.stringify(["d", ...place]), text);
+        }
+        return list.size ? `PARTS[${Array.from(list, ([place, text]) => `${place},${text}`).join(",")}]` : "";
+    }
     // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
     function sendable(d) {
         const text = JSON.stringify(d);
@@ -1757,8 +1918,32 @@
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
     // Whether a plugin that is on shows something at names in lists or at the time or author of messages.
-    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0
-        || plugins.some(p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName"].some(f => can(p, f)));
+    const drawsRows = p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName", "listUserName"].some(f => can(p, f));
+    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0 || plugins.some(drawsRows);
+
+    // Registration through the two APIs above already invalidates cached rows. A hook on
+    // definePlugin does not go through either API. Remember it until stop, even if stop()
+    // removes the hook before we can ask again.
+    // userColor counts here too: it colours names in the member list, and nothing else tells the list.
+    const changesRows = p => drawsRows(p) || can(p, "userColor");
+    const rowPlugins = new WeakSet();
+    pluginHooks.add({
+        start(p) {
+            if (!changesRows(p)) return;
+            rowPlugins.add(p);
+            N.decorationsChanged?.();
+        },
+        stop(p) {
+            if (rowPlugins.delete(p)) N.decorationsChanged?.();
+        },
+    });
+    function redrawPluginRows(name) {
+        if (!rowPlugins.has(byName.get(name))) return false;
+        N.decorationsChanged?.();
+        return true;
+    }
+    // Whose DM it is; a group is not one user's.
+    const dmUser = channel => channel?.type === 1 ? channel.recipients?.[0] : undefined;
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
     function decorate(props) {
         if (!memberListDecorators.size && !plugins.some(p => can(p, "renderMemberListDecorator"))) return "";
@@ -1869,13 +2054,16 @@
     }
     // An icon inside Discord's Tooltip carries its text (the Tooltip puts it in the icon's props,
     // @webpack/common), shown by Phoenix's native side when the icon is hovered (ui/tooltip.cpp).
-    // Member list and DM rows only for now; messages keep theirs in the time's tooltip (tipSink).
+    // Member and DM rows have per-icon tooltips. On Windows the message's platform icons
+    // also use them. Other decorations still contribute to the time's tooltip.
     // An icon that can't be drawn (no icons in text on this build, or every icon slot used) is
     // shown as its aria-label, unless it is aria-hidden.
     function iconOf(node) {
         const p = node.props ?? {};
         // At most 200 characters, cut between code points (a cut surrogate pair would show as U+FFFD).
-        const tip = iconTips && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
+        const sink = globalThis.__cinder.tipSink;
+        const individual = sink?.iconStart !== undefined;
+        const tip = (iconTips || individual) && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
         let marker = "";
         const [color, theme] = iconColor(node.type === "phoenix-icon" ? p.color : p.fill ?? p.color);
         if (node.type === "phoenix-icon") {
@@ -1886,11 +2074,22 @@
             const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
             marker = N.iconMarker?.("", svgMarkup(node, true), color, size, tip, theme) ?? "";
         }
-        if (marker) return marker;
+        if (marker) {
+            // inline_icon_marker_tip adds a selector after the tag only when it has a tooltip
+            // slot. Keep missing labels under the time, as well as any from earlier plugins.
+            // (U+E0100 to U+E01EF as surrogates: in an expression with the u flag, Node 26 misses such a range before a $.)
+            if (individual && sink.iconStart >= 0 && tip && /\u200c\udb40[\udd00-\uddef]\u2009\u2002?$/.test(marker)) {
+                const at = sink.indexOf(tip, sink.iconStart);
+                if (at >= 0) sink.splice(at, 1);
+            }
+            // The time's text is so small that an icon as wide as one of its letters has neither its size nor a gap: another half one.
+            return wideIcons && marker.endsWith("\u2009") ? marker + "\u2002" : marker;
+        }
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
         return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
     }
+    let wideIcons = false;   // in a message's device icons
     let spoken = "";   // the label that iconOf last gave instead of an icon
 
     // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
@@ -1973,7 +2172,7 @@
         const place = () => ({ $after: out.$after ?? "", $path: path });
         if (c.type === "MenuControlItem") {
             const s = p.id ? sliderOf(p) : null;
-            if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, ...place(), $label: it.label.slice(prefix.length) })));
+            if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, freshNavAction: p.freshNavAction, ...place(), $label: it.label.slice(prefix.length) })));
             return;
         }
         if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled, path); return; }
@@ -2013,7 +2212,9 @@
     };
     // A menu item's action under its key, with the owner it runs under (the plugin whose menu
     // patch made it) and that plugin's start; a disabled item has none (its click never runs anything).
-    const setAction = (key, it, o) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o, start: startOf(o) });
+    // Undefined marks an ordinary action. Null records a menu opened before login.
+    const menuLogin = () => globalThis.__cinder.currentLogin?.() ?? null;
+    const setAction = (key, it, o, login) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o, start: startOf(o), login });
     // Whether what a plugin made for a menu still counts: it is on, and hasn't been off since. A menu that was
     // open meanwhile does nothing; the next one has the items of the new start.
     const current = m => !!m && startOf(m.owner) !== 0 && startOf(m.owner) === m.start;
@@ -2028,6 +2229,17 @@
         return out;
     }
 
+    // A queued click on a message menu must not run a newer item's callback.
+    // Opt-in actions live only until the next message menu for this plugin.
+    const shortLivedActions = new WeakMap();
+    let nextMessageAction = 0;
+    function retireMessageActions(p) {
+        const previous = shortLivedActions.get(p);
+        if (!previous) return;
+        for (const key of previous) actions.delete(key);
+        shortLivedActions.delete(p);
+    }
+
     // One plugin's patches for the message menu of the message getMessage() gives: { hide, add } for the native
     // side, or null. Only a started plugin that has patches asks for the message.
     function messageMenuOf(p, getMessage) {
@@ -2037,6 +2249,7 @@
         const own = handlerOf(p, "contextMenus", "message");
         if (own) entries.push({ plugin: pluginName, fn: own });
         if (!entries.length) return null;
+        retireMessageActions(p);
         const message = getMessage();
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
@@ -2048,12 +2261,29 @@
             collect(children, stock, added);   // a slider's control() is the plugin's too
         });
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
+        const reserved = added.some(it => it.freshMessageAction === true)
+            ? new Set(added.map(it => cutId(String(it.id)))) : null;
+        const login = reserved ? menuLogin() : undefined;
+        const held = reserved && N.changesHeld?.();
         const add = added.map(it => {
-            // The click comes back with the id Phoenix kept, so the action is kept under that one.
-            const id = cutId(String(it.id));
-            setAction(`${pluginName}\0${id}`, it, pluginName);
+            // The click comes back with this id, so the action is kept under it. Phoenix gets the item's own id (shown): the
+            // menu is built again while it is open, and when an id in it has changed, Phoenix places it again, elsewhere.
+            const transient = it.freshMessageAction === true;
+            let id = cutId(String(it.id)), shown;
+            if (transient) {
+                shown = id;
+                do { id = "c-action-" + (++nextMessageAction).toString(36); } while (reserved.has(id));
+            }
+            const key = `${pluginName}\0${id}`;
+            if (transient) {
+                if (!shortLivedActions.has(p)) shortLivedActions.set(p, new Set());
+                shortLivedActions.get(p).add(key);
+            }
+            // Disable the row itself while the host has more than one account connected.
+            if (transient && held) it = { ...it, disabled: true };
+            setAction(key, it, pluginName, transient ? login : undefined);
             const icon = iconName(it.icon);
-            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
+            return { id, shown, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
         return { hide, add };
     }
@@ -2102,33 +2332,71 @@
     const openMenus = new Map();   // "cinder-open:<n>" -> { tree, owner, start }: rendered menu, who opened it, and in which start
     let openSeq = 0;
     function openContextMenu(event, render) {
+        // Opening another menu also retires opt-in clicks in a different slot of the ring.
+        for (const open of openMenus.values()) retireNavActions(open.recent);
         const navId = `cinder-open:${openSeq++ % 8}`;
         for (const k of actions.keys()) if (k.startsWith(`Cinder\0${navId}|`)) actions.delete(k);
         let tree;
         try { tree = typeof render === "function" ? render({ onClose() {}, config: { context: "APP" }, context: "APP", target: event?.currentTarget ?? null }) : render; }
         catch (e) { report("openContextMenu", e); return; }
-        openMenus.set(navId, { tree, owner, start: startOf(owner) });
+        openMenus.set(navId, { tree, owner, start: startOf(owner), login: menuLogin(), held: !!N.changesHeld?.(), recent: new Set() });
         event?.preventDefault?.();
         event?.stopPropagation?.();
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
+    // Role and search menus always need fresh actions. Elsewhere a plugin opts a
+    // row in when its target can change between drawing the menu and the click.
+    const transientMenus = new Map([
+        "search-result", "dev-context", "user-context", "user-profile-actions", "channel-context",
+        "thread-context", "gdm-context", "guild-context", "expression-picker"
+    ].map(id => [id, new Set()]));
+    let nextNavAction = 0;
+    function retireNavActions(recent) {
+        if (!recent?.size) return;
+        for (const key of recent) actions.delete(key);
+        recent.clear();
+    }
     function navMenu(navId, a, b) {
-        if (navId.startsWith("cinder-open:")) {
-            const stock = new Set(), added = [], out = [];
-            const open = openMenus.get(navId);
-            if (!current(open)) return "[]";   // switched off since it opened
-            runAs(open?.owner, collect, undefined, open?.tree, stock, added);
-            for (const it of added) {
-                setAction(`Cinder\0${navId}|${it.id}`, it, open?.owner);
+        const open = openMenus.get(navId);
+        const recent = transientMenus.get(navId) ?? open?.recent;
+        retireNavActions(recent);
+        // A plugin can open its menu before the native side requests its rows.
+        const login = menuLogin();
+        const held = N.changesHeld?.() || (open && (open.held || open.login !== login));
+        const out = [];
+        function append(plugin, owner, added) {
+            const all = navId === "search-result" || navId === "dev-context";
+            const reserved = recent && !all && added.some(it => it.freshNavAction === true)
+                ? new Set(added.map(it => String(it.id))) : null;
+            for (let it of added) {
+                const fresh = recent && (all || it.freshNavAction === true);
+                // The click comes back with this id. Phoenix gets the item's own (shown) in the menus where each item has a click
+                // of its own: an open menu is built again and again, and with other ids in it Phoenix places it anew.
+                let id = String(it.id), shown;
+                if (fresh) {
+                    shown = id;
+                    do { id = "nav-" + (++nextNavAction).toString(36); } while (reserved?.has(id));
+                }
+                const key = `${plugin}\0${navId}|${id}`;
+                if (fresh) {
+                    recent.add(key);
+                    if (held) it = { ...it, disabled: true };
+                }
+                setAction(key, it, owner, fresh ? login : undefined);
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(open?.owner, rowOf, undefined, it) });
+                out.push({ plugin, id, shown, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(owner, rowOf, undefined, it) });
             }
+        }
+        if (navId.startsWith("cinder-open:")) {
+            const stock = new Set(), added = [];
+            if (!current(open)) return "[]";   // switched off since it opened
+            runAs(open.owner, collect, undefined, open.tree, stock, added);
+            append("Cinder", open.owner, added);
             return JSON.stringify(out);
         }
         const base = globalThis.__cinder.navMenuProps?.(navId, a, b) ?? {};
-        const out = [];
         for (const p of plugins) {
             if (!p.started) continue;
             const entries = [...(menuPatches.get(navId) ?? [])].filter(e => e.plugin === p.name);
@@ -2147,20 +2415,21 @@
                     }
                     collect(children, stock, added);
                 });
-                for (const it of added) {
-                    setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
-                    const icon = iconName(it.icon);
-                    const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                    out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
-                }
+                append(p.name, p.name, added);
             } catch (e) { report(`${p.name} context menu`, e); }
         }
         return JSON.stringify(out);
     }
 
-    function menuAction(pluginName, id) {
+    function currentMenuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
-        if (typeof a?.fn !== "function" || !current(a)) return;   // switched off while the menu was open
+        if (!current(a)) return;   // switched off while the menu was open
+        if (a.login !== undefined && (a.login !== menuLogin() || N.changesHeld?.())) return;
+        return a;
+    }
+    function menuAction(pluginName, id) {
+        const a = currentMenuAction(pluginName, id);
+        if (typeof a?.fn !== "function") return;
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`, a.owner); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
@@ -2416,7 +2685,7 @@
             return true;
         }
         if (refusable(key)) {
-            console.warn(`[${o}] http ${key}: ${why}; refused (an empty body, which Discord turns down), as ${o} protects ${what}`);
+            console.warn(`[${o}] http ${key}: ${why}; refused, as ${o} protects ${what}`);
             stopToast(key, `${shownName(o)} (protects ${what}) ${why}`, then);
             return true;
         }
@@ -2424,7 +2693,9 @@
         return false;
     }
     // A host that can't stop a request (the desktop core) still replaces its body: a message that
-    // must not go is sent as "{}" instead, which Discord answers with an error (400, "Cannot send an
+    // must not go is answered with "{}". On Windows the core then lets Phoenix's own encoding fail, so
+    // no request is made (core/http_refuse.h). Where it can't, "{}" goes out, as the rest of this says:
+    // Discord answers it with an error (400, "Cannot send an
     // empty message"), so Phoenix shows it as failed, and nothing of it leaves: no text, no reply,
     // no stickers, no files of it (they are uploaded before, but no message shows them). An edit
     // sent as "{}" changes nothing (Discord answers 200 with the message as it was): the toast says
@@ -2448,7 +2719,15 @@
         } catch { }
     }
 
-    function httpBody(key, path, status, text, asked, uploadId) {
+    function httpBody(key, path, status, text, asked, requestId) {
+        if (key !== PAGE_KEY) return httpAnswer(key, path, status, text, asked, requestId, null);
+        takeCut();
+        const page = atPage = { path, status, text, asked, job: null, sent: "", running: false, steps: 0, generation: globalThis.__cinder.accountGeneration?.() };
+        const out = httpAnswer(key, path, status, text, asked, requestId, page);
+        atPage = null;
+        return out;
+    }
+    function httpAnswer(key, path, status, text, asked, requestId, page) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
@@ -2464,7 +2743,13 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-        if (uploadId) info.uploadId = uploadId;   // local to one attachment reservation and its response
+        // A deferred send still belongs to the account that started it.
+        const sendGeneration = key === "req:POST /channels/:id/messages" && hostFull() && !hostHas("wait") ? globalThis.__cinder.accountGeneration?.() : undefined;
+        if (key === SLOT_KEY) Object.defineProperty(info, "sendGeneration", { value: globalThis.__cinder.accountGeneration?.() });
+        if (requestId) {
+            if (route === "POST /channels/:id/attachments") info.uploadId = requestId;
+            else if (route === "POST /invites/:code" || route === "POST /invites/:id" || route === "PUT /guilds/:id/members/@me") info.joinId = requestId;
+        }
         // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
         for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
         // (cut off before any handler ran: never the body as it came while a protecting one is due;
@@ -2477,7 +2762,8 @@
             if (o) { const s = failSafe({ key, first: text }, o, DOWN); if (s !== null) return s; }
         }
         // snap: the body after the last handler that finished, as sent; first: the same before any.
-        const first = json ? JSON.stringify(body) : text;
+        // (an answer: as it came, see commit())
+        const first = json && !res ? JSON.stringify(body) : text;
         // guarded: the protecting plugins on for it (MessageEvents' guard: its listeners' plugins);
         // doneBy: who finished on it, in which start.
         const guarded = new Set();
@@ -2486,11 +2772,11 @@
             // (the guard says whose listeners are due for this body: none when it leaves it alone)
             for (const o of (typeof f[1]?.cinderGuards === "function" && f[1].cinderGuards(json ? body : null)) || []) guarded.add(o);
         }
-        const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
+        const job = { key, res, clean: res && json ? body : null, shared: false, canon: null, done: 0, until: Infinity, fns, info, sendGeneration, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
             guardsLeft: null, guarded, doneBy: new Map(), i: 0, resumed: false, wait: null, over: false };
         // For a handler that works on after it returned (MessageEvents): true once the host has its
         // answer (the time ran out), so it starts nothing more.
-        info.isAnswered = () => job.over;
+        info.isAnswered = () => job.over || (job.deferred === true && staleSend(job));
         // MessageEvents: the body after each of its listeners that finished (what a timeout sends),
         // and the plugin whose listener runs now (who failed, when the time runs out).
         info.progress = v => { if (!job.over) job.partial = serial(job, v); };
@@ -2505,6 +2791,7 @@
         // Every handler gets this one info: what it says can't be changed by one for the next (a path
         // MessageEvents and AnonymiseFileNames read the channel from, the callbacks above).
         for (const k of Object.keys(info)) Object.defineProperty(info, k, { value: info[k], writable: false, enumerable: true, configurable: false });
+        if (page) page.job = job;
         const out = runHttp(job);
         noteGuarded();
         if (out === LATER || queued) return later(job, out);
@@ -2520,15 +2807,41 @@
     // Handler job.i finished with r on its copy work: it counts (its plugin is still on).
     function commit(job, r, work) {
         const v = r !== undefined ? r : work;
-        const t = serial(job, v);
         const f = job.fns[job.i];
         if (f?.[3]) job.doneBy.set(f[3], f[4]);
         idle(job);
+        if (job.res && job.json) {
+            if (f[1].cinderReads === true) { job.done = job.i + 1; return; }
+            if (r === undefined && saysChanges(f)) { job.clean = work; job.shared = true; job.done = job.i + 1; return; }
+            let t = JSON.stringify(v);
+            // Discord writes the same JSON in another way than JSON.stringify does (é as \u00e9): what nobody changed goes on as it came.
+            job.canon ??= JSON.stringify(JSON.parse(job.first));
+            if (t === job.canon) t = job.first;
+            if (t !== job.snap) { job.clean = null; job.snap = t; job.changed = t !== job.first; }
+            job.done = job.i + 1;
+            return;
+        }
+        const t = serial(job, v);
         if (t === job.snap) return;
         job.body = v; job.snap = t; job.changed = t !== job.first;
     }
     // Its own copy of the body for the next handler: what it changes counts only once it finished.
-    const copyFor = job => job.json ? JSON.parse(job.snap) : job.body;
+    // A page of messages is 100 KB and more, and eight plugins may look at it: a copy for each, made text again after each,
+    // took most of the 150 ms that an answer has (core/js_lock.h). So for an answer, Cinder's own plugins share one copy
+    // (job.clean) as long as they change nothing. They return what they changed (test/page_test.mjs checks each), so the next
+    // one gets a new copy after a change, and after one that failed, as it may have changed half. The user's own plugins
+    // and the shared modules, which may keep or change what they get without a word, still have a copy each.
+    const saysChanges = f => f[0] !== "interceptor" && !fromUser.has(f[3]);
+    function copyFor(job) {
+        if (!job.json) return job.body;
+        if (!job.res) return JSON.parse(job.snap);
+        const mine = saysChanges(job.fns[job.i]);
+        if (!mine && (job.shared || job.fns.some((f, i) => i > job.i && saysChanges(f)))) return JSON.parse(job.snap);
+        const work = job.clean ?? JSON.parse(job.snap);
+        job.clean = null;   // (commit() gives it back)
+        job.shared = mine;
+        return work;
+    }
     // A plugin switched off while its handler (or, inside MessageEvents, its listener: job.running)
     // was at work. One rule however that handler ends, finished or failed: it is left out (the
     // user's choice), its changes are dropped, it neither cancels nor counts as a protection that
@@ -2563,7 +2876,7 @@
 
     // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
     function runHttp(job) {
-        for (; job.i < job.fns.length; job.i++) {
+        for (; job.i < job.fns.length && job.i < job.until; job.i++) {
             if (job.over) return sofar(job);
             holdFallback(job);
             const f = job.fns[job.i];
@@ -2582,7 +2895,10 @@
             }
             if (isThenable(r)) {
                 if (hostHas("wait")) {
+                    const page = atPage;   // (while it waits, another page may come)
+                    atPage = null;
                     const got = settleHere(r, `${who} http ${job.key}`, o);
+                    atPage = page;
                     // switched off while it worked: left out however it ended; on again: once more
                     if (switchedOff(f)) { idle(job); if (again(job)) job.i--; continue; }
                     if (!got.done || got.failed) {
@@ -2608,7 +2924,7 @@
             const step = httpStep(job, who, r, work);
             if (step !== undefined) return step;
         }
-        if (job.over) return sofar(job);
+        if (job.over || job.i < job.fns.length) return sofar(job);
         // each one owed: stops it (a host that can stop it), else logged, once
         for (let o; (o = owed(job));) {
             const s = failSafe(job, o, "was switched off and on while it was sent");
@@ -2641,7 +2957,7 @@
             // protecting one that failed has said so already (protectFailed).
             if (refusable(job.key)) {
                 const by = job.cancelledBy ?? job.fns[job.i]?.[3] ?? null;
-                console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused (an empty body, which Discord turns down)`);
+                console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused`);
                 if (by) stopToast(job.key, `${shownName(by)} cancelled it`);
                 idle(job);
                 return REFUSED;
@@ -2712,11 +3028,107 @@
         try { N.httpGuarded(t); } catch (e) { report("httpGuarded", e); }
     }
     function holdFallback(job) {
-        if (!job.guardedRoute || hostFull() || !realFn("httpFallback")) return;
+        if (!(job.guardedRoute || job.res) || hostFull() || !realFn("httpFallback")) return;
         const left = job.fns.slice(job.i).some(f => !(f[3] && !startOf(f[3])) && due(f)) || !!owed(job);
         // (while due, on the body as it came: what a protecting handler did is still unchecked)
         const t = left ? dueFallback(job.key, job.first) : sofar(job);
         if (t !== job.fb) { job.fb = t; fallback(t); }
+    }
+
+    // ---- a page of messages whose call was cut off ------------------------------------------------
+    // Discord then has the page with what the handlers made of it that had finished (holdFallback), and doesn't ask for it
+    // again: without the rest, messages would stay as they came until Discord is restarted, and the stores wouldn't know
+    // them. So the core calls httpRest until it is through: one handler in each call, with the time limit of a request for it
+    // alone. Then the messages that came out different are changed on screen.
+    const PAGE_KEY = "res:GET /channels/:id/messages";
+    const PAGE_SHOW_MS = 400;      // Discord has put the page in by then
+    const MAX_CUT_PAGES = 10;
+    let atPage = null;             // the page whose handlers run now; still there afterwards: cut off
+    const cutPages = [];
+    // True: a page was cut off. The handler at work then may only have been the last of many: it gets a second try, with the
+    // whole limit for itself, and is the slow one when it is cut off again.
+    function takeCut() {
+        const page = atPage;
+        atPage = null;
+        if (!page) return false;
+        const job = page.job;
+        if (job) {
+            page.sent = job.fb ?? "";
+            job.clean = null;
+            if (job.done > job.i) job.i = job.done;
+        }
+        if (cutPages.length >= MAX_CUT_PAGES) cutPages.shift();
+        cutPages.push(page);
+        return true;
+    }
+    function leaveOut(job) {
+        console.warn(`[${job.fns[job.i][0]}] http ${job.key}: took too long; left out`);
+        job.i++;
+        job.clean = null;
+    }
+    function restOfPage() {
+        takeCut();
+        const page = cutPages[0];
+        if (!page) return "";
+        // (never for ever, whatever fails; and never for another account)
+        if (++page.steps > 100 || page.generation !== globalThis.__cinder.accountGeneration?.()) cutPages.shift();
+        else if (!page.job) {   // cut off before the first handler: all of them now
+            if (page.running) cutPages.shift();
+            else {
+                page.running = true;
+                const { path, status, text, asked } = page;
+                httpAnswer(PAGE_KEY, path, status, text, asked, undefined, { set job(job) { job.until = 0; page.job = job; } });
+                page.running = false;
+                if (!page.job) cutPages.shift();   // (nobody listens any more)
+            }
+        } else {
+            const job = page.job;
+            job.over = false;
+            if (page.running) { if (job.done > job.i) job.i = job.done; else leaveOut(job); }   // (the last call was cut off in it)
+            page.running = true;
+            const at = job.i;
+            job.until = at + 1;
+            if (at < job.fns.length) runHttp(job);
+            if (job.i <= at) job.i = at + 1;
+            page.running = false;
+            if (job.i >= job.fns.length) {
+                cutPages.shift();
+                job.over = true;
+                showRest(page, page.sent || page.text, sofar(job) || page.text);
+            }
+        }
+        return cutPages.length ? "more" : "";
+    }
+    // The messages of the page that Discord has: it gets no more than it asked for (core/http.cpp).
+    function shownOf(page, list) {
+        const number = (path, name) => Number(new RegExp(`[?&]${name}=(\\d+)`).exec(path ?? "")?.[1] ?? 0);
+        const asked = page.asked || page.path, limit = number(asked, "limit");
+        if (!limit || limit >= number(page.path, "limit")) return list;
+        return number(asked, "after") ? list.slice(-limit) : list.slice(0, limit);
+    }
+    function showRest(page, before, after) {
+        globalThis.__cinder.uiSchedule?.(true);   // what plugins draw under messages: the stores have them now
+        if (before === after || !realFn("inject")) return;
+        addTimer(() => {
+            const C = globalThis.__cinder;
+            if (page.generation !== C.accountGeneration?.() || C.accountCertain?.() === false) return;
+            const had = JSON.parse(before), now = JSON.parse(after);
+            if (!Array.isArray(had) || !Array.isArray(now)) return;
+            const left = new Map(now.map(m => [m?.id, m]));
+            // To Discord alone: to the plugins and the stores nothing happened to these messages (one that is taken out
+            // wasn't deleted).
+            const tell = (t, d) => N.inject(JSON.stringify({ t, op: 0, d }));
+            for (const m of shownOf(page, had)) {
+                if (!m?.id || !m.channel_id) continue;
+                const to = left.get(m.id);
+                if (!to) { tell("MESSAGE_DELETE", { id: m.id, channel_id: m.channel_id, guild_id: m.guild_id }); continue; }
+                if (JSON.stringify(m) === JSON.stringify(to)) continue;
+                const kept = C.findMessage?.(m.id);   // edited or deleted meanwhile: that is newer
+                if (kept && (kept.deleted || (kept.edited_timestamp ?? null) !== (to.edited_timestamp ?? null))) continue;
+                delete to.reactions;   // (as in Discord's own updates)
+                tell("MESSAGE_UPDATE", to);
+            }
+        }, PAGE_SHOW_MS, false, [], null);
     }
 
     // A promise waited for inside the request (the desktop core): its jobs, network callbacks and
@@ -2731,12 +3143,16 @@
         return { done: got.done, value: got.value, failed: got.done && !got.ok };
     }
 
+    function staleSend(job) {
+        return job.sendGeneration !== undefined && job.sendGeneration !== globalThis.__cinder.accountGeneration?.();
+    }
     // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
     function later(job, out) {
+        job.deferred = true;
         const n = ++laterSeq;
         const q = queueOf(job.key);
         if (!laterQueues.has(q)) laterQueues.set(q, []);
-        const entry = { n, done: false, answer: "", timer: 0 };
+        const entry = { n, done: false, answer: "", timer: 0, sendGeneration: job.sendGeneration };
         laterQueues.get(q).push(entry);
         const finish = answer => {
             if (entry.done) return;
@@ -2765,6 +3181,7 @@
         const work = job.work;
         const go = (r, failed) => {
             if (entry.done) return;   // too late: the host has its answer
+            if (staleSend(job)) return finish("CANCEL");
             job.resumed = true;
             let out;
             if (failed) report(`${who} http ${job.key}`, r);
@@ -2791,6 +3208,11 @@
         if (!list) return;
         while (list.length && list[0].done) {
             const e = list.shift();
+            // A completed send can still be queued behind a slower one.
+            if (staleSend(e)) {
+                e.answer = "CANCEL";
+                try { if (realFn("toast")) N.toast("Message not sent because the account changed. Check the account and try again.", "failure"); } catch { }
+            }
             try { N.httpDone(e.n, e.answer); } catch (err) { report("httpDone", err); }
         }
         if (!list.length) laterQueues.delete(q);
@@ -2811,7 +3233,10 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
+        redrawPluginRows,
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
+        isOptionStub: name => inactiveOptions.has(name),
+        isOf, removed, registrationSource, registeredBy,
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
@@ -2849,14 +3274,31 @@
             addStandIns();
         },
 
+        // The page can include saved settings for plugins that have not run yet.
+        // Keep the built-in's callbacks away from the saved fields shown on that card.
+        optionStubs(names) {
+            const before = inactiveOptions;
+            inactiveOptions = new Set(JSON.parse(names));
+            for (const name of inactiveOptions) {
+                clearOptionState(name);
+                if (!before.has(name)) globalThis.__cinder.refreshSettingComponents?.(name);
+            }
+            for (const name of before) if (!inactiveOptions.has(name)) {
+                refreshPageOptions(name);
+                globalThis.__cinder.refreshSettingComponents?.(name);
+            }
+        },
+
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
         settingChanged(name, key) {
+            if (inactiveOptions.has(name)) return;
             const s = byName.get(name)?.settings;
             const d = s?.def?.[key];
             if (!d) return;
             try { if (d.onChange) runAs(settingsOwner(name), d.onChange, d, s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
             refreshHidden(s);
+            redrawPluginRows(name);
         },
 
         // Metadata for the native plugin registry and settings page. Where the host lacks something
@@ -2871,6 +3313,8 @@
             // A BigInt (Vencord's OptionType.BIGINT), or a value that contains itself, isn't JSON.
             const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
             // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
+            // A short text of the plugin's own for a setting. Anything else there counts as nothing.
+            const words = v => typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, 100) : undefined;
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
             // A setting whose type isn't one of OptionType has no row. Said once: whoever writes the plugin looks for it.
             const shown = (p, key, type) => {
@@ -2912,10 +3356,15 @@
                         key, type: shown(p, key, d.type), description: String(d.description ?? ""), default: plain(defaultOf(d)),
                         ...("ifUnreadable" in d ? { ifUnreadable: plain(d.ifUnreadable) } : {}),
                         options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: plain(o.value) })) : undefined,
+                        title: words(d.displayName), placeholder: words(d.placeholder),
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
+                        min: d.type === OptionType.NUMBER && Number.isFinite(d.min) ? d.min : undefined,
+                        max: d.type === OptionType.NUMBER && Number.isFinite(d.max) ? d.max : undefined,
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
                             ? d.markers.filter(m => typeof m === "number" && isFinite(m)).sort((a, b) => a - b) : undefined,
+                        // Keep the marker buttons, but also accept a typed value when the slider allows it.
+                        fineInput: d.type === OptionType.SLIDER && d.stickToMarkers === false ? true : undefined,
                         // Its page says why it can't be used, and shows what somebody has saved. Its default would look as if it was on.
                         ...(d.unavailable ? { unavailable: true, description: `${String(d.description ?? "").trim().replace(/([^.!?)])$/, "$1.")} ${d.unavailable}`.trim(),
                             ...(d.type === OptionType.BOOLEAN ? { default: false } : {}) } : {}),
@@ -2948,14 +3397,70 @@
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
-        // may: { name: version } of Cinder's own plugins that it replaces.
-        beginUser(may) { usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}"))); },
-        endUser() {
+        // may: { name: version } of Cinder's own plugins that it replaces (the version decides nothing). before: [name] of what it defined with its files
+        // from before, which runs until endUser("1"). After endUser("") it goes on as if nothing had been.
+        beginUser(may, before, names) {
+            declaredNative = new Set(JSON.parse(names || "[]"));
+            usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}")));
+            olds = new Set(JSON.parse(before || "[]"));
+            // A first load can also fail after definePlugin, even after naming a
+            // built-in to replace. Commit all definitions together at endUser.
+            staged = [];
+            nativeLoad++;
+            nativeOfFile = null;
+            loadingFile = { fns: [], timers: [], load: nativeLoad };
+        },
+        endUser(ok = "1", pending = "") {
+            const { fns, timers: ids, load } = loadingFile ?? { fns: [], timers: [] };
+            loadingFile = null;
+            const next = staged;
+            staged = null;
+            // An empty staged list is a valid result only when evaluation has finished. Decide before
+            // replacing the old version, so a failed load uses the same cleanup as an exception.
+            const commit = ok === "1" && !(pending === "1" && next?.length === 0);
+            if (next && commit) {
+                for (const name of olds) if (next.some(([p]) => p.name === name)) forget(name, true); else removeUser(name);
+                for (const [p, hides] of next) {
+                    const known = olds.has(p.name);
+                    place(p, hides, !known && byName.has(p.name));
+                    if (known) defining.push(p.name);
+                }
+            }
             const names = new Set(defining ?? []);
+            const file = { fns: new WeakSet(fns), timers: ids, load };
+            for (const name of names) {
+                fileOf.set(name, file);
+                if (nativeOfFile) nativeSides.set(name, nativeOfFile); else nativeSides.delete(name);
+            }
+            nativeOfFile = null;
+            if (next && !commit) {   // nothing of it stays
+                const nobody = "\x01";   // (no plugin can have this name)
+                fileOf.set(nobody, file);
+                forget(nobody);
+            }
             defining = null;
+            declaredNative.clear();
             replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
+        userNative(exports) { nativeOfFile = exports; },
+        // The same for a plugin in runtime/plugins (tools/build_plugins.mjs).
+        ourNative(name, exports, load) {
+            if (!load) { nativeSides.set(name, exports); return; }
+            const previous = nativeSides.get(name);
+            nativeSides.set(name, exports);
+            let actual;
+            try {
+                actual = load()?.name;
+                if (typeof actual !== "string" || !actual) throw new Error("Missing plugin name for native helpers.");
+            } finally {
+                if (actual !== name) {
+                    if (previous) nativeSides.set(name, previous); else nativeSides.delete(name);
+                }
+            }
+            if (actual !== name) nativeSides.set(actual, exports);
+        },
+        removeUsers(names) { for (const name of JSON.parse(names)) removeUser(name); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {
@@ -2975,6 +3480,8 @@
                 else if (!p.cinderDown) downNotice(p, "can't be read", "It needs an update. Switch it off to go on without it.");
                 return noteGuarded();
             }
+            // A backup restore or an external edit has no individual onChange event.
+            if (optionGenerations.has(name) && optionGenerations.get(name) !== N.settingsGen?.()) refreshPageOptions(name);
             if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; downCleared(p); if (!p.started) noteGuarded(); return stopPlugin(p); }
             if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
@@ -3009,15 +3516,17 @@
         // those can be changed but not dropped. Plugins never see the account token: in an outgoing
         // payload that has one (IDENTIFY, RESUME) d.token is TOKEN_HIDDEN, and a changed frame goes
         // out with the real token in its place, whatever token the handlers returned.
-        intercept(type, frameText) {
+        // parts: the caller takes "PARTS" (partsText) in place of a big frame's whole text. without: this plugin isn't asked.
+        intercept(type, frameText, parts = false, without = undefined) {
+            cutHandler = wholeAnswer = null;
             const fns = [];
             const outgoing = type.startsWith("send:");
             for (const p of plugins) {
-                if (!p.started) continue;
+                if (!p.started || p.name === without) continue;
                 const fn = handlerOf(p, outgoing ? "gatewaySend" : "gateway", type);
                 if (fn) fns.push([p.name, fn, p, p.name]);
             }
-            for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+            for (const fn of gatewayInterceptors.get(type) ?? []) if (!without || ownerOf(fn) !== without) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
             // What others see of you (IDENTIFY's presence, a presence update): when a plugin that protects it is on but hasn't
             // started, or fails, the core leaves the activities out (core/presence_guard.h). "HOLD" says so.
             let held = PRESENCE_SENDS.has(type) && plugins.some(p => guardsSend(p, type) && !p.started);
@@ -3036,17 +3545,21 @@
             // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
             // changes of the ones before go too, and Discord's own frame is what is left.
             let changed = false, good = null, by;   // by: whose answer it is now
+            let places = [];   // what changed, null when that isn't known
             const keeps = frameText.length <= BIG_FRAME, guarded = PRESENCE_SENDS.has(type) && fns.some(f => protects(f[3]));
             const asCame = () => own ?? (own = JSON.stringify(JSON.parse(frameText).d));
             const undo = (who, o, e) => {
                 report(`${who} gateway ${type}`, e);
                 if (guarded && protects(o)) held = true;   // (another one's failure goes back to good, which has what was hidden)
                 changed = good !== null;
+                places = changed ? null : [];
                 frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
             };
             for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
                 try { r = runAs(o, fn, self, frame.d); } catch (e) { undo(who, o, e); continue; }
+                const only = r && typeof r === "object" ? changesOf.get(r) : undefined;
+                if (only) r = frame.d;
                 if (guarded && protects(o)) {
                     // Only an answer that can be read, or none, is a pass; anything else holds. What it saw is what goes
                     // on from here, also what it or one before it only changed in place: never the frame as it came.
@@ -3065,6 +3578,7 @@
                 if (r === undefined) continue;
                 if (/^(function|symbol|bigint)$/.test(typeof r)) { undo(who, o, new TypeError("no payload")); continue; }
                 if (keeps && i < fns.length - 1) try { good = sendable(r); } catch (e) { undo(who, o, e); continue; }
+                places = only && places ? places.concat(only) : null;
                 frame.d = r;
                 changed = true;
                 by = [who, o];
@@ -3075,10 +3589,30 @@
                 const d = sendable(token !== undefined && frame.d && typeof frame.d === "object" ? { ...frame.d, token } : frame.d);
                 return `{${Object.keys(frame).map(k => `${JSON.stringify(k)}:${k === "d" ? d : JSON.stringify(frame[k])}`).join(",")}}`;
             };
-            let out = "";
-            try { out = whole(); } catch (e) { undo(...by, e); out = changed ? whole() : ""; }
+            const answer = few => {
+                try { return few && partsText(frame.d, places) || whole(); } catch (e) { undo(...by, e); return changed ? whole() : ""; }
+            };
+            const out = answer(parts && !keeps && !outgoing && places);
+            if (out.startsWith("PARTS")) wholeAnswer = answer;
             return held ? "HOLD" + out : out;
         },
+        interceptParts(type, frameText) { return globalThis.__cinder.intercept(type, frameText, true); },
+        // What the core did with a "PARTS" answer: put into Discord's text ("1"), or not, as one of the places isn't in it ("").
+        // Then it gets the whole text of that answer; no handler runs again.
+        partsDone(put) {
+            const answer = wholeAnswer;
+            wholeAnswer = null;   // (it holds all of READY)
+            return put ? "" : answer?.() ?? "";
+        },
+        // interceptParts was cut off by its time budget (core/js.cpp, for READY): again without the plugin that ran then, so
+        // that the others' changes aren't lost for the whole session. "" when no plugin did.
+        interceptAgain(type, frameText) {
+            const slow = cutHandler;
+            if (!slow) return "";
+            console.warn(`${type}: ${slow} took too long, it goes on without that plugin's changes`);
+            return globalThis.__cinder.intercept(type, frameText, true, slow);
+        },
+        onlyChanged,
         // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
         presenceUnchecked() {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")), names = who.map(p => p.name).join(", ");
@@ -3117,14 +3651,16 @@
         // was still due (holdFallback): the note says why.
         httpCutOff(key) {
             if (!refusable(key)) return "";
-            console.warn(`http ${key}: the plugins took too long to check it; refused (an empty body, which Discord turns down)`);
+            console.warn(`http ${key}: the plugins took too long to check it; refused`);
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
-        http(key, path, status, text, asked, uploadId) {
+        // The page of messages whose call was cut off: what is left of it, a part in each call. "more": call again.
+        httpRest: () => restOfPage(),
+        http(key, path, status, text, asked, requestId) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            return httpBody(key, path, status, text, asked, uploadId);
+            return httpBody(key, path, status, text, asked, requestId);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
@@ -3151,7 +3687,7 @@
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
         // null: not known yet, ask again. Discord paints meanwhile, so a plugin only looks the answer up.
         // Returns the colour as a decimal 0xRRGGBB, "" to keep Phoenix's, or "?" for not known yet.
-        // channelId and colored (Phoenix has a role colour for the name) only for "author".
+        // channelId only for "author"; colored (Phoenix has a role colour for the name) also for "memberList".
         userColor(kind, guildId, userId, name, colored, channelId) {
             let unknown = false;
             for (const p of colorPlugins) {
@@ -3192,8 +3728,9 @@
         // Enter in the message box (ui/composer.cpp, the desktop core): the pre-send listeners that
         // can run on what was typed (@api/MessageEvents preSend). "CANCEL" keeps it from being sent,
         // the box as it was, as does "HOLD" (a protecting listener is still checking); "" sends it.
-        preSend(text, channelId) {
-            try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId) : ""; }
+        // files: "1" when the message has files, "0" when it has none, else the core can't tell.
+        preSend(text, channelId, files) {
+            try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId, files) : ""; }
             catch (e) { report("preSend", e); return ""; }
         },
         // preSend was cut off (over its time): "true" keeps the message in the box, when a plugin
@@ -3299,10 +3836,28 @@
         // Text after the name in a DM list row (ui/dm_row.cpp): decorators with props.type "dm".
         dmDecoration(channelId, userId) {
             const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };
-            const uid = userId || channel.recipients?.[0]?.id || channel.recipient_ids?.[0];
+            const uid = userId || dmUser(channel);
             if (!uid) return "";
             const user = globalThis.__cinder.userById?.(uid) ?? { id: uid };
             return decorate({ type: "dm", user, channel, isOwner: false });
+        },
+        // The name in those two rows: the first started plugin's listUserName(user, name, { guildId, channelId }) answer.
+        // "" keeps Discord's name, as in a group, which is not one user's.
+        rowName(guildId, channelId, userId, name) {
+            if (!plugins.some(p => can(p, "listUserName"))) return "";
+            const C = globalThis.__cinder, channel = channelId ? C.channelById?.(channelId) : undefined;
+            if (channelId && channel?.type !== 1) return "";
+            const id = userId || dmUser(channel);
+            if (!id) return "";
+            const user = C.userById?.(id) ?? { id }, where = guildId ? { guildId } : { channelId };
+            for (const p of plugins) {
+                if (!can(p, "listUserName")) continue;
+                try {
+                    const r = runAs(p.name, p.listUserName, p, user, name, where);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} listUserName`, e); }
+            }
+            return "";
         },
         // Text shown after the time in a message's header: every decoration (addMessageDecoration and
         // plugins' renderMessageDecoration), joined. "" = none. Called while Phoenix draws the header.
@@ -3325,11 +3880,18 @@
         },
 
         // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
-        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name.
-        messageReplyName(answeredJson, name, replyJson) {
-            const answered = JSON.parse(answeredJson), reply = JSON.parse(replyJson);
+        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name. without:
+        // a plugin whose part the host does itself (the time, on a PC).
+        messageReplyName(answeredJson, name, replyJson, without) {
+            if (!plugins.some(p => p.name !== without && can(p, "messageReplyName"))) return "";
+            let answered = JSON.parse(answeredJson);
+            const reply = JSON.parse(replyJson), C = globalThis.__cinder;
+            if (!answered.channel_id) answered = { ...C.findMessage?.(answered.id), ...answered };
+            const user = answered.author?.id && !answered.author.username ? C.userById?.(answered.author.id) : undefined;
+            if (user) answered.author = { ...user, ...answered.author };
+            if (answered.channel_id) answered.guild_id ??= C.channelGuild?.(answered.channel_id) ?? undefined;
             for (const p of plugins) {
-                if (!can(p, "messageReplyName")) continue;
+                if (p.name === without || !can(p, "messageReplyName")) continue;
                 try {
                     const r = runAs(p.name, p.messageReplyName, p, answered, name, reply);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
@@ -3346,6 +3908,11 @@
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             return this.userColor("author", raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id), raw.author.id, name, colored === "1", raw.channel_id);
+        },
+
+        // The colour of a name in a member list row (ui/member_row.cpp): plugins' userColor("memberList", ..).
+        rowColor(guildId, userId, name, colored) {
+            return plugins.some(p => can(p, "userColor")) ? this.userColor("memberList", guildId, userId, name, colored === "1") : "";
         },
 
         // ForceOwnerCrown: the guild's owner id, "" when the guild isn't known.
@@ -3426,7 +3993,7 @@
             return "";
         },
 
-        messageDecoration(messageJson) {
+        messageDecoration(messageJson, hoverReady) {
             if (!decorationsFactories.size && !plugins.some(p => can(p, "renderMessageDecoration"))) return "";
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
@@ -3443,7 +4010,15 @@
             // (Discord's Tooltip adds its text to __cinder.tipSink while it is set: @webpack/common.)
             const tips = globalThis.__cinder.tipSink = [];
             try {
-                for (const [key, fn] of decorationsFactories) add(key, fn, ownerOf(fn));
+                for (const [key, fn] of decorationsFactories) {
+                    const o = ownerOf(fn);
+                    if (key === "platform-indicator" && o === "PlatformIndicators" && hostPlatform() === "windows") {
+                        // Keep the timestamp fallback until the host has handled a mouse move.
+                        tips.iconStart = hoverReady === "1" ? tips.length : -1;
+                        wideIcons = true;
+                        try { add(key, fn, o); } finally { tips.iconStart = undefined; wideIcons = false; }
+                    } else add(key, fn, o);
+                }
                 for (const p of plugins) if (can(p, "renderMessageDecoration")) add(p.name, q => p.renderMessageDecoration(q), p.name);
             } finally { globalThis.__cinder.tipSink = null; }
             const text = parts.join("  ·  ");
@@ -3451,9 +4026,19 @@
         },
 
         messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        menuActionCurrent: (pluginName, id) => !!currentMenuAction(pluginName, id),
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
+        fileSaved: (...a) => globalThis.__cinderFileSaved?.(...a),
+        // A file of a plugin's own (cinder/native): "" or why it isn't written.
+        writeData: (plugin, name, data) => new Promise(done => {
+            const id = String(++dataTurn);
+            dataWaits.set(id, done);
+            if (!N.pluginData("write", plugin, name, data, id)) dataWaits.delete(id), done("the file could not be written");
+        }),
+        dataWritten(id, problem) { const done = dataWaits.get(id); dataWaits.delete(id); done?.(problem); },
         keyDown,
+        dropLoginKeys: () => dropKeyCmds("the login changed"),
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
         themeChanged,
         accountsChanged() { },   // one or two accounts are connected (cinder/accounts.js)
@@ -3471,9 +4056,9 @@
         // failed to start (as one whose start() threw): until it is switched off and on its routes are
         // held back (down()), and the log, a toast and a notice that stays say so.
         afterInterrupt() {
-            const slow = owner;   // the finally that puts it back didn't run
+            const slow = cutHandler = owner;   // the finally that puts it back didn't run
             owner = null;
-            wentWrong(slow, "It took too long, so Cinder stopped it.");
+            if (!takeCut()) wentWrong(slow, "It took too long, so Cinder stopped it.");
             waitDepth = 0;
             globalThis.__cinder.currentPlugin = undefined;
             // (a name leaves busy only once its restart is set: cut off in here, the next call finds it)

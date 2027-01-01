@@ -73,7 +73,7 @@ static bool click(uint8_t kind, uint64_t count, bool prevent, uint64_t channel =
 }
 
 int main() {
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", "linux-000000000000", ""}) {
         g_build = other;
         CHECK(!channel_click_install() && g_hooks.empty());
     }
@@ -87,10 +87,12 @@ int main() {
     g_enable_fails = true;
     CHECK(!channel_click_install() && g_hooks.empty());   // (made, then taken away again)
     g_enable_fails = false;
-    g_build = "phoenix-2.0.102170";   // compared as well
-    CHECK(channel_click_install());
-    CHECK(g_hooks.size() == 1 && g_hooks.at(g_fn).second);
-    g_hooks.clear();
+    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344", "linux-7d70c30ec215"}) {   // compared as well
+        g_build = b;
+        CHECK(channel_click_install());
+        CHECK(g_hooks.size() == 1 && g_hooks.at(g_fn).second);
+        g_hooks.clear();
+    }
     g_build = "phoenix-2.0.101989";
     CHECK(channel_click_install());
     CHECK(g_hooks.size() == 1 && g_hooks.at(g_fn).second);

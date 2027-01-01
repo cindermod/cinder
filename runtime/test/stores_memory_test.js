@@ -42,7 +42,7 @@ for (let i = 0; i < 40; i++) tick();
 print(`${((ms() - t) / days / PEOPLE * 1000).toFixed(0)} us per person, longest pass of the timers ${longest.toFixed(0)} ms`);
 print(C.storeSizes());
 const last = PEOPLE * days + 99;
-ok("the stores stay below 150 MB, of the 256 there are", peak < 150e6, MB(peak));
+ok("the stores stay below 150 MB, of the 512 there are", peak < 150e6, MB(peak));
 ok("the last ones are there", S.UserStore.getUser(uid(last))?.username === `user_${last}` && !!S.GuildMemberStore.getMember(gid(99), uid(last)) && S.PresenceStore.getStatus(uid(last)) === "online");
 const channels = used();
 for (let g = 1; g < 100; g++) feed("GUILD_DELETE", { id: gid(g) });

@@ -93,11 +93,10 @@ Milestones overlap; within each, items are in priority order.
   group unblocks:
   1. message and member decorations, and the message header;
   2. composer (drafts, insert text, slash commands);
-  3. notices, the hover bar and menus that a plugin opens itself;
+  3. notices and the hover bar;
   4. the native-plugin pipeline (11 plugins).
 
-  Some Linux functions are inlined, so they need new hook points: `gateway_ws_next` (instant
-  inject) and `WrappedLine::paint`. Paint-time recolour also needs a
+  `WrappedLine::paint` is inlined on Linux, so it needs a new hook point. Paint-time recolour also needs a
   pre-hook stub on Linux.
 - **macOS**: first settle on one model: keep the twin files, or move the arm64 differences (sret thunks,
   pre-hooks) under the shared files, the way Linux moved Win32 under them. Then port what is off:
@@ -143,7 +142,7 @@ Build on `docs/render-hooks-plan.md` and #16 (element trees); don't restart:
 4. Phoenix actions: open settings or the image viewer. Navigate and jump to message are done
    (#98, through Phoenix's discord:// handler).
 5. Overlays with hit regions (tooltips).
-6. Hover-bar buttons (`@api/MessagePopover`) and Cinder commands in Phoenix's command picker.
+6. Cinder commands in Phoenix's command picker.
 
 Plugin ports continue alongside as each capability lands. A port that only
 works on one OS is marked so in PROGRESS.md.

@@ -3,7 +3,7 @@
 - which official Phoenix version is current (folder layout of %LOCALAPPDATA%\\Discord)
 - hashes recorded in build.json so a build can be checked for staleness
 """
-import contextlib, hashlib, json, logging, logging.handlers, os, re, stat, sys
+import contextlib, functools, hashlib, json, logging, logging.handlers, os, re, stat, sys
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
 # under <bundle>/patcher (for patcher_hash) and the runtime sits next to Cinder.exe.
@@ -80,7 +80,23 @@ def _site(m):
     return m[0][:len(m[0]) - len(rest)] + _SITE.match(rest)[1]
 
 
+@functools.lru_cache(maxsize=None)
+def _own_home(home):
+    """[(pattern, what takes its place)] for the user's own home folder on Linux. It can be anywhere, and its name can have a space
+    in it, where the rules for all others would end. The same as clean_log in install/install.sh."""
+    found = []
+    for at in dict.fromkeys((os.path.realpath(home), home)) if home else ():
+        at = at.rstrip("/")
+        if at.startswith("/") and "\n" not in at:
+            near = at[:at.rindex("/") + 1]
+            found.append((re.compile(re.escape(at) + "(?![0-9A-Za-z_])"), (near if near.endswith("/home/") else "") + "~"))
+    return found
+
+
 def clean_log(text):
+    if sys.platform.startswith("linux"):
+        for folder, instead in _own_home(os.environ.get("HOME")):
+            text = folder.sub(lambda _: instead, text)
     text = _ADDRESS.sub(_site, text)
     for folder in _FOLDERS:
         text = folder.sub(r"\1~", text)
@@ -89,7 +105,7 @@ def clean_log(text):
 
 # The first line of every log. Its number goes up when more is taken out than before: a log that begins with another line
 # is started again, so that the line is true for all of it (cinder_log_note in log_clean.h, install.sh, install.ps1).
-LOG_NOTE = "Cinder's log (2). "
+LOG_NOTE = "Cinder's log (3). "
 LOG_FIRST = LOG_NOTE + "No names, texts, links or ids\n"
 
 
@@ -402,15 +418,57 @@ def parse_version(name):
     return tuple(map(int, m.groups())) if m else None
 
 
-def channel_of(source):
-    """Discord's channel from its install folder's name: Discord, DiscordPTB, DiscordCanary."""
-    base = os.path.basename(os.path.normpath(source)).lower()
-    return "ptb" if base.endswith("ptb") else "canary" if base.endswith("canary") else "stable"
+class UnknownChannel(ValueError):
+    """Nothing says whether a Discord is the stable, PTB or canary one."""
+
+
+def _packaging(folder):
+    """discord-packaging.json of a phoenix-<ver> folder (Discord's own notes about its files), {} without a usable one."""
+    try:
+        with open(os.path.join(folder, "discord-packaging.json"), encoding="utf-8") as f:
+            said = json.load(f)
+        return said if isinstance(said, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def _files_channel(folder):
+    """The channel that Discord's own files in a phoenix-<ver> folder name, else None."""
+    said = _packaging(folder).get("channel")
+    if isinstance(said, str) and said in CHANNEL_DIRS:
+        return said
+    there = [ch for ch, exe in CHANNEL_EXES.items() if os.path.isfile(os.path.join(folder, exe))]
+    return there[0] if len(there) == 1 else None
+
+
+def channel_of(source, name):
+    """Discord's channel of source\\<name>: what its own files say, else what Cinder wrote down when it downloaded that copy
+    (.cinder-phoenix: version, channel), else the other builds in the folder (for a build that isn't there yet). Never from
+    the folder's name: Cinder's own copy is in a folder "phoenix" on every channel. UnknownChannel when nothing says it."""
+    ch = _files_channel(os.path.join(source, name))
+    if ch:
+        return ch
+    try:
+        with open(os.path.join(source, ".cinder-phoenix"), encoding="utf-8", errors="replace") as f:
+            said = (f.read(200).split("\n") + [""])[1].strip()
+    except OSError:
+        said = ""
+    if said == "pinned":       # a release's tested build, which is always stable's
+        return "stable"
+    if said in CHANNEL_DIRS:
+        return said
+    try:
+        others = {_files_channel(os.path.join(source, n)) for n in os.listdir(source) if parse_version(n)} - {None}
+    except OSError:
+        others = set()
+    if len(others) == 1:
+        return others.pop()
+    raise UnknownChannel(f"can't tell if {name} is Discord's stable, PTB or canary version, so no patch map was looked for")
 
 
 def win_discord(source, name):
-    """The Discord a patch map for source\\<name> must be made for (mapapply.check_map)."""
-    return {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source)}
+    """The Discord a patch map for source\\<name> must be made for (mapapply.check_map). UnknownChannel: see channel_of."""
+    return {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source, name)}
 
 
 def channel_source(channel):
@@ -423,15 +481,12 @@ def app_exe(folder):
     DiscordCanary.exe. discord-packaging.json's runtime_executable when it names a file that is
     there, else the one for the channel of the install folder (Discord, DiscordPTB, ...), else any
     channel's exe that is there. Never a glob: DiscordHookHelper.exe and the like are helpers."""
-    try:
-        with open(os.path.join(folder, "discord-packaging.json"), encoding="utf-8") as f:
-            name = json.load(f).get("runtime_executable")
-        if isinstance(name, str) and name == os.path.basename(name) and name.lower().endswith(".exe") \
-                and name not in (".", "..") and os.path.isfile(os.path.join(folder, name)):
-            return name
-    except (OSError, ValueError, AttributeError):
-        pass
-    guess = CHANNEL_EXES[channel_of(os.path.dirname(os.path.normpath(folder)))]
+    name = _packaging(folder).get("runtime_executable")
+    if isinstance(name, str) and name == os.path.basename(name) and name.lower().endswith(".exe") \
+            and name not in (".", "..") and os.path.isfile(os.path.join(folder, name)):
+        return name
+    install = os.path.basename(os.path.dirname(os.path.normpath(folder))).lower()
+    guess = CHANNEL_EXES[next((ch for ch, d in CHANNEL_DIRS.items() if install == d.lower()), "stable")]
     if os.path.isfile(os.path.join(folder, guess)):
         return guess
     return next((n for n in CHANNEL_EXES.values() if os.path.isfile(os.path.join(folder, n))), guess)

@@ -26,15 +26,17 @@ void cinder_key_want(int, int, bool) {}
 void cinder_set_key_listener(void (*)(int, int, bool)) {}
 // ui/ui_inject.cpp (the slots and the settings footer: platform/mac/ui_inject_mac.cpp)
 std::string ui_inject_draft() { return {}; }
+std::string ui_inject_draft_in(uint64_t) { return {}; }
 bool ui_inject_can_write_draft() { return false; }
-void ui_inject_append_draft(const std::string&) {}
-void ui_inject_replace_draft(const std::string&, const std::string&) {}
+bool ui_inject_append_draft(const std::string&, const std::string&) { return false; }
+bool ui_inject_replace_draft(const std::string&, const std::string&, const std::string&) { return false; }
 void ui_inject_set_draft_listener(void (*)(bool)) {}
-void ui_inject_set_channel_listener(void (*)(uint64_t)) {}
+void ui_inject_set_channel_listener(void (*)(uint64_t, bool)) {}
 // ui/navigate.cpp (no deep link handler symbol on macOS: core/js.cpp gives the link to the OS)
 bool ui_open_deep_link(const std::string&) { return false; }
 // ui/modal.cpp
 bool modal_ready() { return false; }
+bool modal_any_open() { return false; }
 void modal_capture(void*, void*) {}
 bool modal_request_open(const std::string&) { return false; }
 bool modal_request_close(const std::string&) { return false; }
@@ -42,6 +44,8 @@ void modal_set_closed_listener(void (*)(const std::string&)) {}
 void modal_set_drawn_listener(void (*)(const std::string&)) {}
 // ui/themes.cpp (the Themes page is not borrowed on macOS)
 bool themes_ready() { return false; }
+bool themes_under_gradient(void*) { return false; }
+namespace theme_pages { bool server_open(bool) { return false; } }
 uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }
 bool themes_colour(const std::string&, uint32_t*) { return false; }
 void themes_on_colours(void (*)()) {}
@@ -52,7 +56,14 @@ std::vector<ThemeInfo> themes_list() { return {}; }
 void themes_set_enabled(const std::string&, bool) {}
 std::wstring themes_dir() { return {}; }
 std::string themes_defaults_json() { return {}; }
-int themes_set_plugin_colors(const std::string&, const std::vector<std::pair<std::string, uint32_t>>&, const std::vector<std::pair<std::string, uint32_t>>&) { return -1; }
+int themes_set_plugin_colors(const std::string&, const std::vector<std::pair<std::string, uint32_t>>&, const std::vector<std::pair<std::string, uint32_t>>&,
+                             const std::vector<std::pair<std::string, uint32_t>>&) { return -1; }
+void theme_icons_install() {}   // ui/theme_icons.cpp
+void theme_boost_install() {}   // ui/theme_boost.cpp
+const char* theme_boost_note(bool, bool) { return ""; }
+void theme_home_install() {}    // ui/theme_home.cpp
+const char* theme_home_note() { return ""; }
+void theme_sounds_install() {}
 // ui/spoilers.cpp
 bool spoilers_reveal(const std::vector<uint64_t>&) { return false; }
 // ui/click_actions.cpp

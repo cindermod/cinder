@@ -170,8 +170,8 @@ def discord_line(m, key):
     return f"<p>For Discord {html.escape(', '.join(known))}.{rest}</p>"
 
 
-def system_section(m, extra, title, arch, key, script, command, how, why_not):
-    mine = [f for f in m["files"] + extra if f"{f['os']}-{f['arch']}" == key]
+def system_section(m, title, arch, key, script, command, how, why_not):
+    mine = [f for f in m["files"] if f"{f['os']}-{f['arch']}" == key]
     head = f"<h2>{title}<small>{arch}</small></h2>"
     if not NEEDED[key.split("-")[0]] <= {f["role"] for f in mine}:   # the command would stop
         alone = [f for f in mine if f["role"] == "gui-installer"]    # has all of Cinder in it
@@ -183,7 +183,7 @@ def system_section(m, extra, title, arch, key, script, command, how, why_not):
             f"{file_rows(mine)}</section>")
 
 
-def page(m=None, older=(), signatures=(), extra=()):
+def page(m=None, older=(), signatures=()):
     """The page as text. m: the newest manifest, None when nothing is out yet."""
     if m is None:
         title, body = "No download for Linux yet", (
@@ -204,7 +204,7 @@ def page(m=None, older=(), signatures=(), extra=()):
                 parts.append(f'<section><h2>{s[0]}<small>{s[1]}</small></h2><p>Cinder for Linux has '
                              '<a href="/dl/linux/">a page of its own</a>.</p></section>')
             elif os_ == "linux" or not linux:
-                parts.append(system_section(m, list(extra), *s))
+                parts.append(system_section(m, *s))
         signed = "".join(f', <a href="{s}">{s}</a>' for s in signatures)
         parts.append('<section><h2>Check a download</h2><p>The long number under each file is its SHA-256. The installers '
                      'compare it by themselves. To compare it by hand:</p>'
@@ -270,13 +270,7 @@ def write(tree, older=None):
     shutil.copyfile(os.path.join(tree, "manifest.json"), os.path.join(tree, v, "manifest.json"))
     with open(os.path.join(tree, "install.sh"), encoding="utf-8") as f:
         signatures = SIGNATURES if KEY_RE.search(f.read()) else ()
-    extra = []
-    deb = f"cinder-setup_{v}_all.deb"      # not in the manifest: the installers have no use for it
-    if os.path.isfile(os.path.join(tree, deb)):
-        path = os.path.join(tree, deb)
-        extra = [{"name": deb, "os": "linux", "arch": "x86_64", "role": "setup", "size": os.path.getsize(path),
-                  "sha256": sha256_file(path), "url": deb}]
-    write_page(tree, page(m, older_manifests([tree] + ([older] if older else []), m), signatures, extra))
+    write_page(tree, page(m, older_manifests([tree] + ([older] if older else []), m), signatures))
     return m
 
 

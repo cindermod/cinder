@@ -98,7 +98,9 @@ def test_stable_is_looked_for_once_the_app_is_about_to_end(tmp_path):
     # on a Mac Discord isn't asked, and an app of the user's own is left alone
     (tmp_path / "asked").unlink()
     assert dated(tmp_path, 14.5, os_="macos", **new) == ("Up to date", [])
-    assert dated(tmp_path, 14.5, phx_owned="", phx_channel="", **new) == ("Up to date", [])
+    assert dated(tmp_path, 14.5, phx_owned="", phx_channel="", **new) == ("This Discord no longer connects", [])
+    # nor is one that has ended "up to date" when there is no newer one
+    assert dated(tmp_path, 14.5, latest={"stable": "2.0.200"})[0] == "No newer Discord found"
 
 
 def test_stable_is_looked_for_when_the_app_crashes_at_its_start(tmp_path):
@@ -267,7 +269,7 @@ def test_an_install_over_an_app_that_is_about_to_end_gets_a_new_one(tmp_path):
 @gnu_date
 def test_it_says_until_when_the_app_works(tmp_path):
     out = dated(tmp_path, 1, tail='say() { echo "$1"; }\ndo_install')[0]
-    assert "is a tested build. This Discord works until 29 January 2027." in out or "until 28 January 2027." in out, out
+    assert "and Discord 2.0.200 is a tested build. This Discord works until 29 January 2027." in out or "until 28 January 2027." in out, out
     out = dated(tmp_path, 15, phx_owned="", phx_channel="", tail='say() { echo "$1"; }\ndo_install')[0]
     assert "no longer connects" in out and "where you got this one" in out
 

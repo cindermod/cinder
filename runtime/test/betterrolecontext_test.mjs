@@ -3,10 +3,12 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const uiSlots = new Map(), rests = [], opened = [];
+let uncertain = false, closing;
 let now = 1000, answer = () => [200, "[]", ""];
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, openUrl: url => { opened.push(url); return true; },
-    uiSet: (slot, json) => uiSlots.set(slot, json), modalOpen: () => true, imageMarker: src => `[img:${src}]`, modalClose: key => C.modalClosed(key),
+    settingGet: (plugin, key) => plugin === "Cinder" && key === "welcomeSeen" ? "true" : undefined,
+    changesHeld: () => uncertain, now: () => now, pluginEnabled: () => true, openUrl: url => { opened.push(url); return true; },
+    uiSet: (slot, json) => uiSlots.set(slot, json), modalOpen: () => true, imageMarker: src => `[img:${src}]`, modalClose: key => closing ? closing.push(key) : C.modalClosed(key),
     rest: (id, method, url) => {
         if (/^\/(guilds|users\/\d)/.test(url)) rests.push(`${method} ${url}`);   // (Cinder's stores ask for settings of their own)
         const a = answer(url);
@@ -28,7 +30,7 @@ const rows = () => nodes(tree()).filter(x => x.click && text(x).startsWith("[img
 const button = label => nodes(tree()).filter(x => x.click && text(x).trim().startsWith(label)).pop();
 
 const G = "100", user = (id, name) => ({ id, username: name, discriminator: "0" });
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
+const initial = {
     user: user("1", "me"), users: [user("2", "ann")],
     guilds: [{ id: G, name: "Home", owner_id: "9", channels: [{ id: "101", type: 0, name: "general" }], roles: [
         { id: G, name: "@everyone", permissions: "0", color: 0, position: 0 },
@@ -36,7 +38,8 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
         { id: "201", name: "Plain", permissions: "0", color: 0, position: 2 },
     ] }],
     merged_members: [[{ user_id: "1", roles: [] }]],
-} }));
+};
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: initial }));
 C.flux("GUILD_MEMBER_UPDATE", JSON.stringify({ op: 0, t: "GUILD_MEMBER_UPDATE", d: { guild_id: G, user: user("2", "ann"), nick: "Annie", roles: ["200"] } }));
 C.paneChannel("101");
 
@@ -93,5 +96,54 @@ await close();
 held.shift()([200, JSON.stringify(user("5001", "late")), ""]);
 await settle();
 check("closing: no more after it", rests.length, 2);
+
+rests.length = 0;
+answer = () => [200, JSON.stringify(["2", "invalid"]), ""];
+await show("200");
+check("invalid list: no lookups or partial results", [!!button("Retry"), rows(), rests.length], [true, [], 1]);
+answer = () => [200, JSON.stringify(["2", "2"]), ""];
+const retry = button("Retry").click;
+C.uiClick(retry, 0);
+C.uiClick(retry, 0);
+await settle();
+check("double retry sends one request", rests.length, 2);
+check("a repeated id has one row", rows(), ["Annie"]);
+const person = nodes(tree()).find(x => x.click && text(x).endsWith("]Annie")).click;
+closing = [];
+C.uiClick(button("✕").click, 0);
+C.uiClick(person, 0);
+check("no profile clicks during native close", [closing.length, opened.length], [1, 1]);
+C.modalClosed(closing.shift());
+closing = undefined;
+await show("200");
+const currentPerson = nodes(tree()).find(x => x.click && text(x).endsWith("]Annie")).click;
+const pending = items("201").find(i => i.label === "View Role Members");
+uncertain = true;
+C.uiClick(currentPerson, 0);
+C.accountsChanged();
+check("uncertain login hides the list and blocks profile clicks", [tree(), opened.length], [null, 1]);
+uncertain = false;
+C.accountsChanged();
+C.menuAction(pending.plugin, "dev-context|" + pending.id);
+await settle();
+check("the earlier menu cannot reopen", [tree(), rests.length], [null, 3]);
+
+rests.length = 0;
+answer = url => url.endsWith("/member-ids") ? null : [200, "[]", ""];
+await show("200");
+const prior = items("200").find(i => i.label === "View Role Members");
+C.http("req:POST /auth/logout", "/auth/logout", 0, "");
+check("logout closes the loading window", tree(), null);
+C.flux("READY", JSON.stringify({ d: { ...initial, user: user("8", "other") } }));
+C.paneChannel("101");
+C.menuAction(prior.plugin, "dev-context|" + prior.id);
+held.shift()([200, JSON.stringify(["6001"]), ""]);
+await settle();
+check("same guild, new account: no old menu or delayed lookup", [tree(), rests.length], [null, 1]);
+answer = () => [200, "[]", ""];
+await show("200");
+check("new account can request its own list", text(tree()).includes("Nobody has this role"), true);
+C.flux("GUILD_ROLE_DELETE", JSON.stringify({ d: { guild_id: G, role_id: "200" } }));
+check("removed role closes the window", tree(), null);
 
 done();

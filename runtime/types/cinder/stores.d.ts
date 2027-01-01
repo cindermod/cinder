@@ -154,6 +154,8 @@ export const PermissionStore: FluxStore & {
     computePermissions(channelOrGuild: Channel | Guild | null | undefined, guildId?: string, overwrites?: Overwrites, userId?: string): bigint;
     /** May you (or somebody) do this there? */
     can(permission: bigint, channelOrGuild: Channel | Guild | null | undefined, guildId?: string, overwrites?: Overwrites, userId?: string): boolean;
+    /** Posting permission for a normal channel or thread. A thread needs a visible, known parent. */
+    canSendMessages(channel: Channel | null | undefined): boolean;
     getChannelPermissions(channel: Channel): bigint;
     getGuildPermissions(guild: { id: string; } | string): bigint;
     /** You have the permission, and your highest role is above theirs. */
@@ -177,10 +179,13 @@ export const RelationshipStore: FluxStore & {
     getMutableRelationships(): Map<string, RelationshipType>;
 };
 
-/** Requests to join a server. Always empty: Cinder can't see them. */
+/** A validated join update. Wait for the same login to be confirmed before changing any preferences. */
+export function readOwnGuildJoinRequest(event: unknown): { guildId: string; status?: string; confirmed(): boolean } | undefined;
+
+/** Own pending applications observed since sign-in. A missing initial list is not fetched separately. */
 export const UserGuildJoinRequestStore: FluxStore & {
     computeGuildIds(): string[];
-    getRequest(guildId?: string): undefined;
+    getRequest(guildId?: string): { guildId: string } | undefined;
 };
 
 /** Who is online, and what they do. */
@@ -393,7 +398,19 @@ export function shownChannelId(): string | undefined;
 export function channelsOnScreen(): string[];
 /** The login that Discord has confirmed, or `null`. A new object after every login. */
 export function currentLogin(): { id?: string; } | null;
+/** This device's `id_hash` in Discord's list of signed-in devices, as far as it is known. */
+export function currentAuthSession(): string | undefined;
+/** Is the current READY still filling the stores in steps? */
+export function loadingReady(): boolean;
 /** Is it certain whose data the stores have? `false` while accounts change. */
 export function accountCertain(): boolean;
+/** Whether the current login has a full server list. */
+export function guildsComplete(): boolean;
+/** Whether the current login has a full relationship list. */
+export function relationshipsComplete(): boolean;
+/** Whether this account has received a full list of DMs and groups. */
+export function privateChannelsComplete(): boolean;
+/** Called when signing out or waiting for Discord to confirm a new or resumed session. */
+export function onLoginLost(fn: () => void): () => void;
 /** Goes up when another account signs in. Compare it before and after an `await`. */
 export function accountGeneration(): number;
