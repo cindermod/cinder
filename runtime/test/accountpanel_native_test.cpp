@@ -138,6 +138,10 @@ bool native_page_wrap(void*, void (*decorate)(uint8_t*, void*), void* ctx) {
     decorate(div, ctx);
     return true;
 }
+int native_page_wrap_marker(void*, float size, void (*decorate)(uint8_t*, void*), void* ctx, float inset) {
+    CHECK(inset == -size / 2);   // as far to each side
+    return native_page_wrap(nullptr, decorate, ctx);
+}
 bool native_page_wrap_bottom(void*, float, void (*)(uint8_t*, void*), void*) { CHECK(!"the panel must not be wrapped"); return false; }
 size_t native_div_bytes() { return 0x88; }
 bool native_div_wrap_column(void*) { return false; }
@@ -322,9 +326,9 @@ static void two_panes() {
     // A press into either chat, with the listeners its bar has: the channel is 375 to 775 wide, the thread 801 to 1265, and
     // the boxes' buttons are at y 667. button: 2 left, 3 right.
     struct Box { float b[4]; } bar[2] = {{{500, 667, 190, 32}}, {{1030, 667, 190, 32}}}, head{{500, 89, 200, 32}};
-    Pushed box[2], header;
+    Pushed box[2], layer[2], header;
     const auto redraw = [&] {
-        for (int i : {0, 1}) { g_pushed.clear(); draw(i); box[i] = g_pushed.at(0); }
+        for (int i : {0, 1}) { g_pushed.clear(); draw(i); layer[i] = g_pushed.at(0); box[i] = g_pushed.at(1); }
         g_pushed.clear();
         click_actions_add_chat_press(out, 0, nullptr);
         header = g_pushed.at(0);
@@ -350,7 +354,12 @@ static void two_panes() {
                 if (rows[0]) test_row({375, 300, 400, 60}, x, y, over);
                 if (rows[1]) test_row({801, 300, 464, 60}, x, y, over);
             }
-            for (int i : order) send(box[i], bar[i], phase);
+            for (int i : order) {
+                t_hovered = over;
+                send(layer[i], bar[i], phase);
+                t_hovered = true;
+                send(box[i], bar[i], phase);
+            }
         }
         CHECK(app[kTestPropagate] == 1);   // Phoenix gets the press as well
     };
@@ -371,15 +380,25 @@ static void two_panes() {
             click(at[0], at[1], order);   // your own panel, the channel list, between the two, beside them, above them
             CHECK(g_told.empty() && !ui_inject_chat_unsure());
         }
-        over = false;   // a menu over the message
-        click(900, 320, order);
-        CHECK(g_told.empty());
+        over = false;   // a menu over a message, between two messages, over the box and over the header
+        for (const auto& at : {std::array<float, 2>{900, 320}, {900, 500}, {940, 683}, {940, 105}}) {
+            click(at[0], at[1], order);
+            CHECK(g_told.empty() && !ui_inject_chat_unsure());
+        }
         over = true;
         g_modal = true;
         click(940, 683, order);
         CHECK(g_told.empty());
         g_modal = false;
     }
+    // Nothing feels the press, and no layer has been felt yet (it might be clipped): not certain.
+    test_row_reset();
+    over = false;
+    click(940, 683);
+    CHECK(g_told.empty() && ui_inject_chat_unsure());
+    over = true;
+    click(460, 683);
+    CHECK(!ui_inject_chat_unsure());
     // The thread has no messages yet: nothing says how wide it is. Then it isn't certain, until somebody types or clicks.
     rows[1] = false;
     test_row_reset();
