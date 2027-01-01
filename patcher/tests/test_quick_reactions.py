@@ -80,7 +80,7 @@ def test_a_selector_without_a_closure():
     assert find(HAND=plain) == {"list": LIST, "take": TAKE, "ret": SELECT + 3}
     assert "expected 1" in find(HAND=plain, SHIM=["ret"])
     assert "expected 1" in find(HAND=plain, NAMED=[*CODE[NAMED], f"call {DIALOG:#x}"])        # the dialog's too
-    assert find(HAND=plain, SHIM=["nop"] * 138 + CODE[SHIM]) == {"list": LIST, "take": TAKE, "ret": SELECT + 3}   # 141 on 2.0.102344
+    assert find(HAND=plain, SHIM=["nop"] * 138 + CODE[SHIM]) == find(HAND=plain)   # 141 on 2.0.102344
     assert "expected 1" in find(HAND=plain, SELECT=["nop"] * 160 + CODE[SELECT])              # not a small one
     deep = {"LEAF": [f"call {HAND:#x}", "ret"], "HAND": [f"call {SHIM:#x}", "ret"], "NAMED": [f"call {LEAF:#x}", "ret"]}
     assert find(**deep) == {"list": LIST, "take": TAKE, "ret": SELECT + 3}
