@@ -344,6 +344,13 @@ ideally a media channel.
 - A media channel with Default Layout "List": it shows as a list (Vencord does the same).
 - Plugin off: the forum and media channel are back to the server's defaults (after reopening them).
 
+## NoTypingAnimation
+
+Windows and Linux. Needs the other account typing in a DM.
+1. Plugin off: the dots next to "is typing" pulse.
+2. Plugin on: the dots are there and stand still. The same dots elsewhere (the DM list, a member's avatar) as well.
+3. Any other animation (a loading spinner, a popup opening) still moves.
+
 ## SpotifyCrack (keepSpotifyActivityOnIdle)
 
 Any platform, with Spotify connected to the account (normal use, nothing extra is sent).

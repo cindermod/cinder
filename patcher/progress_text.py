@@ -239,6 +239,7 @@ DESCRIPTIONS = {
     "quick_reactions_ret": "the hover bar's quick reactions",
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
+    "typing_dots_leaf_ret": "the drawn typing dots' animation",
     "msg_image_link_hide": "the hiding of lone image links",
     "msg_image_link_reply": "the reply quote's image link check",
     "ringtone_secret_roll": "the pick of the call ringtone",
