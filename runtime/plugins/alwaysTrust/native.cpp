@@ -32,6 +32,9 @@
 //   as Vencord drops the warning for attachments too. The check's other callers keep Phoenix's
 //   answer: the workspace's open-URL predicate, the video player's tile action (0xe40bc03) and
 //   Activities' RPC link requests (0x123b5c93).
+// Linux (2.0.101989 to 2.0.102204, scanner/src/finders/trust.rs) has the same functions and callers;
+// the domain check takes the key function too (0x17394ca0 on 2.0.102204), and None is -1 in the
+// first word there as well.
 // Neither hook skips anything that records state: trusting a domain from the dialog, and its
 // analytics, are in the dialog's own handlers, which keep Phoenix's answers.
 #include <windows.h>
@@ -47,7 +50,6 @@
 
 namespace {
 
-#ifdef _WIN32
 using trusted_t = bool(__fastcall*)(void*, const char*, uintptr_t, void*);
 using download_t = void*(__fastcall*)(void*, const char*, uintptr_t);
 trusted_t g_orig_trusted = nullptr;
@@ -84,7 +86,7 @@ unsigned settings() {
 }
 
 // The key argument is 2.0.101989's (the function making the lookup's key); on the builds whose
-// check takes three arguments, r9 is passed through unread.
+// check takes three arguments, the fourth is passed through unread.
 bool __fastcall trusted_hook(void* ctx, const char* url, uintptr_t url_len, void* key) {
     uint8_t* from = (uint8_t*)_ReturnAddress();
     if (from == g_domain_ret || (g_domain_ret2 && from == g_domain_ret2)) {
@@ -140,9 +142,6 @@ void start() {
     if (g_download_ret || g_download_attachment_ret)
         cinder_hook("masked_link_download_warning", (void*)&download_hook, (void**)&g_orig_download);
 }
-#else
-void start() { cinder_feature_none(); vp_log("AlwaysTrust: Windows only for now, off on this platform"); }
-#endif
 
 }  // namespace
 

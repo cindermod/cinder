@@ -604,6 +604,30 @@
     "masked_link_paste": {
       "rva": 425763152,
       "head": "41574156534881ec800000004989d649"
+    },
+    "masked_link_domain_trusted": {
+      "rva": 389591840,
+      "head": "554157415641554154534881ecb80000"
+    },
+    "masked_link_domain_trusted_ret": {
+      "rva": 389594975,
+      "head": "eb5a4c89e7488b742410ff15492f3b04"
+    },
+    "masked_link_domain_trusted_ret2": {
+      "rva": 389595067,
+      "head": "84c00f8592f8ffff488b742428488b54"
+    },
+    "masked_link_download_warning": {
+      "rva": 425683712,
+      "head": "554157415641554154534881ec280100"
+    },
+    "masked_link_download_ret": {
+      "rva": 389592947,
+      "head": "4883bc2480000000ff0f849600000048"
+    },
+    "masked_link_download_attachment_ret": {
+      "rva": 389592118,
+      "head": "48837c2408ff741241bf01000000488d"
     }
   },
   "fields": {

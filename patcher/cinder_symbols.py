@@ -374,12 +374,12 @@ GROUPS = [
         ("voice_sound_play", "wl", ""),
         ("voice_sound_loop", "wl", ""),
         ("masked_link_paste", "wl", ""),               # noMaskedUrlPaste
-        ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
-        ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
-        ("masked_link_domain_trusted_ret2", "w", ""),  # a return address, not a function (2.0.101989)
-        ("masked_link_download_warning", "w", ""),     # alwaysTrust
-        ("masked_link_download_ret", "w", ""),         # a return address, not a function
-        ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
+        ("masked_link_domain_trusted", "wl", ""),      # alwaysTrust
+        ("masked_link_domain_trusted_ret", "wl", ""),  # a return address, not a function
+        ("masked_link_domain_trusted_ret2", "wl", ""),  # a return address, not a function (2.0.101989)
+        ("masked_link_download_warning", "wl", ""),    # alwaysTrust
+        ("masked_link_download_ret", "wl", ""),        # a return address, not a function
+        ("masked_link_download_attachment_ret", "wl", ""),  # a return address, not a function
         ("pending_friends_row", "w", ""),              # noPendingCount
         ("pending_home_total", "w", ""),
         ("message_requests_count", "w", ""),
@@ -480,6 +480,12 @@ LINUX_RUST_ONLY = (
     "paint_svg_inner",
     "app_access_answer",
     "masked_link_paste",
+    "masked_link_domain_trusted",
+    "masked_link_domain_trusted_ret",
+    "masked_link_domain_trusted_ret2",
+    "masked_link_download_warning",
+    "masked_link_download_ret",
+    "masked_link_download_attachment_ret",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).

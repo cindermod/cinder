@@ -30,6 +30,7 @@ pub mod text;
 pub mod theme_media;
 pub mod themes;
 pub mod toast;
+pub mod trust;
 pub mod util;
 
 use util::{Fields, Miss, Scan, R};
@@ -200,6 +201,12 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("paint_svg_inner", "text", text::symbol),
     ("app_access_answer", "gate", gate::symbol),
     ("masked_link_paste", "masked", masked::symbol),
+    ("masked_link_domain_trusted", "trust", trust::symbol),
+    ("masked_link_domain_trusted_ret", "trust", trust::symbol),
+    ("masked_link_domain_trusted_ret2", "trust", trust::symbol),
+    ("masked_link_download_warning", "trust", trust::symbol),
+    ("masked_link_download_ret", "trust", trust::symbol),
+    ("masked_link_download_attachment_ret", "trust", trust::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -605,11 +612,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_155() {
+    fn symbols_are_unique_and_161() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 155);
+        assert_eq!(n.len(), 161);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 155);
+        assert_eq!(n.len(), 161);
     }
 }

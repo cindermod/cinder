@@ -239,6 +239,17 @@ Windows and Linux. In the message box, nothing has to be sent.
    theme shows. Off: the 3y3 colours show.
 4. Your own profile: left alone (Cinder does not touch the profile editor).
 
+## AlwaysTrust on Linux
+
+Needs a channel with a message `[a page](https://example.org/page)` to a site you never trusted, and one with a link to a
+file like `https://example.com/setup.exe`. Discord only asks about a site when the link has a text of its own.
+Answer "Go Back" in every dialog, so that nothing is saved.
+1. Plugin off: the first link asks "Leaving Discord", the second one warns about a dangerous download.
+2. Plugin on: both open without a question. The log has one line "getOnClick's trusted domain check answered yes" and one
+   "getOnClick's download check answered no warning".
+3. "domain" off: the first link asks again, the second opens. "file" off: the other way round.
+4. A message with an attached `.exe`: the same with "file".
+
 ## UserMessagesPronouns
 1. Set pronouns on the other account's user profile and send a message from it. Open its profile once (so
    Discord has fetched it). Its messages' header reads "2:41 PM  ·  they/them".
