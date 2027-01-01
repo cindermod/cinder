@@ -6,7 +6,7 @@
     python tools/checks.py run  [--base origin/develop]        the same, and runs those that this system can run
     python tools/checks.py run  --all                          every test that this system can run (the nightly run)
     python tools/checks.py pick --files runtime/js/@api/Http.js tools/version.py      as if these had changed
-    options: --only js,py,sh,native,ps1   --at-once 3 (sh tests side by side)   --json FILE   --list (names every test that is left out)
+    options: --only js,py,sh,native,ps1   --at-once 3 (sh and Python tests side by side)   --json FILE   --list (names every test that is left out)
 
 A test counts as affected when the changed file is one it reaches: it imports it, includes it or names it, or something it
 imports does. When that can't be told, more is picked:
@@ -108,6 +108,16 @@ WINDOWS_TOO = {"install/tests/test_make_manifest.py", "runtime/tools/test_cl_bui
 # runs with the others: the three then need about the same time.
 LONGEST = {"launcher/tests/test_second_start.py", "launcher/tests/test_uninstall_last.py"}
 WITH_THE_REST = {"launcher/tests/test_app_swap.py"}
+# With --at-once, Python files run side by side. Each is a process with a home and a temporary folder of its own (testguard.py), its
+# servers take any free port, and it stops only programs from its own folders. These files take longest, the longest first: they start
+# before the others, or one of them would still run alone at the end. A file that isn't here runs after them: that costs time at most.
+SLOWEST = [f"{folder}/test_{name}.py" for folder, name in (one.split(":") for one in (
+    "patcher/tests:linux_discord install/tests:broken_download patcher/tests:linux_replace tools:checks patcher/tests:linux_steps "
+    "patcher/tests:linux_sync patcher/tests:linux_check_deadline install/tests:update_channel tools:mapai patcher/tests:linux_crash "
+    "launcher/tests:updater_stage patcher/tests:linux_update patcher/tests:linux_install tools:release launcher/tests:updater_steps "
+    "tools:own_cinder install/tests:open_discord").split())]
+# These need the computer for themselves and run one by one after the others: they check that something is over within a second or a few.
+ALONE = {"patcher/tests/test_linux_maps.py", "patcher/tests/test_hosted_maps.py", "install/tests/test_real_wget.py"}
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
@@ -677,7 +687,8 @@ def limit(what, minutes):
 def run(picked, minutes, within=None, at_once=1):
     """Prints one line per command. Returns ([failed], [(not run, why)]). within: minutes for all of them together. What is
     left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job.
-    at_once: how many of the sh tests run side by side. Each keeps to files of its own, and most of their time is one compiler."""
+    at_once: how many of the sh and the Python tests run side by side. Each keeps to files of its own. Most of an sh test's time
+    is one compiler, and most of a slow Python test's is waiting. The log has the sh tests in their order, and a Python file when it is done."""
     bad, not_run = [], []
     end = [time.monotonic() + within * 60 if within else float("inf")]
     by_kind = collections.defaultdict(list)
@@ -689,17 +700,28 @@ def run(picked, minutes, within=None, at_once=1):
         else:
             by_kind[k].append(t)
     for kind in KINDS:
-        todo = commands(kind, by_kind[kind]) if by_kind[kind] else []
-        with concurrent.futures.ThreadPoolExecutor(at_once if kind == "sh" else 1) as pool:
-            try:
-                for said, wrong in pool.map(lambda one, kind=kind: run_one(kind, one, minutes, within, end), todo):   # in the order of todo
-                    if said:
-                        print(said, flush=True)
-                    bad += wrong
-            except BaseException:      # Ctrl+C: what hasn't started stays out
-                end[0] = float("-inf")
-                raise
+        for some, workers in turns(kind, by_kind[kind], at_once):
+            with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+                try:
+                    going = [pool.submit(run_one, kind, one, minutes, within, end) for one in commands(kind, some)]
+                    for done in concurrent.futures.as_completed(going) if kind == "py" and workers > 1 else going:
+                        said, wrong = done.result()
+                        if said:
+                            print(said, flush=True)
+                        bad += wrong
+                except BaseException:      # Ctrl+C: what hasn't started stays out
+                    end[0] = float("-inf")
+                    raise
     return bad, not_run
+
+
+def turns(kind, todo, at_once):
+    """[(tests, how many of them side by side)], one after another. Every test is in exactly one."""
+    if kind != "py" or at_once == 1:
+        return [(todo, at_once if kind == "sh" else 1)] if todo else []
+    place = {t: n for n, t in enumerate(SLOWEST)}
+    shared = sorted((t for t in todo if t not in ALONE), key=lambda t: place.get(t, len(place)))      # (the others keep their order)
+    return [(some, n) for some, n in ((shared, at_once), ([t for t in todo if t in ALONE], 1)) if some]
 
 
 def run_one(kind, one, minutes, within, end):
@@ -750,7 +772,7 @@ def main(argv=None):
     ap.add_argument("--list", action="store_true", help="name every test that is left out")
     ap.add_argument("--minutes", type=float, default=15, help="for one command")
     ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
-    ap.add_argument("--at-once", type=int, default=1, help="how many of the sh tests run side by side")
+    ap.add_argument("--at-once", type=int, default=1, help="how many of the sh and the Python tests run side by side")
     a = ap.parse_args(argv)
     if a.at_once < 1:
         ap.error("--at-once takes 1 or more")
