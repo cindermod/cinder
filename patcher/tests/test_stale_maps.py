@@ -403,8 +403,10 @@ def test_a_program_that_is_none_and_a_discord_not_there_yet(tmp_path, monkeypatc
     monkeypatch.setenv("CINDER_MAP_URL", "off")
     source, name = tmp_path / "Discord", f"phoenix-{BUILD}"
     put(tmp_path / "out" / "maps", fitting(b"no program"))
+    source.mkdir()
+    (source / ".cinder-phoenix").write_text("2.0.1\nstable\n")
     assert update.map_fits(str(source), str(tmp_path / "out"), name)          # to be downloaded: checked again then
-    (source / name).mkdir(parents=True)
+    (source / name).mkdir()
     for data in (b"no program", b"MZ" + b"\0" * 58 + b"\xff" * 4):
         put(tmp_path / "out" / "maps", fitting(data))
         (source / name / "Discord.exe").write_bytes(data)
@@ -416,6 +418,8 @@ def test_a_required_symbol_nobody_looked_for_refuses_the_map(tmp_path, monkeypat
     monkeypatch.setattr(cinder_symbols, "DECLS", cinder_symbols.DECLS[:-1] + [("brand_new", "w", "w")])
     put(tmp_path / "maps", old_map())
     monkeypatch.setenv("CINDER_MAP_URL", "off")
+    (tmp_path / "Discord").mkdir()
+    (tmp_path / "Discord" / ".cinder-phoenix").write_text("2.0.1\nstable\n")
     source = str(tmp_path / "Discord")
     assert update.try_map(source, str(tmp_path), f"phoenix-{BUILD}", "") == (None, None)
     assert "made before Cinder needed brand_new" in capsys.readouterr().out
