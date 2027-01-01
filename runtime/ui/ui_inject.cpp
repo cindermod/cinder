@@ -27,6 +27,7 @@
 #include "ui/node_slots.h"
 #include "ui/pane_list.h"
 #include "ui/ui_inject.h"
+#include "ui/chat_panes.h"
 #include "ui/hover_colors.h"
 #include "ui/tooltip.h"
 #include "core/drawn_messages.h"
@@ -38,6 +39,7 @@ bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*ha
 bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
 void click_actions_hover_end();
+bool click_actions_hovered(uint64_t id);
 static void redraw_slot(const std::string& name, bool from_event = false);
 
 namespace {
@@ -76,7 +78,40 @@ void on_press(uint64_t id, int button, uint64_t) {
     native_tree_report_typing();
     if (g_click) g_click(id, button);
 }
-void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
+// The chat pane whose bar is being built on this thread (ChatPanes' place), -1 for none. A button there is its pane's: the
+// pane somebody points at or clicks in is the one in use, before JavaScript hears of it.
+thread_local int t_chat_pane = -1;
+struct InChatPane {   // for as long as the pane's bar is built, and not a moment more
+    InChatPane(int place, uint16_t opened);
+    ~InChatPane() { t_chat_pane = -1; }
+    InChatPane(const InChatPane&) = delete;
+    InChatPane& operator=(const InChatPane&) = delete;
+};
+bool use_pane(int place, uint16_t opened, bool click);
+// There is one handler for all presses and one for hovering (ui/click_actions.cpp), so an element says itself whose it is:
+// its id has kPaneMark + the pane's place on top, then the number of that opening (ChatPanes::Pane::opened), then
+// JavaScript's id. A pane that was closed, or shows another channel, since the element was drawn: nothing happens.
+// (The settings pages' ids are marked 0xC1DE there, native_page.cpp.)
+constexpr uint64_t kPaneMark = 0x50;
+constexpr int kOpenedBit = 40;
+thread_local uint16_t t_chat_opened = 0;
+InChatPane::InChatPane(int place, uint16_t opened) { t_chat_pane = place; t_chat_opened = opened; }
+uint64_t pane_id(uint64_t id) {
+    return t_chat_pane < 0 || id >> kOpenedBit ? id : (kPaneMark + t_chat_pane) << 56 | (uint64_t)t_chat_opened << kOpenedBit | id;
+}
+struct OfPane { int place = -1; uint16_t opened = 0; };
+OfPane take_pane(uint64_t& id) {   // `id` is JavaScript's again
+    const uint64_t mark = id >> 56;
+    if (mark < kPaneMark || mark >= kPaneMark + ChatPanes::kMax) return {};
+    const OfPane of{(int)(mark - kPaneMark), (uint16_t)(id >> kOpenedBit)};
+    id &= (1ull << kOpenedBit) - 1;
+    return of;
+}
+void on_element_press(uint64_t id, int button, uint64_t clicks) {
+    if (const OfPane of = take_pane(id); of.place >= 0 && !use_pane(of.place, of.opened, true)) return;
+    on_press(id, button, clicks);
+}
+void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, pane_id(id), &on_element_press); }
 HoverColors g_hover_colors;   // under g_mu
 void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
     if (native_page_hover(id, on)) return;
@@ -87,6 +122,10 @@ void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (lea
     }
     if (!in.empty()) redraw_slot(in, true);
     if (g_click) g_click(id, on ? 3 : 4);
+}
+void on_element_hover(uint64_t id, bool on) {
+    if (const OfPane of = take_pane(id); of.place >= 0 && on && !use_pane(of.place, of.opened, false)) return;
+    on_hover(id, on);
 }
 
 bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizontal = false) {
@@ -187,7 +226,7 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
     if (kSites[I].context && !g_failed && native_page_ready() && slot(context_slot.c_str())) {
         // Before the slots, so the listener covers Phoenix's element only.
         static bool context_failed = false;   // once per site: not retried every frame
-        if (!context_failed && !click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_press)) {
+        if (!context_failed && !click_actions_wrap_context(sret, kSites[I].context_height, kElementIdBase + I, &on_element_press)) {
             context_failed = true;
             vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
         }
@@ -236,6 +275,7 @@ using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
 void* g_chat_hooked[kChatKindCount] = {};   // the builders whose hook is in, or queued
 thread_local bool t_chat_placed = false;   // this pass already has the slot
+thread_local OfPane t_chat_pass;            // the pane this pass is for
 
 void chat_decorate(void* sret) {
     if (g_failed || !native_page_ready()) return;
@@ -326,19 +366,31 @@ SetTextFn g_set_text = nullptr;
 HandleCloneFn g_handle_clone = nullptr;
 WeakDropFn g_weak_drop = nullptr;
 const char kRichTextStateType[] = "mana_gpui::components::rich_text::state::RichTextState";
-struct PendingText { std::string text; ULONGLONG at; uint64_t channel; };
+struct PendingText { std::string text; ULONGLONG at; uint64_t channel; const void* pane; };   // pane: the one it is for
 std::vector<PendingText> g_pending;   // under g_draft_mu; appended in order, dropped after 2 s
 constexpr ULONGLONG kPendingTtlMs = 2000;
 // replaceDraftText's queue (kept apart from g_pending): the whole text, written only while the box
 // still holds `expected`.
-struct PendingReplace { std::string expected, text; ULONGLONG at; uint64_t channel; };
+struct PendingReplace { std::string expected, text; ULONGLONG at; uint64_t channel; const void* pane; };
 
-// A queued edit belongs only to its original chat. A different or unidentified
-// pane discards it immediately, even when both drafts contain the same text.
+// A queued edit belongs only to its original chat. Its pane with a different or unidentified
+// channel discards it immediately, even when both drafts contain the same text. Another pane
+// (a thread beside the channel) leaves it alone.
 constexpr bool draft_matches(uint64_t expected, uint64_t shown, ULONGLONG elapsed) {
     return expected && expected == shown && elapsed <= kPendingTtlMs;
 }
 std::vector<PendingReplace> g_pending_replace;   // under g_draft_mu; applied in order, dropped after 2 s
+
+// Takes from `queue` what the pane being built has to look at, and drops what is too old.
+template <class T> std::vector<T> pending_for(std::vector<T>& queue, const void* pane, ULONGLONG now) {
+    std::vector<T> mine, others;
+    for (T& p : queue) {
+        if (p.pane == pane) mine.push_back(std::move(p));
+        else if (now - p.at <= kPendingTtlMs) others.push_back(std::move(p));
+    }
+    queue.swap(others);
+    return mine;
+}
 
 struct SetTextEnv { const std::string* text; const void* handle; uint8_t* done; };
 void set_text_call(SetTextEnv* env, void* state, void* /*any entity*/, void* app) {
@@ -367,8 +419,7 @@ void write_pending(void* pane, uint64_t cx, uint64_t channel) {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         if (g_pending.empty()) return;
         ULONGLONG now = GetTickCount64();
-        for (auto& p : g_pending) if (draft_matches(p.channel, channel, now - p.at)) add += p.text;
-        g_pending.clear();
+        for (auto& p : pending_for(g_pending, pane, now)) if (draft_matches(p.channel, channel, now - p.at)) add += p.text;
     }
     if (add.empty() || !g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
     const char* p = nullptr;
@@ -392,9 +443,9 @@ void write_pending_replace(void* pane, uint64_t cx, uint64_t channel) {
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         if (g_pending_replace.empty()) return;
-        todo.swap(g_pending_replace);
+        todo = pending_for(g_pending_replace, pane, GetTickCount64());
     }
-    if (!g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
+    if (todo.empty() || !g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
     const char* p = nullptr;
     size_t n = 0;
     if (!read_draft_raw(pane, cx, &p, &n)) return;
@@ -417,18 +468,21 @@ void write_pending_replace(void* pane, uint64_t cx, uint64_t channel) {
     }
 }
 
-void read_draft(void* pane, uint64_t cx) {
-    if (!g_entity_read || !pane || !cx) return;
+// What the pane's message box has. False: not known.
+bool read_box(void* pane, uint64_t cx, std::string* out) {
+    if (!g_entity_read || !pane || !cx) return false;
     const char* p = nullptr;
     size_t n = 0;
     if (!read_draft_raw(pane, cx, &p, &n)) {
         g_entity_read = nullptr;
         cinder_feature_try("composer.text", [] { return false; });   // (health.json and the plugins' pages say it too)
         vp_log("ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off");
-        return;
+        return false;
     }
-    std::string text(n, '\0');
-    if (!copy_guarded(text.data(), p, n)) return;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
+}
+void note_draft(std::string text) {
     // Empty as the chat bar props mean it: nothing but whitespace.
     auto blank = [](const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; };
     bool was_empty, empty = blank(text);
@@ -439,6 +493,10 @@ void read_draft(void* pane, uint64_t cx) {
         g_draft.swap(text);
     }
     if (was_empty != empty && g_draft_listener) g_draft_listener(empty);
+}
+void read_draft(void* pane, uint64_t cx) {
+    std::string text;
+    if (read_box(pane, cx, &text)) note_draft(std::move(text));
 }
 
 }  // namespace
@@ -467,8 +525,9 @@ namespace {
 // Either way a value that is not a plausible snowflake is ignored.
 // The pane may be built before the listener is set (Phoenix draws before the JS runtime starts, and
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
-std::atomic<void (*)(uint64_t)> g_channel_listener{nullptr};
-std::atomic<uint64_t> g_pane_channel{0};   // written on the UI thread only
+std::atomic<void (*)(uint64_t, bool)> g_channel_listener{nullptr};
+std::atomic<uint64_t> g_pane_channel{0};   // of the pane in use; written on the UI thread only
+ChatPanes g_panes;                         // under g_draft_mu
 std::atomic<bool> g_channel_again{false};   // ui_inject_channel_again
 
 bool g_pane_layout_bad = false;   // UI thread only
@@ -501,13 +560,48 @@ uint64_t read_channel(const uint8_t* pane) {
         return 0;
     }
     if (!plausible_snowflake(id)) return 0;
-    const bool again = g_channel_again.exchange(false);
-    if (id == g_pane_channel.load(std::memory_order_relaxed) && !again) return id;
+    return id;
+}
+
+// The pane in use has this channel. again: it says so although it did already. pointed: somebody only points at it.
+void tell_channel(uint64_t id, bool again, bool pointed = false) {
+    if (id == g_pane_channel.load(std::memory_order_relaxed) && !again) return;
     static bool logged = false;
     if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
-    if (auto fn = g_channel_listener.load()) fn(id);
-    return id;
+    if (auto fn = g_channel_listener.load()) fn(id, pointed);
+}
+
+// A pane with this channel is drawn: its place among the panes, and whether it is the one in use.
+struct PaneDraw { int slot; uint16_t opened; bool in_use; };
+PaneDraw note_pane(const void* pane, uint64_t channel, const std::string* text) {
+    ChatPanes::Draw d;
+    uint16_t opened;
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        if (g_channel_again.exchange(false)) g_panes.title_changed();
+        d = g_panes.draw(pane, channel, text, GetTickCount64());
+        opened = g_panes.panes[d.slot].opened;
+    }
+    if (d.ask) native_page_request_redraw();
+    if (d.report) tell_channel(channel, true);
+    return {d.slot, opened, d.in_use};
+}
+
+// Somebody points at the pane in this place, or clicks in it. False: another one is there by now.
+bool use_pane(int place, uint16_t opened, bool click) {
+    uint64_t channel;
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lk(g_draft_mu);
+        if (!g_panes.is(place, opened)) return false;
+        if (!g_panes.use(place, click)) return true;
+        channel = g_panes.panes[place].channel;
+        text = g_panes.panes[place].text;
+    }
+    tell_channel(channel, true, !click);
+    if (g_entity_read) note_draft(std::move(text));
+    return true;
 }
 
 template <int K>
@@ -517,7 +611,16 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         const uint64_t channel = read_channel((const uint8_t*)a1);
         write_pending(a1, s0, channel);
         write_pending_replace(a1, s0, channel);
-        read_draft(a1, s0);
+        std::string text;
+        const bool known = read_box(a1, s0, &text);
+        t_chat_pass = {};
+        bool in_use = true;
+        if (channel) {
+            const PaneDraw d = note_pane(a1, channel, known ? &text : nullptr);
+            t_chat_pass = {d.slot, d.opened};
+            in_use = d.in_use;
+        }
+        if (known && in_use) note_draft(std::move(text));
 #ifdef __linux__
         if (s0) {   // a3 is the Window, s0 the pane's Context
             modal_redraw_note_pane((void*)s0);
@@ -531,6 +634,7 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     bool some = sret && *(void**)sret != nullptr;
     if (some && !t_chat_placed) {
         t_chat_placed = true;
+        const InChatPane in(t_chat_pass.place, t_chat_pass.opened);
         chat_decorate(sret);
     }
     return r;
@@ -763,7 +867,7 @@ void panel_context(void* host) {   // UI thread only
     }();
     static bool failed = false;   // not retried every frame
     if (failed || g_failed || site == kSiteCount || !native_page_ready() || !slot("account-panel:context")) return;
-    if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_press)) {
+    if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_element_press)) {
         failed = true;
         vp_log("ui: the account panel's right-click layer failed, its right-click menu is off");
         return;
@@ -1058,19 +1162,21 @@ int ui_inject_held_mods() {
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name.c_str()); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
-void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, id, &on_hover); }
+void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, pane_id(id), &on_element_hover); }
+// Whether the element with this id is under the mouse, in the chat pane that is being built if there is one.
+bool ui_inject_hovered(uint64_t id) { return click_actions_hovered(pane_id(id)); }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
 // The listener is told the channel the next time the pane is drawn, also when it is the one it was told last.
 void ui_inject_channel_again() { g_channel_again.store(true); }
-void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
+void ui_inject_set_channel_listener(void (*fn)(uint64_t, bool)) {
     g_channel_listener.store(fn);
     // Report the pane's channel until it stops changing: a change on the UI thread racing this can
     // reach the listener before the value read here, which would otherwise be reported last.
     for (uint64_t sent = 0; fn;) {
         uint64_t id = g_pane_channel.load();
         if (!id || id == sent) break;
-        fn(id);
+        fn(id, false);
         sent = id;
     }
 }
@@ -1090,23 +1196,37 @@ bool ui_inject_site_on(const char* name) {
 }
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read && chat_pass_on(); }
 
+// The pane a text is for: the one with this channel open, of any the one in use. Under g_draft_mu; nullptr: none.
+static const void* draft_pane(const std::string& expected_channel, uint64_t* channel) {
+    int at = g_panes.used;
+    if (!expected_channel.empty()) {
+        const uint64_t want = strtoull(expected_channel.c_str(), nullptr, 10);
+        at = std::to_string(want) == expected_channel ? g_panes.find(want) : -1;
+    }
+    if (at < 0) return nullptr;
+    *channel = g_panes.panes[at].channel;
+    return g_panes.panes[at].key;
+}
+
 bool ui_inject_append_draft(const std::string& text, const std::string& expected_channel) {
-    const uint64_t channel = g_pane_channel.load();
-    if (!channel || (!expected_channel.empty() && expected_channel != std::to_string(channel))) return false;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        g_pending.push_back({text, GetTickCount64(), channel});
+        uint64_t channel;
+        const void* pane = draft_pane(expected_channel, &channel);
+        if (!pane) return false;
+        g_pending.push_back({text, GetTickCount64(), channel, pane});
     }
     native_page_request_redraw();
     return true;
 }
 
 bool ui_inject_replace_draft(const std::string& expected, const std::string& text, const std::string& expected_channel) {
-    const uint64_t channel = g_pane_channel.load();
-    if (!channel || (!expected_channel.empty() && expected_channel != std::to_string(channel))) return false;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        g_pending_replace.push_back({expected, text, GetTickCount64(), channel});
+        uint64_t channel;
+        const void* pane = draft_pane(expected_channel, &channel);
+        if (!pane) return false;
+        g_pending_replace.push_back({expected, text, GetTickCount64(), channel, pane});
     }
     native_page_request_redraw();
     return true;

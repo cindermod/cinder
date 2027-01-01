@@ -10,7 +10,7 @@
 // at a time, the rest wait in noticesQueue, as in Vencord. Without the bar (another Discord build)
 // a notice becomes a Windows notification; clicking it runs the callback, or the notice's own
 // onNotificationClick (Cinder's: a click anywhere on a notification is not the same as its button;
-// notificationButton is what the notification then says that a click does).
+// notificationButton is what the notification then says that a click does, "" for nothing).
 // A notice stays, also when another server or page is opened, until the user closes it, its button's callback dismisses
 // it, or the plugin that showed it is switched off. A plugin's notice can say something about the account it came from:
 // it is shown in that account only and ends with a log out or another account's sign-in. everyAccount: true (Cinder's:
@@ -104,9 +104,10 @@ function withoutBar(n) {
         run(n, n.onToast);
         return;
     }
+    const click = n.notificationButton ?? n.buttonText;
     const toast = showNotification({
         title: "Cinder",
-        body: text(n.message) + (n.buttonText ? ` (click: ${n.notificationButton ?? n.buttonText})` : ""),
+        body: text(n.message) + (click ? ` (click: ${click})` : ""),
         onClick: () => (typeof n.onNotificationClick === "function"
             ? C.runAs(n.cinderOwner, n.onNotificationClick, n)
             : C.runAs(n.cinderOwner, n.callback, n, { event: undefined })),

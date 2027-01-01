@@ -48,7 +48,7 @@ const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-int main() {
+int main(int argc, char** argv) {      // the example theme of tools/example-theme.py, as a .ctheme
     char made[] = "/tmp/cinder-theme-files-test.XXXXXX";
     if (!mkdtemp(made)) return 2;
     const fs::path root = fs::path(made) / "J\xc3\xb6rg \xe6\x97\xa5\xe6\x9c\xac", dir = root / "themes";   // (letters outside ASCII and Latin-1)
@@ -204,7 +204,7 @@ int main() {
         for (const auto& t : themes_list()) by[t.file] = t;
         CHECK(by["Folder/theme.json"].icons == 3 && note("Folder/theme.json", "icon \"badge\" left out: a link, not a file"));
         CHECK(by["zip.ctheme"].icons == 2 && note("zip.ctheme", "icon \"tray\" left out: damaged in the zip") && note("zip.ctheme", "icon \"badge\" left out: the file isn't there"));
-        CHECK(by["zip.ctheme"].home && by["Folder/theme.json"].home && !by["zip.ctheme"].tray && by["Folder/theme.json"].tray);
+        CHECK(by["zip.ctheme"].home && by["Folder/theme.json"].home && !by["zip.ctheme"].tray && by["Folder/theme.json"].tray && by["zip.ctheme"].taskbar);
         CHECK(now.icon_count() == 0);                    // neither is on
         themes_set_enabled("Folder/theme.json", true);
         CHECK(now.icon_count() == 3 && now.icons[theme_assets::HOME] == now.icons[theme_assets::TASKBAR] && now.icons[theme_assets::TASKBAR]->rgba[0] == 0xff);
@@ -281,6 +281,33 @@ int main() {
             theme_pages::g_can = could, theme_pages::g_can_pictures = false;
             fs::remove(dir / "behind.ctheme"), fs::remove(dir / "plain.json");
             load_all();
+
+            // The example theme: everything in it is used, and Cinder has nothing to say about it.
+            CHECK(argc == 2);
+            if (argc == 2) {
+                const auto names = g_tokens;
+                const auto index = g_token_idx;
+                const auto dark = g_dark;
+                for (const char* name : {"background-base-lowest", "background-base-lower", "background-brand", "text-muted", "text-link"}) {
+                    g_token_idx[name] = (int)g_tokens.size();
+                    g_tokens.push_back(name), g_dark.push_back(0x5865f2ff);
+                }
+                theme_pages::g_can = theme_pages::kDone, theme_pages::g_can_pictures = true;
+                fs::copy_file(argv[1], dir / "Embers.ctheme");
+                load_all();
+                const ThemeInfo embers = theme("Embers.ctheme");
+                for (const std::string& n : embers.notes) printf("Embers: %s\n", n.c_str());
+                CHECK(embers.name == "Embers" && embers.notes.empty() && embers.colours == 6 + 3);
+                CHECK(embers.icons == 9 && embers.home && embers.tray && embers.sounds == 10 && embers.peek && embers.boost_row);
+                themes_set_enabled("Embers.ctheme", true);
+                const auto &login = pages[theme_pages::LOGIN], &settings = pages[theme_pages::SETTINGS], &friends = pages[theme_pages::FRIENDS];
+                CHECK(login.gradient() && !login.picture && settings.set() && !settings.gradient() && !settings.picture && friends.set() && friends.picture);
+                themes_set_enabled("Embers.ctheme", false);
+                theme_pages::g_can = could, theme_pages::g_can_pictures = false;
+                fs::remove(dir / "Embers.ctheme");
+                g_tokens = names, g_token_idx = index, g_dark = dark;
+                load_all();
+            }
         }
     }
 

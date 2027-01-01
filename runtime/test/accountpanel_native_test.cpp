@@ -30,6 +30,7 @@ static bool __fastcall hovered_stub(const void*, void*) { return t_hovered; }
 void test_clicks_on(bool on) {
     g_push = on ? &push_stub : nullptr;
     g_fn[S_HOVERED] = (uint8_t*)&hovered_stub;
+    g_mouse_move_list = kMouseDownList + 0x20;
 }
 #else
 #include "ui/ui_inject.cpp"
@@ -195,6 +196,122 @@ static void chat_bar() {
     CHECK(bars_with_slot({"gift", "send"}) == 3 && writes());
     cinder_features_not_in({(void*)&button_stub});     // queued, and then not written
     CHECK(!ui_inject_site_on("chatbar") && !ui_inject_can_write_draft());
+}
+
+// A thread open beside its channel: both panes go through the gift button's hook each time the window is drawn.
+static std::vector<std::pair<uint64_t, bool>> g_told;
+static void* no_button_stub(void* out, void*, void*, void*, uint64_t) { *(void**)out = nullptr; return out; }
+static void two_panes() {
+    static uint8_t type[16], panes[2][0x2000];
+    const uint64_t ids[] = {1400000000000000001ull, 1400000000000000002ull};
+    memset(type, 0xab, sizeof type);
+    for (int i = 0; i < 2; i++) {
+        panes[i][0] = 1;
+        memcpy(panes[i] + 8, &ids[i], 8);
+        memcpy(panes[i] + g_pane_composer + kHandleTypeId, type, 16);
+    }
+    g_composer_type = type;
+    g_entity_read = nullptr;
+    g_pane_layout_bad = false;
+    g_panes = {};
+    g_chat_orig[0] = (ChatFn)&button_stub;
+    alignas(16) uint8_t out[0x40];
+    const auto draw = [&](int i) { ((ChatFn)chat_hook_for(0))(out, panes[i], nullptr, nullptr, 0); };
+    ui_inject_set_channel_listener([](uint64_t id, bool pointed) { g_told.push_back({id, pointed}); });
+    g_told.clear();
+    using Told = std::vector<std::pair<uint64_t, bool>>;
+    for (int n = 0; n < 500; n++) { draw(0); draw(1); }
+    CHECK((g_told == Told{{ids[0], false}, {ids[1], false}}));   // each as it opens, and nothing in 1000 draws
+    const int channel = g_panes.find(ids[0]), thread = g_panes.find(ids[1]);
+    CHECK(channel >= 0 && thread >= 0 && channel != thread);
+    // The listeners that the bars really have: each bar's button with the same id 7, built in either order.
+    struct Bar { Pushed press, hover; } bars[2];
+    const auto build = [&](int i) {
+        g_pushed.clear();
+        const InChatPane in(g_panes.find(ids[i]), g_panes.panes[g_panes.find(ids[i])].opened);
+        add_press(out, 7);
+        ui_inject_add_hover(out, 7);
+        bars[i] = {g_pushed.at(0), g_pushed.at(1)};
+    };
+    const auto fire = [](const Pushed& p) { g_pushed = {p}; press(3); };   // (a right click: button 2 in JavaScript)
+    const auto move = [](const Pushed& p, bool over) {
+        alignas(8) uint8_t ev[0x20] = {}, app[0x1000] = {};
+        t_hovered = over;
+        using call_t = void(__fastcall*)(void*, uint8_t*, uint8_t, void*, void*, void*);
+        ((call_t)p.vtable[3])(p.data, ev, 0, nullptr, nullptr, app);
+        t_hovered = true;
+    };
+    for (const auto order : {std::array<int, 2>{0, 1}, std::array<int, 2>{1, 0}}) {
+        build(order[0]);
+        build(order[1]);
+        for (int i : {0, 1}) {
+            click_actions_hover_end();
+            g_told.clear();
+            move(bars[i].hover, true);
+            move(bars[1 - i].hover, false);
+            CHECK((g_told == Told{{ids[i], true}}) && g_clicks.back() == (std::pair<uint64_t, int>{7, 4}));
+            g_told.clear();
+            fire(bars[i].press);
+            CHECK((g_told == Told{{ids[i], false}}));
+            CHECK((g_clicks == std::vector<std::pair<uint64_t, int>>{{7, 2}}));
+            CHECK(g_pane_channel.load() == ids[i]);
+        }
+    }
+    // The other layers' handler is the same one, whichever was built last.
+    g_pushed.clear();
+    ui_inject_set("account-panel:context", "{}");
+    frame();
+    g_told.clear();
+    fire(bars[0].press);
+    CHECK((g_told == Told{{ids[0], false}}) && g_clicks.size() == 1 && g_clicks[0].first == 7);
+    ui_inject_set("account-panel:context", "");
+    // The pane shows another channel, or another pane took its place, and the old button is clicked: nothing.
+    const uint64_t later = ids[1] + 5;
+    memcpy(panes[1] + 8, &later, 8);
+    draw(1);
+    g_told.clear();
+    fire(bars[1].press);
+    move(bars[1].hover, true);
+    CHECK(g_told.empty() && g_clicks.empty());
+    memcpy(panes[1] + 8, &ids[1], 8);
+    draw(1);
+    build(0);
+    g_told.clear();
+    fire(bars[0].press);
+    CHECK((g_told == Told{{ids[0], false}}));
+    fire(bars[0].press);
+    CHECK(g_told.size() == 1 && g_clicks.size() == 1);   // clicked again: the click, and no news
+    ui_inject_channel_again();
+    draw(1);
+    draw(0);
+    CHECK(g_told.size() == 2 && g_told.back() == (std::pair<uint64_t, bool>{ids[0], false}));   // asked again: the one in use
+    // A pass that gives no element, and one that does: a button built elsewhere afterwards is no pane's.
+    for (const ChatFn stub : {(ChatFn)&no_button_stub, (ChatFn)&button_stub}) {
+        g_chat_orig[0] = stub;
+        draw(1);
+        CHECK(t_chat_pane == -1);
+        g_told.clear();
+        g_pushed.clear();
+        ui_inject_add_hover(out, 7);
+        add_press(out, 7);
+        press(0);
+        CHECK(g_told.empty());
+    }
+    g_told.clear();
+    // A text waits for its own pane, whichever is drawn first.
+    CHECK(ui_inject_append_draft("x", std::to_string(ids[1])) && ui_inject_append_draft("y", "") && !ui_inject_append_draft("z", "15"));
+    CHECK(g_pending.size() == 2 && g_pending[0].pane == panes[1] && g_pending[1].pane == panes[0]);
+    draw(0);
+    CHECK(g_pending.size() == 1 && g_pending[0].text == "x");
+    draw(1);
+    CHECK(g_pending.empty());
+    ui_inject_set_channel_listener(nullptr);
+    g_panes = {};
+    g_pane_channel = 0;
+    g_composer_type = nullptr;
+    g_chat_orig[0] = nullptr;
+    g_clicks.clear();
+    g_logs.clear();
 }
 
 // The message box's text: where RichTextState keeps it is read from set_text's own code. The bytes are Discord's.
@@ -376,6 +493,7 @@ int main() {
 
     node_places();
     chat_bar();
+    two_panes();
     message_box();
 
     printf("accountpanel_native_test: %d checks, %d failed\n", g_checks, g_bad);

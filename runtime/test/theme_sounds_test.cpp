@@ -10,6 +10,13 @@
 #include "ui/theme_sounds.cpp"
 #include "test/hook_at_once.h"
 
+// Built twice (theme_sounds_test.sh): as on Linux, where only the map says which form it is, and with Windows' older maps.
+#ifdef CINDER_TEST_WINDOWS_MAPS
+constexpr bool kOlderMaps = true;
+#else
+constexpr bool kOlderMaps = false;
+#endif
+
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 void vp_log(const char*, ...) {}
@@ -125,9 +132,15 @@ int main() {
     other.sounds[RING] = audio(tone(600, 0.02));
     // The older maps of the builds that were compared, and maps of any build that say it
     for (auto [build, says] : {std::pair{"phoenix-2.0.101989", 0}, {"phoenix-2.0.102154", 0}, {"phoenix-2.0.102170", 0}, {"phoenix-2.0.102335", 0}, {"phoenix-2.0.102344", 0},
-                               {"phoenix-2.0.109999", 1}, {"phoenix-2.0.109999", 2}, {"phoenix-2.0.102335", 1}}) {
+                               {"phoenix-2.0.109999", 1}, {"phoenix-2.0.109999", 2}, {"phoenix-2.0.102335", 1}, {"linux-7d70c30ec215", 1}, {"linux-f4e510592f0f", 2}}) {
         fresh(build, true, says);
         theme_sounds_install();
+        if (!says && !kOlderMaps) {                         // a Linux map with a Windows build's name: never that one's form
+            g_listener(m);
+            CHECK(g_hooks_made.empty() && !form() && !can() && *theme_sounds_note());
+            continue;
+        }
+        CHECK(!*theme_sounds_note());
         g_listener({});
         CHECK(g_hooks_made.empty());                        // no theme with a sound: nothing of Discord's is touched
         g_listener(m);
@@ -169,18 +182,18 @@ int main() {
         CHECK(g_ring_name == "call_ringing" && g_seen.bytes == kBytes);
     }
     // Bytes that Phoenix has to free stay where they are.
-    fresh("phoenix-2.0.102170");
+    fresh("phoenix-2.0.102170", true, 1);
     g_listener(m);
     play("sounds/message1.mp3", 64);
     CHECK(is_own("sounds/message1.mp3") || g_seen.bytes == kBytes);
     // A build nobody compared, or a map without the two: nothing is hooked.
-    for (auto [build, in_map, says] : {std::tuple{"phoenix-2.0.109999", true, 0}, {"phoenix-2.0.102170", false, 0}, {"phoenix-2.0.109999", false, 2}, {"phoenix-2.0.102170", true, 3}}) {
+    for (auto [build, in_map, says] : {std::tuple{"phoenix-2.0.109999", true, 0}, {"phoenix-2.0.102170", false, 0}, {"phoenix-2.0.109999", false, 2}, {"phoenix-2.0.102170", true, 3}, {"linux-7d70c30ec215", true, 0}}) {
         fresh(build, in_map, says);
         g_listener(m);
-        CHECK(g_hooks_made.empty() && !form() && !can());
+        CHECK(g_hooks_made.empty() && !form() && !can() && *theme_sounds_note());
     }
     // However loud a theme's file is, it is as loud as the one of Discord's that it replaces, at most.
-    fresh("phoenix-2.0.102170");
+    fresh("phoenix-2.0.102170", true, 1);
     Media loud;
     for (auto& a : loud.sounds) a = audio(tone(3000, 1, 2, 2));
     g_listener(loud);
@@ -194,7 +207,7 @@ int main() {
         CHECK(read_sound(g_seen.bytes, 30, heard).empty() && std::abs(heard.seconds - (o.sound == RING ? kRing : 2)) < 0.01);
     }
     // One of the two can't be hooked: the page says that it doesn't work, so the other replaces nothing either.
-    fresh("phoenix-2.0.102170");
+    fresh("phoenix-2.0.102170", true, 1);
     g_refuse_loop = true;
     g_listener(m);
     CHECK(g_hooks == FAILED && !can() && g_hooks_made.size() == 1);

@@ -15,6 +15,26 @@
 #include <string_view>
 #include <system_error>
 
+// Linux: the user's own home folder, as it is: anywhere, and with a space in its name, where cinder_log_clean would end (before
+// that one, in place, as _own_home in patcher/buildinfo.py and clean_log in install/install.sh). Gives the new length.
+inline size_t cinder_log_clean_home(char* s, size_t n, std::string_view home) {
+    while (!home.empty() && home.back() == '/') home.remove_suffix(1);
+    if (home.empty() || home[0] != '/') return n;
+    const size_t name = home.rfind('/') + 1, keep = home.substr(0, name).ends_with("/home/") ? name : 0;
+    auto word = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; };
+    size_t out = 0;
+    for (size_t i = 0; i < n;) {
+        const size_t end = i + home.size();
+        if (end <= n && memcmp(s + i, home.data(), home.size()) == 0 && (end == n || !word(s[end]))) {
+            memcpy(s + out, home.data(), keep);
+            out += keep;
+            s[out++] = '~';
+            i = end;
+        } else s[out++] = s[i++];
+    }
+    return out;
+}
+
 // Cleans s[0..n) in place and gives its new length, never a longer one. No allocation: a crash is logged too.
 inline size_t cinder_log_clean(char* s, size_t n, bool show_ids) {
     size_t out = 0, i = 0;
@@ -104,7 +124,7 @@ inline size_t cinder_log_clean(char* s, size_t n, bool show_ids) {
 
 // The first line of a log, for whoever is about to share it. The number goes up when more is taken out than before. Ids
 // are shown when there is a file log-ids.txt beside the log (docs/building.md): for debugging only.
-#define CINDER_LOG_NOTE "Cinder's log (2). "
+#define CINDER_LOG_NOTE "Cinder's log (3). "
 inline const char* cinder_log_note(bool show_ids) {
     return show_ids ? CINDER_LOG_NOTE "DON'T SHARE IT: it shows ids, because of log-ids.txt in this folder"
                     : CINDER_LOG_NOTE "No names, texts, links or ids";

@@ -32,6 +32,7 @@ struct Picture {
     int w = 0, h = 0;
     bool contain = false;                // all of it, and the page's colour beside it; else it covers the page
     double x = 0.5, y = 0.5;             // the point that stays where it is when the picture is cut, 0 to 1
+    std::string path;                    // its name in the theme (not compared)
     double dim = 0;                      // how much of the page's colour lies over the picture, 0 to 1
     bool operator==(const Picture& o) const {
         return kind == o.kind && w == o.w && h == o.h && contain == o.contain && x == o.x && y == o.y && dim == o.dim &&
@@ -75,6 +76,10 @@ inline uint32_t flat(const Paint& p) {
     }
     return out;
 }
+
+// User Settings draws two areas in the page's colour: the page and the bar over it with the page's title, which is 49 high. With
+// Discord's zoom at 200 % the bar is about 100, and the page in the smallest window still over 200.
+inline bool title_bar(Page page, float h) { return (page == SETTINGS || page == PLUGINS || page == THEMES) && h < 160; }
 
 // "#1d1426" or "linear-gradient(135deg, #ff7a3d, #5a2a7a)", and no other form.
 inline bool parse(const std::string& s, Paint& out) {
@@ -212,6 +217,7 @@ inline std::string load_picture(const nlohmann::json& page, const Read& read, Fi
         file = std::make_shared<const std::string>(std::move(bytes));
     }
     p.file = file;
+    p.path = path;
     if (const std::string why = measure(*file, p); !why.empty()) return why;
     out = std::make_shared<const Picture>(std::move(p));
     return "";
@@ -261,7 +267,32 @@ inline int load(const nlohmann::json& pages, Pages& out, std::vector<std::string
 
 // The picture that Discord has behind the login page and the ones around it. It covers the window, so the colour goes in its
 // place, in a picture of the same size. The line of a gradient is as long as in CSS: its ends are the corners' colours.
+// Discord stretches it over the page without keeping its shape, so the one it is made in has to be the page's: the window without
+// what Discord has above the picture. That is its title bar, and at times a strip ("This build expires in ..."), so Cinder looks where
+// the picture begins when Discord paints it. Until then it is the window that Discord opens with.
 inline constexpr const char* kLoginPicture = "auth/welcome-background.svg";
+inline constexpr int kTitleBar = 32, kMostAbove = 200;
+struct PageSize { int w = 1280, h = 768, top = kTitleBar; };     // top: where it begins in the window
+// The login page in a window of this size; false: none of Discord's large windows, which are at least 940 x 500.
+inline bool login_size(float w, float h, int top, PageSize& out) {
+    if (!(w >= 900 && w <= 16384 && h >= 450 && h <= 16384) || top < 0 || top > kMostAbove) return false;
+    out = {(int)std::lround(w), (int)std::lround(h) - top, top};
+    return true;
+}
+// Where the login picture begins, from a picture that is painted: it goes from side to side and to the bottom edge. -1: another one.
+inline int login_top(const float area[4], float w, float h) {
+    const bool fits = std::abs(area[0]) < 2 && std::abs(area[2] - w) < 2 && std::abs(area[1] + area[3] - h) < 2;
+    return fits && area[1] >= 0 && area[1] <= kMostAbove ? (int)std::lround(area[1]) : -1;
+}
+// Which page a login picture was made for.
+inline bool login_size(const std::string& svg, PageSize& out) {
+    PageSize was{0, 0, kTitleBar};
+    const size_t at = svg.find(" width=\"");
+    if (at == std::string::npos || at > 64 || sscanf(svg.c_str() + at, " width=\"%5d\" height=\"%5d\" data-top=\"%3d\"", &was.w, &was.h, &was.top) < 2) return false;
+    return login_size((float)was.w, (float)(was.h + was.top), was.top, out);
+}
+// A circle that is off by less is still one to the eye.
+inline bool same_shape(const PageSize& a, const PageSize& b) { return std::abs((double)a.w * b.h / ((double)a.h * b.w) - 1) < 0.02; }
 inline std::string base64(const std::string& s) {
     static const char* const kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string out;
@@ -273,17 +304,17 @@ inline std::string base64(const std::string& s) {
     }
     return out;
 }
-inline std::string login_picture(const Paint& p);
+inline std::string login_picture(const Paint& p, PageSize size = {});
 // With a theme's picture on it: Discord's SVG renderer reads PNG, JPEG and GIF (the first frame) inside one. Without a colour
 // of the theme, black is beside it and over it.
-inline std::string login_photo(const Paint& p) {
+inline std::string login_photo(const Paint& p, PageSize size) {
     const Picture& pic = *p.picture;
     Paint under = p;
     under.picture = nullptr;
     if (!under.set()) under.from = 0xff;
-    std::string svg = login_picture(under);
+    std::string svg = login_picture(under, size);
     const int k = under.gradient() ? 10 : 1;             // (the units of login_picture's two forms)
-    const Box b = place({0, 0, 1440, 900}, pic.w, pic.h, pic.contain, pic.x, pic.y);
+    const Box b = place({0, 0, (double)size.w, (double)size.h}, pic.w, pic.h, pic.contain, pic.x, pic.y);
     auto n = [&](double v) { return std::to_string(std::lround(v * k)); };
     const std::string rect = svg.substr(svg.rfind("<rect"), svg.rfind("</svg>") - svg.rfind("<rect"));
     std::string over;
@@ -297,25 +328,26 @@ inline std::string login_photo(const Paint& p) {
     return svg + "<image x=\"" + n(b.x) + "\" y=\"" + n(b.y) + "\" width=\"" + n(b.w) + "\" height=\"" + n(b.h) + "\" preserveAspectRatio=\"none\" href=\"data:image/" +
            (pic.kind == Picture::PNG ? "png" : pic.kind == Picture::JPEG ? "jpeg" : "gif") + ";base64," + base64(*pic.file) + "\"/>" + over + "</svg>";
 }
-inline std::string login_picture(const Paint& p) {
-    if (p.picture) return login_photo(p);
+inline std::string login_picture(const Paint& p, PageSize size) {
+    if (p.picture) return login_photo(p, size);
     if (!p.set()) return "";
-    constexpr double w = 1440, h = 900;
+    const double w = size.w, h = size.h;
     char buf[640];
     if (!p.gradient()) {
-        snprintf(buf, sizeof buf, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1440\" height=\"900\" viewBox=\"0 0 1440 900\" "
-                 "preserveAspectRatio=\"xMinYMin slice\"><rect width=\"1440\" height=\"900\" fill=\"#%06x\"/></svg>", p.from >> 8);
+        snprintf(buf, sizeof buf, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" data-top=\"%d\" viewBox=\"0 0 %d %d\" "
+                 "preserveAspectRatio=\"xMinYMin slice\"><rect width=\"%d\" height=\"%d\" fill=\"#%06x\"/></svg>", size.w, size.h, size.top, size.w, size.h, size.w, size.h, p.from >> 8);
         return buf;
     }
     const double a = p.angle * 3.14159265358979323846 / 180, x = std::sin(a), y = -std::cos(a);
     const double half = (std::abs(w * x) + std::abs(h * y)) / 2;
     // (whole numbers in a tenth of the size: with some languages snprintf writes a comma into others)
     auto at = [&](double middle, double dir) { return (long)std::lround((middle + dir * half) * 10); };
-    snprintf(buf, sizeof buf, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1440\" height=\"900\" viewBox=\"0 0 14400 9000\" "
+    snprintf(buf, sizeof buf, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" data-top=\"%d\" viewBox=\"0 0 %d0 %d0\" "
              "preserveAspectRatio=\"xMinYMin slice\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" "
              "x1=\"%ld\" y1=\"%ld\" x2=\"%ld\" y2=\"%ld\"><stop offset=\"0\" stop-color=\"#%06x\"/><stop offset=\"1\" stop-color=\"#%06x\"/>"
-             "</linearGradient></defs><rect width=\"14400\" height=\"9000\" fill=\"url(#g)\"/></svg>",
-             at(w / 2, -x), at(h / 2, -y), at(w / 2, x), at(h / 2, y), p.from >> 8, p.to >> 8);
+             "</linearGradient></defs><rect width=\"%d0\" height=\"%d0\" fill=\"url(#g)\"/></svg>",
+             size.w, size.h, size.top, size.w, size.h,
+             at(w / 2, -x), at(h / 2, -y), at(w / 2, x), at(h / 2, y), p.from >> 8, p.to >> 8, size.w, size.h);
     return buf;
 }
 
@@ -345,6 +377,10 @@ inline void write_gradient(unsigned char* background, const Paint& p, void (*hsl
 // Whether a server is open (js/cinder/stores.js): a chat is then a channel's, else a direct message's. True when that gives the
 // chat another background: it is on the screen already. Any thread.
 bool server_open(bool open);
+
+// gpui's Window::paint_image is hooked once, by install(). hook: what else wants to see each picture, with the same arguments; *orig is
+// what it calls in the end. False: it isn't hooked here.
+bool also_at_paint_image(void* hook, void** orig);
 
 // Before the themes are read: which pages this Discord lets Cinder change. From then on they follow the themes that are on.
 void install();

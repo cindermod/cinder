@@ -170,8 +170,9 @@ line in the sources; a new text in one has to go on the list there.
 
 Ids, what follows the site in an address, and the user's name in a path are taken out of each line as it is written, so a line
 can have an id. Four places do that the same way: `runtime/core/log_clean.h`, `patcher/buildinfo.py` (`clean_log`, for the
-launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. A change
-goes into all four, and the number in the first line of a log goes up with it (`Cinder's log (2).`).
+launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. On
+Linux the first three also take out the user's own home folder as it is, because its name can have a space in it. A change goes into
+all four, and the number in the first line of a log goes up with it (`Cinder's log (3).`): the logs from before are started again.
 
 Logging never waits for the disk: `vp_log` puts the line in memory, and one thread writes it, usually at once
 (`runtime/core/log_queue.h`). If the disk is stuck, the oldest waiting lines go and the log says how many are missing. Code that

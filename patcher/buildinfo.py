@@ -105,7 +105,7 @@ def clean_log(text):
 
 # The first line of every log. Its number goes up when more is taken out than before: a log that begins with another line
 # is started again, so that the line is true for all of it (cinder_log_note in log_clean.h, install.sh, install.ps1).
-LOG_NOTE = "Cinder's log (2). "
+LOG_NOTE = "Cinder's log (3). "
 LOG_FIRST = LOG_NOTE + "No names, texts, links or ids\n"
 
 

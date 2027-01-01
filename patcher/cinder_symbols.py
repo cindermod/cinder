@@ -482,7 +482,7 @@ LINUX_RUST_ONLY = (
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).
-LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "window_view_stack")
+LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "voice_sound_bytes", "window_view_stack")
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",

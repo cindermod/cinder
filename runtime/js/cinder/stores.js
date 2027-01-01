@@ -1266,24 +1266,33 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // the selection; before that (or on a build without it) they are the only clue.
 let paneKnown = false;
 let paneChannelId = undefined;
-// On Linux Phoenix's own record of where you are says it as well (platform/linux/open_channel.cpp), and the selection
-// follows only that: the pane can be a thread's or a forum post's beside the open channel (both report, in turns, as
-// they are drawn), and Friends, a forum or a locked channel have none.
+// The pane that reports is the one in use (ui/chat_panes.h): it can be a thread's or a forum post's beside the open channel,
+// and Friends, a forum or a locked channel have none. On Linux Phoenix's own record of where you are says it as well
+// (platform/linux/open_channel.cpp), and the selection follows only that. On Windows the window's title does (below).
 let openKnown = false;
 let besideChannelId = undefined;   // that thread or post
+let pointedChannelId = undefined;   // the channel of a pane that is only pointed at
 // A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel. So is
 // the first report of a channel: Phoenix's own fetches can have moved the selection there already,
 // and nothing dispatched for that.
-C.paneChannel = id => {
+// pointed: somebody only points at something in that pane. Its buttons and menus are meant then, and the open channel stays.
+C.paneChannel = (id, pointed = "") => {
     const first = !paneKnown, before = [paneChannelId, besideChannelId];
     paneKnown = true;
     pageOnly = false;
     if (id !== paneChannelId) paneAt = Date.now();
     paneChannelId = id;
-    if (!openKnown) { selectOpen(id, first); return; }
+    const open = openKnown || pointed ? selectedChannelId : besideWhich(pageTitle, id) ?? id;
+    pointedChannelId = pointed ? id : undefined;
+    if (!openKnown && (open !== selectedChannelId || first)) {
+        const old = besideChannelId;
+        besideChannelId = open === id ? undefined : id;
+        selectOpen(open, first);
+        if (old !== undefined) openedChannel(old);
+    }
     if (id !== selectedChannelId) besideChannelId = id;
     for (const was of new Set(before)) if (was !== id) openedChannel(was);
-    C.uiSchedule?.();
+    C.uiSchedule?.(!openKnown);
 };
 // id "": nothing with an id of its own is open.
 C.openChannel = id => {
@@ -1298,6 +1307,7 @@ C.openChannel = id => {
 };
 const selectOpen = (id, first) => {
     if (id === selectedChannelId && !(first && id)) return;
+    pointedChannelId = undefined;
     C.setSelected(id);
     C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
     C.uiSchedule?.(true);   // it is on screen already
@@ -1314,10 +1324,15 @@ function titleNames(title, id) {
     const c = channels.get(id);
     if (!c) return false;
     const guild = guilds.get(c.guild_id);
-    if (guild) return title === `#${c.name} | ${guild.name}` || (!!c.parent_id && !!c.isThread?.() && titleNames(title, c.parent_id));
+    if (guild) return title === (c.isThread?.() ? `"${c.name}" | ${guild.name}` : `#${c.name} | ${guild.name}`);
     const people = (c.recipients ?? []).flatMap(personNames).filter(Boolean);
     if (c.type === 1) return people.some(name => title === `@${name}`);
     return c.name ? title === c.name : title.split(", ").some(name => people.includes(name));
+}
+// The channel that a thread or a post is open beside: its parent, when the title names that one.
+function besideWhich(title, id) {
+    const c = channels.get(id);
+    return c?.isThread?.() && titleNames(title, c.parent_id) ? c.parent_id : undefined;
 }
 function channelOfTitle(title) {
     const found = [];
@@ -1332,6 +1347,18 @@ C.pageTitle = full => {
     if (!title || openKnown || (title[1] ?? "") === pageTitle) return;
     pageTitle = title[1] ?? "";
     const channel = /^[#@]/.test(pageTitle) || pageTitle.includes(" | ");
+    // A thread's pane can come before the title that says it is beside its channel.
+    const open = besideWhich(pageTitle, selectedChannelId);
+    if (open !== undefined) {
+        pageOnly = false;
+        if (paneChannelId === selectedChannelId) besideChannelId = paneChannelId;
+        return void selectOpen(open, false);
+    }
+    // (and a thread in full view comes before its own title, while the title of its channel still stands)
+    if (paneChannelId !== undefined && paneChannelId === besideChannelId && titleNames(pageTitle, paneChannelId)) {
+        pageOnly = false;
+        return void selectOpen(paneChannelId, false);
+    }
     if (Date.now() - paneAt < PANE_FIRST_MS || titleNames(pageTitle, selectedChannelId)) return;
     if (!channel && !titleNames(pageTitle, paneChannelId)) {
         pageOnly = true;
@@ -1339,7 +1366,7 @@ C.pageTitle = full => {
         return;
     }
     pageOnly = false;
-    // (a channel not found by its name is told by its pane)
+    // (a channel not found by its name is told by its pane, and a thread in full view always)
     const id = channelOfTitle(pageTitle) ?? (titleNames(pageTitle, paneChannelId) ? paneChannelId : undefined);
     if (id !== undefined) selectOpen(id, false);
 };
@@ -1370,9 +1397,9 @@ C.setSelected = (channelId, guildId) => {
     selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; currentGuildId();
     if (before !== channelId) openedChannel(before);
 };
-// The channel of the chat drawn last: the open one's, or a thread's or post's beside it. Its message box is the one
+// The channel of the chat in use: the open one's, or a thread's or post's beside it. Its message box is the one
 // DraftStore reads. (Where only the pane says what is open, that is the selection.)
-export const shownChannelId = () => openKnown && paneKnown ? paneChannelId : selectedChannelId;
+export const shownChannelId = () => pointedChannelId ?? (paneKnown && (openKnown || (paneChannelId === besideChannelId && paneChannelId !== undefined && besideWhich(pageTitle, paneChannelId) === selectedChannelId)) ? paneChannelId : selectedChannelId);
 // Every channel whose messages can be on screen, that one first.
 export function channelsOnScreen() {
     const ids = [];
@@ -1948,9 +1975,11 @@ watchGatewayDispatch("send:2", () => { leaveLogin(null); identifying = true; });
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
 
-addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
+const seePage = (body, { status }) => {
     if (status === 200 && Array.isArray(body)) putPage(body);
-});
+};
+seePage.cinderReads = true;   // what it does to its copy isn't for Discord (js/cinder.js commit)
+addHttpInterceptor("response", "GET /channels/:id/messages", seePage);
 // Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
 // GET /users/@me/affinities/v2/users ({ user_affinities: [{ other_user_id, is_friend, dm_rank,
 // communication_rank, ... }] }). Cinder fills it only through UserAffinitiesStore.fetch() (one
@@ -2167,7 +2196,7 @@ function switchAccount(id) {
     selectedChannelId = selectedGuildId = undefined;
     currentGuildId();
     paneKnown = openKnown = false;
-    paneChannelId = besideChannelId = undefined;
+    paneChannelId = besideChannelId = pointedChannelId = undefined;
     spotifyActivity = null;
     spotifyToken = null;
     favoriteEmojis = null;

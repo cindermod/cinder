@@ -42,9 +42,12 @@ is("a page without a name", undefined, undefined);
 title("#forum | forge - Discord");
 is("a forum, which has no chat", "11", "1");
 pane("15");
-is("a post opened beside it", "15", "1");
+is("a post opened beside it: the forum stays the open channel", "11", "1");
+ok("... and the post is the chat in use", SC.getShownChannelIds()[0] === "15", JSON.stringify(SC.getShownChannelIds()));
 title("(2) #forum | forge - Discord");
-is("a count before the title changes nothing", "15", "1");
+is("a count before the title changes nothing", "11", "1");
+C.pageTitle('"post" | forge - Discord');
+is("the post in full view", "15", "1");
 title("#gate | forge - Discord");
 is("a channel that asks for your age first has no chat either", "12", "1");
 title("#general | a | b - Discord");
@@ -70,6 +73,41 @@ is("a title that comes with a new pane doesn't undo it", "31", undefined);
 title("Something else");
 is("a title that isn't Phoenix's is ignored", "31", undefined);
 
+// A thread beside its channel (the title keeps naming the channel). The core reports the pane in use, here one and then the
+// other, as somebody moves between them (ui/chat_panes.h).
+C.storeFeed("THREAD_CREATE", { id: "16", type: 11, name: "side", parent_id: "10", guild_id: "1" });
+title("#general | forge - Discord"); pane("10");
+let draws = 0;
+const schedule = C.uiSchedule;
+C.uiSchedule = (...a) => { draws++; return schedule?.(...a); };
+selects.length = 0;
+for (let i = 0; i < 50; i++) { pane("16"); pane("10"); }
+pane("16");
+is("a thread beside its channel: the channel stays the open one", "10", "1");
+ok("... without a CHANNEL_SELECT", selects.length === 0, JSON.stringify(selects));
+ok("... and with one redraw for each change", draws === 101, draws);
+C.uiSchedule = schedule;
+ok("the thread is the chat in use", JSON.stringify(SC.getShownChannelIds()) === '["16","10"]', JSON.stringify(SC.getShownChannelIds()));
+pane("10");
+ok("... and then the channel", SC.getShownChannelIds()[0] === "10", JSON.stringify(SC.getShownChannelIds()));
+pane("16"); now += 50; C.pageTitle('"side" | forge - Discord');
+is("the thread in full view, its title just after its pane", "16", "1");
+title("#general | forge - Discord");
+is("beside its channel again", "10", "1");
+ok("one CHANNEL_SELECT each", JSON.stringify(selects) === '["16","10"]', JSON.stringify(selects));
+now += 50; C.pageTitle("side, as another language may write it | forge - Discord"); pane("16");
+is("the thread in full view with a title that fits nothing: its pane says it", "16", "1");
+title("#general | forge - Discord"); pane("10"); selects.length = 2;
+C.storeFeed("CHANNEL_CREATE", { id: "17", type: 0, name: "other", guild_id: "1" });
+C.paneChannel("17", true);
+is("a pane that is only pointed at doesn't open its channel", "10", "1");
+ok("... but its buttons are meant, without a CHANNEL_SELECT", SC.getShownChannelIds()[0] === "17" && selects.length === 2, JSON.stringify(SC.getShownChannelIds()));
+pane("17");
+is("a click there does", "17", "1");
+title("Friends - Discord"); pane("16"); now += 50; C.pageTitle("#general | forge - Discord");
+is("its pane before the title that says it is beside", "10", "1");
+
+title("#gate | forge - Discord"); pane("12");
 selects.length = 0;
 title("#general | forge - Discord"); pane("10"); title("Friends - Discord"); title("Servers - Discord"); title("#general | forge - Discord"); pane("10");
 ok("one CHANNEL_SELECT for each change, null for pages", JSON.stringify(selects) === '["10",null,"10"]', JSON.stringify(selects));

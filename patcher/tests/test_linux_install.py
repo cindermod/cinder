@@ -1650,6 +1650,7 @@ def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
                 assert run_main(how) == 0
             said = err.getvalue()
             assert px in said and os.path.isdir(px) and linux.installer_uninstall(h.root) in said, said
+            assert "Discord itself was never modified" in said and "Phoenix" not in said, said
             assert sorted(os.listdir(h.root)) == [linux.MARKER, "install.conf"], os.listdir(h.root)
             with open(os.path.join(h.root, "install.conf"), encoding="utf-8") as f:
                 assert f.read() == f"phoenix_owned={px}\n"      # (no version: nothing takes it for an installed Cinder)

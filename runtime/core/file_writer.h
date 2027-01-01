@@ -9,6 +9,8 @@
 // The file is to have this text. Returns at once. A text that isn't written yet is replaced by a newer one for that file.
 // A write that fails is tried again after 1 s, then less and less often, up to every 60 s, until it works.
 void cinder_file_put(const std::filesystem::path& path, std::string text);
+// The file is to be gone. As above: on that thread, and a put after it counts.
+void cinder_file_remove(const std::filesystem::path& path);
 // The text that is still to be written, if there is one: newer than the file.
 bool cinder_file_pending(const std::filesystem::path& path, std::string& text);
 // Writes what isn't on the disk yet, before the process ends (also run at exit). False: something couldn't be written.

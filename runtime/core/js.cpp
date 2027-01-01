@@ -3090,7 +3090,7 @@ static void js_message_menu(MessageMenu& m) {
         m.hide.insert(m.hide.end(), p.hide.begin(), p.hide.end());
         for (const MenuJsonItem& got : p.add) {
             MenuItem item;
-            item.id = got.id;
+            item.id = got.shown;   // (got.id, for the click, can be a new one each time)
             item.label = got.label;
             item.icon = got.icon;
             item.danger = got.danger;
@@ -3110,9 +3110,9 @@ void cinder_js_start() {
         return;
     }
     // The open chat pane's channel (SelectedChannelStore; js/cinder/stores.js).
-    ui_inject_set_channel_listener([](uint64_t id) {
+    ui_inject_set_channel_listener([](uint64_t id, bool pointed) {
         std::string s = std::to_string(id);
-        post([s] { call_cinder("paneChannel", {s}); });
+        post([s, pointed] { call_cinder("paneChannel", {s, pointed ? "1" : ""}); });
     });
 #ifdef _WIN32
     // The window's title says what is open also when that has no chat (core/page_title.cpp). After the pane's listener.
@@ -3653,6 +3653,16 @@ std::string cinder_js_open_link(const std::string& url) {
     return call_cinder("openLink", {url});
 }
 
+// What was left out of a page of messages when its time was up (js/cinder.js restOfPage): on the JS thread, each part with
+// the limit of a request and a turn of its own, so Discord's threads get the JS lock in between.
+static void rest_of_page(int parts = 0) {
+    if (parts < 200) post([parts] {
+        JsScope js(kJsRequestBudgetMs, JsWork::task);
+        bool cut = false;
+        if (call_cinder("httpRest", {}, &cut) == "more" || cut) rest_of_page(parts + 1);
+    });
+}
+
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
 // httpRequest / httpResponse handlers. asked: the URL Phoenix built when a "url:" handler replaced
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
@@ -3706,7 +3716,12 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     bool threw = false;
     std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked, request_id}, &threw);
     g_http_fallback = outer;
-    if (threw && !fallback.empty()) {
+    if (threw && key == "res:GET /channels/:id/messages") rest_of_page();
+    if (threw && !fallback.empty() && key.rfind("res:", 0) == 0) {
+        const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
+        vp_log("http %s: cut off or failed; goes on with what the plugins had finished", route.c_str());
+        out = std::move(fallback);
+    } else if (threw && !fallback.empty()) {
         const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
         vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", route.c_str());
         // (a refused message says why, from the JS thread, once this call is through)

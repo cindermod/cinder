@@ -448,7 +448,7 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
 
 export function notificationClick(action: Action, pagesReady: boolean, offer?: Offer): Sent {
     if (action === "restart" && pagesReady) {
-        showToast("Open User Settings → Cinder Settings → Plugins → Updater and select Restart to install the update.", Toasts.Type.MESSAGE);
+        showToast("To install it now: Cinder Settings → Plugins → Updater → Restart.", Toasts.Type.MESSAGE);
         return "sent";
     }
     const sent = request("install", offer);   // (the release the notice showed)
@@ -504,11 +504,12 @@ export function tellNow(given?: UpdateInfo | null) {
                 answered();
                 dismiss?.();
             },
-            // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
+            // Without Phoenix's notice bar (also on the login page) the notice is a system notification, clicked anywhere:
             // that click never closes Discord. It asks for the install (a download; it goes in when
-            // Discord closes), or with the settings pages, says where to act.
+            // Discord closes), or with the settings pages, says where to act. One that goes in by itself needs no click: without
+            // those pages it names none.
             notificationButton: action !== "restart" ? undefined
-                : info?.pagesReady ? "See how to install it now" : `Install ${installsWhen(info)}`,
+                : info?.pagesReady ? "See how to install it now" : quiet ? "" : `Install ${installsWhen(info)}`,
             onNotificationClick: () => {
                 if (notificationClick(action, !!info?.pagesReady, offer) !== "failed") answered();
             },
