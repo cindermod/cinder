@@ -6,6 +6,7 @@ import capstone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import fields  # noqa: E402
+import map_notes  # noqa: E402
 import native_fields  # noqa: E402
 import phxpatch as P  # noqa: E402
 
@@ -51,6 +52,22 @@ def test_the_plus_buttons_bounds():
     assert read("composer_plus_bounds", *PLUS) == [None, None, 0x478]
     assert read("composer_plus_bounds", *PLUS, *PLUS)[-1] is None
     assert read("composer_plus_bounds", *PLUS[:3], *PLUS[4:])[-1] is None
+
+
+CHAIN = ["menu_emoji_build", "menu_chain_item_new", "menu_chain_icon", "menu_chain_push", "menu_chain_set_click"]
+
+
+def told(found, gone):
+    m = {"discord": {"platform": "win", "arch": "x64"}, "symbols": dict.fromkeys(found, {}), "fields": {}, "missing": gone}
+    m = map_notes.explain(m)
+    return m["missing"], m.get("not_in_this_build", {})
+
+
+def test_the_emoji_menus_older_kind():
+    missing, why = told(["menu_emoji_open", "menu_emoji_click"], CHAIN)
+    assert missing == [] and sorted(why) == sorted(CHAIN)
+    assert set(why.values()) == {"Cinder uses menu_emoji_open and menu_emoji_click instead"}
+    assert told(["menu_emoji_open"], CHAIN) == (sorted(CHAIN), {})                   # half of the newer kind is no menu
 
 
 def test_this_files_code_is_what_it_says():
