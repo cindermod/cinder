@@ -176,15 +176,20 @@ inline std::vector<Import> imports(const std::string& src, const std::function<b
     return out;
 }
 
-// "@utils/misc.js" is "@utils/misc".
-inline std::string plain(const std::string& from) { return from.size() > 3 && from.compare(from.size() - 3, 3, ".js") == 0 ? from.substr(0, from.size() - 3) : from; }
+// The modules that can get stand-ins: Vencord's, Node's and Electron's.
+inline bool wanted(const std::string& from) { return userplugins::vencord_module(from) || !userplugins::node_here(from).empty() || !userplugins::node_module(from).empty(); }
+// What Cinder calls it: "@utils/misc.js" is "@utils/misc", "node:path" is "cinder/nodePath".
+inline std::string plain(const std::string& from) {
+    if (std::string here = userplugins::node_here(from); !here.empty()) return here;
+    return from.size() > 3 && from.compare(from.size() - 3, 3, ".js") == 0 ? from.substr(0, from.size() - 3) : from;
+}
 
 // What is asked while the user's plugins load, all under the JS lock.
 class StandIns {
 public:
     // Notes what a file of a plugin imports. code: as the engine gets it.
     void read(const std::string& path, const std::string& code) {
-        auto found = imports(code, userplugins::vencord_module);
+        auto found = imports(code, wanted);
         if (!found.empty()) files_[path] = std::move(found);
     }
     // Of the modules that these files import, the ones whose names nobody asked for yet. there: whether Cinder has one.
@@ -217,7 +222,7 @@ public:
     // The source of the module that the file gets for `from`, or "": nothing of it is missing (or nobody knows), and it gets
     // Cinder's. there: whether Cinder has the module. plugin: what the engine calls the plugin's main file, for standin.js.
     std::string module(const std::string& path, const std::string& from, bool there, const std::string& plugin) const {
-        if (!userplugins::vencord_module(from)) return "";
+        if (!wanted(from)) return "";
         const auto has = names_.find(plain(from));
         if (there && has == names_.end()) return "";
         std::vector<std::string> missing;
@@ -230,9 +235,13 @@ public:
                 }
         if (there && missing.empty()) return "";
         auto text = [](const std::string& s) { return nlohmann::json(s).dump(-1, ' ', true, nlohmann::json::error_handler_t::replace); };
-        std::string src = "import { missingPart } from \"cinder/standin\"; ";
-        if (there) src += "export * from " + text(from) + "; " + (whole ? "export { default } from " + text(from) + "; " : "");
-        src += "const part = missingPart(" + text(plugin) + ", " + text(from) + ")";
+        const bool node = !userplugins::vencord_module(from);
+        const std::string maker = node ? "missingNode" : "missingPart", have = text(node ? plain(from) : from);
+        std::string src = "import { " + maker + " } from \"cinder/standin\"; ";
+        if (there) src += "export * from " + have + "; " + (whole ? "export { default } from " + have + "; " : "");
+        src += "const part = " + maker + "(" + text(plugin) + ", " + text(from);
+        if (node) src += ", " + text(from == "electron" ? "This plugin uses Electron's \"electron\", which Cinder doesn't have." : userplugins::node_module(from));
+        src += ")";
         std::string exports;
         for (size_t i = 0; i < missing.size(); i++) {
             const std::string p = "p" + std::to_string(i);

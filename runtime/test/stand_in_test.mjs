@@ -18,8 +18,8 @@ const C = bootCinder({
     userPluginCut: (name, text) => { cuts.push([name, text]); return true; },
     userPluginAsked: (name, names, failed) => { asked.push([name, names, !!failed]); },
 }, { allowErrors: /./ });
-const [{ missingPart }, page, ui, common, { addMessagePreSendListener, removeMessagePreSendListener }, { Logger }, boundary, menus, buttons, { definePluginSettings }, webpack] = await bundle(
-    ["cinder/standin", "cinder/page", "cinder/ui", "@webpack/common", "@api/MessageEvents", "@utils/Logger", "@components/ErrorBoundary", "@api/ContextMenu", "@api/ChatButtons", "@api/Settings", "@webpack"], { imports: BOOT_IMPORTS });
+const [{ missingPart, missingNode }, page, ui, common, { addMessagePreSendListener, removeMessagePreSendListener }, { Logger }, boundary, menus, buttons, { definePluginSettings }, webpack, electron] = await bundle(
+    ["cinder/standin", "cinder/page", "cinder/ui", "@webpack/common", "@api/MessageEvents", "@utils/Logger", "@components/ErrorBoundary", "@api/ContextMenu", "@api/ChatButtons", "@api/Settings", "@webpack", "cinder/electron"], { imports: BOOT_IMPORTS });
 const { h } = C;
 const MAIN = "user plugin 1 of 2", lacks = what => `This plugin uses ${what}, which Cinder doesn't have.`;
 const why = fn => { try { return ["no error", typeof fn()]; } catch (e) { return e.message; } };
@@ -203,6 +203,43 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
     check("what it finds is Cinder's", at.there === common.UserStore, true);
     check("the log says what was looked for", lines.filter(l => l.includes("lateWarp")), ["[webpack] not available on Phoenix: findByProps(lateWarp)"]);
     check("Cinder's own plugins get what they always got", [why(() => webpack.findByProps("ownWarp").ownWarp()), why(() => webpack.findComponentByCode("x")())], [["no error", "undefined"], ["no error", "object"]]);
+}
+
+// ---- Node's and Electron's modules in a native.ts
+{
+    const main = "user plugin 3 of 3", at = {}, NO = "This plugin wants to start programs. Cinder doesn't allow that.";
+    load("Runner", main, () => {
+        const run = missingNode(main, "node:child_process", NO), os = missingNode(main, "os", 'This plugin uses Node\'s "os", which Cinder doesn\'t have.');
+        Object.assign(at, { exec: run("exec"), whole: run("default"), home: os("homedir"), top: run("promises").spawn });
+        return { start() { at.start?.(); } };
+    });
+    C.sync();
+    check("a function of a module that isn't there says what the module would do", [why(() => at.exec("ls")), why(() => at.whole.exec("ls")), why(() => at.top())], [NO, NO, NO]);
+    check("... or its name", why(() => at.home()), "This plugin uses Node's os.homedir, which Cinder doesn't have.");
+    at.start = () => { electron.shell.openPath("/"); };
+    const lines = since(logged, () => { C.sync(); settings.set("Runner.enabled", false); C.sync(); settings.set("Runner.enabled", true); C.sync(); });
+    check("what Electron has and Cinder doesn't allow is such a refusal too", [lines.length, asked.at(-1), cuts.length], [2, ["Runner", "shell.openPath", true], 0]);
+    check("what stands for Electron's", ["webFrameMain", "powerMonitor", "utilityProcess"].map(n => why(() => electron[n].x()).replace(/^This plugin wants to (.*)\. Cinder doesn't allow that\.$/, "$1")), ["reach into Discord's windows", "see whether you are at your computer", "start programs"]);
+
+    // native.ts that can't be loaded
+    const begin = before => C.beginUser("{}", JSON.stringify(before), '["Half"]', "user plugin 4 of 4"), helpers = VencordNative.pluginHelpers, define = () => C.definePlugin({ name: "Half", authors: [], start() { } });
+    begin([]);
+    check("a plugin whose native.ts can't run is loaded", C.noUserNative(NO), "1");
+    const early = helpers.Half.run;
+    define(); C.endUser("1"); settings.set("Half.enabled", true);
+    const told = since(logged, () => C.sync());
+    const says = p => p.then(() => "nothing", e => e.message), WHY = "Its native.ts can't run: " + NO;
+    check("... and each of its functions says why", [await says(early()), await says(helpers.Half.run(1)), await says(helpers.Half.other())], [WHY, WHY, WHY]);
+    const unheard = [], from = logged.length;
+    for (let i = 0; i < 10; i++) await helpers.Half.run().catch(e => C.report("Half", e, "Half"));
+    unheard.push(...logged.slice(from));
+    check("... which is no error of the plugin's", [told, unheard.length, cuts.length, asked.filter(a => a[0] === "Half" && a[1])], [[], 1, 0, []]);
+    begin(["Half"]); C.userNative({ run: () => "ran" }); define(); C.endUser("1");
+    check("one that runs takes its place", await says(helpers.Half.run().then(x => { throw Error(x); })), "ran");
+    begin(["Half"]);
+    check("the next one that can't doesn't", C.noUserNative(NO), "");
+    C.endUser("");
+    check("... and the one before answers", await helpers.Half.run(), "ran");
 }
 
 done();

@@ -68,3 +68,11 @@ export function missingPart(file, from) {
         }, all);
     };
 }
+/** The same for a module of Node's or Electron's: missingNode(file, "node:fs", why)("readFile"). why: core/user_plugins.h node_module(). */
+export function missingNode(file, from, why) {
+    const all = standInsOf(file), of = from.replace(/^node:/, "");
+    return name => {
+        const id = `${of} ${name}`, own = name === "default" ? of : `${of}.${name}`;
+        return all.get(id) ?? make({ file, id, name: own, text: why.replace(/"[^"]+"(?=, which Cinder doesn't have)/, own) }, all);
+    };
+}

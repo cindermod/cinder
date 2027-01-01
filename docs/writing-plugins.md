@@ -329,9 +329,11 @@ Use `cinder/native` (`js/cinder/native.js`) for plugin files, Open and Save dial
 Files live in `plugin-data/<file or folder of the plugin>`. Use plain filenames, with a limit of 10 MiB per file,
 50 MiB total and 500 files (`core/plugin_data.h`).
 
-Cinder maps `"electron"` to `js/cinder/electron.js`. Importing a Node module stops the plugin and explains what that
-module does (`node_module()` in `core/user_plugins.h`). A `native.ts` in `runtime/plugins` works the same way
-(`tools/plugin_syntax.mjs`).
+Cinder maps `"electron"` to `js/cinder/electron.js`, `"path"` to `js/cinder/nodePath.js` and `"util"` to
+`js/cinder/nodeUtil.js` (`kNodeHere` in `core/user_plugins.h`). Any other Node module, and any other name in these three,
+loads too. Its functions refuse when they are called and say what the module would do (`node_module()`, `core/stand_ins.h`).
+If `native.ts` itself can't run, the plugin does, and every function of `native.ts` answers with the reason.
+A `native.ts` in `runtime/plugins` only has `"electron"` (`tools/plugin_syntax.mjs`).
 
 Turn on **Development mode** in Cinder's settings to set up your editor. It is off by default. Cinder writes
 the types of everything a plugin can import to `plugin-types`, beside `userplugins`. It creates

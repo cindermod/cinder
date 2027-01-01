@@ -195,6 +195,15 @@ inline std::string node_module(std::string name) {
         if (first == n) return "This plugin uses Node's \"" + name + "\", which Cinder doesn't have.";
     return "";
 }
+// The modules of Node's and Electron's that Cinder has something for. What isn't in there, and every other of Node's, gets a
+// function that refuses with node_module()'s words when the plugin calls it (core/stand_ins.h).
+inline constexpr const char* kNodeHere[][2] = {{"electron", "cinder/electron"}, {"path", "cinder/nodePath"}, {"util", "cinder/nodeUtil"}};
+// "node:path" -> "cinder/nodePath", "" for one that Cinder has nothing for.
+inline std::string node_here(const std::string& name) {
+    const std::string plain = name.compare(0, 5, "node:") == 0 ? name.substr(5) : name;
+    for (const auto& [of, here] : kNodeHere) if (plain == of) return here;
+    return "";
+}
 // The folders of Vencord's source, and of its forks', that a plugin imports from ("@utils/misc"). What Cinder doesn't have of
 // them gets a stand-in (core/stand_ins.h), and the report says so (tools/plugin-report/facts.mjs reads this list).
 inline constexpr const char* kVencordFolders[] = {"api", "components", "debug", "equicord", "main", "shared", "utils", "vencord", "vesktop", "webpack",
@@ -358,7 +367,8 @@ inline constexpr size_t kMaxFiles = 4000, kMaxBytes = 64u << 20;
 
 // Reads the plugin's files once. They run from here and not from the disk again: what was hashed is
 // what runs.
-inline Plugin collect(const std::string& folder, const std::string& key, const Reader& read) {
+// native: with native.ts and what that imports.
+inline Plugin collect(const std::string& folder, const std::string& key, const Reader& read, bool native = true) {
     Plugin p{key, folder + "/" + key, {}, ""};
     std::vector<std::string> todo;
     std::map<std::string, std::string> found;   // read, and not in p.files yet
@@ -375,7 +385,7 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
     is_file(p.entry);
     // Vencord's name for the part that index.tsx reaches with VencordNative.pluginHelpers: nothing has to import it.
     // A native/index.ts folder is an ordinary import, not a second entry.
-    if (const std::string own = own_folder(folder, p.entry); !own.empty())
+    if (const std::string own = own_folder(folder, p.entry); native && !own.empty())
         for (const char* e : kEndings)
             if (const auto path = own + "/native" + e; is_file(path)) { p.native = path; break; }
     size_t bytes = 0;
@@ -400,6 +410,17 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
     }
     p.hash = sha256(all);
     return p;
+}
+
+// Of a plugin's files (wrong: path -> what is the matter with it) those with a mistake that it can't start without, or "": what
+// only native.ts imports keeps only native.ts from running. code: a file as the engine gets it, where no type is left that
+// names a file.
+inline std::string needs_wrong(const Plugin& p, const std::map<std::string, std::string>& wrong, const Reader& code) {
+    if (wrong.empty()) return "";
+    if (p.native.empty() || p.entry.size() <= p.key.size()) return wrong.begin()->second;
+    const Plugin without = collect(p.entry.substr(0, p.entry.size() - p.key.size() - 1), p.key, [&](const std::string& path, std::string& src) { return wrong.count(path) || code(path, src); }, false);
+    for (const auto& [path, why] : wrong) if (without.files.count(path)) return why;
+    return "";
 }
 
 // The lines around the place that an error names ("ui/Button.tsx, line 12: ..."), the line itself with a ">", or "".
@@ -745,7 +766,8 @@ inline std::vector<std::string> written_names(const Plugin& p) {
 
 // What the loader needs from Cinder (core/js.cpp; a stand-in in the test).
 struct Host {
-    // Runs the code. about: what describe() says of what it defined; problem: why it can't start, for the plugin's page.
+    // Runs the code. about: what describe() says of what it defined; problem: why it can't start, for the plugin's page. When it
+    // did start: why its native.ts can't.
     std::function<bool(const Plugin&, nlohmann::json& about, std::string& problem)> run;
     std::function<void(const std::string& name)> loaded;             // that plugin's code has run
     std::function<bool(const std::string& name)> on, has_switch;     // switched on; switched on or off by anybody
@@ -784,6 +806,7 @@ public:
         bool left_out = false;                   // after a crash, still on: it doesn't run before its switch was off once
         std::string crashed;                     // Discord crashed with it, and the user is told: "start" or "soon"
         std::string problem;                     // why its code didn't get to its end, for its page only: it can have names in it
+        std::string no_native;                   // the same for its native.ts, without which the rest of it runs
         bool gone = false;                       // its files are away, or newer ones run: it stays in the list, so the others keep their places
         bool go = false, live = false;           // step() runs it; without a question
         size_t old = kNone;                      // the same plugin with its files from before, which runs until this one does
@@ -1328,7 +1351,8 @@ public:
         const auto more = notes.find(u.files.key);
         std::string note = own_note(name, u);
         const auto lacks = asked.find(name);
-        for (const std::string* s : {more == notes.end() ? nullptr : &more->second, lacks == asked.end() || !u.problem.empty() ? nullptr : &lacks->second})
+        const std::string native = u.no_native.empty() ? "" : "Its native.ts can't run, so what needs it doesn't happen: " + u.no_native;
+        for (const std::string* s : {more == notes.end() ? nullptr : &more->second, native.empty() ? nullptr : &native, lacks == asked.end() || !u.problem.empty() ? nullptr : &lacks->second})
             if (s) note += (note.empty() ? "" : " ") + *s;
         return note;
     }
@@ -1740,6 +1764,7 @@ private:
         busy(u);
         u.problem.clear();
         const bool ok = host.run(u.files, about, u.problem) && about.is_array();
+        u.no_native = ok ? std::exchange(u.problem, "") : "";
         since = host.now ? host.now() : 0;
         if (u.old != kNone) {
             if (!ok) {   // those from before keep running

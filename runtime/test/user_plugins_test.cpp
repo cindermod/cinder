@@ -219,7 +219,7 @@ int main() {
     // ---- whole sessions, one after the other, on a made-up disk
     struct Machine {
         std::map<std::string, std::string> files{{"/u/a.js", "definePlugin({ name: \"A\" })"}};
-        std::set<std::string> cut, own;              // files that throw after what they define; Cinder's own plugins
+        std::set<std::string> cut, no_native, own;              // files that throw after what they define; Cinder's own plugins
         std::map<std::string, std::vector<std::string>> defines{{"a.js", {"A"}}, {"b.js", {"B"}}, {"two.js", {"T1", "T2"}}};
         std::string record;
         bool has_record = false, listed = true, ask = true, dead = false;
@@ -250,6 +250,7 @@ int main() {
                 may = p.replaces;
                 before = p.before;
                 if (cut.count(p.key)) problem = "index.tsx, line 12: x is not defined";
+                if (no_native.count(p.key)) problem = "This plugin wants to start programs. Cinder doesn't allow that.";
                 if (dead) return false;
                 about = json::array();
                 for (const std::string& n : defines[p.key]) about.push_back({{"name", n}, {"enabledByDefault", true}, {"off", "x"}, {"patches", n == "Web"}});
@@ -320,11 +321,12 @@ int main() {
 
     {
         Machine t;
-        t.files = {{"/u/web.tsx", "w"}, {"/u/broken.tsx", "b"}, {"/u/fine.js", "f"}};
-        t.defines = {{"web.tsx", {"Web"}}, {"fine.js", {"Fine"}}};
+        t.files = {{"/u/web.tsx", "w"}, {"/u/broken.tsx", "b"}, {"/u/fine.js", "f"}, {"/u/half.js", "h"}};
+        t.defines = {{"web.tsx", {"Web"}}, {"fine.js", {"Fine"}}, {"half.js", {"Half"}}};
         t.cut = {"broken.tsx"};
+        t.no_native = {"half.js"};
         t.start();
-        for (const char* k : {"web.tsx", "broken.tsx", "fine.js"}) t.say(k, true);
+        for (const char* k : {"web.tsx", "broken.tsx", "fine.js", "half.js"}) t.say(k, true);
         t.end(); t.start();
         check("one that can't start: its page says where and why", t.ran("broken.tsx") && t.l.page_note("broken.tsx") == "broken.tsx can't start: index.tsx, line 12: x is not defined");
         t.l.host.dev = [] { return true; };
@@ -334,7 +336,21 @@ int main() {
               lines_around(p, "index.tsx, line 5: x") == "\n   3  three\n   4  four\n> 5  five" && lines_around(p, "index.tsx, line 1: x").find("> 1  one") == 1);
         check("... and none where the place isn't known", lines_around(p, "x").empty() && lines_around(p, "other.ts, line 1: x").empty() && lines_around(p, "index.tsx, line 0: x").empty() && lines_around(p, "index.tsx, line 900: x").empty());
         check("one with patches for the web app: its page says so", t.l.page_note("Web").find("They do nothing") != std::string::npos);
+        check("one whose native.ts can't run has started, and says what is missing", t.ran("half.js") && t.l.page_note("Half") == "Its native.ts can't run, so what needs it doesn't happen: This plugin wants to start programs. Cinder doesn't allow that.");
         check("any other: nothing", t.l.page_note("Fine").empty() && t.l.page_note("None").empty());
+        {   // its native.ts can't run, and the rest does
+            const Plugin p = collect("/u", "w/index.tsx", [](const std::string& path, std::string& s) {
+                static const std::map<std::string, std::string> f{{"/u/w/index.tsx", "import type { A } from './native'; import './a'"}, {"/u/w/a.ts", ""}, {"/u/w/native.ts", "import './b'; import './a'"}, {"/u/w/b.ts", ""}};
+                const auto it = f.find(path);
+                return it != f.end() && (s = it->second, true);
+            });
+            auto code = [&](const std::string& path, std::string& s) { s = path == "/u/w/index.tsx" ? "import './a'" : ""; return p.files.count(path) > 0; };
+            check("a file with a mistake that only native.ts imports", p.files.size() == 4 && !p.native.empty() && needs_wrong(p, {{"/u/w/b.ts", "b"}, {"/u/w/native.ts", "n"}}, code).empty());
+            check("... one that index.tsx imports too", needs_wrong(p, {{"/u/w/a.ts", "a"}, {"/u/w/b.ts", "b"}}, code) == "a" && needs_wrong(p, {{"/u/w/index.tsx", "i"}}, code) == "i");
+            check("... none, and a plugin without a native.ts", needs_wrong(p, {}, code).empty() && needs_wrong(collect("/u", "a.ts", [](const std::string&, std::string&) { return true; }), {{"/u/b.ts", "b"}}, code) == "b");
+            const Plugin later = moved(p, "/u", 3);
+            check("... and a later version of it", needs_wrong(later, {{later.native, "n"}}, [&](const std::string& path, std::string& s) { s = path == later.entry ? "import './a'" : ""; return later.files.count(path) > 0; }).empty());
+        }
         {   // what it asked for while it ran and Cinder doesn't have
             auto& l = t.l;
             check("one that asks for a part that Cinder doesn't have", l.asked_for("Fine", "ColorPicker", false) && l.page_note("Fine") == "While it ran, it asked for ColorPicker, which Cinder doesn't have. Nothing happened there.");

@@ -154,7 +154,7 @@ const loader = body("JSModuleDef* module_loader("), run = body("userplugins::Hos
 check("an import is looked up in the allowed files, never on the disk", [loader.includes("g_user_files.find("), /read_file|upath/.test(loader)], [true, false]);
 // g_user_files gets a plugin's files in one place, translated from what was checked (p.files), and only what comes from there runs.
 const taken = body("bool take_user_files(");
-check("the code that runs is the code that was checked, under its number", [run.includes("if (!take_user_files(p, problem)) return false;"), run.includes("eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting)"),
+check("the code that runs is the code that was checked, under its number", [run.includes("if (!take_user_files(p, problem, native)) return false;"), run.includes("eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting)"),
     taken.includes("for (const auto& [path, src] : p.files) {"), taken.includes("ahead->second.first == src"), /read_file|upath/.test(taken),
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),

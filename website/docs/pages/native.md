@@ -40,6 +40,17 @@ export default definePlugin({
 - It can't start programs, read other files or read the clipboard. An unsupported operation can fail when the plugin loads or later when it tries to use that operation.
 - Your plugin's own files are in `plugin-data`, beside the `userplugins` folder. They stay when the plugin is removed.
 
+### Node's modules in native.ts {since: 1.2.0}
+
+Many of Vencord's plugins import `fs`, `child_process` and other modules of Node in `native.ts`. Cinder has none of them, but the plugin loads, and only what uses them is refused:
+
+- `import { readFile } from "fs/promises"` is fine. Calling `readFile` throws an error that says what the plugin wanted, for example "This plugin wants to start programs. Cinder doesn't allow that." Functions of `native.ts` that don't need it run as usual.
+- `path` has the functions for the text of a path, such as `join` and `basename`. `util` has `promisify`. `electron` has [a few functions](/docs-imports#cinder-electron).
+- If `native.ts` can't run at all, the rest of the plugin still does. That happens when it has a mistake, needs a library that isn't there, or uses one of Node's functions while it loads. All its functions then answer with an error that says why. The plugin's page says it as well.
+- When you change a plugin whose `native.ts` ran before, and the new one can't, the version from before keeps running.
+
+Before version 1.2.0, such an import keeps the whole plugin from loading.
+
 ## Native C++
 
 Some plugins that come with Cinder are partly written in C++. The rest of this page explains when that makes sense, who can do it and how it works.

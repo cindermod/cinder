@@ -61,7 +61,7 @@
         "@utils": "Logger Queue clipboard constants css discord guards lazy lazyReact margins mergeDefaults misc modal onlyOnce react text types web",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native offNotice page rest safeMode standin stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
+        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native nodePath nodeUtil offNotice page rest safeMode standin stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -147,7 +147,7 @@
         return [];
     }
     function askedFor(it, failed = "") {   // failed: the plugin whose start this ended
-        if (!fromUser.size || loadingUser(it)) return;   // (what stops a file from loading is said there)
+        if (!it.name || !fromUser.size || loadingUser(it)) return;   // (what stops a file from loading is said there)
         for (const name of failed ? [failed] : askersOf(it)) {
             const p = byName.get(name);
             if (!p || !fromUser.has(name) || !p.started && !busy.has(name)) continue;
@@ -532,6 +532,14 @@
     // the arguments and answer with a promise. It is ordinary plugin code; what it can do more is "cinder/native".
     const nativeSides = new Map();   // plugin -> the exports
     let nativeOfFile = null;         // those of the file that is being loaded: index.tsx may ask for them before its definePlugin
+    const brokenNatives = new WeakSet();
+    // native.ts couldn't be loaded: whatever index.tsx calls of it says why.
+    function brokenNative(why) {
+        const text = `Its native.ts can't run: ${why}`, file = loadingFile?.main;
+        const side = new Proxy({}, { get: (_, name) => typeof name === "string" && name !== "then" ? async () => { throw refusal({ name: "", file, text }); } : undefined });
+        brokenNatives.add(side);
+        return side;
+    }
     let nativeLoad = 0;
     let declaredNative = new Set();
     function sideFor(plugin, load) {
@@ -3426,6 +3434,12 @@
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
         userNative(exports) { nativeOfFile = exports; },
+        // why: what keeps native.ts from running. Nothing: the version before has one that runs, and stays.
+        noUserNative(why) {
+            if ([...olds].some(name => nativeSides.has(name) && !brokenNatives.has(nativeSides.get(name)))) return "";
+            nativeOfFile = brokenNative(why);
+            return "1";
+        },
         // The names in Cinder's modules, for the imports of a user's plugin (core/stand_ins.h): __cinder.modulesHave is given the
         // modules, moduleNames() says what they have. (also what is undefined now: it can be something later, like a notice)
         modulesHave(modules) { moduleNames = Object.fromEntries(Object.entries(modules).map(([id, m]) => [id, Object.keys(m)])); },

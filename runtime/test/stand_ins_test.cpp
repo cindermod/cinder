@@ -89,6 +89,18 @@ int main() {
         check("a file that changed", s.module("/u/a/index.js", "@utils/misc", true, "p").find("as z,") != std::string::npos);
     }
 
+    // ---- Node's and Electron's modules, in a native.ts
+    check("Cinder's for path, util and electron", userplugins::node_here("path") == "cinder/nodePath" && userplugins::node_here("node:util") == "cinder/nodeUtil" && userplugins::node_here("electron") == "cinder/electron" &&
+        userplugins::node_here("fs").empty() && userplugins::node_here("path/posix").empty() && userplugins::node_here("node:electron2").empty() && userplugins::node_here("").empty());
+    const char* ours = R"({"cinder/nodePath": ["default", "join"], "cinder/electron": ["shell"], "cinder/nodeUtil": ["promisify", "default"]})";
+    got = text("import { readFile } from \"node:fs/promises\"; import * as fs from \"fs\"; fs.existsSync(\"a\");", "fs", false, ours);
+    check("one that isn't there", got == "import { missingNode } from \"cinder/standin\"; const part = missingNode(\"user plugin 1 of 1\", \"fs\", \"This plugin wants to read and write any file on this computer. Cinder doesn't allow that. A plugin can keep files of its own with \\\"cinder/native\\\".\"), p0 = part(\"existsSync\"); export { p0 as existsSync, };", got);
+    got = text("import path, { join, matchesGlob } from \"node:path\";", "node:path", true, ours);
+    check("one that Cinder has, with a name that it doesn't", got == "import { missingNode } from \"cinder/standin\"; export * from \"cinder/nodePath\"; export { default } from \"cinder/nodePath\"; const part = missingNode(\"user plugin 1 of 1\", \"node:path\", \"This plugin uses Node's \\\"path\\\", which Cinder doesn't have.\"), p0 = part(\"matchesGlob\"); export { p0 as matchesGlob, };", got);
+    check("... and only names that it has", text("import path, { join } from \"path\"; import { shell } from \"electron\";", "path", true, ours).empty() && text("import { shell } from \"electron\";", "electron", true, ours).empty());
+    got = text("import { safeStorage } from \"electron\";", "electron", true, ours);
+    check("another part of Electron", got.find("\"This plugin uses Electron's \\\"electron\\\", which Cinder doesn't have.\"") != std::string::npos && got.find("p0 as safeStorage") != std::string::npos, got);
+
     // ---- files made to take long, or much room
     std::string many = "import { ", stars, comments, braces, dynamic, opens = "import * as x from \"@utils/misc\";";
     for (int i = 0; i < 100000; i++) many += "n" + std::to_string(i) + ", ";

@@ -57,7 +57,19 @@ says("its own code under Vencord's name for it", `import { go } from "@plugins/m
 says("... which isn't there", `import { go } from "@plugins/made/gone"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { go(); } });`, ["stops", "!plugin made/gone"]);
 says("a library", `import { gif } from "made-up-gif"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { gif(); } });`, ["stops", "!library made-up-gif"]);
 says("... that is there", `import { gif } from "made-up-gif"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: gif() }) }] });`, ["clear"], { files: { "made-up-gif.js": "export const gif = () => 1" } });
-says("Node's modules, in native.ts", `start() {}`, ["stops", "!node fs"], { files: { "native.ts": `import { readFile } from "node:fs"; export const a = () => readFile("x");` } });
+says("Node's modules, in native.ts", `start() {}`, ["nothing", "node fs"], { files: { "native.ts": `import { readFile } from "node:fs"; export const a = () => readFile("x");` } });
+{
+    const uses = name => `const Native = VencordNative.pluginHelpers.Made as any; export default definePlugin({ name: "Made", authors: [], onMessageClick() { Native.${name}(); } });`.replace(/^/, 'import definePlugin from "@utils/types"; ');
+    const files = { "native.ts": `import { execFile } from "child_process"; import { promisify } from "util"; import { join } from "node:path"; import { shell, screen } from "electron"; const run = promisify(execFile);
+        export const start = () => run("x"); export async function get() { return (await fetch(join("a", "b"))).text(); } export const open = () => shell.openPath("/"); export const size = () => screen.a;` };
+    says("a function of it that needs one of Node's", uses("start"), ["nothing", "node child_process electron"], { files });
+    says("... and one that doesn't", uses("get"), ["some", "node child_process electron"], { files });
+    says("... a part of Electron that Cinder doesn't allow", uses("open"), ["nothing", "node child_process electron"], { files });
+    says("... and one that it doesn't know", uses("size"), ["nothing", "node child_process electron"], { files });
+    says("a native.ts that ends at its top", uses("get"), ["nothing", "node os"], { files: { "native.ts": `import { homedir } from "os"; const HOME = homedir(); export async function get() { return fetch("x"); }` } });
+    says("... with a library that isn't there", uses("get"), ["nothing", "library made-up-gif"], { files: { "native.ts": `import { a } from "made-up-gif"; export async function get() { return a(); }` } });
+    says("one of them in index.tsx, at its start", `import { homedir } from "os"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { homedir(); } });`, ["stops", "!node os"]);
+}
 says("a file that isn't there", `import { a } from "./b/c"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { a(); } });`, ["stops", "!file ./b/c"]);
 says("a style sheet stops nothing", `import "./style.css"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", patches: [{}] });`, ["nothing", "patches +1", "style ./style.css"]);
 says("types alone stop nothing", `import type { A } from "@api/Nowhere"; import { type B } from "./gone"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: (a: A, b: B) => ({ content: "hi" }) }] });`, ["clear"]);

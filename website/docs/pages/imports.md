@@ -503,7 +503,17 @@ For a plugin's [native.ts](/docs-native#native-ts), instead of the modules of No
 What `native.ts` gets for `import { shell } from "electron"`: `clipboard.writeText`, `shell.openExternal` and `net.fetch`.
 
 - `clipboard`, `shell`, `net`: only have those functions.
-- `dialog`, `app`, `session`, `webContents`, `BrowserWindow`, `ipcMain`, `nativeImage`, `desktopCapturer`: using one gives an error that says what isn't allowed.
+- `dialog`, `app`, `session`, `webContents`, `BrowserWindow`, `ipcMain`, `nativeImage`, `desktopCapturer`: using one gives an error that says what isn't allowed. From version 1.2.0, `webFrameMain`, `powerMonitor` and `utilityProcess` as well.
+
+## `cinder/nodePath` {since: 1.2.0}
+
+What `native.ts` gets for `import path from "path"`: `join`, `resolve`, `normalize`, `relative`, `isAbsolute`, `basename`, `dirname`, `extname`, `parse`, `format`, `sep`, `delimiter`, `posix` and `win32`. They only work on the text of a path and never look at your disk. `resolve` needs a whole path among the ones you give it, because there is no folder that a plugin runs in.
+
+## `cinder/nodeUtil` {since: 1.2.0}
+
+What `native.ts` gets for `import { promisify } from "util"`.
+
+- `promisify(fn)`: makes a function that gives a promise out of one that ends with a callback.
 
 ## `cinder/canvas` {on: Windows and Linux}
 

@@ -1491,9 +1491,10 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     if (std::string text; b.rfind("user:", 0) == 0 && out.rfind("user:", 0) != 0 && (out == n || !source_of(out, text))) {
         const std::string own = g_user_modules.own_folder(b.substr(5));
         const std::string file = userplugins::library(own, n, [](const std::string& f) { return g_user_files.count(f) > 0; });
-        if (file.empty() && n == "electron") out = "js/cinder/electron.js";
-        else if (file.empty() && userplugins::style_sheet(n)) out = kStyleSheet;
-        else if (std::string part = file.empty() ? stand_in(false) : ""; !part.empty()) out = part;
+        const std::string node = file.empty() ? userplugins::node_here(n) : "";
+        if (file.empty() && userplugins::style_sheet(n)) out = kStyleSheet;
+        else if (std::string part = file.empty() ? stand_in(!node.empty()) : ""; !part.empty()) out = part;
+        else if (!node.empty()) out = "js/" + node + ".js";
         else if (file.empty()) {
             if (out != n) JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
             else JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str());
@@ -1751,11 +1752,12 @@ std::unique_ptr<translate::Translator> new_translator() {
 // Files translated ahead of their plugin's turn (translate_ahead), by path: the source and what came of it.
 std::map<std::string, std::pair<std::string, translate::Result>> g_translated;
 // The plugin's files into g_user_files. Only what the user allowed gets here (userplugins::Loader).
-bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
+// native: what is the matter with native.ts, or with a file that only it imports. The rest of the plugin runs without it.
+bool take_user_files(const userplugins::Plugin& p, std::string& problem, std::string& native) {
     std::unique_ptr<translate::Translator> own;
     if (!g_translator) own = new_translator();
     translate::Translator& t = own ? *own : *g_translator;
-    std::map<std::string, std::string> files;
+    std::map<std::string, std::string> files, wrong;
     if (p.entry.find('\x01') != std::string::npos) g_user_modules.later(p.entry, p.number);
     for (const auto& [path, src] : p.files) {
         if (g_user_files.count(path)) continue;   // another plugin's too
@@ -1764,10 +1766,18 @@ bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
         translate::Result r = ahead != g_translated.end() && ahead->second.first == src ? std::move(ahead->second.second) : t.file(src, path);
         const std::string name = g_user_modules.name(path);
         if (r.ok) { files.emplace(path, std::move(r.code)); continue; }
-        problem = g_user_modules.readable(name) + (r.line ? ", line " + std::to_string(r.line) : "") + ": " + r.error;
+        wrong[path] = g_user_modules.readable(name) + (r.line ? ", line " + std::to_string(r.line) : "") + ": " + r.error;
         vp_log("js: %s can't be translated, line %d", name.c_str(), r.line);   // (what is wrong can quote the code)
-        return false;
+        if (p.native.empty()) break;
     }
+    problem = userplugins::needs_wrong(p, wrong, [&](const std::string& path, std::string& src) {
+        const auto it = files.find(path), was = g_user_files.find(path);
+        if (it == files.end() && was == g_user_files.end()) return false;
+        src = it != files.end() ? it->second : was->second;
+        return true;
+    });
+    if (!problem.empty()) return false;
+    if (!wrong.empty()) native = wrong.begin()->second;
     g_user_files.merge(files);
     return true;
 }
@@ -1796,7 +1806,8 @@ void user_plugins_work() {
 userplugins::Host user_plugin_host() {
     userplugins::Host h;
     h.run = [](const userplugins::Plugin& p, json& about, std::string& problem) {
-        if (!take_user_files(p, problem)) return false;
+        std::string native;   // why native.ts can't run
+        if (!take_user_files(p, problem, native)) return false;
         JsScope one(3000);
         learn_modules(p);
         // A module may read its helpers before definePlugin. Identify the literal names it declares.
@@ -1810,8 +1821,12 @@ userplugins::Host user_plugin_host() {
                                    declared.dump(-1, ' ', false, json::error_handler_t::replace), g_user_modules.name(p.entry)});
         // native.ts first, so that index.tsx finds its functions.
         const std::string start = p.native.substr(0, p.native.rfind('/') + 1) + "\x02start";
-        bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
-        bool waiting = false;
+        if (!p.native.empty() && native.empty() && !eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &native) && native.empty())
+            native = "it stopped with an error";
+        // Without it the rest of the plugin runs, and its functions say why they don't. A version whose native.ts did run is not
+        // given up for one whose doesn't.
+        bool ok = native.empty() || call_cinder("noUserNative", {native}) != "", waiting = false;
+        if (!ok) problem = native;
         ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting);
         about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : "", waiting ? "1" : ""})), nullptr, false);
         // endUser discarded a pending load with no definitions, keeping any previously loaded version.
@@ -1819,6 +1834,7 @@ userplugins::Host user_plugin_host() {
             problem = "a top-level await is still pending before definePlugin. Call definePlugin first and wait in start().";
             return false;
         }
+        if (ok) problem = native;
         return ok;
     };
     h.loaded = [](const std::string& name) {

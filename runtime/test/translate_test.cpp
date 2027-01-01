@@ -85,10 +85,12 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
             out = f.empty() && userplugins::style_sheet(n) ? "js/cinder/styleSheet.js" : modules.name(f.empty() ? p : f);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
     } else out = n;
-    if (std::string text; b.rfind("user:", 0) == 0 && out == n && n == "electron" && userplugins::library(modules.own_folder(b.substr(5)), n, [](const std::string& x) { return user_files.count(x) > 0; }).empty()) out = "js/cinder/electron.js";
-    else if (b.rfind("user:", 0) == 0 && out == n) {
+    if (b.rfind("user:", 0) == 0 && out == n) {
         const std::string own = modules.own_folder(b.substr(5)), f = userplugins::library(own, n, [](const std::string& x) { return user_files.count(x) > 0; });
-        if (std::string part = f.empty() && !userplugins::style_sheet(n) ? stand_in(b, n, false) : ""; !part.empty()) {
+        const std::string node = userplugins::node_here(n);
+        std::string part = f.empty() && !userplugins::style_sheet(n) ? stand_in(b, n, !node.empty()) : "";
+        if (part.empty() && f.empty() && !node.empty()) part = cinders(node);
+        if (!part.empty()) {
             out = part;
             char* r = (char*)js_malloc(ctx, out.size() + 1);
             memcpy(r, out.c_str(), out.size() + 1);

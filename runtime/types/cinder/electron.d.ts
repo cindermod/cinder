@@ -21,3 +21,9 @@ export const ipcMain: Record<string, never>;
 export const nativeImage: Record<string, never>;
 /** @deprecated Cinder doesn't allow it. */
 export const desktopCapturer: Record<string, never>;
+/** @deprecated Cinder doesn't allow it. */
+export const webFrameMain: Record<string, never>;
+/** @deprecated Cinder doesn't allow it. */
+export const powerMonitor: Record<string, never>;
+/** @deprecated Cinder doesn't allow it. */
+export const utilityProcess: Record<string, never>;

@@ -16,6 +16,10 @@
         "paths": {
             "cinder/*": ["../plugin-types/cinder/*"],
             "electron": ["../plugin-types/cinder/electron"],
+            "path": ["../plugin-types/cinder/nodePath"],
+            "node:path": ["../plugin-types/cinder/nodePath"],
+            "util": ["../plugin-types/cinder/nodeUtil"],
+            "node:util": ["../plugin-types/cinder/nodeUtil"],
             "@api/*": ["../plugin-types/@api/*"],
             "@components/*": ["../plugin-types/@components/*"],
             "@shared/*": ["../plugin-types/@shared/*"],

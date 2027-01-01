@@ -67,9 +67,11 @@ export async function facts(root) {
     // What gets a stand-in, and what of one does nothing instead of refusing.
     const folders = [...(header.match(/kVencordFolders\[\] = \{([^}]*)\}/)?.[1] ?? "").matchAll(/"(\w+)"/g)].map(m => m[1]);
     const silent = [...(readFileSync(join(js, "cinder/standin.js"), "utf8").match(/^const QUIET = new Set\(\[([^\]]*)\]/m)?.[1] ?? "").matchAll(/"(\w+)"/g)].map(m => m[1]);
+    const here = Object.fromEntries([...(header.match(/kNodeHere\[\]\[2\] = \{(.*)\};/)?.[1] ?? "").matchAll(/\{"([^"]+)", "([^"]+)"\}/g)].map(m => [m[1], m[2]]));
+    if (!here.path) throw new Error("plugin-report: could not read kNodeHere in core/user_plugins.h");
     if (folders.length < 10 || silent.length < 4) throw new Error("plugin-report: could not read kVencordFolders or QUIET");
     return {
-        modules, node, folders, silent, page, does: known.does, answers: known.answers, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
+        modules, node, here, folders, silent, page, does: known.does, answers: known.answers, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
         empty: JSON.parse(run("JSON.stringify(Object.entries(__modules).flatMap(([id, m]) => Object.keys(m).filter(k => m[k] === undefined).map(k => id + '/' + k)))")),
         features: Object.fromEntries(Object.entries(table(core, "FEATURES")).map(([id, f]) => [id, f.what[0].toLowerCase() + f.what.slice(1)])),
         fields: table(core, "FIELD_FEATURES"), menus: table(core, "MENU_FEATURES"),

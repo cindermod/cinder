@@ -418,8 +418,8 @@ export function reader(given) {
             let to;
             const plain = spec.replace(/\.js$/, "");
             if (!isRelative(spec) && Object.hasOwn(members, plain)) to = { api: plain };
-            else if (spec === "electron") to = { api: "cinder/electron" };
             else if (ownFile(from, spec, own, has)) to = { file: ownFile(from, spec, own, has) };
+            else if (Object.hasOwn(facts.here, spec.replace(/^node:/, ""))) to = { api: facts.here[spec.replace(/^node:/, "")], node: spec.replace(/^node:/, "") };
             to ??= { miss: /\.(css|scss|sass|less|styl)(\?.*)?$/i.test(spec) || /[?&]managed\b/.test(spec) ? "style"
                 : isRelative(spec) || spec.startsWith("file:") ? "file"
                 : spec === "~plugins" || /^@\w*plugins\//.test(spec) && folders.has(spec.slice(1).split("/")[0]) ? "plugin"
@@ -431,18 +431,24 @@ export function reader(given) {
         const shownSpec = (kind, spec) => kind === "file" ? spec.replace(/^file:\/\//, "").replace(/\?.*$/, "") : kind === "node" ? spec.replace(/^node:/, "") : kind === "plugin" ? spec.split("/").slice(1).join("/") || "" : spec.replace(/\?.*$/, "");
 
         // Every file that is loaded with the entry, and what is missing for that.
-        const loaded = new Set(), todo = [native, entry].filter(has);
+        const loaded = new Set(), todo = [entry].filter(has);
         let unread = !has(entry);
-        const soft = new Set(["module", "export", "plugin", "style"]);   // (these load all the same)
+        const soft = new Set(["module", "export", "plugin", "node", "style"]);   // (these load all the same)
+        // What only native.ts needs keeps only that from running: then every function of it is refused.
+        let inNative = false, nativeStops = false;
+        const fatal = (kind, name) => { if (inNative) nativeStops = true; miss(kind, name, !inNative); };
         const absent = (from, spec, names, stops) => {
             const to = target(from, spec);
             if (to.file) { if (stops && !loaded.has(to.file)) todo.push(to.file); return; }
-            if (to.miss) return miss(to.miss, shownSpec(to.miss, spec), stops && !soft.has(to.miss));
-            for (const name of names) if (name !== "*" && !members[to.api].has(name) && !facts.empty.includes(to.api + "/" + name)) miss("export", name === "default" ? to.api : name, stops && !soft.has("export"));
+            if (to.miss) return (stops && !soft.has(to.miss) ? fatal : miss)(to.miss, shownSpec(to.miss, spec));
+            for (const name of names) if (name !== "*" && !members[to.api].has(name) && !facts.empty.includes(to.api + "/" + name)) miss(to.node ? "node" : "export", to.node ?? (name === "default" ? to.api : name));
         };
-        while (todo.length) {
+        const ofNative = new Set();
+        while (todo.length || !inNative && has(native)) {
+            if (!todo.length) { inNative = true; todo.push(native); }
             const path = todo.pop();
             if (loaded.has(path)) continue;
+            if (inNative) ofNative.add(path);
             loaded.add(path);
             const f = files[path];
             if (!f) { unread = true; continue; }
@@ -489,8 +495,8 @@ export function reader(given) {
             for (const [spec, names] of files[path]?.imports ?? []) {
                 if (!Object.hasOwn(names, name)) continue;
                 const to = target(path, spec), what = names[name] === "*" ? member : names[name];
-                if (to.api) return what && !members[to.api].has(what) && !facts.empty.includes(`${to.api}/${what}`) ? `export:${what === "default" ? to.api : what}` : "";
-                return ["module", "plugin"].includes(to.miss) ? `${to.miss}:${shownSpec(to.miss, spec)}` : "";
+                if (to.api) return what && !members[to.api].has(what) && !facts.empty.includes(`${to.api}/${what}`) ? to.node ? `node:${to.node}` : `export:${what === "default" ? to.api : what}` : "";
+                return ["module", "plugin", "node"].includes(to.miss) ? `${to.miss}:${shownSpec(to.miss, spec)}` : "";
             }
             return "";
         }
@@ -541,6 +547,7 @@ export function reader(given) {
                         continue;
                     }
                     if (to.unit.s) continue;   // (settings: what their own buttons do is no use of the plugin's)
+                    if (member && to.unit.a?.includes("native:")) { see("native:" + member); continue; }
                     const store = to.unit.a?.length === 1 && /^find:findStore\w*:(\w+)$/.exec(to.unit.a[0])?.[1];
                     if (store && lookup(store)) { if (member) see("api", lookup(store), store, member); continue; }
                     go(to.path, null, to.unit);
@@ -586,8 +593,21 @@ export function reader(given) {
             }
             return { ends, late };
         }
-        const stop = all => { for (const text of all) { const at = text.indexOf(":"); miss(text.slice(0, at), text.slice(at + 1), true); } };
-        for (const path of loaded) for (const u of files[path]?.units ?? []) if (!u.f && u.p === undefined) stop(straight(path, null, u, false).ends);
+        const stop = all => { for (const text of all) { const at = text.indexOf(":"); fatal(text.slice(0, at), text.slice(at + 1)); } };
+        for (const path of loaded) if (inNative = ofNative.has(path), true) for (const u of files[path]?.units ?? []) if (!u.f && u.p === undefined) stop(straight(path, null, u, false).ends);
+
+        inNative = false;
+        // Whether a function of native.ts needs something that isn't there.
+        const nativeLacks = name => {
+            if (nativeStops) return true;
+            const to = name && exported(native, name);
+            let gone = false;
+            if (to?.unit) reach(to.path, null, to.unit, (text, id, what, member) => {
+                if (text === "api") gone ||= what !== "*" && !members[id].has(what) || !!member && !!inside(id, what) && !inside(id, what).has(member);
+                else gone ||= text === "gone:" || /^(page|constant):/.test(text);
+            });
+            return gone;
+        };
 
         // The ways in: what makes the plugin do something. strong: it changes something by itself.
         const ways = [];
@@ -618,7 +638,7 @@ export function reader(given) {
         }
         if (patches) miss("patches", "");
         // Code outside of definePlugin does something too: the statements that declare nothing.
-        for (const path of loaded) for (const u of files[path]?.units ?? []) if (!u.n.length && !u.f && u.p === undefined && (u.d || u.a)) way(path, null, u, [], false, "top");
+        for (const path of loaded) if (!ofNative.has(path)) for (const u of files[path]?.units ?? []) if (!u.n.length && !u.f && u.p === undefined && (u.d || u.a)) way(path, null, u, [], false, "top");
         const subscribed = new Set();
         for (const path of loaded) for (const u of [...files[path]?.units ?? [], ...(files[path]?.plugins ?? []).flatMap(p => Object.values(p.fields))])
             for (const text of [...u.d ?? [], ...u.a ?? []]) if (text.startsWith("sub:")) subscribed.add(text.slice(4));
@@ -651,7 +671,7 @@ export function reader(given) {
                 }
                 const [kind, rest = ""] = [text.split(":", 1)[0], text.slice(text.indexOf(":") + 1)];
                 if (kind === "open") effect("links");
-                else if (kind === "native") { if (native) does = true; }
+                else if (kind === "native") { if (native && nativeLacks(rest)) lacking = true; else if (native) does = true; }
                 else if (kind === "send") does = true;
                 else if (kind === "reply") { if (w.features.includes("commands")) answers = true; }
                 else if (kind === "switch") switches = true;

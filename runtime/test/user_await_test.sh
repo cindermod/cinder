@@ -12,4 +12,4 @@ sh -c "$link \"\$1\" -o \"\$2\"" link "$dir/test.o" "$dir/user_await_test"
 unset CINDER_TARGET
 "$dir/user_await_test" "$dir" > "$dir/result.log" || { cat "$dir/result.log"; exit 1; }
 cat "$dir/result.log"
-grep -Fxq '11/11 checks passed, user plugin await' "$dir/result.log" || { echo 'Missing final await check'; exit 1; }
+grep -Fxq '19/19 checks passed, user plugin await' "$dir/result.log" || { echo 'Missing final await check'; exit 1; }
