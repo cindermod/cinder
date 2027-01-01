@@ -31,12 +31,14 @@ bool cinder_setting_bool(const char* plugin, const char* key, bool def) {
 }
 void* inline_image_make(const uint8_t*, int, int) { return nullptr; }
 void inline_image_free(void*) {}
+static std::string g_order;
+void inline_images_wait() { g_order += "wait "; }
 uint64_t painting_view(const void*) { return 7; }
 bool modal_redraw_view(uint64_t) { return true; }
 namespace plat {
 bool app_focused() { return g_focused; }
 bool reduced_motion() { return false; }
-void start_thread(size_t, std::function<void()>) {}
+void start_thread(size_t, std::function<void()> fn) { fn(); }
 }
 std::shared_ptr<PageSource> page_source_gif(const std::shared_ptr<const std::string>&, GifHost host, std::function<void(const std::string&)>, std::string&) {
     g_host = std::move(host);
@@ -70,6 +72,10 @@ int main() {
     CHECK(g_host.may_move());
     g_focused = false;
     CHECK(!g_host.may_move());
+    // Its first picture is made only once it is known whether pictures can be drawn: a theme that is on is read before that.
+    g_order.clear();
+    g_host.start([] { g_order += "first"; });
+    CHECK(g_order == "wait first");
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

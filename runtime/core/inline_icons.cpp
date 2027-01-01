@@ -45,6 +45,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -485,9 +486,30 @@ void follow_theme() {
         if (!g_slots[i]->theme.empty() && themes_colour(g_slots[i]->theme, &rgba)) slot_colour(*g_slots[i], rgba);
     }
 }
+
+// Whether g_paint_image is settled. Never destroyed: a thread can still wait when Discord ends.
+struct Settled {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool yes = false;
+};
+Settled& settled() { static Settled& s = *new Settled; return s; }
 }  // namespace
 
+void inline_images_wait() {
+    Settled& s = settled();
+    std::unique_lock<std::mutex> lk(s.mu);
+    s.cv.wait_for(lk, std::chrono::seconds(30), [&] { return s.yes; });
+}
+
 bool inline_icons_init(uint8_t* exe) {
+    struct Done {        // however this ends
+        ~Done() {
+            Settled& s = settled();
+            { std::lock_guard<std::mutex> lk(s.mu); s.yes = true; }
+            s.cv.notify_all();
+        }
+    } done;
     uint8_t* p = cinder_symbol_opt("paint_svg");
 #ifdef _WIN32
     int64_t rs = cinder_field("text_run_size", 0x20);

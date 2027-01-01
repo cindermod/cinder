@@ -33,7 +33,9 @@ std::shared_ptr<PageSource> page_source_gif(const std::shared_ptr<const std::str
     host.free = &inline_image_free;
     host.may_move = &may_move;
     host.redraw = &modal_redraw_view;
-    host.start = [](std::function<void()> fn) { plat::start_thread(1 << 20, std::move(fn)); };
+    host.start = [](std::function<void()> fn) {
+        plat::start_thread(1 << 20, [fn = std::move(fn)] { inline_images_wait(); fn(); });      // (as in ui/page_picture.cpp)
+    };
     host.view = &painting_view;
     // Every frame is a picture of its own: where Phoenix can't be told that one is gone, each would stay in the graphics memory.
     // (ui_app_notify without a look at its first bytes: on Linux ui/modal.cpp has hooked it by then. It checked them before, and
