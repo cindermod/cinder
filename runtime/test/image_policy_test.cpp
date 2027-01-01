@@ -228,6 +228,7 @@ int main() {
     fetch.finish(false, 503, now + 2s);
     assert(!fetch.loading);
     assert(!fetch.begin(false, now + 31s));
+    assert(!fetch.may_begin(now + 31s) && fetch.may_begin(now + 32s));
     assert(fetch.begin(false, now + 32s));  // hits did not extend the cooldown
     assert(!fetch.begin(false, now + 32s));
     fetch.finish(true, 200, now + 33s);

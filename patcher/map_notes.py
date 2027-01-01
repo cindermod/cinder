@@ -136,7 +136,7 @@ TOP = {
     "fields": "struct offsets and sizes the runtime reads (vp-symbols.json fields)",
     "missing": "optional symbols the scan did not find on this build; what needs them stays off "
                "(a symbol in none of symbols, missing and not_in_this_build wasn't looked for)",
-    "not_in_this_build": "symbols the scan did not find either, but Cinder doesn't need them on this build, and why",
+    "not_in_this_build": "what the scan did not find either, but Cinder works without it on this build, and why",
     "made": "when the map was made (seconds since 1970): a client never takes an older map over a newer one",
     "checks": "who checked this map, and how",
     "signature": "Ed25519 over the map without this key; null until signed",
@@ -203,6 +203,8 @@ INSTEAD = {("win", "x64"): {
 HELPER = "only helps the scanner check other functions, Cinder itself never uses it"
 GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as many as it has
 FEWER = "this build has fewer of these places, and Cinder uses every one it has"
+# cinder_symbols.LINUX_EXTRA_FIELDS: what a map without one says.
+EXTRAS = {"render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank"}
 MAX_REASON = 200
 
 
@@ -215,7 +217,9 @@ def _has(m, name):
 
 def reason(name, m):
     """Why Cinder doesn't need the symbol `name`, which isn't in the map m, in one sentence; None when it is
-    really missing. It goes only by what is in m."""
+    really missing. It goes only by what is in m. Also for the fields Cinder can do without (EXTRAS): what is off."""
+    if name in EXTRAS and m["discord"]["platform"] == "linux":
+        return None if name in m["fields"] else EXTRAS[name]
     if name in m["symbols"] or name in (m.get("removed") or ()):          # removed: wrong, so it is missed
         return None
     system = (m["discord"]["platform"], m["discord"]["arch"])
@@ -247,6 +251,12 @@ def explain(m):
     return out
 
 
+def extras_off(m):
+    """A sentence for each field of EXTRAS that was looked for and isn't in the map m, for the report of a map run."""
+    why = m.get("not_in_this_build")
+    return [f"{n} was not found: {why[n]}. The map is made without it." for n in EXTRAS if isinstance(why, dict) and n in why]
+
+
 def odd(m):
     """What is wrong with the form of m's "not_in_this_build", or None. For signing and publishing: the
     installer takes a map whatever it says there."""
@@ -258,7 +268,7 @@ def odd(m):
     for n, text in why.items():
         if not re.fullmatch(r"[a-z0-9_]{1,64}", n) or not isinstance(text, str) or not re.fullmatch(r"[ -~]{1,%d}" % MAX_REASON, text):
             return "not_in_this_build has a strange entry"
-        if n in (m.get("symbols") or {}) or n in (m.get("missing") or ()):
+        if n in (m.get("symbols") or {}) or n in (m.get("fields") or {}) or n in (m.get("missing") or ()):
             return f"{n} is in not_in_this_build and somewhere else, too"
     return None
 

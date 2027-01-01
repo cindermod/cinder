@@ -267,7 +267,7 @@ bool dimensions(int slot, uint32_t generation, Dimensions& size) {
     auto& m = g_imgs[slot];
     if (m.generation != generation) return false;
     if (!m.arc) {
-        if (m.given_back && !m.wanted) { m.wanted = true; g_any_wanted.store(true, std::memory_order_relaxed); }
+        if (m.given_back && !m.wanted && m.fetch.may_begin()) { m.wanted = true; g_any_wanted.store(true, std::memory_order_relaxed); }
         return false;
     }
     size = {m.w * ui_scale(), m.h * ui_scale()};

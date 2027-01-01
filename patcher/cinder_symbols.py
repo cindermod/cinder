@@ -469,6 +469,9 @@ LINUX_RUST_ONLY = (
     "asset_embedded_get",
     "paint_quad",
 )
+# Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
+# finder of any other field stops the map (tools/mapplatforms.py).
+LINUX_EXTRA_FIELDS = ("render_image_shift",)
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",

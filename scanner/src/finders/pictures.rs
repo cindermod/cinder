@@ -63,7 +63,7 @@ fn div_element_paint(s: &Scan) -> R<u64> {
 /// {"render_image_shift": 0 or 8}: how far RenderImage's fields sit past where core/inline_icons.cpp first knew them.
 /// 8 (both builds so far): it starts with a new field, an Arc of nothing. A window's list of drawn pictures holds a Weak
 /// of it, and Phoenix gives a picture's place in the atlas back once that Arc is gone.
-pub fn fields(s: &Scan) -> R<Fields> { Ok(vec![("render_image_shift".into(), render_image_shift(s)?)]) }
+pub fn fields(s: &Scan) -> R<Fields> { super::extra(s, "render_image_shift", render_image_shift) }
 
 fn render_image_shift(s: &Scan) -> R<i64> {
     let mut shifts = BTreeSet::new();
