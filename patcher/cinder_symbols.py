@@ -403,6 +403,9 @@ GROUPS = [
     ("Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)", [
         ("rust_panic_cleanup", "l", ""),               # without it the panic's memory stays behind
     ]),
+    ("Access gate: the answer behind Discord's No Access page (core/app_access.h); Windows changes it in the program instead", [
+        ("app_access_answer", "l", ""),                # without it Discord's page stays
+    ]),
 ]
 
 # Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
@@ -468,6 +471,7 @@ LINUX_RUST_ONLY = (
     "friends_page",
     "asset_embedded_get",
     "paint_quad",
+    "app_access_answer",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

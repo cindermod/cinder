@@ -33,7 +33,8 @@ linux-3eca16cabb13.json, where the right one was picked).
 
 `theme_def_id` (0xc24) was added by hand to the first two, when the finder came. The scan gives it on both builds.
 
-The six places of themes' page backgrounds and pictures (`settings_body` to `asset_embedded_get`) and `paint_quad` are only in the map of 2.0.102204:
+The six places of themes' page backgrounds and pictures (`settings_body` to `asset_embedded_get`), `paint_quad` and `app_access_answer` are only in the
+map of 2.0.102204:
 the other programs weren't at hand when their finders came. `cinder-scan` may find them there too, so those maps need them
 before the next check.
 

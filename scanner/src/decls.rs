@@ -21,6 +21,7 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("Clipboard", "Clipboard: copying text the way Phoenix's own Copy items do (platform/linux/clipboard.cpp)"),
     ("Links", "Links: opening them the way Phoenix does (platform/linux/open.cpp)"),
     ("Stopped panics", "Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)"),
+    ("Access gate", "Access gate: the answer behind Discord's No Access page (core/app_access.h); Windows changes it in the program instead"),
 ];
 
 /// Each Linux symbol (cinder_symbols.declared("l")) in declaration order: (name, its group in
@@ -173,4 +174,5 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("clipboard_item_new", 15, false),
     ("open_url", 16, false),
     ("rust_panic_cleanup", 17, false),
+    ("app_access_answer", 18, false),
 ];

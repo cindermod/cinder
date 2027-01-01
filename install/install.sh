@@ -3671,7 +3671,8 @@ head_size() {
 }
 
 # Discord's access gate, said before anything is downloaded: Discord opens its new desktop app
-# (Phoenix) to some accounts only, and Cinder does not change that. Said on every install, also for
+# (Phoenix) to some accounts only. On Linux Cinder lets the others in where it can
+# (runtime/core/app_access.h); on a Mac it has nothing for that yet. Said on every install, also for
 # a Phoenix the user already has or names with --phoenix (an official build that was never logged
 # in to is just as gated); not on --update/--repair.
 gate_note() {
@@ -3680,7 +3681,12 @@ gate_note() {
    win_gate=
    gate_line "Cinder runs on Discord's new desktop app (Phoenix). Only some accounts have access."
    gate_line "If your account lacks access, Discord shows \"No Access\" after you log in."
-   gate_line "Cinder can't grant access. Your regular Discord keeps working either way."
+   if [ "$os" = linux ]; then
+      gate_line "Cinder lets you in there where it can. To keep that page: cinder --app-access off"
+      gate_line "Your regular Discord keeps working either way."
+   else
+      gate_line "Cinder can't grant access. Your regular Discord keeps working either way."
+   fi
    gate_line "Client mods are against Discord's Terms of Service and can put your account at risk."
    return 0
 }
