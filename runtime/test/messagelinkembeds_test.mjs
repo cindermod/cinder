@@ -19,7 +19,7 @@ const C = bootCinder({
         return true;
     },
 });
-const [{ default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines }, { MessageStore }] = await bundle(["plugins/messageLinkEmbeds/index.tsx", "@webpack/common"]);
+const [{ default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines, reactionRows }, { MessageStore }] = await bundle(["plugins/messageLinkEmbeds/index.tsx", "@webpack/common"]);
 const { describe } = await bundle("js/cinder/ui.js");
 C.sync();
 
@@ -141,6 +141,20 @@ check("file line with its size", fileLines({ attachments: [{ filename: "a.zip", 
     ] });
     check("cover the whole card of a hidden URL", [story.all.includes("ending"), story.img], [false, []]);
     check("only buttons: not an empty card", words({ components: [{ type: 1, components: [] }] }).all.includes("Open the message"), true);
+}
+
+// The reactions are a row at the end of the card: Discord's emoji as a picture, the others as text, each with its number.
+{
+    const words = reactions => {
+        messageCache.set(`${GEN}:400000000000000077`, msg("400000000000000077", GEN, "liked", { reactions }));
+        const el = view(msg("400000000000000078", GEN, link(GEN, "400000000000000077")));
+        return [el.text.slice(el.text.indexOf("liked") + 1), el.img.filter(u => u.includes("/emojis/"))];
+    };
+    check("reactions: emoji and numbers", words([{ emoji: { id: null, name: "❤️" }, count: 2, me: false }, { emoji: { id: "123456", name: "blob" }, count: 1, me: true }]),
+        [["❤️", "2", "1"], ["https://cdn.discordapp.com/emojis/123456.webp?size=32"]]);
+    const twenty = Array.from({ length: 20 }, (_, i) => ({ emoji: { id: null, name: "❤️" }, count: i < 10 ? 1 : 1000 }));
+    check("many reactions: in rows that fit into the card", reactionRows({ reactions: twenty }).map(r => r.length), [8, 6, 5, 1]);
+    check("no reactions: no row", [words(undefined), words([]), words([{ emoji: { id: null, name: "❤️" }, count: 0 }])], [[[], []], [[], []], [[], []]]);
 }
 
 // Vencord's automod embeds setting, and what makes "prefer" fall back to the rich card.
