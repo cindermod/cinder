@@ -13,8 +13,17 @@
  * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled.
  */
 
+import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
-import definePlugin from "@utils/types";
+import definePlugin, { OptionType } from "@utils/types";
+
+const settings = definePluginSettings({
+    colorEffects: {
+        type: OptionType.BOOLEAN,
+        description: "Enable yellow/red colouring as you get closer to the character limit",
+        default: true,
+    }
+});
 
 export default definePlugin({
     name: "CharacterCounter",
@@ -23,6 +32,7 @@ export default definePlugin({
     privacy: [],
     security: [],
     tags: ["Utility"],
+    settings,
 
     // For hosts that ask for it as a value: phones. On desktop native.cpp does it.
     choices: { "composer.counter": "always" },

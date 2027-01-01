@@ -61,6 +61,24 @@ def test_found():
     assert find(but("mov r14, qword ptr [rdx + 0x20]", "mov r14, qword ptr [rdx]")) == (STEP, 0)
 
 
+# canary 2.0.102318: env kept in rsi over calls, the id moved on, the key taken before
+COPIED = ["push rbp", "mov rsi, rdx", "call 0x99", "xor edx, edx", "call 0x97", "mov rax, qword ptr [rsi + 0x20]",
+          "mov rcx, qword ptr [rsi + 0x28]", "mov qword ptr [rbp + 0x150], rcx", "mov rsi, rax", "lea rbx, [rip + 0x10]",
+          "mov qword ptr [rbp - 0x20], rsi", "mov qword ptr [rbp - 0x18], rax", "mov rdx, rbx", "lea r8, [rbp - 0x20]",
+          "call 0x98", "ret"]
+
+
+def test_a_kept_env():
+    def put(old, *new):
+        k = COPIED.index(old)
+        return COPIED[:k] + list(new) + COPIED[k + 1:]
+    assert find(COPIED) == (STEP, 0x20)
+    assert "expected 1" in find(put("mov rsi, rdx", "mov rsi, rcx"))
+    assert "expected 1" in find(put("xor edx, edx", "xor esi, esi"))                       # no longer env
+    assert "expected 1" in find(put("mov rsi, rax", "call 0x96", "mov rsi, rax"))         # a call's answer
+    assert "expected 1" in find(put("lea rbx, [rip + 0x10]", "mov esi, 1"))
+
+
 def test_anything_else_is_refused():
     assert "expected 1" in find(bar=("ret",))
     assert "expected 1" in find(refs=())

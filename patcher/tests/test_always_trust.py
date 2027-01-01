@@ -243,6 +243,14 @@ def test_attachment_found():
     assert run(find, {**REAL, CLASSIFIER: classifier(after=CLASSIFIER_321, out=CLASSIFIER_321_OUT)}) == CLASSIFIER + 0x9
     # the click's other callees that don't call the download check don't count
     assert run(find, {**REAL, ATTACH: attach_click((STUB, CLASSIFIER))}) == CLASSIFIER + 0x9
+    # canary 2.0.102318's click calls it through a small function of its own; a direct call still comes first
+    between = {**REAL, ATTACH: attach_click((STUB, EXTRA)), EXTRA: attach_click(at=EXTRA)}
+    assert run(find, between) == CLASSIFIER + 0x9
+    both = {**between, ATTACH: attach_click((CLASSIFIER, EXTRA)), EXTRA: attach_click((OTHER,), EXTRA), OTHER: classifier(OTHER)}
+    assert run(find, both) == CLASSIFIER + 0x9
+    assert "found 2" in str(refused(find, {**between, EXTRA: attach_click((CLASSIFIER, OTHER), EXTRA), OTHER: classifier(OTHER)}))
+    large = lambda: code(EXTRA, ["90" * 0x200, ("call", CLASSIFIER), "c3"])  # noqa: E731
+    assert "found 0" in str(refused(find, {**between, EXTRA: large}))
 
 
 def test_attachment_refusals():

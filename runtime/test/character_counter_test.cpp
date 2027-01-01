@@ -25,6 +25,8 @@ uint8_t* cinder_symbol_opt(const char* name) {
     if (!strcmp(name, "smolstr_new")) return &fake_text;
     return nullptr;
 }
+static bool effects = true;
+bool cinder_setting_bool(const char*, const char*, bool) { return effects; }
 bool cinder_smolstr_filters_ready() { return shared_active; }
 bool cinder_smolstr_filter(SmolStrFilter fn) { format_number = fn; return have_text; }
 MH_STATUS WINAPI MH_CreateHook(void*, void*, void**) { return MH_OK; }
@@ -87,6 +89,29 @@ int main() {
         unavailable.by_text(nullptr, 1, limit);
         unavailable.expect_hidden();
     }
+    // The colour of what it shows, as Vencord's: from 50, 75 and 90 percent on.
+    using namespace counter_color;
+    const struct { u64 count; int32_t rgb; } steps[] = {{0, kMuted}, {1999, kMuted}, {2000, kYellow}, {2999, kYellow},
+        {3000, kOrange}, {3599, kOrange}, {3600, kRed}, {4000, kRed}};
+    for (const auto& step : steps) {
+        for (bool on : {true, false}) {
+            effects = on;
+            Row row;
+            row.by_count(step.count, 4000);
+            row.expect(step.count, 4000);
+            CHECK(shown().rgb == (on ? step.rgb : kPlain));
+            CHECK(is((const uint8_t*)number.data(), number.size()));
+        }
+    }
+    effects = true;
+    CHECK(!is((const uint8_t*)"4000/400", 8) && !is((const uint8_t*)"", 0));
+    Row over;   // Phoenix's own state past the limit
+    over.data[0] = 1, over.data[6] = 2000, over.data[7] = 2100;
+    render_hook(over.address(), 0, 0, 0, 0, 0, 0, 0);
+    CHECK(number == "2100/2000" && shown().rgb == kRed);
+    Row gone;
+    render_hook(gone.address(), 0, 0, 0, 0, 0, 0, 0);
+    CHECK(!is((const uint8_t*)"2100/2000", 9));
     Row unknown, absent, excess, invalid;
     invalid.by_count(0, UINT64_MAX);
     invalid.expect_hidden();
@@ -96,7 +121,21 @@ int main() {
     absent.expect_hidden();
     excess.by_count(2001, 2000);
     excess.expect_hidden();
-    // Native warning, overflow and other states keep all fields, including upsell and flair.
+    // Phoenix's own states: only the number stays, without its Nitro icon and upsell.
+    for (u64 kind : {0, 1}) {
+        for (u64 count : {2001, 4100}) {
+            Row nitro;
+            nitro.data[0] = kind;
+            nitro.data[1] = 4000 - count;
+            nitro.data[5] = 2;
+            nitro.data[6] = 4000;
+            nitro.data[7] = count;
+            nitro.data[8] = 1;
+            nitro.by_count(count, 4000);
+            nitro.expect(count, 4000);
+        }
+    }
+    // Props that aren't as expected, and an unknown state, keep all fields.
     for (u64 kind : {0, 1, 3}) {
         Row native;
         native.data[0] = kind;

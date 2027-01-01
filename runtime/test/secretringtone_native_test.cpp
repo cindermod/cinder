@@ -44,10 +44,11 @@ nlohmann::json cinder_setting(const char* plugin, const char* key) {
 }
 
 // 2.0.101989 around the roll: cmp rdx, rcx; jae; movabs rcx, 1 << 32; and rax, rcx; mov rcx, rax.
-// 2.0.102180: a near jae. size: from the jae to the end of the and.
+// 2.0.102180: a near jae. Canary 2.0.102318: a nearer short one. size: from the jae to the end of the and.
 struct Shape { uint8_t code[25]; int size, roll, pick; };
 static const Shape k989 = {{0x48, 0x39, 0xca, 0x73, 0x4c, 0x48, 0xb9, 0, 0, 0, 0, 1, 0, 0, 0, 0x48, 0x21, 0xc8, 0x48, 0x89, 0xc1}, 15, 1, 13};
 static const Shape k180 = {{0x48, 0x39, 0xca, 0x0f, 0x83, 0xa3, 0, 0, 0, 0x48, 0xb9, 0, 0, 0, 0, 1, 0, 0, 0, 0x48, 0x21, 0xc8, 0x48, 0x89, 0xc1}, 19, 2, 17};
+static const Shape k318 = {{0x48, 0x39, 0xca, 0x73, 0x4a, 0x48, 0xb9, 0, 0, 0, 0, 1, 0, 0, 0, 0x48, 0x21, 0xc8, 0x48, 0x89, 0xc1}, 15, 1, 13};
 static const Shape* g_shape = &k989;
 static uint8_t g_code[25];
 static uint8_t* const g_jae = g_code + 3;
@@ -232,8 +233,10 @@ static void all() {
 
 int main() {
     all();
-    g_shape = &k180;
-    all();
+    for (const Shape* s : {&k180, &k318}) {
+        g_shape = s;
+        all();
+    }
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail ? 1 : 0;
 }

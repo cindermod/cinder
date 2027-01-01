@@ -6,7 +6,7 @@
 
 /*
  * Cinder port of Vencord's EditUsers (Devs.Ven), in part: a name, its colour and pronouns of your own for a user,
- * seen only by you. "Edit User" is in the user's menu and in a profile's "..." menu, as on Vencord.
+ * seen only by you. "Edit User" is in the user's menu and in a profile's "..." menu.
  *
  * The name shows above the user's messages (messageAuthorName) and, where the host asks for it, above
  * replies, and in the member list and the list of private chats (listUserName, Windows only). Mentions and
