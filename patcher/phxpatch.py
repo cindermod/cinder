@@ -1753,7 +1753,8 @@ def _small_callees(img, func, limit):
 def sym_settings_page_visible(img):
     """page_visible(page: u8, gates: u64) -> bool: the sidebar's visibility filter (a leaf with no
     unwind info). Compares the page with 0x19 (Phoenix Dev) and reads a gate byte with
-    `shr rdx, 0x30` (0x38 on 2.0.101652), all within its first 0x90 bytes."""
+    `shr rdx, 0x30` (0x38 on 2.0.101652), all within its first 0x90 bytes. The page is in ecx, or in the
+    register `movzx <register>, cl` moved it to (r9d on Canary 2.0.102347)."""
     hits = set()
     for x in img.disasm(*img.func_of(_settings(img)["sidebar"])):
         if x.mnemonic != "call" or not x.op_str.startswith("0x"):
@@ -1763,8 +1764,9 @@ def sym_settings_page_visible(img):
             ops = [(y.mnemonic, y.op_str) for y in img.disasm(t, t + 0x90)]
         except Exception:
             continue
-        if ("cmp", "ecx, 0x19") in ops and (("shr", "rdx, 0x30") in ops or ("shr", "rdx, 0x38") in ops) \
-                and ops[0][0] == "movabs":
+        page = {"ecx"} | {o.removesuffix(", cl") for m, o in ops if m == "movzx" and o.endswith(", cl")}
+        if any(("cmp", f"{r}, 0x19") in ops for r in page) and ops[0][0] == "movabs" \
+                and (("shr", "rdx, 0x30") in ops or ("shr", "rdx, 0x38") in ops):
             hits.add(t)
     return _one(hits, "settings page_visible")
 
@@ -8819,6 +8821,98 @@ def sym_paint_quad(img):
 SYMBOLS.append(("paint_quad", sym_paint_quad, "discord.exe"))
 
 
+def _tile_paint(img):
+    """Discord's painter of one sprite of a tile (mana-gpui, blob_mask/sprite.rs): (its address, how many arguments it has).
+    The server list's tiles are made of them, and so is the Home button's icon, which a theme can replace
+    (ui/theme_home.cpp).
+
+      8 arguments  (sprite, state, -, bounds, -, -, window, app), up to 2.0.102170
+      5 arguments  (sprite, state, bounds, window, app), canary 2.0.102335 on
+
+    Two signs that don't depend on each other have to give the same function. By name: of those that name sprite.rs, the one
+    that reads a size (+8, +0xc) from one argument and the scale of another, the window. And by what is drawn: where the
+    sprite's mask begins at +0x280, its callers give the mask to the function that makes the pixels of an icon. That one takes
+    the kind at +0x50 apart (4: an icon), and it or a function that it calls reads the icon's SVG at +0x18 and +0x20 and its
+    scale at +0x28. The runtime reads the same places."""
+    import re
+    cache = img.__dict__.setdefault("_tile_paint", {})
+    if "v" in cache:
+        return cache["v"]
+    src = _DESKTOP + "mana-gpui/src\\components\\blob_mask\\"
+    named, raster = (_location_funcs_any(img, src + f) for f in ("sprite.rs", "raster.rs"))
+
+    def body(f):
+        b, e = img.func_of(f)
+        return list(img.disasm(b, e))
+
+    def reads_icon(ins):
+        svg = {m[1] for x in ins if x.mnemonic == "mov" and (m := re.fullmatch(r"r8, qword ptr \[(r\w+) \+ 0x18\]", x.op_str))}
+        svg &= {m[1] for x in ins if x.mnemonic == "mov" and (m := re.fullmatch(r"r9, qword ptr \[(r\w+) \+ 0x20\]", x.op_str))}
+        return bool(svg) and any(x.mnemonic == "add" and x.op_str == "r8, 0x10" for x in ins) \
+            and any(x.mnemonic == "cvtsi2ss" and re.search(r"dword ptr \[r\w+ \+ 0x28\]$", x.op_str) for x in ins)
+
+    def icon_kind(ins):
+        """`movzx eax, byte [rdx + 0x50]; sub al, 3`, and then a case for 1."""
+        return any((a.mnemonic, a.op_str, b.mnemonic, b.op_str) == ("movzx", "eax, byte ptr [rdx + 0x50]", "sub", "al, 3")
+                   for a, b in zip(ins, ins[1:])) and any(x.mnemonic == "cmp" and x.op_str == "eax, 1" for x in ins[:60])
+
+    icons = {f for f in raster if reads_icon(body(f))}
+    makers = set()
+    for f in icons | {g[0] for i in icons for c in _call_sites(img, i) if (g := _func_or_none(img, c))}:
+        if icon_kind(body(f)):
+            makers.add(f)
+    maker = _one(makers, "tile_paint: what makes the pixels of a tile's icon")
+    drawn = set()
+    for f in {g[0] for c in _call_sites(img, maker) if (g := _func_or_none(img, c))}:
+        ins = body(f)
+        masks = {m[1] for x in ins if x.mnemonic == "lea" and (m := re.fullmatch(r"rdx, \[(r\w+) \+ 0x280\]", x.op_str))}
+        kept = {"rcx"} | {x.op_str[:-5] for x in ins[:40] if x.mnemonic == "mov" and re.fullmatch(r"r\w+, rcx", x.op_str)}
+        if any(x.mnemonic == "cmp" and x.op_str == f"byte ptr [{r} + 0x2d0], 3" for r in masks & kept for x in ins):
+            drawn.add(f)
+
+    forms = {}
+    for f in named:
+        ins = body(f)
+        regs: dict[str, int] = dict(zip(("rcx", "rdx", "r8", "r9"), (1, 2, 3, 4)))
+        for k, x in enumerate(ins[:60]):
+            dst, _, was = x.op_str.partition(", ")
+            if x.mnemonic == "call":
+                break
+            if x.mnemonic != "mov" or dst in ("rcx", "rdx", "r8", "r9") or dst not in _REG64:
+                continue
+            if was in regs:
+                regs[dst] = regs[was]
+            elif re.fullmatch(r"qword ptr \[rbp \+ 0x[0-9a-f]+\]", was):
+                slot = _stack_arg_slots([*ins[:16], x] if k >= 16 else ins[:k + 1])
+                if slot:
+                    regs[dst] = max(slot)
+        size = set.intersection(*({regs.get(m[1]) for x in ins if x.mnemonic == "movss"
+                                   and (m := re.fullmatch(rf"xmm\d+, dword ptr \[(r\w+) \+ {at}\]", x.op_str))} for at in ("8", "0xc")))
+        scale = {regs.get(m[1]) for x in ins if x.mnemonic == "movss"
+                 and (m := re.fullmatch(r"xmm\d+, dword ptr \[(r\w+) \+ 0x[4-7][0-9a-f]{3}\]", x.op_str))}
+        for n, bounds, window in ((8, 4, 7), (5, 3, 4)):
+            if bounds in size and window in scale and _stack_args(img, f) == n:
+                forms[f] = n
+    f = _one(forms, "tile_paint: what names sprite.rs and draws")
+    if drawn != {f}:
+        raise PatchError(f"tile_paint: {f:#x} by its name, but by what it draws {sorted(map(hex, drawn))}")
+    cache["v"] = f, forms[f]
+    return cache["v"]
+
+
+def _tile_paint_with(args):
+    def find(img):
+        f, n = _tile_paint(img)
+        if n != args:
+            raise Absent(f"{'tile_paint' if args == 8 else 'tile_paint_5'}: this build's has {n} arguments, not {args}")
+        return f
+    return find
+
+
+SYMBOLS.append(("tile_paint", _tile_paint_with(8), "discord.exe"))
+SYMBOLS.append(("tile_paint_5", _tile_paint_with(5), "discord.exe"))
+
+
 def _func_or_none(img, rva):
     try:
         return img.func_of(rva)
@@ -10235,17 +10329,6 @@ def sym_paint_svg(img):
     return wrapper or inner   # no wrapper: 8 arguments (2.0.101321, 2.0.101652)
 
 
-def sym_paint_svg_inner(img):
-    """gpui's Window::paint_svg itself, with its 9 arguments, where paint_svg is the small wrapper around it. Discord's own
-    icons (elements/svg.rs) call this one, so a hook that wants to see them goes here (ui/theme_home.cpp)."""
-    inner, wrapper = _paint_svg(img)
-    if wrapper is None:
-        raise Absent("paint_svg_inner: paint_svg has no wrapper on this build and is the function itself")
-    if (n := _stack_args(img, inner)) != 9:
-        raise PatchError(f"paint_svg_inner: {inner:#x} takes {n or 'an unknown number of'} arguments, not 9")
-    return inner
-
-
 def _listener_fields(img):
     """gpui Interactivity's mouse-down listeners (a Vec {cap, ptr, len} of Box<dyn Fn>) and App's
     propagate_event byte, from code (as phxpatch _lx_listener_fields on Linux):
@@ -11139,7 +11222,6 @@ SYMBOLS.append(("reply_quote_b", sym_reply_quote_b, "discord.exe"))
 SYMBOLS.append(("voice_name_leaf_in_place", _voice_name_form("voice_name_leaf", True), "discord.exe"))
 SYMBOLS.append(("role_text_color_in_place", _voice_name_form("role_text_color", True), "discord.exe"))
 SYMBOLS.append(("header_time_build_21", sym_header_time_build_21, "discord.exe"))
-SYMBOLS.append(("paint_svg_inner", sym_paint_svg_inner, "discord.exe"))
 SYMBOLS.append(("rail_render", sym_rail_render, "discord.exe"))
 SYMBOLS.append(("rail_render_direct", sym_rail_render_direct, "discord.exe"))
 SYMBOLS.append(("rail_remeasure", lambda img: _rail(img)["remeasure"], "discord.exe"))
@@ -14356,7 +14438,7 @@ def _takes_at_most(name, n):
 HOOK_ARGS = {
     "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_row_render_view": 4, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12, "reply_quote": 12, "reply_quote_b": 12,
-    "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "paint_svg_inner": 9, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
+    "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "tile_paint": 8, "tile_paint_5": 5, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
 }

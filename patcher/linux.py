@@ -1384,7 +1384,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
     for another start now, with plugins off or without Cinder (runtime/stock then keeps later starts so);
     EXIT_RELAUNCH: the release before this one is back, or while a new Discord is on trial (linux_discord.py,
     asked first) the old Discord. A run of CRASH_SECS or more, or any other exit, ends the count; a kill
-    leaves it. Counts of other stamps (an older Discord or Cinder) are dropped."""
+    leaves it, and so does a second Discord that only hands over to the open one. Counts of other stamps
+    (an older Discord or Cinder) are dropped."""
     new_discord = broken = None
     if os.path.isfile(os.path.join(root, DISCORD_FILES[0])):
         import linux_discord
@@ -1394,6 +1395,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         broken = linux_discord.closes_at_start(root, sys.modules[__name__])
     st = load_state(root)
     kind = "good" if secs >= CRASH_SECS else exit_kind(rc)
+    if kind == "exit" and rc == 0 and linux_start.handed_over(load_conf(root).get("phoenix") or "", secs):
+        kind = "handed"
     old = st["crashes"].get(key, {}).get("count", 0)
     trial = st.pop("trial", {})
     trial = trial if trial.get("key") == key else {}
@@ -1414,7 +1417,7 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         saved = False
         log(f"could not note how Discord ended ({e})")
     if act == linux_crash.KEEP:
-        log(f"Discord was ended from outside (exit {rc}) after {secs} s; crash count unchanged")
+        log(f"Discord was {'open already' if kind == 'handed' else f'ended from outside (exit {rc}) after {secs} s'}; crash count unchanged")
         return 0
     if act == linux_crash.FINE:
         if old:
