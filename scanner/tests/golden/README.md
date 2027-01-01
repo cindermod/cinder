@@ -47,7 +47,7 @@ sounds, boost animations, tray icons and Home button need (`voice_sound_play` to
 when the finders came. `cinder-scan` may find them there too, so those two maps need them before the next check.
 
 The Canary maps lack what isn't found there: the chat column and the friends page, the counts of friend and message requests,
-the sounds' functions and, in the first two, what makes a message's text.
+the sounds' functions, in the first two what makes a message's text, and in the map of 2.0.102305 the Home button's tiles.
 
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
