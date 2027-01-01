@@ -2,8 +2,8 @@
 // GUILD_CREATE and CHANNEL_* (the filter applied); the name gets the lock icon in the channel list
 // where Cinder draws plugin names there, else a "🔒 " prefix; turning the plugin off and on (and
 // changing a setting, once the changes settle) hands the channels to Phoenix again as
-// CHANNEL_UPDATEs, 50 per tick, with no restart; queued updates are looked up when they go, so a
-// newer Discord event wins; nothing is sent to Discord for a hidden channel; the lock screen modal opens once per selection of a hidden channel, after a refused
+// CHANNEL_UPDATEs, 50 per tick and the open server's first, with no restart; queued updates are
+// looked up when they go, so a newer Discord event wins; nothing is sent to Discord for a hidden channel; the lock screen modal opens once per selection of a hidden channel, after a refused
 // message fetch only right after a select, and from the channel menu.
 // Run: node runtime/test/showhiddenchannels_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
@@ -275,6 +275,24 @@ check("next tick: the rest of the scan", C.channelListName("6595", "v1595"), "[i
 await drain();
 check("...and revealed", injected.filter(f => f.d.guild_id === "3" && mine(f.d)).length, 10);
 
+// ---- the open server's channels go first, both ways (here they are the last ones in the stores)
+const firstTen = () => injected.slice(0, 10).map(f => [f.d.guild_id, !!mine(f.d)]);
+const ten = on => Array.from({ length: 10 }, () => ["3", on]);
+C.setSelected("5000", "3");
+injected.length = 0;
+enabled = false;
+C.syncOne("ShowHiddenChannels");
+check("stop: the open server's channels handed back first", firstTen(), ten(false));
+await drain();
+injected.length = 0;
+enabled = true;
+C.syncOne("ShowHiddenChannels");
+await advance(0);   // its hidden ones are past the scan's first slice
+check("start: the open server's channels revealed first", firstTen(), ten(true));
+await drain();
+check("...and the others after them", injected.some(f => f.d.guild_id === G && mine(f.d)), true);
+C.setSelected(undefined);
+
 // ---- the lock screen
 const modal = () => [...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).map(([k]) => k).pop();
 const text = t => t?.t === "text" ? t.s : (t?.c ?? []).map(text).join("");
@@ -298,6 +316,23 @@ refused("200");
 select("200");
 await settle();
 check("same selection: not again", modal(), undefined);
+
+// Another server and back: Discord selects the server's last channel again.
+const opens = async id => { uiSlots.clear(); select(id); await settle(); const m = modal(); if (m) C.modalClosed(m.slice(6)); uiSlots.clear(); return m; };
+gw("GUILD_CREATE", { ...guild(), id: "4", channels: [{ id: "4100", type: 0, name: "elsewhere", permission_overwrites: [] }, { id: "4200", type: 0, name: "closed", permission_overwrites: [{ ...hide, id: "4" }] }], roles: [{ id: "4", permissions: VIEW }] });
+await opens("4100");
+check("another server and back to the hidden channel: not again", await opens("200"), undefined);
+check("a hidden channel of that other server: its lock screen", await opens("4200"), "modal:shc-lock-4200");
+check("...and back: not again", await opens("200"), undefined);
+await opens(null);
+check("private messages and back: not again", await opens("200"), undefined);
+await opens("100");
+check("another channel of the server, then the hidden one: again", await opens("200"), "modal:shc-lock-200");
+await opens("100");
+await opens("4100");
+await opens("100");
+check("the hidden one opened anew after a visit elsewhere: again", await opens("200"), "modal:shc-lock-200");
+gw("GUILD_DELETE", { id: "4" });
 
 select("100");
 await settle();

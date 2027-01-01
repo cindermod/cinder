@@ -80,6 +80,41 @@ class SiteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not out'):
                 check_systems('install.html', other, plan)
 
+    def test_the_linux_steps_fit_the_installer(self):
+        # Everything the page tells people to paste has to be in install.sh or in the `cinder` command it installs.
+        page = (build.HERE / 'app/install/page.tsx').read_text(encoding='utf-8')
+        script = (build.REPO / 'install/install.sh').read_text(encoding='utf-8')
+        cinder = (build.REPO / 'patcher/linux.py').read_text(encoding='utf-8')
+        release = json.loads((build.HERE / 'components/release.json').read_text(encoding='utf-8'))
+
+        options = {name: [] for name in re.findall(r'^ {9}(--[\w-]+)(?: \| -\w)?\) \w', script, re.M)}
+        for name, values in re.findall(r"^ {3}case \$(\w+) in '' \| ([\w |]+)\) ;;", script, re.M):
+            options['--' + name] = values.split(' | ')
+        commands = {name: re.findall(r'"(\w+)"', values) for name, values in
+                    re.findall(r'add_argument\("(--[\w-]+)"(?:, choices=\(([^)]*)\))?', cinder)}
+        for listed in re.findall(r'^ +for option in \(("--[^)]*)\):', cinder, re.M):   # (added in a loop)
+            commands.update((name, []) for name in re.findall(r'"(--[\w-]+)"', listed))
+        for listed in re.findall(r'^ {3}(--[\w-]+(?: \| --[\w-]+)*)\)', cinder, re.M):   # (the start script handles these)
+            commands.update((name, []) for name in listed.split(' | ') if name not in commands)
+        ours = r"cinder \+ ' (--[\w-]+)(?: ([\w-]+))?'"
+        others = r'(?<![\w-])(--[\w-]+)(?: ([\w~/]+))?'
+        rest = re.sub(ours, '', page).replace('ldd --version', '')
+        for known, used in (commands, re.findall(ours, page)), (options, re.findall(others, rest)):
+            self.assertGreater(len(used), 5)
+            for name, value in used:
+                self.assertIn(name, known)
+                if known[name]:
+                    self.assertIn(value, known[name], name)
+
+        for question in ('Install Cinder?', 'Show privacy notes?'):
+            self.assertIn(f'<strong>{question}</strong>', page)
+            self.assertIn(f'"{question}"', script)
+        self.assertIn(re.findall(r'^PHOENIX_GLIBC=(.+)$', script, re.M)[0] + ' or higher', page)
+        self.assertTrue(release['shell'].startswith('curl -fsSL '))   # the page makes the command for wget from it
+        address = re.findall(r'^CINDER_DEFAULT_BASE=(.+)$', script, re.M)[0]
+        self.assertEqual(release['shell'], f'curl -fsSL {address}/install.sh | sh')
+        self.assertIn(f"'{address}/' + deb", page)
+
     def test_places_for_nginx(self):
         def place(name, query=''):
             return (f'<!--# block name="{name}" -->x<!--# endblock -->'
@@ -216,6 +251,47 @@ class SiteTests(unittest.TestCase):
         self.assertTrue(all(credited.values()))
         self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
+
+    def test_linux_ratings(self):
+        # Every plugin is in one of the lists. One that lacks nothing on Linux is rated as on Windows.
+        states = {name: rating for name, _, rating in build.catalog()}
+        listed = build.linux_plugins()
+        self.assertLessEqual({name.lower() for name in states}, set(listed))
+        for name, (windows, _, linux) in states.items():
+            self.assertEqual(linux, listed[name.lower()] or windows, name)
+        self.assertGreater(len({linux for _, _, linux in states.values()}), 2)
+
+    def test_unfamiliar_linux_lists(self):
+        good = ('# Plugins on Linux\n\n**3** have all they need, **1** work in part, **2** can\'t do anything yet.\n\n'
+                '## Can\'t do anything yet\n\n| Plugin | What is missing |\n|---|---|\n| PinDMs | A \\| B |\n| oneko | C |\n\n'
+                '## Work in part\n\n| Plugin | What is missing |\n|---|---|\n| SilentTyping | Slash commands |\n\n'
+                '## Have all they need\n\nClearURLs, iLoveSpam, Translate.\n')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'LINUX', Path(tmp) / 'linux-plugins.md'):
+            def read(text):
+                build.LINUX.write_text(text, encoding='utf-8')
+                return build.linux_plugins()
+            self.assertEqual(read(good), {'pindms': 'Unavailable', 'oneko': 'Unavailable', 'silenttyping': 'Partial',
+                                          'clearurls': None, 'ilovespam': None, 'translate': None})
+            self.assertEqual(read(good + '\n## For developers\n\nThis page is written by `node a.mjs`.\n'), read(good))
+            for old, new, message in [
+                    ('## Work in part', '## Partly', 'Partly'),                      # a list with another name
+                    ('**1** work in part', '1 work in part', 'count above says nothing'),
+                    ('**3** have', '**4** have', 'reads 3 .* says 4'),
+                    ('| oneko | C |', '- oneko: C', 'reads 1 .* says 2'),              # another table
+                    ('Translate.', 'and others like them.', 'Have all they need'),
+                    ('ClearURLs', 'PinDMs', 'PinDMs is there twice'),
+                    ('Translate.\n', 'Translate.\n\n## Tried by nobody\n\nWave.\n', 'Tried by nobody')]:   # a new list
+                self.assertIn(old, good)
+                with self.assertRaisesRegex(ValueError, message):
+                    read(good.replace(old, new))
+            # A plugin that isn't listed gets no rating made up for it, and the build says so.
+            read(good)
+            with mock.patch.object(build, 'in_release', return_value={'pinDms', 'silentTyping', 'clearUrls', 'messageLogger'}), \
+                    mock.patch('builtins.print') as said:
+                linux = {name: rating[2] for name, _, rating in build.catalog()}
+            self.assertEqual(linux['MessageLogger'], 'Unconfirmed')
+            self.assertEqual(linux['SilentTyping'], 'Partial')
+            self.assertIn('MessageLogger is not in', str(said.call_args_list))
 
     def test_plugin_notes(self):
         plugins = build.catalog()

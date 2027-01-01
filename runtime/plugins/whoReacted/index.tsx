@@ -26,10 +26,11 @@ import { Devs } from "@utils/constants";
 import { openUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
+import { closeModal, hasModalOpen } from "@utils/modal";
 import { useForceUpdater } from "@utils/react";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { ChannelStore, GuildMemberStore, Menu, MessageStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, RestAPI, useEffect, UserStore, useState } from "@webpack/common";
-import { asUser } from "cinder/stores";
+import { accountGeneration, asUser } from "cinder/stores";
 
 interface ReactionEmoji { id?: string | null; name?: string | null; animated?: boolean; }
 
@@ -37,6 +38,7 @@ interface ReactionCacheEntry {
     state: "loading" | "loaded" | "failed";
     done: Promise<unknown>;
     users: Map<string, any>;
+    removedWhileLoading?: Set<string>;
 }
 
 const logger = new Logger("WhoReacted");
@@ -73,13 +75,14 @@ function fetchReactions(msg: any, emoji: ReactionEmoji, type: number, entry: Rea
     })
         .then(res => {
             for (const user of Array.isArray(res.body) ? res.body : [])
-                if (user?.id) entry.users.set(user.id, asUser(user));
+                if (user?.id && !entry.removedWhileLoading?.has(user.id)) entry.users.set(user.id, asUser(user));
             entry.state = "loaded";
         })
         .catch(e => {
             entry.state = "failed";   // asked again the next time the window is opened
             logger.error("Failed to load reactions:", e);
-        });
+        })
+        .finally(() => { delete entry.removedWhileLoading; });
 }
 
 function getReactionsWithQueue(msg: any, e: ReactionEmoji, type: number) {
@@ -87,9 +90,15 @@ function getReactionsWithQueue(msg: any, e: ReactionEmoji, type: number) {
     if (reactions[key]) return reactions[key];
 
     const entry: ReactionCacheEntry = reactions[key] = { state: "loading", done: Promise.resolve(), users: new Map() };
+    const account = accountGeneration();
     entry.done = new Promise<void>(resolve => tasks.push({
         key,
-        run: () => fetchReactions(msg, e, type, entry).then(resolve).then(() => sleep(250))
+        run: async () => {
+            if (account !== accountGeneration() || reactions[key] !== entry) return resolve();
+            await fetchReactions(msg, e, type, entry);
+            resolve();
+            await sleep(250);
+        }
     }));
     setTimeout(runQueue, 0);   // not inside a render
     return entry;
@@ -250,13 +259,40 @@ function WhoReactedModal({ message, modalProps }: { message: any; modalProps: an
     );
 }
 
+const windows = new Map<string, string>();
+let session = 0;
+
+function resetLists() {
+    session++;
+    tasks.length = 0;
+    reactions = {};
+    for (const key of windows.values()) closeModal(key);
+    windows.clear();
+}
+
+function cancelWaiting(id: string) {
+    for (let i = tasks.length - 1; i >= 0; i--) {
+        if (!tasks[i].key.startsWith(id + ":")) continue;
+        delete reactions[tasks[i].key];
+        tasks.splice(i, 1);
+    }
+}
+
 function openWhoReacted(message: any) {
+    const id = message.id;
+    if (windows.has(id)) return;
+    const opened = session, account = accountGeneration();
     for (const { key, entry } of groupsOf(message)) if (entry?.state === "failed") delete reactions[key];
-    openModal((modalProps: any) => <WhoReactedModal message={message} modalProps={modalProps} />, {
+    const key = openModal((modalProps: any) => opened === session && account === accountGeneration()
+        ? <WhoReactedModal message={message} modalProps={modalProps} /> : null, {
         onCloseCallback() {
-            for (const { key } of tasks.splice(0)) delete reactions[key];
+            if (opened !== session) return;
+            windows.delete(id);
+            cancelWaiting(id);
         }
     });
+    if (hasModalOpen(key)) windows.set(id, key);
+    else cancelWaiting(id);
 }
 
 export default definePlugin({
@@ -266,11 +302,11 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.KannaDev, Devs.newwares, Devs.paige, Devs.BioTomateDE],
     privacy: [],
     security: [],
+    uses: ["image.paint"],
     settings,
 
     stop() {
-        reactions = {};
-        tasks.length = 0;
+        resetLists();
     },
 
     contextMenus: {
@@ -278,7 +314,8 @@ export default definePlugin({
             if (!message?.id || !message.channel_id) return;
             if (!groupsOf(message).length) return;
 
-            children.push(<Menu.MenuItem id="vc-wr" label="Who Reacted" icon="Reaction" action={() => openWhoReacted(message)} />);
+            const account = accountGeneration();
+            children.push(<Menu.MenuItem id="vc-wr" label="Who Reacted" icon="Reaction" action={() => { if (account === accountGeneration()) openWhoReacted(message); }} />);
         },
     },
 
@@ -286,10 +323,15 @@ export default definePlugin({
         // Discord's reaction store keeps loaded lists current; so does this cache.
         MESSAGE_REACTION_ADD({ messageId, userId, emoji, burst }: any) {
             const entry = reactions[reactionKey(messageId, emoji ?? {}, burst ? 1 : 0)];
+            entry?.removedWhileLoading?.delete(userId);
             if (entry && userId && !entry.users.has(userId)) entry.users.set(userId, UserStore.getUser(userId) ?? { id: userId });
         },
         MESSAGE_REACTION_REMOVE({ messageId, userId, emoji, burst }: any) {
-            reactions[reactionKey(messageId, emoji ?? {}, burst ? 1 : 0)]?.users.delete(userId);
+            const entry = reactions[reactionKey(messageId, emoji ?? {}, burst ? 1 : 0)];
+            if (!entry || !userId) return;
+            entry.users.delete(userId);
+            // A response already on the way may still include this reaction.
+            if (entry.state === "loading") (entry.removedWhileLoading ??= new Set()).add(userId);
         },
         MESSAGE_REACTION_REMOVE_ALL({ messageId }: any) {
             for (const key of Object.keys(reactions)) if (key.startsWith(`${messageId}:`)) delete reactions[key];
@@ -298,7 +340,7 @@ export default definePlugin({
             for (const type of [0, 1]) delete reactions[reactionKey(messageId, emoji ?? {}, type)];
         },
         CONNECTION_OPEN() {
-            reactions = {};
+            resetLists();
         },
     },
 });

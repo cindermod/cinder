@@ -77,7 +77,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                             return (
                                 <div
                                     key={index}
-                                    style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "6px 8px", borderRadius: 4, background: active ? "#404249" : undefined }}
+                                    style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "6px 8px", borderRadius: 4, background: active ? "var(--interactive-background-selected, #404249)" : undefined }}
                                     onClick={() => selectItem(index)}
                                     onContextMenu={(e: any) => {
                                         if (permission.type === PermissionOverwriteType.ROLE)
@@ -101,7 +101,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                                             style={{ width: 20, height: 20, borderRadius: "50%" }}
                                         />
                                     )}
-                                    <span style={{ color: active ? "#ffffff" : "var(--interactive-normal)" }}>
+                                    <span style={{ color: active ? "var(--interactive-text-active, #ffffff)" : "var(--interactive-normal)" }}>
                                         {
                                             permission.type === PermissionOverwriteType.ROLE
                                                 ? (permission.id === guild.id ? "@everyone" : role?.name ?? permission.name ?? "Unknown Role")

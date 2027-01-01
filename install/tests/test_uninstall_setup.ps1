@@ -13,7 +13,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (
 $is = [System.Management.Automation.Language.FunctionDefinitionAst]
 foreach ($f in $ast.FindAll({ param($n) $n -is $is }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 $is = [System.Management.Automation.Language.AssignmentStatementAst]
-foreach ($l in $ast.FindAll({ param($n) $n -is $is -and $n.Left.Extent.Text -cmatch '^\$(Cinder(Dirs|Files|Data|Left|App[a-zA-Z]*)|DiscordLnks)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
+foreach ($l in $ast.FindAll({ param($n) $n -is $is -and $n.Left.Extent.Text -cmatch '^\$(Cinder(Dirs|Files|Data|DataFolders|Left|App[a-zA-Z]*)|DiscordLnks)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 $fail = 0
 function Check([string]$Name, [bool]$Ok) { if ($Ok) { "PASS: $Name" } else { "FAIL: $Name"; $script:fail++ } }

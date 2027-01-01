@@ -61,7 +61,7 @@ function Results({ gifs, query, name, place, pick, ...modalProps }: any) {
                     <div
                         key={gif.id}
                         onClick={() => click(gif)}
-                        style={{ display: "flex", flexDirection: "row", width: TILE_W, height: TILE_H, justifyContent: "center", alignItems: "center", background: "#1e1f22", borderRadius: 4 }}
+                        style={{ display: "flex", flexDirection: "row", width: TILE_W, height: TILE_H, justifyContent: "center", alignItems: "center", background: "var(--background-tertiary, #1e1f22)", borderRadius: 4 }}
                     >
                         <img src={gif.src} alt={gif.title} {...fit(gif.width, gif.height)} style={{ borderRadius: 4 }} />
                     </div>

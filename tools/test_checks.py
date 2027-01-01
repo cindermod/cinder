@@ -633,6 +633,22 @@ def test_a_sign_that_the_code_page_lacks_stops_nothing(monkeypatch):
     assert "want ? this" in said and "\nFAILED: tools/test_version.py" in said
 
 
+@pytest.mark.parametrize("within, expected", [(1, [60]), (3, [120, 120])])
+def test_timeout_with_a_clock_that_has_not_ticked(monkeypatch, within, expected):
+    calls = []
+
+    def timeout(command, folder, seconds):
+        calls.append(seconds)
+        return None, ""
+
+    monkeypatch.setattr(checks, "time", SimpleNamespace(monotonic=lambda: 10))
+    monkeypatch.setattr(checks, "start", timeout)
+    bad, _ = checks.run(["tools/test_checks.py", "tools/test_version.py"], 2, within=within)
+    assert calls == expected
+    assert len(bad) == 2 and "stopped after" in bad[0]
+    assert ("not started" if within == 1 else "stopped after") in bad[1]
+
+
 def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
     """The first one leaves a program behind that keeps its output open: that must not hold us up."""
     left = ("import subprocess, sys, time; print('so far', flush=True); "
@@ -680,6 +696,28 @@ def test_the_slowest_tests_of_a_green_file_are_named(monkeypatch, capsys, tmp_pa
     assert checks.run(["tools/test_checks.py"], 1) == ([], [])
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("ok ") and [x.strip() for x in out[1:]] == lines
+
+
+def test_the_log_says_how_many_of_the_scanner_s_tests_ran(monkeypatch, capsys):
+    one = "running 2 tests\ntest a ... ok\n\ntest result: {}. {} passed; {} failed; {} ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
+    said = one.format("ok", 40, 0, 0) + one.format("ok", 1, 0, 2) + one.format("ok", 0, 0, 0)
+    for code, more, line in ((0, "", "41 passed, 0 failed, 2 ignored"), (101, one.format("FAILED", 3, 1, 0), "44 passed, 1 failed, 2 ignored")):
+        monkeypatch.setattr(checks, "start", lambda *a, r=(code, said + more): r)
+        bad, not_run = checks.run(["scanner/tests/query.rs"], 1)
+        assert not_run == [] and bad == (["scanner tests"] if code else [])
+        first = capsys.readouterr().out.splitlines()[0]
+        assert first.startswith("FAILED " if code else "ok ") and first.endswith("scanner tests  " + line)
+    monkeypatch.setattr(checks, "start", lambda *a: (101, "error: could not compile `cinder-scan`\n"))     # no test ran
+    assert checks.run(["scanner/tests/query.rs"], 1)[0] == ["scanner tests"]
+    assert "scanner tests  error: could not compile" in capsys.readouterr().out
+
+
+def test_the_nightly_run_tests_the_scanner_where_linux_maps_are_made():
+    kinds = {name: only.split(",") for name, only in re.findall(r"name: ([\w-]+), os: \S+, only: \"([\w,]+)\"", checks.text(".github/workflows/nightly.yml"))}
+    assert set(kinds) == {"linux-x64", "windows-x64", "windows-arm64", "mac-arm64"} and set().union(*kinds.values()) <= set(checks.KINDS)
+    assert [name for name in kinds if "cargo" in kinds[name]] == ["linux-x64", "windows-x64"]
+    for on in ("linux", "windows"):
+        assert [t for t, kind in checks.tests().items() if kind == "cargo" and checks.why_not(t, kind, on) and t not in checks.ELSEWHERE] == []
 
 
 def test_a_long_output_keeps_the_first_failure():
@@ -756,7 +794,11 @@ def test_a_test_that_takes_its_helpers_from_another_one():
 def test_away_from_github_nothing_that_deletes(monkeypatch):
     for n in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"):
         monkeypatch.delenv(n, raising=False)
-    for t in ("launcher/tests/test_updater.py", "install/tests/test_uninstall_files.ps1", "installer/tests/kept_test.cmd", "runtime/test/settings_test.cmd",
+    monkeypatch.setattr(checks, "system", lambda: "windows")
+    for t in ("launcher/tests/test_launcher.py", "launcher/tests/test_regular_discord.py", "launcher/tests/test_second_start.py",
+              "launcher/tests/test_update_content.py", "launcher/tests/test_updater.py"):
+        assert checks.why_not(t, checks.tests()[t]) == checks.THERE, t
+    for t in ("install/tests/test_uninstall_files.ps1", "installer/tests/kept_test.cmd", "runtime/test/settings_test.cmd",
               "runtime/plugins/messageLogger/test/build.cmd"):
         assert checks.why_not(t, checks.tests()[t]), t
     assert checks.ONLY_THERE <= set(checks.tests())

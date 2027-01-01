@@ -18,8 +18,8 @@ def file_for(host, path):
     with open(os.path.join(STATE, "online"), encoding="utf-8") as f:
         online = f.read().strip()
     parts = [p for p in path.split("/") if p not in ("", ".", "..")]
-    if host == "cinder.inimi.dev" and parts[:1] == ["dl"]:
-        return os.path.join(WWW, "dl", online, *parts[1:])
+    if host == "cinder.inimi.dev" and parts[:2] == ["dl", "linux"]:     # (/dl itself is for Windows and macOS)
+        return os.path.join(WWW, "dl", online, *parts[2:])
     if host == "discord.com" and "channel=stable" in path:
         return os.path.join(WWW, "api", online + ".json")
     if host == "stable.dl2.discordapp.net" and parts[-1:] == ["full.distro"]:

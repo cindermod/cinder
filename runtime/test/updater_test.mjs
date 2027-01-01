@@ -78,6 +78,8 @@ check("not Windows", view(mk({}, { supported: false }))[1], null);
 }
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
 check("up to date", view(mk({ state: "idle", current: "0.4.0", checked_at: 1797645600 })), ["Cinder is up to date.", "check", false]);
+check("urgent releases respect disabled updates", view(mk({ state: "available", latest: "1.1.0", urgent: true }, { mode: "off" })), ["Cinder 1.1.0 (urgent) is available.", null, false]);
+check("urgent is a boolean", view(mk({ state: "staged", latest: "1.1.0", urgent: "false" })), ["Cinder 1.1.0 is ready.", "restart", false]);
 check("never checked: doesn't claim it", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder has not checked for updates yet.", "check", false]);
 for (const result of ["rolled-back", "not-installed"])
     check(result + ": not up to date", view(mk({ state: "idle", latest: "0.5.0", checked_at: 1797645600, error: "x", last: { version: "0.5.0", result, why: "x" } })), ["Cinder 0.5.0 could not be installed.", "check", false]);
@@ -126,6 +128,8 @@ const detail = (i) => U.describe(i).detail;
 check("staged, notify without a request: Restart installs it", detail(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Restart to install it now.");
 check("staged, notify and asked for: installs on close", detail(mk({ state: "staged", latest: "0.5.0", wanted: true }, { mode: "notify" })), "It installs when you close Discord, or now with Restart.");
 check("off: a staged release offers no Restart", view(mk({ state: "staged", latest: "0.5.0" }, { mode: "off" })), ["Cinder 0.5.0 is downloaded.", null, false]);
+check("off: ... and how to turn updates on, on Linux last", [{}, lx].map(l => detail(mk({ state: "staged", latest: "0.5.0" }, { mode: "off", ...l }))),
+    ["Updates are off in launcher.json (\"updates\": \"off\"). It is not installed.", "It is not installed. Updates are off. To turn them on, run ~/.local/bin/cinder --updates auto in a terminal."]);
 check("off: an available release offers no Update now", U.describe(mk({ state: "available", latest: "0.5.0" }, { mode: "off" })).action, null);
 check("off: a waiting request is not shown as checking", view(mk({ state: "idle" }, { mode: "off", requested: true }))[2], false);
 check("rollback pending: not up to date", view(mk({ state: "rollback-pending", latest: "0.5.0" })), ["Cinder 0.5.0 could not be installed.", null, false]);
@@ -141,7 +145,10 @@ let t = U.tell(mk({ state: "staged", latest: "0.5.0" }), {});
 check("staged: a Restart notice", [t.notice?.button, t.notice?.action], ["Restart now", "restart"]);
 check("staged, windows: says when it installs", t.notice?.text, "Cinder 0.5.0 is ready. You don’t need to do anything: it installs when you close Discord.");
 check("staged, linux: says when it installs there", U.tell(mk({ state: "staged", latest: "0.5.0" }, lx), {}).notice?.text,
-    "Cinder 0.5.0 is ready. It installs the next time Discord starts.");
+    "Cinder 0.5.0 is ready. You don’t need to do anything: it installs the next time Discord starts.");
+check("... where to read what is new, and by itself only when it is", [U.tell(mk({ state: "staged", latest: "0.5.0", notes: "- one" }, lx), {}), U.tell(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify", ...lx }), {})]
+    .map(x => [x.notice.text, x.notice.quiet]), [["Cinder 0.5.0 is ready. You don’t need to do anything: it installs the next time Discord starts. What’s new: Plugins → Updater.", true],
+    ["Cinder 0.5.0 is ready. Click Restart now to install it.", false]]);
 const again = (state, mode = "notify") => !!U.tell(mk({ state: "staged", latest: "0.5.0", ...state }, { mode }), { notice: "staged|0.5.0" }).notice;
 check("staged, not agreed to: only once", again({}), false);
 check("staged and agreed to, linux: only once", !!U.tell(mk({ state: "staged", latest: "0.5.0", wanted: true }, lx), { notice: "staged|0.5.0" }).notice, false);
@@ -149,7 +156,7 @@ check("staged and agreed to, or automatic: only once, too", [again({}, "auto"), 
 check("... another build of it is told", again({ latest_build: "0.5.0+new" }, "auto"), true);
 const whatsNew = (state, extra) => / What’s new: Plugins → Updater\.$/.test(U.tell(mk({ state: "staged", latest: "0.5.0", ...state }, extra), {}).notice.text);
 check("staged: says where the changelog is, when there is one and the page shows it", [whatsNew({ notes: "- one" }), whatsNew({}), whatsNew({ notes: "- one" }, { pagesReady: false }), whatsNew({ notes: "- one" }, lx)],
-    [true, false, false, false]);
+    [true, false, false, true]);
 check("available, auto mode: no notice (it downloads)", U.tell(mk({ state: "available", latest: "0.5.0" }), {}).notice, undefined);
 t = U.tell(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" }), {});
 check("available, notify mode: Update now notice", [t.notice?.button, t.notice?.action], ["Update now", "install"]);
@@ -223,6 +230,13 @@ check("page: the switch sets launcher.json's updates", calls, [["mode", "auto"]]
 info = mk({ state: "idle" }, { installed: false });
 all = text(page() ?? {});
 check("page: a dev build says so, no buttons", [all.includes("development build"), nodes(page()).some(x => x.click && /Check|Update|Restart/.test(text(x)))], [true, false]);
+const says = extra => { info = mk({ state: "idle" }, extra); return text(page() ?? {}); };
+const WINDOWS = "install them when you close Discord.", LINUX = "install them the next time Discord starts.", TOO = "If Cinder downloaded your Discord, the same goes for its new versions";
+check("page: the switch says when updates go in, and on Linux that Cinder's copy of Discord is renewed too",
+    [says({}), says(lx)].map(all => [WINDOWS, LINUX, TOO, "With this off, Cinder tells you"].map(x => all.includes(x))), [[true, false, false, true], [false, true, true, true]]);
+const HOW = "To turn them on, run ~/.local/bin/cinder --updates auto in a terminal.";
+check("page: and off, neither; Linux names the command, the others the file",
+    [says({ mode: "off" }), says({ mode: "off", ...lx })].map(all => ["Updates are off in launcher.json (\"updates\": \"off\").", `Updates are off. ${HOW}`].map(x => all.includes(x))), [[true, false], [false, true]]);
 C.settingsExpanded("Updater", false);
 
 // round 2: wording of the ready notice, no endless spinner, the notification click
@@ -341,10 +355,12 @@ check("... and both once", shown.length, 2);
 
 const line = (extra, seen = {}, state = { state: "idle" }) => U.tell(mk(state, extra), seen).line;
 check("the line: not for a mode the user chose, not twice, not where updates ask first",
-    [line({ chosen: false }), line({ chosen: true }), line({}), line({ chosen: false }, { auto: true }), line({ mode: "notify", chosen: false, ...lx }), line({ chosen: false, installed: false })],
-    [LINE, undefined, undefined, undefined, undefined, undefined]);
+    [line({ chosen: false }), line({ chosen: true }), line({}), line({ chosen: false }, { auto: true }), line({ mode: "notify", chosen: false, ...lx }), line({ chosen: false, installed: false }), line({ chosen: false, ...lx })],
+    [LINE, undefined, undefined, undefined, undefined, undefined, LINE]);
 check("the line without the settings pages: where to change it", line({ chosen: false, pagesReady: false }),
     'Cinder now updates by itself. You can change that with "updates": "notify" in launcher.json.');
+check("... on Linux", line({ chosen: false, pagesReady: false, ...lx }),
+    "Cinder now updates by itself. You can change that with ~/.local/bin/cinder --updates notify in a terminal.");
 {
     // Whether somebody had Cinder before is known at its start: the welcome was closed then.
     const real = [globalThis.setTimeout, globalThis.setInterval], was = stored.get("Updater.seen");

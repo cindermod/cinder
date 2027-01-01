@@ -195,7 +195,12 @@ void run_click(const Click& c) {
     vp_log("menu: click %s on message %llu", c.id.c_str(), (unsigned long long)c.message);
     try { if (c.fn && *c.fn) (*c.fn)(c.message); }
     catch (const std::exception& e) { vp_log("menu: %s threw: %s", c.id.c_str(), cinder_error_kind(e).c_str()); }
-    catch (...) { vp_log("menu: %s threw", c.id.c_str()); }
+    catch (...) {
+#ifdef __linux__
+        cinder_exception_stopped(__builtin_return_address(0));   // a panic of Phoenix's: the action may call it (a profile)
+#endif
+        vp_log("menu: %s threw", c.id.c_str());
+    }
 }
 
 thread_local void* t_click[3] = {};
@@ -306,7 +311,12 @@ const MenuCache& menu_for(uint64_t message) {
         // "js" is every JS plugin's (core/js.cpp), which looks at each one itself.
         if (p.source != "debug" && p.source != "js" && !cinder_plugin_enabled(p.plugin.c_str(), false)) continue;
         try { p.fn(t_menu.menu); }
-        catch (...) { vp_log("menu: patch of %s threw", p.plugin.c_str()); }
+        catch (...) {
+#ifdef __linux__
+            cinder_exception_stopped(__builtin_return_address(0));   // a panic of Phoenix's
+#endif
+            vp_log("menu: patch of %s threw", p.plugin.c_str());
+        }
     }
     t_menu.hide.insert(t_menu.menu.hide.begin(), t_menu.menu.hide.end());
     return t_menu;

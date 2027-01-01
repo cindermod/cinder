@@ -65,7 +65,7 @@ INSTALL = {"linux": re.compile(r"install/tests/(run_sh|own_home|test_uninstall_k
            "windows": re.compile(r"install/tests/[^/]+\.ps1$|launcher/[^/]+\.py$")}
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
 ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_found linux_install linux_replace linux_steps linux_discord linux_official linux_data_folder linux_launcher_starts url_handler linux_scan mapapply".split()} | \
-    {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
+    {"launcher/tests/test_" + n + ".py" for n in "launcher regular_discord second_start uninstall_last uninstall_app update_content updater updater_stage updater_steps way_back".split()} | \
     {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release own_cinder".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
@@ -78,7 +78,9 @@ ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap icon_after_update inherited installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
-          **{"install/tests/test_" + n + ".py": "unix" for n in "distros found_discord no_terminal ready_message real_wget update_channel".split()},
+          **{"install/tests/test_" + n + ".py": "unix" for n in "broken_download distros found_discord no_terminal ready_message real_wget update_channel".split()},
+          "install/tests/test_full_disk.py": "linux",   # needs /dev/full
+          "install/tests/test_open_discord.py": "linux",
           "tools/test_own_cinder.py": "unix",
           **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
                                                                   "linux_start_lock linux_steps sanitize_preload url_handler").split()},
@@ -580,14 +582,14 @@ def commands(kind, picked):
 
 
 def start(command, folder, seconds):
-    """(exit code, what it said). Its output goes to a file: with a pipe, a program that it left running would keep us waiting."""
+    """(exit code, what it said). None means timeout. Its output goes to a file: with a pipe, a program that it left running would keep us waiting."""
     # Windows' own PowerShell finds no Get-FileHash when it takes over the module folders of PowerShell 7, the runner's shell
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"} if command[0] == "powershell" else None
     with tempfile.TemporaryFile() as out:
         try:
             code = subprocess.run(command, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=seconds).returncode
         except subprocess.TimeoutExpired:
-            code = f"stopped after {seconds / 60:.1f} minutes"
+            code = None
         except OSError as e:
             code = f"could not start: {e.strerror}"
         out.seek(0)
@@ -602,6 +604,12 @@ def shortened(said):
 def slowest(said):
     """pytest's lines about the slowest tests of a file: at most 5, and only those that took 5 s or longer (commands)."""
     return re.findall(r"^\d+\.\d+s (?:call|setup|teardown) .*", said, flags=re.M)[-5:]
+
+
+def cargo_counts(said):
+    """One line for all of cargo's test programs: each one prints its own, and the last (the examples in the comments) has none."""
+    counts = re.findall(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", said, flags=re.M)
+    return "{} passed, {} failed, {} ignored".format(*(sum(map(int, c)) for c in zip(*counts))) if counts else ""
 
 
 def limit(what, minutes):
@@ -628,10 +636,17 @@ def run(picked, minutes, within=None):
             if began >= end:
                 bad.append(f"{what}: not started, the {within} minutes for all tests were over")
                 continue
-            code, said = start(command, folder, min(limit(what, minutes) * 60, end - began))
+            remaining = end - began
+            seconds = min(limit(what, minutes) * 60, remaining)
+            code, said = start(command, folder, seconds)
+            if code is None:
+                code = f"stopped after {seconds / 60:.1f} minutes"
+                # A Windows wait can time out just before the clock reaches the deadline.
+                if seconds == remaining:
+                    end = began
             # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
             result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
-            last = (result or said.strip().splitlines() or [""])[-1][:120]
+            last = (cargo_counts(said) if kind == "cargo" else "") or (result or said.strip().splitlines() or [""])[-1][:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)

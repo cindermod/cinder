@@ -8,7 +8,7 @@
 // native await does not call .then, so its continuation would be no plugin's. Cinder's own js/
 // modules are embedded as they are, stay external to plugin bundles and keep native async.
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const supported = { "async-await": false, "async-generator": false, "for-await": false };
 
@@ -30,7 +30,9 @@ export function pluginBuildOptions(root, entry, outfile) {
         supported,   // async/await lowered to .then, so code after an await stays the plugin's
         platform: "neutral",
         external,
-        nodePaths: [join(root, "tools", "node_modules")],   // npm libraries plugins import (gifenc, ...)
+        // Libraries that plugins import (gifenc, ...): a file of that name beside the plugin's index file, as for a user
+        // plugin (core/user_plugins.h library()), then what is installed from npm.
+        nodePaths: [...(entry ? [dirname(entry)] : []), join(root, "tools", "node_modules")],
         mainFields: ["module", "main"],
         jsx: "transform",
         jsxFactory: "__cinder.h",

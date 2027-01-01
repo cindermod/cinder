@@ -3,12 +3,14 @@
 #include "core/platform.h"
 #include "core/json_get.h"
 #include "core/log.h"
+#include "core/thread_name.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
 #include <atomic>
+#include <forward_list>
 #include <map>
 #include <mutex>
 #include <set>
@@ -38,7 +40,7 @@ std::string g_warning;
 fs::path g_recovery;
 bool g_using_defaults = false;
 bool g_blocked = false;    // saving is paused: g_warning says why
-bool g_unkept = false;     // settings.json is gone, and the last good backup could not be copied yet (keep_last_good)
+bool g_unkept = false;     // settings.json is gone, and the last good backup, if there is one, isn't copied yet (keep_last_good)
 bool g_held = false;       // (because it can't be read)
 bool g_write_now = false;  // that is over: the writer doesn't wait for its next try (up to 60 s)
 bool g_linked = false;     // a link, or a file with a second name: read, never written
@@ -51,6 +53,7 @@ std::string g_disk;        // compare bytes before a write, even on coarse times
 // (a settings field saves on every key). Changes made while a write runs go out in one more write.
 // The same thread looks once a second whether somebody else changed the file, while settings are being read.
 // Until its changes are on disk the cache is newer than the file, so it is not re-read from it.
+// Only cinder_settings_init reads on its caller's thread, and it writes nothing either (left_to_writer).
 std::condition_variable* g_cv = new std::condition_variable;   // never freed: the writer outlives statics
 bool g_dirty = false;          // the cache has changes the file does not
 bool g_writing = false;        // a write, or a look at the file, is running (partly outside g_mu): only one at a time
@@ -324,7 +327,7 @@ bool keep_last_good(std::unique_lock<std::mutex>& lk) {
         OffLock off(lk);
         std::string bytes;
         if (read_last_good(last_good(g_path), bytes, &held)) kept = preserve(bytes);
-        else if (!held) return g_unkept = g_held = false;
+        else if (!held) return g_unkept = g_held = g_using_defaults = false;
     }
     g_held = held;
     g_unkept = !kept;
@@ -361,6 +364,23 @@ void recover(std::unique_lock<std::mutex>& lk, bool preserved) {
                                                   : "Saving is paused: settings.json can't be read, or there is no room for a copy of it.");
 }
 
+void start_writer_locked();
+// What a start would have to write, the first settings.json or the copy of a damaged one, is left to the writer thread, which
+// looks at the file again at once: Cinder can start on Phoenix's main thread, before its main(). Until then the defaults
+// count, and a change is taken: its write begins with the same look.
+bool left_to_writer() {
+    if (!g_starting) return false;
+    if (!g_generation) {
+        g_settings = cinder_default_settings();
+        g_using_defaults = true;
+        ++g_generation;
+    }
+    g_mtime = 0;
+    g_look = true;
+    start_writer_locked();
+    return true;
+}
+
 // Looks at the file, inside a Busy. At a write boundary, include outside edits under pending values even if the
 // timestamp did not change. Only a genuinely absent file counts as first run.
 void reload_locked(std::unique_lock<std::mutex>& lk, bool before_write = false) {
@@ -379,11 +399,11 @@ void reload_locked(std::unique_lock<std::mutex>& lk, bool before_write = false) 
     g_linked = linked;
     if (!there) {
         if (status.type() != fs::file_type::not_found) return recover(lk, false);
-        if ((g_generation == 0 || g_unkept) && keep_last_good(lk)) return;
+        if (g_starting) g_unkept = !g_generation;
+        if (left_to_writer() || (g_unkept && keep_last_good(lk))) return;
         if (g_blocked) { g_warning.clear(); ++g_generation; }
         g_blocked = false;
         g_disk.clear();
-        if (g_generation == 0) { g_settings = cinder_default_settings(); ++g_generation; }
         if (!before_write && !g_dirty) {
             auto text = serialized();
             bool ok;
@@ -417,6 +437,7 @@ void reload_locked(std::unique_lock<std::mutex>& lk, bool before_write = false) 
         }
         g_disk.clear();
         g_unreadable = 0;
+        if (!g_linked && left_to_writer()) return;
         bool kept = false;
         if (!g_linked) { OffLock off(lk); kept = preserve(bytes); }
         return recover(lk, kept);
@@ -480,17 +501,28 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
     g_inflight_drops.clear();
 }
 
+// The standalone test executable returns from main while its workers are still
+// running. Let it join them before static destruction. Never join from DLL exit.
+#ifdef CINDER_SETTINGS_TEST
+std::thread test_writer, test_snapshot;
+bool test_stop = false, test_hold_snapshot = false, test_completed = false;
+#else
+constexpr bool test_stop = false;
+#endif
+
 void writer() {
+    cinder_thread_name("cinder-settings");
     std::unique_lock<std::mutex> lk(g_mu);
     for (;;) {
         const auto failing = [] { return g_dirty && g_write_failed; };
         const bool waits = failing();
-        const auto due = [&] { return !g_writing && !g_exiting && (g_look || g_write_now || failing() != waits || (g_dirty && !waits)); };
+        const auto due = [&] { return test_stop || (!g_writing && !g_exiting && (g_look || g_write_now || failing() != waits || (g_dirty && !waits))); };
         if (waits) g_cv->wait_until(lk, g_next_try, due);
         else g_cv->wait(lk, due);
+        if (test_stop) return;
         if (g_writing || g_exiting) {
             // (a flush, an import or the exit has it now; the time of the next try may be over)
-            g_cv->wait(lk, [] { return !g_writing && !g_exiting; });
+            g_cv->wait(lk, [] { return test_stop || (!g_writing && !g_exiting); });
             continue;
         }
         if (std::exchange(g_look, false)) { Busy busy; reload_locked(lk); }
@@ -509,6 +541,7 @@ bool flush_locked(std::unique_lock<std::mutex>& lk, bool exiting = false) {
         g_dirty = true;   // that write may not have finished: write the cache again
     }
     if (g_dirty) write_pending(lk);
+    else if (std::exchange(g_look, false)) { Busy busy; reload_locked(lk); }   // (what a start left to the writer)
     return !g_blocked && !g_write_failed;
 }
 
@@ -530,7 +563,11 @@ void flush_at_exit() {
 void start_writer_locked() {
     if (g_writer) return;
     try {
+#ifdef CINDER_SETTINGS_TEST
+        test_writer = std::thread(writer);
+#else
         std::thread(writer).detach();
+#endif
         g_writer = true;
         atexit(flush_at_exit);   // a change made just before Discord quits
     } catch (const std::system_error&) {   // no more threads: tried again with the next change
@@ -557,6 +594,20 @@ const json* plugin(const char* name) {
 }
 } // namespace
 
+#ifdef CINDER_SETTINGS_TEST
+void cinder_hold_test_snapshot() { test_hold_snapshot = true; }
+bool cinder_finish_settings_test() {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        test_stop = true;
+        g_cv->notify_all();
+    }
+    if (test_writer.joinable()) test_writer.join();
+    if (test_snapshot.joinable()) test_snapshot.join();
+    return !test_hold_snapshot || test_completed;
+}
+#endif
+
 void cinder_settings_init(const std::filesystem::path& path) {
     std::unique_lock<std::mutex> lk(g_mu);
     g_cv->wait(lk, [] { return !g_writing; });
@@ -569,10 +620,25 @@ void cinder_settings_init(const std::filesystem::path& path) {
     g_starting = false;
     // Once per start, and only from a file that was read as it is: never from defaults, and not while the notice about a
     // damaged one is there, because its way back is this backup.
-    if (existing && !g_blocked && g_warning.empty() && !g_disk.empty())
-        std::thread([path, settings = for_backup(g_settings)] {
-            if (!save_snapshot(path, settings)) vp_log("settings: could not refresh the last good backup");
-        }).detach();
+    if (existing && !g_blocked && g_warning.empty() && !g_disk.empty()) {
+        std::thread snapshot([path, bytes = g_disk] {   // (parsed again there: quicker for this thread than a copy of all the values)
+#ifdef CINDER_SETTINGS_TEST
+            if (test_hold_snapshot) {
+                std::unique_lock<std::mutex> wait(g_mu);
+                g_cv->wait(wait, [] { return test_stop; });
+            }
+#endif
+            if (!save_snapshot(path, for_backup(json_file(bytes)))) vp_log("settings: could not refresh the last good backup");
+#ifdef CINDER_SETTINGS_TEST
+            test_completed = true;
+#endif
+        });
+#ifdef CINDER_SETTINGS_TEST
+        test_snapshot = std::move(snapshot);
+#else
+        snapshot.detach();
+#endif
+    }
 }
 
 // The plugins' options, by name, and whether each is on by default. Under g_mu: Phoenix's threads read settings while
@@ -628,25 +694,31 @@ bool cinder_setting_bool(const char* name, const char* key, bool def) {
     return v.is_boolean() ? v.get<bool>() : def;
 }
 
-// Asked while Discord draws, so without a lock: a block makes a new set, and the old one is never
-// freed (a few at start-up).
-using Blocked = std::set<std::string, std::less<>>;
+// A few names at startup. Writers own the list under g_mu. Drawing threads only
+// follow immutable entries published through the head, without taking the lock.
+struct Blocked {
+    std::string name;
+    const Blocked* next;
+};
+static std::forward_list<Blocked> g_blocked_names;
 static std::atomic<const Blocked*> g_off_plugins{nullptr};
 static std::atomic<bool (*)(const std::string&)> g_kept_on{nullptr};   // cinder_plugin_block_rest
 
 void cinder_plugin_block(const std::string& name) {
     std::lock_guard<std::mutex> lk(g_mu);
-    const Blocked* now = g_off_plugins.load();
-    auto* next = now ? new Blocked(*now) : new Blocked;
-    next->insert(name);
-    g_off_plugins.store(next);
+    const Blocked* head = g_off_plugins.load(std::memory_order_relaxed);
+    for (auto p = head; p; p = p->next)
+        if (p->name == name) return;
+    g_blocked_names.push_front({name, head});
+    g_off_plugins.store(&g_blocked_names.front(), std::memory_order_release);
 }
 
 void cinder_plugin_block_rest(bool (*keep)(const std::string&)) { g_kept_on = keep; }
 bool cinder_plugin_blocked(const char* name) {
     if (auto keep = g_kept_on.load(std::memory_order_relaxed); keep && !keep(name)) return true;
-    const Blocked* b = g_off_plugins.load();
-    return b && b->find(std::string_view(name)) != b->end();
+    for (auto p = g_off_plugins.load(std::memory_order_acquire); p; p = p->next)
+        if (p->name == name) return true;
+    return false;
 }
 
 bool cinder_plugin_enabled(const char* name, bool def) {

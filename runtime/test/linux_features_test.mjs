@@ -28,6 +28,13 @@ check("every NativePatch was read", natives.filter(d => /\bNativePatch \w+\{/.te
     const known = [...Object.keys(FEATURE_SYMBOLS), ...Object.keys(LINUX_ANSWERS)];
     check("core/vpcore.cpp records each feature that this knows", known.filter(f => !recorded.has(f)), []);
     check("... this knows each that it records", [...recorded].filter(f => !known.includes(f) && !f.startsWith("hook.")), []);
+    // (color.user and the gateway's have a list for Linux and one for the others)
+    const needs = [...vpcore.matchAll(/feature_is\(\{([^}]*)\},[^{]*\{([^}]*)\}/g)].map(m => m.slice(1).map(l => [...l.matchAll(/"([\w.]+)"/g)].map(q => q[1])));
+    ok("... and the functions they stand on were read", needs.length > 12, needs.length);
+    check("... and it asks for each function that this names for them, to say which one isn't there",
+        [...new Set(needs.flatMap(([ids]) => ids))].filter(f => !needs.some(([ids, fns]) => ids.includes(f) && FEATURE_SYMBOLS[f].every(s => fns.includes(s)))), []);
+    ok("... with the hook on a formatted text's parts, without which core/inline_icons.cpp says no colours",
+        /g_line_colours = ss == MH_OK;/.test(read("core/inline_icons.cpp")) && FEATURE_SYMBOLS["color.user"].includes("rich_text_glyph_runs"));
     check("... and so does js/cinder.js", [...recorded].filter(f => !C.host.features().includes(f) && !f.startsWith("hook.")), []);
 }
 
@@ -72,10 +79,8 @@ What each of Cinder's plugins can do on Linux. The app says the same: a plugin t
 its card says why; one that works in part says what is missing on its page. \`cinder --status\` names them too. A plugin
 that you had switched on stays chosen, and starts by itself once its part is there.
 
-This page is written from the code by \`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md\`, and
-the same test keeps it true. It says what Cinder has the way in for, not that somebody tried each plugin: see
-[PROGRESS.md](../PROGRESS.md) for that. What the app says comes from the Discord that runs, so a new version of Discord
-can take more away.
+This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
+that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
 **${full.length}** have all they need, **${part.length}** work in part, **${off.length}** can't do anything yet.
 
@@ -94,6 +99,11 @@ ${part.map(n => `| ${n} | ${cell(lacks.get(n).note.split("\n").map(l => l.replac
 ## Have all they need
 
 ${full.join(", ")}.
+
+## For developers
+
+This page is written from the code by \`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md\`. The same
+test checks that it is up to date.
 `;
     if (process.argv.includes("--doc")) { process.stderr.write(doc); process.exit(0); }
     const now = fs.existsSync(file) ? fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n") : "";

@@ -17,7 +17,7 @@ these ways:
 Please include:
 
 - what the problem is and what an attacker could do with it;
-- the Cinder version (`version.txt` in Cinder's install folder), the
+- the Cinder version (`version.txt` in Cinder's install folder; on Linux, `cinder --version` prints it), the
   operating system and the Discord build and channel (stable, PTB or canary);
 - steps to reproduce, or a proof of concept;
 - whether the problem is already public anywhere.
@@ -42,7 +42,7 @@ In scope, for example:
 - **Patch maps and their signing:** a way to get the installer to apply a map that is not
   validly signed, or one made for another Discord build, or to patch files whose hashes do not
   match the map.
-- **The patcher and the runtime** (`vpcore`): memory-safety bugs reachable from data that comes
+- **The patcher and the runtime** (`cindercore`, `libcinder`): memory-safety bugs reachable from data that comes
   from Discord or from other users (messages, embeds, profiles, gateway events).
 - **The bundled plugins and the plugin API:** a bundled plugin, or a Cinder API, that leaks your
   token, your messages or other account data to anyone other than Discord, or that another user
@@ -190,11 +190,12 @@ If anything below is not true, that is a vulnerability: please report it.
   exempt. Nothing installed goes to a lower version, because an old release keeps its good signature. The
   first install with the one-line command isn't protected by this: the script comes from the same server as
   the release. docs/updater.md, "What a signature proves", has the details.
-- **Updates on Windows go in by themselves**, when Discord with Cinder is closed, unless the user chose otherwise. That needs no
+- **Updates on Windows and Linux go in by themselves**, on Windows when Discord with Cinder is closed and on Linux before Discord
+  starts, unless the user chose otherwise. That needs no
   question, but every check stays: the signature with the pinned key, the SHA-256 sums, a higher version and a Discord build that the
-  release supports. Without a good signature nothing is downloaded. `"updates": "notify"` in launcher.json, or the switch in the Updater plugin's
-  settings, makes Cinder ask first. A value nobody knows and a damaged launcher.json do so too.
-- **Notify mode asks first**, on Linux by default. Even a signed release needs the user's approval through
+  release supports. Without a good signature nothing is downloaded. `"updates": "notify"` in launcher.json (`cinder --updates notify` on
+  Linux), or the switch in the Updater plugin's settings, makes Cinder ask first. A value nobody knows and a damaged launcher.json do so too.
+- **Notify mode asks first**. Even a signed release needs the user's approval through
   Update now on the Updater page, the launcher's window while Cinder is
   paused for a Discord build, or `install.sh --check-update`'s question. A yes is for the release
   and exact build it was given for: one the download server changes meanwhile (a newer release,
@@ -208,9 +209,9 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 
 | Address | When | What the request shows | Turn it off |
 | --- | --- | --- | --- |
-| `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, only while Discord is open, and Linux). When a new Discord build appears (on macOS only if Cinder was installed with `install.sh`). To download a release | The file's name | On Linux, `cinder --updates off` turns the look every 6 hours off. On Windows, `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` stops looking for and installing new versions, but [the list is still read](#updates-off-on-windows). The Updater plugin's switch only chooses between installing by itself and asking first |
+| `https://cinder.inimi.dev/dl` (Linux: `https://cinder.inimi.dev/dl/linux`) | Every 6 hours for new versions (Windows, only while Discord is open, and Linux). When a new Discord build appears (on macOS only if Cinder was installed with `install.sh`). To download a release | The file's name | On Linux, `cinder --updates off` turns the look every 6 hours off. On Windows, `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` stops looking for and installing new versions, but [the list is still read](#updates-off-on-windows). The Updater plugin's switch only chooses between installing by itself and asking first |
 | `https://cinder.inimi.dev/maps` | A new Discord or Cinder version, and every 6 hours: on Windows while Discord is open, on Linux unless updates are off | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off`. On Linux `cinder --updates off` ends the regular look |
-| `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix. Every 6 hours while Discord is open to see which version is the newest, sooner when that failed or the version here is too old (Windows). When the Discord that the installer downloaded has 3 days or less left, has ended or doesn't work with Cinder: which version is the newest, every 6 hours, sooner when that failed or yours has ended (Linux). To download a newer one: by itself from 5 days before yours stops working, or when you select **Update now** (Windows); after a yes or by itself with `cinder --updates auto` (Linux) | The version's name; for the newest one the channel and architecture | Have Discord install Phoenix. On Windows the look every 6 hours can't be turned off. On Linux `cinder --updates off` turns the look and the download off |
+| `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix. Every 6 hours while Discord is open to see which version is the newest, sooner when that failed or the version here is too old (Windows). When the Discord that the installer downloaded has 3 days or less left, has ended or doesn't work with Cinder: which version is the newest, every 6 hours, sooner when that failed or yours has ended (Linux). To download a newer one: by itself from 5 days before yours stops working, or when you select **Update now** (Windows); by itself in its last week or, with `cinder --updates notify`, after a yes (Linux) | The version's name; for the newest one the channel and architecture | Have Discord install Phoenix. On Windows the look every 6 hours can't be turned off. On Linux `cinder --updates off` turns the look and the download off |
 | `https://github.com/cindermod/cinder/releases` | The Windows installer window opens and looks for a newer installer, or downloads it when you choose so | The file's name | Use `install.ps1` |
 | PyPI, through pip | On Linux, the installer unpacks Phoenix, or Cinder a newer one, and finds no Brotli decoder (`brotli`, Node.js or Python's `brotli` module) | The name of the `brotli` package, and what pip says about itself: its version, your Python, system and processor type | Install `brotli` first |
 

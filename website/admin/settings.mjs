@@ -118,7 +118,7 @@ export function pointProblem({ start, text }) {
       return 'A link needs a full address: [text](https://example.org)';
 }
 export const plannedVersionProblem = (version) =>
-  /^\d{1,4}(\.\d{1,4}){2}$/.test(version) ? undefined : 'Use a version like 1.0.2.';
+  /^\d{1,4}(\.\d{1,4}){2}$/.test(version) ? undefined : 'Use a version like 1.1.0.';
 /** Whether the plans can't be saved. A list that isn't shown may still be empty. */
 export const plannedIsWrong = ({ show, version, points }) =>
   points.length > plannedLimits.points ||

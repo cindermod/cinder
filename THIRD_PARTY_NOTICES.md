@@ -68,12 +68,13 @@ https://github.com/Vendicated/DiscordPhoenixPatcher
 The app-access patch follows this project's approach and its list of experiment names. The project's
 package.json names the ISC license.
 
-## @vencord/discord-types (runtime/js/@vencord/discord-types/enums.js)
+## @vencord/discord-types (runtime/js/@vencord/discord-types/enums.js, runtime/types/@vencord/discord-types)
 
 https://github.com/Vendicated/Vencord/tree/main/packages/discord-types
 
 `enums.js` is generated (esbuild) from the package's `enums/` folder: Discord's enums (ChannelType,
-MessageFlags, ...) as plain objects.
+MessageFlags, ...) as plain objects. `enums.d.ts` has the types of the same enums. The other
+types in `runtime/types/@vencord/discord-types` say what Cinder delivers, with the package's names.
 
 ```
 SPDX-License-Identifier: LGPL-3.0-or-later
@@ -521,6 +522,32 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
 DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
 OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Sucrase (translates TypeScript and JSX of people's own plugins, bundled from npm)
+
+[Sucrase](https://github.com/alangpierce/sucrase) 3.35.1, MIT. Without its packages for the command line, option checks and source maps.
+
+The MIT License (MIT)
+
+Copyright (c) 2012-2018 various contributors (see AUTHORS)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## CodeMirror and Lezer (website, the editor of the course)
 

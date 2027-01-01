@@ -15,6 +15,14 @@ canary moved to 2.0.102109 and nobody has a map for it: Windows x64, Linux x64, 
 
 "Nobody" means: not in your folder, and not among the signed maps on Cinder's server.
 
+On Windows, set `CINDER_PHASE_MEMORY=1` for a diagnostic run with `--jobs 1`.
+The report adds the highest sampled private memory of the process doing each phase
+(`sampled_private_mb`). Download and unpack share the main process. The worker
+measures the scan and the map checks. Samples taken about every 50 ms can miss
+brief peaks and exclude child processes. The normal worker job peak still includes
+children and remains the figure used for scheduling.
+
+
 ## What it does for each build
 
 1. **Looks up** stable, ptb and canary for Windows, Linux and Mac, x64 and arm64, in Discord's own manifest feed.

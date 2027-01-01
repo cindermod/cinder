@@ -280,6 +280,36 @@ def test_root_reads_that_the_install_is_for_root_only():
             assert ("only root will have this Cinder" in "".join(lines)) == told, (uid, action, lines)
 
 
+def test_a_path_with_letters_outside_ascii_is_used_as_it_is():
+    with home() as h:
+        folder = os.path.join(h.home, "J\u00f6rg M\u00fcller", "\u65e5\u672c", "cinder")
+        assert linux.not_utf8(folder, h.home) is None
+        assert install(h, folder) == linux.data_dir() == folder and linux.launcher_value(linux.launcher_path(), "data") == folder
+        assert shell(h, 'printf "%s\n" "$state_dir"') == [folder]
+
+
+def test_a_path_that_is_not_utf8_is_refused_before_anything_is_made():
+    """The launcher and the menu entries are text, and the runtime stays off in such a folder (platform_linux.cpp data_dir)."""
+    with home() as h:
+        bad = os.path.join(h.home, os.fsdecode(b"j\xf6rg"))
+        os.environ["CINDER_DATA_DIR"] = folder = os.path.join(bad, "cinder")
+        for option in ("--install", "--status", "--update", "--scan-only"):
+            assert "in UTF-8" in base.refused(base.run_main, option), option
+        for args in (("--yes",), ("--check-update",)):
+            r = subprocess.run(["sh", INSTALL_SH, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+                               env={"HOME": h.home, "PATH": os.environ["PATH"], "TMPDIR": h.home, "CINDER_DATA_DIR": folder,
+                                    "CINDER_ALLOW_LOCAL": "1", "CINDER_BASE_URL": h.home})   # (no release is in there)
+            assert r.returncode == 1 and b"in UTF-8" in r.stderr and b"Nothing was changed" in r.stderr, (args, r)
+        # The home folder gets the command and the menu entries, so an install needs it too
+        os.environ.update(HOME=bad, CINDER_DATA_DIR=os.path.join(h.home, "cinder"))
+        assert "in UTF-8" in base.refused(base.run_main, "--install")
+        assert not os.path.exists(bad) and not os.path.exists(os.environ["CINDER_DATA_DIR"])
+        # An uninstall is never held up by it
+        os.environ.update(HOME=h.home, CINDER_DATA_DIR=folder)
+        assert base.run_main("--uninstall") == 0
+        assert shell(h, "echo goes on", CINDER_DATA_DIR=folder, ACTION="uninstall") == ["goes on"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and isinstance(fn, types.FunctionType):

@@ -69,6 +69,14 @@ def test_the_scanner_is_executable_in_the_bundle_whatever_its_mode_on_disk():
             assert tf.getmember("cinder-scan").mode == 0o755
 
 
+def test_the_bundle_does_not_say_who_built_it():
+    with tempfile.TemporaryDirectory() as t:
+        checkout(t, elf())
+        with tarfile.open(collect(t)) as tf:
+            assert {"libcinder.so", "cinder-scan", "LICENSE", "patcher/linux.py", "VERSION"} <= set(tf.getnames())
+            assert {(m.uid, m.gid, m.uname, m.gname) for m in tf} == {(0, 0, "", "")}
+
+
 def test_only_a_static_x86_64_scanner_goes_in():
     with tempfile.TemporaryDirectory() as t:
         checkout(t, elf(interp="/lib/ld-musl-x86_64.so.1"))

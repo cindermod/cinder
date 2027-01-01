@@ -47,7 +47,7 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
   };
   let api, url;
   async function start() {
-    api = server({ owner, file, stats, request });
+    api = server({ owner, file, stats, request, planSite: () => ({ release: { released: false }, built: null }) });
     await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
     url = 'http://127.0.0.1:' + api.address().port;
   }
@@ -173,11 +173,24 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
   assert.deepEqual((await (await get('/api/admin', cookie)).json()).settings.pluginAuthors, a);
   assert.equal((await post({ revision: 4, restore: 0 })).status, 200);
   assert.deepEqual((await (await get('/api/site')).json()).settings.mapReviews, {});
+  const planned = { show: 'own', version: '1.1.0', points: [{ start: 'Changes', text: 'Windows startup' }] };
+  const publish = { jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'save_plans', arguments: { revision: 5, planned } } };
+  const publishPlans = (headers = {}) => post(publish, headers, '/admin/mcp');
+  assert.equal((await publishPlans({ cookie: '' })).status, 401);
+  assert.equal((await publishPlans({ origin: 'https://example.org' })).status, 403);
+  assert.equal((await publishPlans({ 'x-cinder-csrf': '' })).status, 403);
+  assert.equal((await (await publishPlans()).json()).result.isError, false);
+  assert.equal((await (await publishPlans()).json()).result.isError, true);
+  assert.deepEqual((await (await get('/api/site')).json()).settings.planned, planned);
+  assert.equal((await post({ revision: 6, restore: 5 })).status, 200);
+  assert.deepEqual((await (await get('/api/site')).json()).settings.planned, defaults.planned);
   assert.equal((await post({}, {}, '/api/auth/logout')).status, 200);
   assert.equal((await get('/api/admin', cookie)).status, 401);
+  assert.equal((await publishPlans()).status, 401);
   await new Promise((resolve) => api.close(resolve));
   await start();
-  assert.equal((await (await get('/api/site')).json()).revision, 5);
+  assert.equal((await (await get('/api/site')).json()).revision, 7);
 });
 
 test('author settings refuse bad ids, names and links', () => {

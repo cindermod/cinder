@@ -1,6 +1,7 @@
 // core/user_plugins.h: which files a user plugin is made of, and when it may run.
 // sh test/user_plugins_test.sh, on Windows test\user_plugins_test.cmd (from runtime).
 #include "core/user_plugins.h"
+#include "core/user_questions.h"
 #include "core/plugin_notes.h"
 #include <cstdarg>
 #include <cstdio>
@@ -47,7 +48,7 @@ int main() {
     };
     Plugin one = collect("/p", "one.js", read);
     check("a file and all it imports", one.files.size() == 3 && one.files.count("/p/lib/b.js") && one.entry == "/p/one.js");
-    check("a circle of imports ends", reads == 4);
+    check("a circle of imports ends, and nothing is read twice", reads == 3 + 6 + 8);   // each missing name before a .js, and all of "./gone"
     check("a folder's index.js", collect("/p", "two/index.js", read).files.size() == 2);
     disk["/p/lib/unused.js"] = "changed";
     check("a file it doesn't import doesn't matter", collect("/p", "one.js", read).hash == one.hash);
@@ -62,6 +63,49 @@ int main() {
     check("no such file", collect("/p", "none.js", read).hash.empty() && collect("/p", "none.js", read).files.empty());
     disk["/p/big.js"] = std::string(kMaxBytes + 1, 'x');
     check("too big: no hash, so never allowed by it", collect("/p", "big.js", read).hash.empty());
+
+    {
+        // The same files as the build finds (tools/build_plugins.mjs): TypeScript, JSX, and folders with an index file.
+        std::map<std::string, std::string> d{
+            {"/u/w/index.tsx", "import './utils'; import './ui/Button.js'; import './lib'; import './types.d'; import './style'; import './data.json';"},
+            {"/u/w/utils.ts", "import '../shared'"}, {"/u/w/ui/Button.tsx", ""}, {"/u/w/lib/index.jsx", ""}, {"/u/w/style.js", ""}, {"/u/w/style.tsx", ""},
+            {"/u/w/types.d.ts", ""}, {"/u/w/data.json", "{}"}, {"/u/shared.js", ""}, {"/u/w/native.cpp", ""}, {"/u/w/other.ts", ""}};
+        const Reader from_d = [&](const std::string& p, std::string& out) { auto it = d.find(p); if (it == d.end()) return false; out = it->second; return true; };
+        const Plugin w = collect("/u", "w/index.tsx", from_d);
+        std::string got;
+        for (const auto& [p, src] : w.files) got += p.substr(3) + " ";
+        check("TypeScript, JSX and index files are found", got == "shared.js w/index.tsx w/lib/index.jsx w/style.tsx w/types.d.ts w/ui/Button.tsx w/utils.ts ");
+        d["/u/w/index.tsx"] += "import {a} from 'gif'; import \"deep/lib\"; await import( 'late' ); import 'none'; const from = 'word'; x.from \"no\"; import '../w/../../out'; import '.'; import '..'; import './sub/'; import b from \"@utils/types\";";
+        for (const char* f : {"gif.js", "deep/lib/index.js", "late.ts", "word.js", "no.js", "sub/index.ts", "sub/deep/index.ts"}) d[std::string("/u/w/") + f] = "";
+        d["/u/gif.js"] = d["/out.js"] = "";
+        auto lib = [&](const char* key) {
+            std::string out;
+            const Plugin with = collect("/u", key, from_d);
+            for (const auto& [p, src] : with.files)
+                for (const char* f : {"/gif.js", "/deep/lib/index.js", "/late.ts", "/word.js", "/no.js"}) if (p.size() > strlen(f) && p.compare(p.size() - strlen(f), std::string::npos, f) == 0) out += p + " ";
+            return out;
+        };
+        d["/u/w/sub/deep/index.ts"] = "import '..'";
+        const Plugin dots = collect("/u", "w/sub/deep/index.ts", from_d);
+        check("'..' is the index file of the folder above", dots.files.size() == 2 && dots.files.count("/u/w/sub/index.ts"));
+        check("... as '.' is of its own, never a file beside the folder", neighbour("/u/w/", ".") == "/u/w/index" && neighbour("/u/w/", "..") == "/u/index" && neighbour("/u/w/", "./sub/") == "/u/w/sub/index" && neighbour("/u/w/", "./x.y") == "/u/w/x.y" && !relative(".x") && !relative("@a/b"));
+        check("a library is a file in the plugin's folder", lib("w/index.tsx") == "/u/w/deep/lib/index.js /u/w/gif.js /u/w/late.ts ");
+        d["/u/one.ts"] = "import 'gif'";
+        check("... and a plugin without a folder has none", lib("one.ts").empty() && library_missing("", "gif").find("Make a folder") != std::string::npos);
+        for (const char* i : {"index.tsx", "index.ts", "index.jsx", "index.js"}) {
+            d[std::string("/u/") + i] = "import 'gif'; import 'w'";
+            check("... nor has an index file directly in the folder: others' files are no library of its", collect("/u", i, from_d).files.size() == 1);
+            d.erase(std::string("/u/") + i);
+        }
+        check("... nor is anything outside of it one", library("/u/w", "x/../../gif", [](const std::string&) { return true; }).empty() && library("/u/w", "../gif", [](const std::string&) { return true; }).empty());
+        d["/u/w/index.tsx"] = "import './utils'";
+        const std::string before = collect("/u", "w/index.tsx", from_d).hash;
+        d["/u/w/utils.ts"] += " ";
+        check("a change in any of them is a new question", collect("/u", "w/index.tsx", from_d).hash != before);
+        check("which files are plugins", plugin_file("a.tsx") && plugin_file("a.ts") && plugin_file("a.jsx") && plugin_file("a.js") && !plugin_file("a.d.ts") && !plugin_file("a.json") && !plugin_file("a.cpp") && !plugin_file("a.dll") && !plugin_file(".ts"));
+        auto only = [](std::string f) { return [f](const std::string& p) { return p == f; }; };
+        check("a file with .js in its name that is TypeScript", resolve("/a/x.js", only("/a/x.ts")) == "/a/x.ts" && resolve("/a/x.jsx", only("/a/x.ts")).empty() && resolve("/a/x.web", only("/a/x.web.ts")) == "/a/x.web.ts");
+    }
 
     std::set<std::string> enabled;
     auto on = [&](const std::string& n) { return enabled.count(n) > 0; };
@@ -129,18 +173,27 @@ int main() {
         bool record_full = false, settings_full = false, settings_linked = false, safe = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
+        std::map<std::string, std::string> own_versions, may;   // Cinder's; what the file that ran last may replace
+        std::string note;                            // user-plugins-running.json
+        bool crashed = false;                        // ... which a normal quit takes away
+        double clock = 100;
+        std::vector<std::string> notes_at_run;       // the note, each time a file runs
         std::vector<std::string> log;                // what ran and what was written, in order
         int changed = 0, loaded = 0, failed = 0;
         Loader l;
         void start() {
             l = Loader();
-            l.own = own;
-            now = disk; log.clear(); loaded = failed = 0;
-            l.host.run = [this](const Plugin& p, json& about) {
+            l.own = own; l.own_versions = own_versions;
+            if (!std::exchange(crashed, false) && !safe) note.clear();
+            now = disk; notes_at_run.clear(); log.clear(); loaded = failed = 0;
+            l.host.run = [this](const Plugin& p, json& about, std::string& problem) {
                 log.push_back("run " + p.key);
+                notes_at_run.push_back(note);
+                may = p.replaces;
+                if (cut.count(p.key)) problem = "index.tsx, line 12: x is not defined";
                 if (dead) return false;
                 about = json::array();
-                for (const std::string& n : defines[p.key]) about.push_back({{"name", n}, {"enabledByDefault", true}, {"off", "x"}});
+                for (const std::string& n : defines[p.key]) about.push_back({{"name", n}, {"enabledByDefault", true}, {"off", "x"}, {"patches", n == "Web"}});
                 return !cut.count(p.key);
             };
             l.host.loaded = [](const std::string&) {};
@@ -155,19 +208,190 @@ int main() {
             l.host.drop = [this](const std::string& n) { now.erase(n); };
             l.host.write_record = [this](const std::string& s) { if (record_full) return false; record = s; has_record = true; log.push_back("record"); return true; };
             l.host.changed = [this] { changed++; };
+            l.host.write_note = [this](const std::string& s) { note = s; return true; };
+            l.host.now = [this] { return clock; };
             Disk d;
-            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.ask = ask;
+            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.ask = ask;
             for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
             d.read = [this](const std::string& p, std::string& out) { auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
             l.load(d, loaded, failed);
         }
+        void crash() { end(); crashed = true; }
+        void left(const char* text) { end(); note = text; crashed = true; }
         void end() { if (!settings_full && !settings_linked) disk = now; }   // Discord is closed
         void flip(const std::string& n, bool v) { now[n] = v; l.sync(n); }
         bool ran(const char* key) const { return std::find(log.begin(), log.end(), std::string("run ") + key) != log.end(); }
         bool asks(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key) return true; return false; }
         bool say(const char* key, bool yes) { for (const json& q : l.questions()) if (q["key"] == key) return l.answer(key, q["sha256"], yes); return false; }
+        std::string problem(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key) return q["problem"]; return ""; }
         json stub(const char* n) const { for (const json& s : l.stubs) if (s["name"] == n) return s; return nullptr; }
     };
+
+    {
+        Machine t;
+        t.files = {{"/u/web.tsx", "w"}, {"/u/broken.tsx", "b"}, {"/u/fine.js", "f"}};
+        t.defines = {{"web.tsx", {"Web"}}, {"fine.js", {"Fine"}}};
+        t.cut = {"broken.tsx"};
+        t.start();
+        for (const char* k : {"web.tsx", "broken.tsx", "fine.js"}) t.say(k, true);
+        t.end(); t.start();
+        check("one that can't start: its page says where and why", t.ran("broken.tsx") && t.l.page_note("broken.tsx") == "broken.tsx can't start: index.tsx, line 12: x is not defined");
+        t.l.host.dev = [] { return true; };
+        check("in development mode with the lines around it, where there are any", t.l.page_note("broken.tsx") == "broken.tsx can't start: index.tsx, line 12: x is not defined");
+        const Plugin p{"a/index.tsx", "/u/a/index.tsx", {{"/u/a/index.tsx", "one\r\ntwo\nthree\nfour\nfive"}, {"/u/a/ui/xindex.tsx", "no"}}, "", 1};
+        check("... two on each side", lines_around(p, "index.tsx, line 3: x") == "\n   1  one\n   2  two\n> 3  three\n   4  four\n   5  five" &&
+              lines_around(p, "index.tsx, line 5: x") == "\n   3  three\n   4  four\n> 5  five" && lines_around(p, "index.tsx, line 1: x").find("> 1  one") == 1);
+        check("... and none where the place isn't known", lines_around(p, "x").empty() && lines_around(p, "other.ts, line 1: x").empty() && lines_around(p, "index.tsx, line 0: x").empty() && lines_around(p, "index.tsx, line 900: x").empty());
+        check("one with patches for the web app: its page says so", t.l.page_note("Web").find("They do nothing") != std::string::npos);
+        check("any other: nothing", t.l.page_note("Fine").empty() && t.l.page_note("None").empty());
+        for (const char* n : {"Web", "broken.tsx"}) t.flip(n, false);
+        t.end(); t.cut.clear(); t.start();
+        check("... also while it is off, and an error is gone with the next start", !t.ran("web.tsx") && !t.l.page_note("Web").empty() && t.l.page_note("broken.tsx").empty());
+    }
+
+    {
+        // Switched off after errors, and after a crash of Discord.
+        Machine t;
+        t.files = {{"/u/a.js", "a"}, {"/u/b.js", "b"}, {"/u/two.js", "2"}};
+        t.start();
+        for (const char* k : {"a.js", "b.js", "two.js"}) t.say(k, true);
+        t.end(); t.start();
+        check("the note names what runs, before it does", t.notes_at_run.size() == 3 && json::parse(t.notes_at_run[1])["running"] == "b.js" && json::parse(t.notes_at_run[1])["recent"].size() == 2);
+        check("... and nobody once all have run", json::parse(t.note)["running"] == "" && json::parse(t.note)["recent"].size() == 3);
+        t.clock += 29; t.l.quiet();
+        check("29 seconds are not enough", !t.note.empty());
+        t.clock += 2; t.l.quiet();
+        check("after 30 quiet seconds the note is gone, and they are remembered", t.note.empty() && json::parse(t.record)["plugins"]["a.js"]["quiet"] == true);
+        const std::string written = t.record;
+        t.end(); t.start(); t.clock += 31; t.l.quiet();
+        check("... for as long as the files stay the same, without writing again", t.record == written);
+
+        check("start() is written down once", t.l.starting("A") && json::parse(t.note)["running"] == "a.js" && (t.l.idle(), !t.l.starting("A")) && json::parse(t.note)["running"] == "");
+        t.flip("A", false); t.l.starting("A"); t.flip("A", true);
+        check("... for each time it is switched on", t.l.starting("A"));
+        t.crash(); t.start();
+        check("crashed in one's code: that one is left out, the others run", !t.ran("a.js") && t.ran("b.js") && t.ran("two.js") && !t.now["A"] && t.now["B"]);
+        check("... its page and a notice say so, and it is no question", t.l.page_note("A").find("crashed while it was starting") != std::string::npos && t.problem("a.js") == "start" && !t.l.answer("a.js", t.l.items[0].files.hash, true));
+        t.end(); t.start();
+        check("... also at the next start, where nobody is told again", !t.ran("a.js") && !t.l.page_note("A").empty() && t.problem("a.js").empty());
+        t.flip("A", true);
+        check("switched on: it runs at once, and the sentence is gone", t.ran("a.js") && t.l.page_note("A").empty());
+        t.end(); t.start();
+        check("... and stays", t.ran("a.js") && t.l.page_note("A").empty());
+
+        t.end(); t.files["/u/b.js"] = "new"; t.start(); t.say("b.js", true); t.end(); t.start();
+        t.crash(); t.start();
+        check("crashed soon after: the one that hasn't been quiet yet", t.ran("a.js") == false && !t.ran("b.js") && t.ran("two.js"));   // (a.js ran again without 30 quiet seconds, too)
+        check("... which its page says as a maybe", t.l.page_note("B").find("may be the reason") != std::string::npos && t.problem("b.js") == "soon");
+        t.clock += 31; t.l.quiet(); t.end(); t.start(); t.crash(); t.start();
+        check("crashed soon after, all were quiet before: none of them runs", !t.ran("two.js") && !t.now["T1"] && !t.now["T2"]);
+        t.flip("T2", true);
+        check("... switched on, only that plugin of the file is on", t.ran("two.js") && !t.now["T1"] && t.l.page_note("T2").empty() && !t.l.page_note("T1").empty());
+
+        Machine f;   // crashed in its very first run: nobody knows its plugins yet
+        f.start(); f.say("a.js", true); f.left(R"({"running": "a.js", "recent": ["a.js"]})"); f.start();
+        check("crashed in its first run: left out under its file's name", !f.ran("a.js") && !f.stub("a.js").is_null() && !f.l.page_note("a.js").empty() && f.problem("a.js") == "start");
+        f.end(); f.start();
+        check("... and at the next start", !f.ran("a.js") && f.problem("a.js").empty());
+        f.flip("a.js", true);
+        check("... until it is switched on", f.ran("a.js") && f.now["A"]);
+        f.end(); f.start();
+        check("... which counts from then on", f.ran("a.js") && f.now["A"] && f.l.page_note("A").empty());
+
+        f.left(R"({"running": "a.js"})"); f.settings_linked = true; f.start();
+        f.l.sync("A");
+        check("the settings can't be changed: it stays out all the same", !f.ran("a.js") && f.l.runs_next("A") == nullptr);
+        f.settings_linked = false; f.flip("A", false); f.flip("A", true);
+        check("... until its switch was off once", f.ran("a.js"));
+
+        f.left(R"({"running": "a.js"})"); f.files["/u/a.js"] = "other"; f.start();
+        check("other files than the ones that crashed: asked about as always", f.asks("a.js") && f.problem("a.js").empty() && f.note.empty());
+        f.say("a.js", true); f.left(R"({"running": "a.js"})"); f.safe = true; f.start();
+        check("a start without plugins leaves the note for the next one", !f.note.empty() && !f.ran("a.js"));
+        f.safe = false; f.crash(); f.start();
+        check("... which reads it", !f.ran("a.js") && f.note.empty());
+        for (const char* odd : {"", "{", "[]", R"({"running": 5, "recent": "a.js"})", R"({"recent": [1, null]})", R"({"running": "gone.js"})"}) {
+            Machine o; o.start(); o.say("a.js", true); o.left(odd); o.start();
+            check("a damaged note, or one about a file that is gone, blames nobody", o.ran("a.js"));
+        }
+
+        Machine e;
+        e.own = {"Own"}; e.start(); e.say("a.js", true); e.end(); e.start();
+        check("errors: only a plugin of the user's that is on", !e.l.cut("Own", "x") && !e.l.cut("None", "x") && e.now["A"]);
+        check("... it is off, on the disk, and its page has the last error", e.l.cut("A", "x is not a function\nat line 5") && !e.now["A"] && !e.disk["A"] &&
+              e.l.page_note("A") == "A is switched off: it had 5 errors or timeouts within a minute. The last one: x is not a function at line 5");
+        e.l.sync("A"); e.end(); e.start();
+        check("... at the next start too", !e.ran("a.js") && e.l.page_note("A").find("5 errors") != std::string::npos);
+        e.flip("A", true);
+        check("... until it is switched on", e.ran("a.js") && e.l.page_note("A").empty());
+        json bent = json::parse(e.record);
+        for (const char* odd : {"5", R"({"A": 5})", R"({"A": {"why": 5}})", R"({"A": {"why": "errors", "text": []}})"}) {
+            bent["plugins"]["a.js"]["cut"] = json::parse(odd);
+            check("a record with an odd reason is a damaged one", parse(bent.dump()).plugins.empty());
+        }
+    }
+
+    {
+        // Which one wins: the user's or Cinder's of the same name.
+        auto found = [](const char* src) { std::string s; for (const Written& w : written_plugins(src)) s += w.name + "=" + w.version + " "; return s; };
+        check("name and version as plain text", found("export default definePlugin({ name: \"A\", version: '1.2.0', start() {} })") == "A=1.2.0 ");
+        check("... in any order, with comments and quoted names", found("definePlugin ( { // name: \"No\"\n \"version\": `2`, /* name: \"No\" */ start() { return { name: \"No\" }; }, 'name' : \"B\" } )") == "B=2 ");
+        check("... not what stands inside something else", found("const x = { name: \"No\" }; definePlugin({ options: { name: \"No\", version: \"9\" }, commands: [{ name: \"No\" }], name: \"C\" })") == "C= ");
+        check("... nor what is only part of a value", found("definePlugin({ name: \"C\" + x, version: \"1\" + y }); definePlugin({ name: x ? \"D\" : \"E\" }); definePlugin({ name, version: \"3\" }); definePlugin(p)").empty());
+        check("... nor in a text or a comment", found("'definePlugin({ name: \"A\" })'; // definePlugin({ name: \"B\" })\n myDefinePlugin({ name: \"C\" })").empty());
+        check("two in one file", found("definePlugin({ name: \"A\", version: \"1\" }); definePlugin({ version: \"2\", name: \"B\" })") == "A=1 B=2 ");
+        for (const char* odd : {"definePlugin({", "definePlugin({ name: \"", "definePlugin({ name: \"A", "definePlugin", "definePlugin(", "\\", "\"", "definePlugin({ name: \"\\", "/*", "//"}) check("cut off anywhere: it ends", found(odd).empty());
+        check("compared number by number", higher("1.10.0", "1.9.9") && higher("2", "1.9.9") && higher("1.0.1", "1.0") && !higher("1.0.0", "1") && !higher("1.0.0", "1.0.0") && !higher("0.9", "1.0.0"));
+        for (const char* odd : {"", "1.", ".1", "v2", "2.0-beta", "1.2.3.4.5", "9999999999", "1..2", " 2"}) check("no version: never higher", version_of(odd).empty() && !higher(odd, "0"));
+
+        Machine t;
+        t.own = {"Ours", "Settings", "Plain"}; t.own_versions = {{"Ours", "1.2.0"}};
+        t.files = {{"/u/x.js", "definePlugin({ name: \"Ours\", version: \"1.3.0\" })"}};
+        t.defines = {{"x.js", {"Ours"}}};
+        t.disk = {{"Ours", false}};
+        t.start();
+        json q = t.l.questions();
+        check("a higher version: asked, and the question names what it replaces", t.asks("x.js") && q[0]["replaces"] == json::array({{{"name", "Ours"}, {"version", "1.3.0"}, {"ours", "1.2.0"}}}));
+        check("... until then Cinder's is used", t.l.is_own("Ours") && !t.stub("x.js").is_null() && t.l.page_note("Ours").empty());
+        t.say("x.js", true); t.end(); t.start();
+        check("allowed: it runs, is told what it may replace, and is on", t.ran("x.js") && t.may == std::map<std::string, std::string>{{"Ours", "1.3.0"}} && !t.l.is_own("Ours") && t.now["Ours"]);
+        check("... its page says it", t.l.page_note("Ours") == "This replaces Cinder's own plugin. Yours is 1.3.0, Cinder's is 1.2.0.");
+        const json ours = json::array({{{"name", "Ours"}, {"description", "Cinder's"}}, {{"name", "Plain"}}}), now = json::array({{{"name", "Ours"}, {"description", "mine"}}, {{"name", "Plain"}}});
+        auto shows = [&](const json& list) { std::string s; for (const json& p : list) s += text_of(p, "name") + (flag_of(p, "user") ? "(user) " : " "); return s; };
+        check("... and it is on the page once, as the user's", shows(t.l.page(ours, now)) == "Plain Ours(user) ");
+        t.flip("Ours", false); t.end(); t.start();
+        check("off: not loaded, and still in its place", !t.ran("x.js") && !t.l.is_own("Ours") && shows(t.l.page(ours, ours)) == "Plain Ours(user) " && !t.l.page_note("Ours").empty());
+        t.flip("Ours", true);
+        check("... switched on: the user's runs", t.ran("x.js"));
+        t.end(); t.cut = {"x.js"}; t.defines["x.js"] = {}; t.start();
+        check("it can't start: Cinder's is there again, and the file has a card with the reason", t.l.is_own("Ours") && shows(t.l.page(ours, ours)) == "Ours Plain x.js(user) " && t.l.page_note("x.js").find("can't start") != std::string::npos);
+        t.cut.clear(); t.defines["x.js"] = {"Ours"}; t.end(); t.start();
+        check("... repaired: it takes over again", !t.l.is_own("Ours") && t.now["Ours"]);
+
+        t.end(); t.own_versions["Ours"] = "1.3.0"; t.start();
+        check("an update of Cinder has the same version: Cinder's is used, nobody is asked", !t.ran("x.js") && !t.asks("x.js") && t.l.is_own("Ours") && t.now["Ours"]);
+        check("... the file's card says why, and has no switch", t.stub("x.js")["off"] == "Cinder's own Ours is used: it is 1.3.0, and this one is 1.3.0.");
+        t.end(); t.own_versions["Ours"] = "1.2.0"; t.start();
+        check("... back again: still allowed", t.ran("x.js") && !t.l.is_own("Ours"));
+
+        auto off_for = [&](const char* src) { Machine o; o.own = t.own; o.own_versions = t.own_versions; o.files = {{"/u/x.js", src}}; o.defines = {{"x.js", {"Ours"}}}; o.start(); return o.asks("x.js") || o.ran("x.js") ? std::string("asks") : text_of(o.stub("x.js"), "off"); };
+        check("no version", off_for("definePlugin({ name: \"Ours\" })").find("higher than 1.2.0, as in: version: \"1.3.0\"") != std::string::npos);
+        check("a part of Cinder", off_for("definePlugin({ name: \"Settings\", version: \"9\" })").find("no other plugin can replace") != std::string::npos);
+        check("one of Cinder's without a version has 1.0.0", off_for("definePlugin({ name: \"Plain\", version: \"1.0.0\" })").find("it is 1.0.0") != std::string::npos && off_for("definePlugin({ name: \"Plain\", version: \"1.0.1\" })") == "asks");
+
+        Machine n;   // the name isn't Cinder's yet
+        n.files = t.files; n.defines = t.defines; n.start(); n.say("x.js", true); n.end(); n.start();
+        check("a name of its own needs no version", n.ran("x.js") && n.now["Ours"]);
+        n.end(); n.own = {"Ours"}; n.start();
+        check("an update of Cinder brings a plugin of that name: asked, as nobody has allowed that", !n.ran("x.js") && n.asks("x.js") && n.l.is_own("Ours"));
+        n.say("x.js", true); n.end(); n.start();
+        check("... and allowed", n.ran("x.js") && !n.l.is_own("Ours"));
+        json bent = json::parse(n.record);
+        bent["plugins"]["x.js"]["replaces"] = json::array({5});
+        check("an odd list of replacements: a damaged entry", parse(bent.dump()).plugins.empty());
+        n.end(); n.files["/u/x.js"] = "const n = 'Ours'; definePlugin({ name: n })"; n.start(); n.say("x.js", true); n.end(); n.start();
+        check("a name that isn't written there: it may replace nothing", n.ran("x.js") && n.may.empty() && n.l.is_own("Ours"));
+    }
 
     Machine m;
     m.start();
@@ -284,6 +508,17 @@ int main() {
     check("the answer can't be saved: says so", !m.say("a.js", true) && !m.asks("a.js"));
     m.record_full = false; m.end(); m.start();
     check("... it doesn't run, and is asked about again", !m.ran("a.js") && m.asks("a.js"));
+
+    // What is translated ahead when a plugin is switched on (js.cpp translate_ahead)
+    m = Machine(); m.start(); m.now["a.js"] = true;
+    check("not allowed: nothing of it is prepared", !m.l.runs_next("a.js"));
+    m = Machine(); m.start(); m.say("a.js", true); m.end(); m.start(); m.flip("A", false); m.end(); m.start();
+    check("allowed and off: nothing yet", !m.ran("a.js") && !m.l.runs_next("A"));
+    m.now["A"] = true;
+    const Plugin* next = m.l.runs_next("A");
+    check("switched on: its files are what runs next", next && next->files.count("/u/a.js") && !m.ran("a.js"));
+    m.l.sync("A");
+    check("... and only once", m.ran("a.js") && !m.l.runs_next("A"));
 
     // Cinder's list of what this version of Discord broke
     m = Machine(); m.start(); m.say("a.js", true); m.end();
@@ -497,6 +732,36 @@ int main() {
         check("text: too many lines", short_text("a\n\n\n\n\nb", 300, 4) == "a...");
         check("text: too many characters, never half of one", short_text("\xc3\xb6\xc3\xb6\xc3\xb6", 2, 1) == "\xc3\xb6\xc3\xb6...");
         check("text: no other sign starts a line", short_text("a\xe2\x80\xa8" "b\rc\x0b" "d", 300, 1) == "a b c d");
+    }
+
+    {   // the question on Cinder's page
+        using Click = Questions::Click;
+        Questions q;
+        Shown s;
+        auto protects = [](const std::string& n) { return std::string(n == "Guard" ? "file names" : ""); };
+        const json foo = {{"key", "foo.js"}, {"sha256", "11"}, {"file", "foo.js"}, {"name", "foo.js"}, {"changed", false}, {"count", 1}, {"problem", ""}};
+        json bar = {{"key", "bar/index.js"}, {"sha256", "22"}, {"file", "bar"}, {"name", "Bar"}, {"changed", true}, {"count", 1}, {"problem", ""},
+                    {"replaces", json::array({{{"name", "Guard"}, {"version", "1.1.0"}, {"ours", "1.0.0"}}, {{"name", "Other"}, {"version", "2.0.0"}, {"ours", "1.0.0"}}})}};
+        json soon = foo;
+        soon["key"] = "crash.js", soon["name"] = "Crash", soon["problem"] = "soon";
+        check("question: something new", q.set(json::array({foo, bar}), protects) && !q.set(json::array({foo, bar}), protects));
+        check("question: a yes before it was on the screen", q.answer(1, true, 99999, s) == Click::Soon);
+        const auto shown = q.drawn(1000);
+        check("question: new and changed", shown.size() == 2 && shown[0].title == "Run foo.js?" && shown[1].title == "Bar has changed" && shown[0].important.empty() && shown[0].can.size() == 3 && !shown[0].trust.empty());
+        check("question: what it replaces, and which protection goes", shown.size() == 2 && shown[1].important == std::vector<std::string>{
+            "This replaces Cinder's own Guard (1.0.0) with 1.1.0. It protects file names. That protection then comes from this file.", "This replaces Cinder's own Other (1.0.0) with 2.0.0."});
+        q.drawn(2000);
+        check("question: a yes needs a moment, a no doesn't", q.answer(shown[0].id, true, 2499, s) == Click::Soon && q.answer(shown[0].id, false, 1001, s) == Click::Ok && q.answer(shown[0].id, true, 2500, s) == Click::Ok);
+        check("question: the answer is about these files", s.key == "foo.js" && s.hash == "11" && q.answer(77, true, 9999, s) == Click::None);
+        check("question: the notice, once", q.news() == "2 plugins in your plugins folder wait for your answer. Decide under Plugins in Cinder's settings. Until then they stay off." && q.news().empty());
+        q.set(json::array({bar}), protects);
+        q.drawn(9000);
+        check("question: the next one moved up under the click: no yes to it yet", q.answer(shown[1].id, true, 9100, s) == Click::Soon && q.answer(shown[0].id, true, 99999, s) == Click::None);
+        bar["sha256"] = "23";
+        q.set(json::array({bar}), protects);
+        check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar has changed. Decide under Plugins in Cinder's settings. Until then it stays off.");
+        q.set(json::array({soon}), protects);
+        check("question: a crash is said and not asked", q.drawn(1).empty() && q.news().rfind("Crash is switched off: Discord crashed soon after it started", 0) == 0 && q.news().empty());
     }
 
     printf("%d/%d passed\n", all - bad, all);

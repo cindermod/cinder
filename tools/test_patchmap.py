@@ -143,6 +143,18 @@ def test_build_map():
         assert list(m)[list(m).index("missing") + 1] == "not_in_this_build"
         text = pm.debug_jsonc(m, "x.json", info)
         assert json.loads("\n".join(line.split("  // ")[0] for line in text.split("\n")[1:])) == m
+        # a name that another one stands in for has no warning, only the scan's list has it: the map says so, too
+        row = {"ui_switch_row": {"rva": "0x1040", "head": HEAD.hex()}}
+        lacks = [{"id": n, "what": "x", "optional": True, "why": "not found"} for n in ("menu_user_kind_build", "ui_child_switch", "gateway_peek")]
+        vp = json.load(open(os.path.join(d, "vp-symbols.json")))
+        write(os.path.join(d, "vp-symbols.json"), json.dumps({**vp, "symbols": {**vp["symbols"], **row}}).encode())
+        write(os.path.join(d, "build.json"), json.dumps({**info, "scan": {"missing": lacks}}).encode())
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0")
+        assert m["missing"] == ["menu_user_kind_build"] and m["not_in_this_build"] == {"ui_child_switch": "Cinder uses ui_switch_row instead"}
+        assert "ui_child_switch" not in pm.mapapply.not_looked_for(m)
+        write(os.path.join(d, "vp-symbols.json"), json.dumps(vp).encode())
+        assert pm.build_map(d, "win", "x64", "stable", "0.36.0")["missing"] == ["menu_user_kind_build", "ui_child_switch"]
+        write(os.path.join(d, "build.json"), json.dumps({**info, "warnings": [*info["warnings"], {"patch": "symbol:ui_aux_1f", "error": "x"}]}).encode())
         last = {"removed": ["ui_aux_1f"], "missing": [], "not_in_this_build": {"ui_aux_1f": "x"}}
         again = pm.build_map(d, "win", "x64", "stable", "0.36.0", earlier=last)
         assert again["missing"] == ["menu_user_kind_build", "ui_aux_1f"] and "not_in_this_build" not in again

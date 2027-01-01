@@ -11,9 +11,11 @@
 // above its first DM, in that DM row's slot "dm-top:<channel>" (ui/dm_row.cpp; not drawn for now:
 // Phoenix's list can't be made to leave room for it yet, see kListRoom there). Clicking a header
 // collapses it (the chevron turns) but still shows its DMs; right-clicking it opens Vencord's
-// category menu. A category with no DMs has no row to draw its header above.
+// category menu. A category with no DMs has no row to draw its header above. While no header is drawn, "Pin DMs" in a DM's
+// menu opens a window with the categories and that menu's items (components/CategoriesModal.tsx).
 
 import { definePluginSettings } from "@api/Settings";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
@@ -28,6 +30,10 @@ import { canMoveCategory, canMoveCategoryInDirection, Category, collapseCategory
 const Native = VencordNative.pluginHelpers.PinDMs as {
     setPins?(pins: { ids: string[]; custom: boolean; }): void;
 };
+
+// Whether the categories' headers are drawn, and with them Vencord's menu to edit, move and delete a category: on phones,
+// where menus have submenus as well. Not on a PC (ui/dm_row.cpp, kListRoom).
+export const headersDrawn = !Native.setPins;
 
 // Newest message first. The stores see a message before the plugins' flux handlers do, and leave
 // ephemeral ones out, as Discord does. Each channel's key is made once, not per comparison.
@@ -44,6 +50,12 @@ export const enum PinOrder {
 }
 
 export const settings = definePluginSettings({
+    headings: {
+        type: OptionType.COMPONENT,
+        description: "",
+        hidden: () => headersDrawn,
+        component: () => Paragraph({ children: "The names of your categories aren't shown in the DM list yet. To edit, move or delete a category, right-click any DM and choose Pin DMs." })
+    },
     pinOrder: {
         type: OptionType.SELECT,
         description: "Which order should pinned DMs be displayed in?",

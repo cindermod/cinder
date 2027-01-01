@@ -370,20 +370,18 @@ DISCORD = {"bin/discord-phoenix": "\x7fELF", "bin/a b.pak": "1", "lib/x/y.so": "
 
 
 def downloaded(home, app, listed):
-    """Discord's app as install.sh leaves it: its files, with listed also the list of them, and last the marker. Returns
-    once a file that is made now has a later time than the marker."""
+    """Discord's app as install.sh leaves it: its files, with listed also the list of them, and last the marker. The marker is
+    clearly later than the files, and what comes next clearly later than the marker: a newer kernel stamps one file to the
+    nanosecond and the next one with the last tick of its clock, so two that follow at once can have their times the wrong way
+    round."""
     for name, text in DISCORD.items():
         write(os.path.join(app, *name.split("/")), text)
     if listed:
         r = sh(home, 'phoenix_list "$1" "$work/list" && save_phoenix_list "$1" "$work/list"', app)
         assert r.returncode == 0, r
-    marker, probe = write(os.path.join(app, ".cinder-phoenix"), "old\npinned\n"), os.path.join(home, "probe")
-    for _ in range(500):
-        write(probe)
-        if os.stat(probe).st_ctime_ns > os.stat(marker).st_mtime_ns:
-            return
-        time.sleep(0.01)
-    raise AssertionError("the clock stands still")
+    time.sleep(0.05)
+    write(os.path.join(app, ".cinder-phoenix"), "old\npinned\n")
+    time.sleep(0.05)
 
 
 def add_mine(home, app, what):

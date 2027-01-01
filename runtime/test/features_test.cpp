@@ -1,6 +1,7 @@
 // core/features.h: what a part of Cinder counts as, from what its installer found and hooked. Nothing is patched.
 //   test\features_test.cmd (MSVC) or sh test/features_test.sh (Linux, macOS)
 #include "core/features.h"
+#include "plugins/messageLogger/render.h"
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -51,6 +52,17 @@ int main() {
     CHECK(is("x") == "yes" && cinder_hook_not_in(at + 2) && !cinder_hook_not_in(at + 3));
     cinder_features_not_in({at + 3});
     CHECK(is("x") == "missing: its hook could not be put in" && is("y") == is("x") && is("a") == "yes");
+
+    // hooks that only do something together: one that wasn't made or written takes the other with it
+    CHECK(cinder_hooks_all_in({at, at + 1}) && !cinder_hooks_all_in({at, nullptr}) && !cinder_hooks_all_in({at + 2, at}));
+    auto colours = [&](std::initializer_list<int> kinds, int off = 7) {     // (at + 2 and at + 3 are not in)
+        void* hooks[kRenderKinds] = {};
+        for (int k : kinds) hooks[k] = k == off ? at + 2 : at + 4 + k % 3;
+        return render_colours_on(hooks);
+    };
+    CHECK(colours({0, 1, 2, 3, 4}) && colours({0}) && colours({1}) && colours({2}) && colours({3, 4}));
+    CHECK(!colours({}) && !colours({3}) && !colours({4}) && !colours({3, 4}, 3) && !colours({3, 4}, 4) && !colours({1}, 1));
+    CHECK(colours({1, 3}) && colours({2, 4}));      // the others go on without that pair
 
     // the last answer counts
     cinder_feature_try("b", [] { hooked(at); return true; });

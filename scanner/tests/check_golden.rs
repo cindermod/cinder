@@ -83,6 +83,17 @@ fn a_build_missing_a_required_symbol_exits_1() {
     }
 }
 
+/// cinder-scan's map is compared with them byte for byte, so a checkout on Windows must not give them CRLF
+/// (.gitattributes).
+#[test]
+fn the_reference_maps_have_the_line_ends_that_a_scan_writes() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let maps: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    assert!(maps.len() >= 4, "{maps:?}");
+    for map in maps { assert!(!std::fs::read(&map).unwrap().contains(&b'\r'), "{} has CRLF", map.display()); }
+}
+
 /// Not checked: exit 2, not 1 (a missing symbol) nor 0.
 #[test]
 fn what_cannot_be_checked_exits_2() {

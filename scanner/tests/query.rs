@@ -7,10 +7,8 @@ mod synthetic;
 use synthetic::*;
 
 fn with_image<T>(name: &str, f: impl FnOnce(&Elf) -> T) -> T {
-    let path = std::env::temp_dir().join(format!("cinder-scan-query-{}-{name}", std::process::id()));
-    std::fs::write(&path, F::valid().0).unwrap();
-    let img = Elf::open(path.to_str().unwrap(), 2).unwrap();
-    let _ = std::fs::remove_file(&path);
+    let file = TempFile::new(name, &F::valid().0);
+    let img = Elf::open(file.path(), 2).unwrap();
     f(&img)
 }
 

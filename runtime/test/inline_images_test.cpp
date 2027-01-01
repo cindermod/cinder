@@ -112,6 +112,8 @@ void cinder_tooltip_region(const float[4], const std::string&, const void*, void
 static bool g_open = false;
 bool modal_refresh_soon() { return g_open; }
 void native_page_request_redraw() {}
+bool themes_colour(const std::string&, uint32_t*) { return false; }
+void themes_on_colours(void (*)()) {}
 
 // ---- what a window does
 static std::string address(const std::string& set, int i) { return "https://cdn.discordapp.com/embed/avatars/" + set + ".png?n=" + std::to_string(i); }

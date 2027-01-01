@@ -80,5 +80,17 @@ int main() {
         for (uint64_t t = 2; t < 1000; t++) ui.tick(t);
         assert(ui.redraws.size() == 2);
     }
+    {
+        WheelRefresh wheel;
+        assert(!wheel.take());   // key alone
+        wheel.note(0); wheel.note(1);
+        assert(wheel.take() && !wheel.take());
+        for (uint64_t t = 2; t < 1000; t++) { wheel.note(t); assert(!wheel.take()); }
+        wheel.note(999 + RefreshGate::kGapMs);
+        assert(wheel.take());
+        wheel = {};
+        wheel.note(1000 + RefreshGate::kGapMs);
+        assert(wheel.take());   // another window
+    }
     puts("refresh gate ok");
 }
