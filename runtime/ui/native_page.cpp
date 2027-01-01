@@ -86,6 +86,7 @@ extern char** environ;
 #include "core/notify.h"
 #include "core/picked_file.h"
 #include "core/platform.h"
+#include "core/unsaved.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
 #include "core/js.h"
@@ -2771,15 +2772,43 @@ void safe_mode_card(DivBuf& root) {
     space(root, 8);
 }
 
+// What isn't kept at the moment, on the pages where people change something. The notices of core/settings.cpp say it
+// themselves when saving is paused; all: also the one about a damaged file, which is no hurry (the Cinder page).
+void saving_cards(DivBuf& root, const std::string& warning, bool all) {
+    const unsaved::Cards settings = unsaved::settings_cards(!warning.empty(), cinder_settings_paused(), all);
+    const bool data = unsaved::failing(unsaved::kData) || unsaved::data_refused();
+    if (!settings.notice && !settings.failing && !data) return;
+#ifdef __APPLE__
+    const std::filesystem::path dir = plat::data_dir();
+#else
+    const std::filesystem::path dir = wpath(native_page_cinder_dir());
+#endif
+    const char* folder = pooled(path_text(dir));
+    const char* check = pooled(std::string("Check that your disk isn't full and that you may write in ") + folder + ". Cinder tries again by itself.");
+    if (settings.notice) {
+        info_card(root, "Settings recovery", {pooled(warning)}, true);
+        space(root, 20);
+    }
+    if (settings.failing) {
+        info_card(root, "Your changes aren't saved", {"Cinder can't write settings.json. What you change works, but it is gone when Discord closes.", check}, true);
+        space(root, 20);
+    }
+    if (unsaved::data_refused()) {
+        info_card(root, "Plugin data isn't saved", {"Cinder couldn't read datastore.json, where plugins keep their data, and couldn't set it aside either. So it leaves the file as it is: plugins have none of their data this time, and what they keep now is gone when Discord closes.",
+                                                    pooled(std::string("Check that you may read and write the file in ") + folder + ", then restart Discord.")}, true);
+        space(root, 20);
+    } else if (data) {
+        info_card(root, "Plugin data isn't saved", {"Cinder can't write datastore.json, where plugins keep their data. What is new in it is gone when Discord closes.", check}, true);
+        space(root, 20);
+    }
+}
+
 // The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
 void build_cinder(DivBuf& root) {
     const std::string warning = cinder_settings_warning();
-    if (!warning.empty()) {
-        info_card(root, "Settings recovery", {pooled(warning)}, true);
-        space(root, 20);
-    }
+    saving_cards(root, warning, true);
     safe_mode_card(root);
     cinder_banner(root);
     space(root, 20);
@@ -3154,6 +3183,7 @@ void build_plugins(DivBuf& root) {
         dev_pending = (size_t)-1;
     }
     user_questions(root);
+    saving_cards(root, cinder_settings_warning(), false);
     safe_mode_card(root);
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
                                           icons ? "Plugins with a cog wheel have settings you can modify!" : "Plugins with a Settings button have settings you can modify!"});
@@ -3202,6 +3232,7 @@ void build_themes(DivBuf& root) {
         add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
         return;
     }
+    saving_cards(root, cinder_settings_warning(), false);
     safe_mode_card(root);
     info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
                                     "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});

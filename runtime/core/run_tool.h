@@ -1,6 +1,7 @@
 #pragma once
 // Runs a program in the background and waits for it: the compiler for user plugins with C++ (core/user_native.cpp). It
-// has no window, little priority, and ends, with everything it started, when it takes too long or too much memory.
+// has no window, little priority, and ends, with everything it started, when it takes too long or too much memory, or when
+// Discord is gone.
 #include <filesystem>
 #include <string>
 #include <utility>

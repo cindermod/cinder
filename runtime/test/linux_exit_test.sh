@@ -75,6 +75,9 @@ int main(int, char** v) {
         }).detach();
         atexit([] { ends = true; usleep(100000); });
     }
+    // Two threads quit at once: the second one waits until the steps of the first are over. A step that quits itself doesn't wait.
+    if (!strcmp(how, "twice")) atexit([] { std::thread([] { _exit(0); }).detach(); usleep(400000); say("slow "); });
+    if (!strcmp(how, "again")) atexit([] { alarm(2); say("quits "); _exit(0); });
     if (!strcmp(how, "throws")) atexit([] { throw 1; });
     if (!strcmp(how, "stuck")) atexit([] { for (;;) pause(); });
     if (!strcmp(how, "exit")) exit(4);
@@ -91,6 +94,8 @@ for p in quit quit-DFAULTS; do
     ends $p throws "second first " 0
     ends $p late "refused second first " 0
     ends $p waits "refused second first " 0
+    ends $p twice "slow second first " 0
+    ends $p again "quits " 0
     ends $p panic "" 101
 done
 ends quit-DFAULTS crash "" 0

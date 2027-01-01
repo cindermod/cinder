@@ -44,9 +44,9 @@ const Native = VencordNative.pluginHelpers.MessageLogger as {
     clearHistory(messageId: string): boolean;
     historyIds(channelId: string): string[];
     entries(channelId: string): Record<string, Entry> | undefined;
-    entriesVersion?(): string;   // another one when entries() may give something else, for any channel
+    entriesVersion?(shownChannelId: string): string;   // another one when entries() may give something else, for any channel
     ownDelete(messageId: string): void;
-    remember(messages: any[]): void;
+    remember(messages: any[], direct: boolean): void;
     guardOutgoing(method: string, path: string, body: string): any;
 };
 
@@ -143,7 +143,7 @@ function entries(channelId: string) {
     if (had && now - had.at <= 20) return had.data;
     let version: string, data: Record<string, Entry> = {};
     try {
-        version = Native.entriesVersion?.() ?? "";   // (before the entries: what changes in between is read the next time)
+        version = Native.entriesVersion?.(channelId) ?? "";   // (before the entries: what changes in between is read the next time)
         data = had && version && version === had.version ? had.data : Native.entries(channelId) ?? {};
     } catch { version = ""; }
     cache.delete(channelId);
@@ -414,7 +414,7 @@ export default definePlugin({
     // Channel history Phoenix loads: cached too, so deleting or editing an older message is logged.
     httpResponse: {
         "GET /channels/:id/messages"(body: any, { status }: { status: number }) {
-            if (status === 200 && Array.isArray(body)) Native.remember(body);
+            if (status === 200 && Array.isArray(body)) Native.remember(body, !!(ChannelStore.getChannel(body[0]?.channel_id) as any)?.isPrivate());
         },
     },
 
