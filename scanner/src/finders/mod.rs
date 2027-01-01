@@ -5,12 +5,16 @@
 pub mod access;
 pub mod clicks;
 pub mod clipboard;
+pub mod compared;
+pub mod compared_calls;
 pub mod footer;
 pub mod gate;
 pub mod gateway;
+pub mod layout;
 pub mod links;
 pub mod masked;
 pub mod menus;
+pub mod message_top;
 pub mod misc;
 pub mod modal;
 pub mod native;
@@ -138,6 +142,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ui_child_switch", "native", native::symbol),
     ("message_menu_entry_item", "menus", menus::symbol),
     ("message_menu_collect", "menus", menus::symbol),
+    ("message_menu_collect_direct", "menus", menus::symbol),   // since 2.0.102221, in place of message_menu_collect
     ("menu_user_build", "navmenus", navmenus::symbol),
     ("menu_user_collect", "navmenus", navmenus::symbol),
     ("menu_user_kind_build", "navmenus", navmenus::symbol),
@@ -163,6 +168,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("menu_chain_set_click", "navmenus", navmenus::symbol),
     ("menu_chain_push", "navmenus", navmenus::symbol),
     ("menu_chain_alloc", "navmenus", navmenus::symbol),
+    ("menu_emoji_open", "navmenus", navmenus::symbol),     // since 2.0.101989
+    ("menu_emoji_click", "navmenus", navmenus::symbol),
     ("toast_show", "toast", toast::symbol),
     ("ui_task_post", "tasks", tasks::symbol),
     ("app_update_end", "tasks", tasks::symbol),
@@ -179,6 +186,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("settings_page_subnav", "settings", settings::symbol),
     ("a11y_node_set", "access", access::symbol),
     ("rail_render", "rail", rail::symbol),
+    ("rail_render_direct", "rail", rail::symbol),          // since 2.0.102305, in place of rail_render
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
@@ -197,8 +205,24 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("boost_peek_lottie", "theme_media", theme_media::symbol),
     ("boost_row_lottie", "theme_media", theme_media::symbol),
     ("tray_icon_load", "theme_media", theme_media::symbol),
-    ("paint_svg_inner", "text", text::symbol),
+    ("tile_paint", "theme_media", theme_media::symbol),
+    ("tile_paint_5", "theme_media", theme_media::symbol),
     ("app_access_answer", "gate", gate::symbol),
+    ("msg_text_build", "message_top", message_top::symbol),
+    ("ui_node_new_node", "message_top", message_top::symbol),
+    ("ui_node_add_cached", "message_top", message_top::symbol),
+    ("ui_node_keyed_element", "message_top", message_top::symbol),
+    ("spoiler_is_open", "compared", compared::symbol),
+    ("pending_friends_row", "compared", compared::symbol),
+    ("pending_home_total", "compared", compared::symbol),
+    ("message_requests_count", "compared", compared::symbol),
+    ("message_requests_badge_ret", "compared", compared::symbol),
+    ("forum_default_layout", "compared", compared::symbol),
+    ("forum_default_sort", "compared", compared::symbol),
+    ("voice_call_idle_check", "compared_calls", compared_calls::symbol),
+    ("ringtone_secret_roll", "compared_calls", compared_calls::symbol),
+    ("sound_play", "compared_calls", compared_calls::symbol),
+    ("sound_send", "compared_calls", compared_calls::symbol),
     ("masked_link_paste", "masked", masked::symbol),
 ];
 
@@ -221,6 +245,10 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     // cinder-scan only (LINUX_RUST_ONLY_FIELDS), after the Python scan's fields
     (menus::fields, Some("menus")),           // menu_ctx_message
     (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
+    // Only where the layout is none the runtime knows by its size (2.0.102221):
+    (navmenus::item_fields, Some("navmenus")),     // menu_item_label, _id, _icon, _icon_2, _disabled, _danger
+    (navmenus::record_fields, Some("navmenus")),   // menu_record_label, _id, _disabled, _danger, _icon, _icon_2
+    (navmenus::chain_fields, Some("navmenus")),    // menu_chain_item, _slot, _menu, _icon_2
     (clicks::row_fields, Some("menus")),      // row_message_id
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
@@ -233,6 +261,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (gateway::fields, Some("gateway")),       // ws_message_tag
     (theme_media::fields, Some("theme_media")),   // voice_sound_bytes
     (misc::view_stack, None),                 // window_view_stack
+    (message_top::fields, Some("message_top")), // content_props_message_id
 ];
 
 pub struct Found {
@@ -605,11 +634,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_155() {
+    fn symbols_are_unique_and_175() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 155);
+        assert_eq!(n.len(), 175);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 155);
+        assert_eq!(n.len(), 175);
     }
 }

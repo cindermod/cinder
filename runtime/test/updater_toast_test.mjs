@@ -35,24 +35,24 @@ async function start(current) {
         export { Settings } from "@api/Settings";
     ` }, { imports: BOOT_IMPORTS, plugins: [running] });
     U.Settings.notifications.useNative = "never";
-    const upgrade = { version: "1.1.0", from: "1.0.1+abcdef1", result: "ok" };
+    const upgrade = { version: "1.2.0", from: "1.0.1+abcdef1", result: "ok" };
     const copy = (last = upgrade, extra = {}) => ({
         ...info, platform: "windows", handlesLinks: true, state: { state: "idle", last }, ...extra
     });
     const installed = (last = upgrade, extra = {}, seen = {}) => U.tell(copy(last, extra), seen);
     const old = { ...upgrade, at: "2020-01-01T00:00:00Z" };
-    if (current === "1.1.0") {
+    if (current === "1.2.0") {
         const first = installed();
         check("Replace upgrade explains the manual step", first.toast?.text.includes("Repair / Update"), true);
         check("plain 1.0.1 build", installed({ ...upgrade, from: "1.0.1" }).toast?.text, first.toast?.text);
-        check("delayed first launch still names the new installer", installed(old).toast?.text.includes("1.1.0 installer"), true);
+        check("delayed first launch still names the new installer", installed(old).toast?.text.includes("1.2.0 installer"), true);
         check("old unrelated successes stay quiet", installed(old, { handlesLinks: false }).toast, undefined);
         check("only once", installed(upgrade, {}, first.seen).toast, undefined);
         for (const extra of [{ handlesLinks: false }, { handlesLinks: undefined }, { platform: "linux" }]) {
-            check("no Windows Replace advice in other modes", installed(upgrade, extra).toast?.text, "Cinder updated to 1.1.0");
+            check("no Windows Replace advice in other modes", installed(upgrade, extra).toast?.text, "Cinder updated to 1.2.0");
             check("no Windows advice on those pages", U.describe(copy(upgrade, extra)).startupAdvice, undefined);
         }
-        check("other upgrade paths", installed({ ...upgrade, from: "1.0.10" }).toast?.text, "Cinder updated to 1.1.0");
+        check("other upgrade paths", installed({ ...upgrade, from: "1.0.10" }).toast?.text, "Cinder updated to 1.2.0");
         check("rollback still reports failure", installed({ ...upgrade, result: "rolled-back" }).toast?.ok, false);
         U.tellNow(copy());
         U.tellNow(copy());
@@ -67,6 +67,6 @@ async function start(current) {
     const seen = saved.get("Updater.seen");
     return [toasts.filter(t => t.includes("0.9.7")).length, notifications.length, /available/.test(seen ?? "")];
 }
-check("a toast, once in this session, and not stored as seen", await start("1.1.0"), [1, 0, false]);
-check("the next start tells it again", await start("1.1.1"), [1, 0, false]);
+check("a toast, once in this session, and not stored as seen", await start("1.2.0"), [1, 0, false]);
+check("the next start tells it again", await start("1.2.1"), [1, 0, false]);
 done();
