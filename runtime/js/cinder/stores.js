@@ -2217,7 +2217,7 @@ function switchAccount(id) {
     accountGen++;
     closedDMs = null;
     C.discardPreparedSends?.();
-    for (const m of [guilds, unavailableGuilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+    for (const m of [guilds, unavailableGuilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, relatedSince, ignored, nicknames, presences, messages, readStates, lastMessageIds,
         sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt, notThere, openedGuilds]) m.clear();
     messageCount = 0;
     readStatesPartial = true;

@@ -131,4 +131,9 @@ findByPropsLazy("selectPrivateChannel").selectPrivateChannel("50");
 check("a private chat opens", went, ["/channels/@me/50"]);
 check("anything else still does nothing", findByPropsLazy("createFriendInvite", "notThere").createFriendInvite(), undefined);
 ok("Cinder's own FriendInvites takes the same", friendInvites.commands.length === 3);
+
+// ---- another account
+flux("RELATIONSHIP_ADD", { id: alice.id, type: 1, since, user: alice });
+flux("READY", { user: { id: "2", username: "other" }, session_id: "t", users: [alice], guilds: [], private_channels: [], relationships: [{ id: alice.id, type: 3 }] });
+check("since when belongs to the account", people.getSince(alice.id), undefined);
 done();
