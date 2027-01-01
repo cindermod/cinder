@@ -794,6 +794,69 @@ int main() {
         bent["plugins"] = {{key, {{"ours", "yes"}}}};
         check("an odd entry is a damaged one", parse(bent.dump()).plugins.empty());
 
+        // A file outside of the folder, which one in the folder imports, is another one than that of the same name in the folder.
+        const auto after_change = [&](Files files, const std::string& changed) {   // what a start makes of a change to this file
+            t = machine(files); t.start(); t.say(key, true); t.end(); t.start();
+            if (!t.ran(key) || t.asks(key)) return std::string("not allowed");
+            t.end(); t.files[changed] = "changed"; t.start();
+            return std::string(t.ran(key) ? "runs" : "") + (t.asks(key) ? "asks" : "");
+        };
+        const std::string out = "/u/lib/util.ts";
+        check("a file of the folder changes: asked", after_change({{"/u/ours/preview.tsx", "import './mine'"}, {"/u/ours/mine.ts", "1"}}, "/u/ours/mine.ts") == "asks");
+        check("one outside of it: asked", after_change({{"/u/ours/preview.tsx", "import '../lib/only'"}, {"/u/lib/only.ts", "1"}}, "/u/lib/only.ts") == "asks");
+        check("... called like one that Cinder gives: asked", after_change({{"/u/ours/preview.tsx", "import '../lib/util'"}, {out, "1"}}, out) == "asks");
+        check("... and the page has it among the user's", t.l.swap_of("Ours").details.find("Your files: ../lib/util.ts, preview.tsx\n") != std::string::npos);
+        const Files both = {{"/u/ours/preview.tsx", "import './util'; import '../lib/util'"}, {"/u/ours/util.ts", "1"}, {out, "1"}};
+        check("... called like one of the user's in the folder: asked, whichever of them changes", after_change(both, out) == "asks" && after_change(both, "/u/ours/util.ts") == "asks");
+        check("... called like one in a folder of it: asked", after_change({{"/u/ours/preview.tsx", "import '../ui/Row'"}, {"/u/ui/Row.tsx", "1"}}, "/u/ui/Row.tsx") == "asks");
+        check("... two of them, both outside: asked", after_change({{"/u/ours/preview.tsx", "import '../lib/util'; import '../more/util'"}, {out, "1"}, {"/u/more/util.ts", "1"}}, out) == "asks");
+        check("... the same text as Cinder's file: still a change of the user's", (t = machine({{"/u/ours/preview.tsx", t.cinders["ours"].files["preview.tsx"] + "\nimport '../lib/util'"}, {out, t.cinders["ours"].files["util.ts"]}}), t.start(), t.asks(key)));
+        {
+            // A disk that makes no difference between "Util.ts" and "util.ts": one file with two names is two in the list, and both are looked at.
+            Files one = {{"/u/ours/preview.tsx", "import './util'; import './Util'; import '../OURS/util'"}, {"/u/ours/util.ts", "1"}};
+            const Reader any_case = [&](const std::string& p, std::string& text) {
+                const auto low = [](std::string x) { for (char& c : x) c = (char)tolower((unsigned char)c); return x; };
+                for (const auto& [name, src] : one) if (low(name) == low(p)) { text = src; return true; }
+                return false;
+            };
+            const Ours& cinders = t.cinders["ours"];
+            const Plugin was = collect("/u", key, any_case, &cinders, true);
+            Record r;
+            answer(r, key, was.hash, true); now_about(r.plugins[key], was);
+            const auto mine = own_files(was);
+            one["/u/ours/util.ts"] = "2";
+            check("... names that differ in their case", mine.count("util.ts") && mine.count("Util.ts") && mine.count("../OURS/util.ts") && same_files(r.plugins[key], was) &&
+                  !same_files(r.plugins[key], collect("/u", key, any_case, &cinders, true)));
+        }
+        {
+            // An answer from when only the name was written down.
+            t = machine(both); t.start(); t.say(key, true); t.end(); t.start(); t.end();
+            const json good = json::parse(t.record);
+            check("the record has both, each by its path", good["plugins"][key]["files"].contains("util.ts") && good["plugins"][key]["files"].contains("../lib/util.ts"));
+            for (const bool list : {true, false}) {
+                json r = good;
+                if (list) r["plugins"][key]["files"].erase("../lib/util.ts"); else r["plugins"][key].erase("files");
+                t.record = r.dump(); t.start();
+                check("... an entry without that path: asked once more, and nothing of it runs", t.asks(key) && !t.ran(key) && t.l.is_own("Ours"));
+                t.say(key, true); t.end(); t.start();
+                check("... and then no more", t.ran(key) && !t.asks(key));
+                t.end(); t.start(); t.end();
+                check("... nor later", t.ran(key) && !t.asks(key));
+            }
+        }
+        {
+            Plugin p{"ours/index.tsx", "C:/places/one/Cinder/plugins/ours/index.tsx", {}, ""};
+            const auto is = [&](const char* path, const char* in, const char* shown) { return path_in(p, path) == in && shown_path(p, path) == shown; };
+            check("how files are called", is("C:/places/one/Cinder/plugins/ours/ui/a.ts", "ui/a.ts", "ui/a.ts") && is("C:/places/one/Cinder/plugins/lib/a.ts", "../lib/a.ts", "../lib/a.ts") &&
+                  is("C:/places/one/Cinder/plugins/ours2/a.ts", "../ours2/a.ts", "../ours2/a.ts"));
+            check("... outside of the plugins folder: no folder is shown", is("C:/places/one/code/a.ts", "../../../code/a.ts", "a.ts (not in the plugins folder)") &&
+                  is("C:/places/two/a.ts", "../../../../two/a.ts", "a.ts (not in the plugins folder)") && is("D:/a.ts", "../../../../../../D:/a.ts", "a.ts (not in the plugins folder)"));
+            p.entry = "C:/places/one/Cinder/plugins\x01" "7/ours/index.tsx";
+            check("... and the same after a change while Discord runs", is("C:/places/one/Cinder/plugins\x01" "7/lib/a.ts", "../lib/a.ts", "../lib/a.ts") && path_in(p, "C:/places/one/code/a.ts") == "../../../code/a.ts");
+            p.key = "a.tsx"; p.entry = "C:/places/one/Cinder/plugins/a.tsx";
+            check("... for a plugin in a single file", is("C:/places/one/Cinder/plugins/a.tsx", "a.tsx", "a.tsx") && is("C:/places/one/Cinder/a.ts", "../a.ts", "a.ts (not in the plugins folder)"));
+        }
+
         // Somebody changed the record by hand, or it is damaged: checksums that are none count as not there.
         for (const char* odd : {"5", "null", "true", "\"x\"", "[\"a\"]", "{\"ours/preview.tsx\": 5}", "{\"ours/preview.tsx\": null, \"b\": {}}"})
             for (const char* field : {"base", "files"}) {
