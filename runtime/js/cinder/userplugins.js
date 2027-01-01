@@ -2,7 +2,7 @@
 import { showToast, TextInput, Toasts } from "@webpack/common";
 import { CodeBlock } from "@components/CodeBlock";
 import { Button } from "@components/Button";
-import { ModalRoot, ModalHeader, ModalContent, ModalFooter, openModalWhenReady } from "@utils/modal";
+import { ModalRoot, ModalHeader, ModalContent, ModalFooter, hasModalOpen, isModalWaiting, openModalWhenReady } from "@utils/modal";
 import { renderAll } from "cinder/ui";
 
 const C = globalThis.__cinder;
@@ -61,15 +61,13 @@ function LinkedFile({ f }) {
             open.from > 0 && linkButton({ size: "small", variant: "secondary", onClick: () => showLines(f.path, open.from - 200) }, "Previous page"),
             open.more && linkButton({ size: "small", variant: "secondary", onClick: () => showLines(f.path, open.from + 200) }, "Next page")));
 }
-function LinkWindow({ close }) {
-    if (!link) return null;
+function LinkWindow({ link, close }) {
     const { key, name, state, problem, files, same, file } = link;
     const title = key ? `Update ${name}?` : state === "files" ? `Add ${file}?` : "Add a plugin from a link";
-    const active = link;
     const finish = take => {
-        if (link !== active || active.state === "done") return;
-        if (take && (active.state !== "files" || active.same)) return;
-        active.state = "done";
+        if (link.state === "done") return;
+        if (take && (link.state !== "files" || link.same)) return;
+        link.state = "done";
         if (take) {
             const ready = N.userPluginReview();
             showToast(ready ? "Choose Save File or Cancel at the top of Plugins." : "Check the pending download in Plugins and try again.", ready ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
@@ -96,14 +94,15 @@ function LinkWindow({ close }) {
             state === "files" && !same && linkButton({ onClick: () => finish(true) }, "Review in Plugins"),
             cancel));
 }
+const LINK_WINDOW = "cinder-plugin-link";
 C.askLink = (key, name) => {
-    if (link) return;
-    link = { key, name, url: "", revision: 0, state: key ? "waiting" : "address", problem: "", files: [], open: new Map() };
-    openModalWhenReady(props => h(LinkWindow, { close: () => props.onClose() }), {
-        modalKey: "cinder-plugin-link",
+    if (hasModalOpen(LINK_WINDOW) || isModalWaiting(LINK_WINDOW)) return;
+    const mine = link = { key, name, url: "", revision: 0, state: key ? "waiting" : "address", problem: "", files: [], open: new Map() };
+    openModalWhenReady(props => h(LinkWindow, { link: mine, close: () => props.onClose() }), {
+        modalKey: LINK_WINDOW,
         // Discord can accept the window and then drop it before it appears.
-        onDrawn() { if (link?.state === "waiting") download(); },
-        onCloseCallback() { link = null; N.userPluginFetch("", ""); },
+        onDrawn() { if (mine.state === "waiting") download(); },
+        onCloseCallback() { if (link === mine) link = null; N.userPluginFetch("", ""); },
         onUnavailable() { link = null; showToast("This Discord can't show the window for it. Download the file, then use Add Plugin.", Toasts.Type.FAILURE); },
     });
 };

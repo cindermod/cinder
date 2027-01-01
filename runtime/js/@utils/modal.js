@@ -35,8 +35,15 @@ export const ModalTransitionState = { ENTERING: 0, ENTERED: 1, EXITING: 2, EXITE
 // Discord's newer Modal takes sm/md/lg/xl.
 const WIDTH = { small: 440, medium: 600, large: 800, sm: 440, md: 600, lg: 800, xl: 960 };
 
-const open = new Map();   // key -> { renderer, onCloseCallback, onDrawn, onDropped, runs, next, drawn, closing, owner }
+// key -> { state, renderer, onCloseCallback, onDrawn, onDropped, runs, owner, next }. state: "opening" (Phoenix took it), "open"
+// (it was built into a frame) or "closing" (Cinder asked for that). One that is gone isn't in here. Phoenix says so up to 250 ms
+// late, and takes another one of the same key only then: that one waits as next: { owner, open(), cancel() }.
+const open = new Map();
 let nextKey = 1;
+
+function call(owner, fn) {
+    try { if (typeof fn === "function") C.runAs(owner, fn); } catch (e) { C.report?.("modal", e); }
+}
 
 function cleanup(key) {
     const m = open.get(key);
@@ -44,10 +51,9 @@ function cleanup(key) {
     open.delete(key);
     removeSlotRenderer("modal:" + key, m.renderer);
     // Phoenix dropped it before it was built into a frame (openModalWhenReady tries again), or it was closed.
-    const dropped = m.onDropped && !m.drawn && !m.closing;
-    const fn = dropped ? m.onDropped : m.onCloseCallback;
-    try { if (typeof fn === "function") C.runAs(m.owner, fn); } catch (e) { C.report?.("modal", e); }
-    if (dropped) m.next?.();
+    const dropped = m.onDropped && m.state === "opening";
+    call(m.owner, dropped ? m.onDropped : m.onCloseCallback);
+    if (m.next && (dropped || m.state === "closing") && !open.has(key)) call(m.next.owner, m.next.open);
 }
 
 // From the native side: Phoenix closed the modal (closeModal, or a click on the backdrop).
@@ -55,10 +61,20 @@ C.modalClosed = key => cleanup(String(key));
 // ... and it was built into a frame for the first time. That can be seconds after Phoenix took it (ui/modal.cpp waits for the workspace).
 C.modalDrawn = key => {
     const m = open.get(String(key));
-    if (!m || m.drawn) return;
-    m.drawn = true;
-    try { if (typeof m.onDrawn === "function") C.runAs(m.owner, m.onDrawn); } catch (e) { C.report?.("modal", e); }
+    if (m?.state !== "opening") return;
+    m.state = "open";
+    call(m.owner, m.onDrawn);
 };
+
+// A plugin was taken away, or its file changed: its windows have nothing to show any more, and none of its code runs again.
+C.removed?.add(name => {
+    for (const [key, m] of [...open]) {
+        if (m.next?.owner === name) m.next = undefined;
+        if (m.owner !== name) continue;
+        m.onCloseCallback = m.onDropped = undefined;
+        closeModal(key);
+    }
+});
 
 const noWindows = () => console.warn("[Cinder] openModal: modals are not available on this Phoenix build yet");
 
@@ -67,7 +83,7 @@ function tryOpen(key, render, options, owner) {
     const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
     const renderer = () => render(props);
     // The modal renders (and its onCloseCallback runs) under the owner that opened it.
-    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, onDrawn: options?.onDrawn, onDropped: options?.onDropped, runs: options?.runs, owner });
+    open.set(key, { state: "opening", renderer, onCloseCallback: options?.onCloseCallback, onDrawn: options?.onDrawn, onDropped: options?.onDropped, runs: options?.runs, owner });
     addSlotRenderer("modal:" + key, renderer);
     renderAll();   // the tree is ready before Phoenix first draws the modal
     if (N.modalOpen?.(key)) return true;
@@ -79,11 +95,14 @@ function tryOpen(key, render, options, owner) {
 /**
  * Opens a modal. render(props) returns its content; props.onClose closes it.
  * options: { modalKey, onCloseRequest, onCloseCallback }. Returns the modal's key.
+ * While one with this modalKey is open nothing happens; while it is closing, this one comes after it.
  */
 export function openModal(render, options = {}) {
     const key = String(options?.modalKey ?? `m${nextKey++}`);
-    if (open.has(key)) return key;
-    if (!tryOpen(key, render, options, C.currentOwner())) noWindows();
+    const owner = C.currentOwner(), old = open.get(key);
+    const now = () => { if (!tryOpen(key, render, options, owner)) noWindows(); };
+    if (!old) now();
+    else if (old.state === "closing") old.next ??= { owner, open: now, cancel: options?.onCloseCallback };
     return key;
 }
 
@@ -108,7 +127,7 @@ let gaveUp = false;          // waited in vain once: the next ones get one try
 export function openModalWhenReady(render, options = {}) {
     const key = String(options.modalKey ?? `m${nextKey++}`);
     const old = open.get(key);
-    if (old && old.runs?.() !== false || waiting.get(key)?.()) return key;
+    if (old && (old.state === "closing" ? old.next : old.runs?.() !== false) || waiting.get(key)?.()) return key;
     const owner = C.currentOwner();
     // The plugin's start that this belongs to. 0 inside start(): the plugin gets its number right after it. Taken then, not
     // at the next try: by that time the plugin can be switched off and on again.
@@ -155,8 +174,8 @@ export function openModalWhenReady(render, options = {}) {
             if (options.onUnavailable) C.runAs(owner, options.onUnavailable);
         }
     };
-    // One of an earlier start of the plugin is still there. If Phoenix drops it, this one comes.
-    if (old) old.next = () => { if (runs()) attempt(); };
+    // One is closing: this one comes after it. Or one of an earlier start of the plugin is still there: if Phoenix drops it.
+    if (old) old.next = { owner, open: () => { if (runs()) attempt(); }, cancel: options.onCloseCallback };
     else attempt();
     return key;
 }
@@ -170,15 +189,21 @@ export async function openModalLazy(factory, options) {
 export function closeModal(key) {
     const m = open.get(String(key));
     if (!m) return;
-    m.closing = true;
+    const next = m.next;
+    m.state = "closing";
+    m.next = undefined;
     N.modalClose?.(String(key));
+    if (next) call(next.owner, next.cancel);
 }
 
 export function closeAllModals() {
     for (const key of [...open.keys()]) closeModal(key);
 }
 
-export function hasModalOpen(key) { return open.has(String(key)); }
+export function hasModalOpen(key) {
+    const m = open.get(String(key));
+    return !!m && (m.state !== "closing" || !!m.next);
+}
 // (Cinder's) Whether it waits in openModalWhenReady.
 export function isModalWaiting(key) { return waiting.has(String(key)); }
 

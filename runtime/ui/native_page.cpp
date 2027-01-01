@@ -104,6 +104,7 @@ extern char** environ;
 bool modal_ready();                                   // ui/modal.cpp
 bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
+void modal_look();                                    // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
 extern bool cinder_log_refused();                // something else is where cindercore.log should be (core/vpcore.cpp)
@@ -969,6 +970,7 @@ void open_author(size_t plugin, size_t author) {
 }
 
 void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
+    modal_look();
     uint64_t a = self->action;
     switch (kind_of(a)) {
     case K_TAB: {

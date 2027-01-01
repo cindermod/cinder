@@ -45,6 +45,7 @@
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
+void modal_look();                                  // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its content is in a frame for the first time
 #include "core/fetch.h"
@@ -727,6 +728,7 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (!listening) {
         listening = true;
         ui_inject_set_click_listener([](uint64_t id, int button) {
+            modal_look();
             const int mods = button == 0 || button == 2 ? ui_inject_held_mods() : 0;   // now: JS runs later
             std::string i = std::to_string(id), b = std::to_string(button), m = std::to_string(mods);
             post([i, b, m] { call_cinder("uiClick", {i, b, m}); });
