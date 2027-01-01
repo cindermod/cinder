@@ -2995,7 +2995,7 @@ void cinder_user_answer(uint64_t id, bool yes) {
         const Click c = g_user_questions.answer(id, yes, clicked, q);
         if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
         if (c != Click::Ok) return;
-        const bool saved = q.question ? g_user_plugins.answer(q.key, q.hash, yes) : g_user_plugins.told(q.key, q.hash);
+        const bool saved = q.question ? g_user_plugins.answer(q.key, q.hash, yes) : g_user_plugins.told(q.rest);
         user_questions_changed();
         if (!q.question) return;   // (not saved: it is said again at the next start)
         if (!saved) tell_user("Your answer could not be saved, so the plugin stays off. Check if your disk is full.");

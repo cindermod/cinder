@@ -1372,13 +1372,14 @@ public:
         return u.ran || u.allowed_now || u.left_out || u.what != Load::Off ? nullptr : &u.files;
     }
 
-    // The user has read that Cinder has its own plugin in the place of this file. Said again when the file changes.
-    bool told(const std::string& key, const std::string& hash) {
-        for (const Item& u : items) if (!u.gone && u.files.key == key && u.files.hash == hash && !u.loses.empty()) {
+    // The user has read that Cinder has its own plugin in the place of these files (key, hash). Said again when one changes.
+    bool told(const std::vector<std::pair<std::string, std::string>>& files) {
+        bool any = false;
+        for (const auto& [key, hash] : files) for (const Item& u : items) if (!u.gone && u.files.key == key && u.files.hash == hash && !u.loses.empty()) {
             record.plugins[key]["told"] = hash;
-            return save();
+            any = true;
         }
-        return false;
+        return any && save();
     }
 
     // The user's answer for exactly these files. After a yes they run at the next step(). False when there is no such question, or when it could not

@@ -26,11 +26,14 @@ struct Shown {
     bool question = true;            // false: only says why something doesn't run, title is all of it
     bool card = false;               // ... and this has a card all the same, which OK takes away
     std::vector<std::string> ours;   // Cinder's own plugins that are used in place of the file
+    std::vector<std::pair<std::string, std::string>> rest;   // ... and a card for all these files at once (key, hash)
     bool operator==(const Shown& o) const { return id == o.id && title == o.title && important == o.important; }
 };
 
 // A yes counts only when the question has been on the screen for this long: a click may have been meant for what was there before.
 constexpr int64_t kReadMs = 1500;
+// Somebody can bring a whole folder of files that don't run: so many have a card of their own, and one is for the others.
+constexpr size_t kCards = 4;
 
 inline std::vector<std::string> names_at(const nlohmann::json& q, const char* key) {
     std::vector<std::string> out;
@@ -107,7 +110,19 @@ public:
         {
             std::lock_guard<std::mutex> lk(mu_);
             for (const Shown& s : list_) if (s.question) out.push_back(s);
-            for (const Shown& s : list_) if (s.card) out.push_back(s);   // (below what needs an answer)
+            const size_t cards = (size_t)std::count_if(list_.begin(), list_.end(), [](const Shown& s) { return s.card; }), own = cards > kCards + 1 ? kCards : cards;
+            size_t n = 0;
+            rest_ = {};
+            for (const Shown& s : list_) if (s.card) {   // (below what needs an answer)
+                if (n++ < own) out.push_back(s);
+                else rest_.rest.emplace_back(s.key, s.hash);
+            }
+            if (!rest_.rest.empty()) {   // (its id is 0, which no other has)
+                rest_.question = false, rest_.card = true;
+                rest_.title = std::to_string(rest_.rest.size()) + " more files in your plugins folder don't run";
+                rest_.intro = {"Cinder has its own plugins for them. The page of each file says which. You find them in the list below."};
+                out.push_back(rest_);
+            }
         }
         for (Shown& s : out) if (s.question) s.report = report_of(s.key, s.hash);   // (without the lock: it has one of its own)
         std::lock_guard<std::mutex> lk(mu_);
@@ -124,29 +139,41 @@ public:
     enum class Click { None, Soon, Ok };
     Click answer(uint64_t id, bool yes, int64_t now_ms, Shown& out) {
         std::lock_guard<std::mutex> lk(mu_);
+        if (!id) {
+            if (yes || rest_.rest.empty()) return Click::None;
+            out = std::exchange(rest_, {});
+            return Click::Ok;
+        }
         const auto it = std::find_if(list_.begin(), list_.end(), [&](const Shown& s) { return (s.question || s.card) && s.id == id; });
         if (it == list_.end()) return Click::None;
         const auto seen = seen_.find(id);
         if (yes && !it->question) return Click::None;
         if (yes && (seen == seen_.end() || now_ms - seen->second < kReadMs)) return Click::Soon;
         out = *it;
+        if (out.card) out.rest = {{out.key, out.hash}};
         return Click::Ok;
     }
-    // What the notice says that hasn't been said yet, "" for nothing: each problem for itself, and one line for all questions.
+    // What the notice says that hasn't been said yet, "" for nothing: each problem for itself, one line for all files that have
+    // a card, and one for all questions.
     std::string news() {
         std::lock_guard<std::mutex> lk(mu_);
         std::string one;
         size_t open = 0;
         bool fresh = false;
+        std::string card;
+        size_t cards = 0;
+        for (const Shown& s : list_) if (!s.question && !s.card && !std::exchange(told_[s.id], true)) return s.title;
         for (const Shown& s : list_) {
             if (!s.question) {
                 if (std::exchange(told_[s.id], true)) continue;
-                return !s.card ? s.title : s.title + (s.ours.size() == 1 ? ": " + s.ours[0] : "") + ". See Plugins in Cinder's settings.";
+                card = s.title + (s.ours.size() == 1 ? ": " + s.ours[0] : "") + ". See Plugins in Cinder's settings.", cards++;
+                continue;
             }
             open++;
             one = s.title;
             fresh = fresh || !told_[s.id];
         }
+        if (cards) return cards == 1 ? card : std::to_string(cards) + " files in your plugins folder don't run. See Plugins in Cinder's settings.";
         if (!fresh) return "";
         for (const Shown& s : list_) if (s.question) told_[s.id] = true;
         // Each question covers one file or folder. Its previous version can still be running.
@@ -160,6 +187,7 @@ private:
     std::map<uint64_t, int64_t> seen_;   // when each was drawn first
     std::map<uint64_t, plugin_report::Words> reported_;   // what the report said when it was drawn last
     std::map<uint64_t, bool> told_;
+    Shown rest_;                         // the card for many files at once, as it was drawn last
     uint64_t last_ = 0;
 };
 

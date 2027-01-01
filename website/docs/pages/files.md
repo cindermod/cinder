@@ -80,7 +80,7 @@ The list depends on your system and your version of Discord. It says nothing abo
 
 ### Cinder already has this plugin {since: 1.2.0}
 
-Cinder has its own version of many plugins. If a file in your folder defines one of them, Cinder uses its own and doesn't run the file, or any other plugin in the same file. The top of the Plugins page tells you once for each file, and the file's page keeps saying it.
+Cinder has its own version of many plugins. If a file in your folder defines one of them, Cinder uses its own and doesn't run the file, or any other plugin in the same file. The top of the Plugins page tells you once for each file, and the file's page keeps saying it. If there are many such files, four have a card of their own and the last card is for all the others.
 
 If Cinder's own plugin is off and can be used on your system, there is a button that turns it on. If it can't do everything there yet, the lines above the button say what is missing. If it can't do anything, there is no button.
 
