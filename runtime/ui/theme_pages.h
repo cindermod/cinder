@@ -88,7 +88,7 @@ inline bool parse(const std::string& s, Paint& out) {
 // "pages" of a theme.json into `out`. Returns how many of them show; why others don't goes into the notes.
 inline int load(const nlohmann::json& pages, Pages& out, std::vector<std::string>& notes) {
     int shown = 0, unknown = 0;
-    std::string later, missing, wrong;
+    std::string later, missing, wrong, more;
     auto add = [](std::string& list, const char* name) { list += (list.empty() ? "" : ", ") + std::string(name); };
     if (!pages.is_object()) { notes.push_back("\"pages\" could not be read"); return 0; }
     for (auto& [key, page] : pages.items()) {
@@ -96,8 +96,11 @@ inline int load(const nlohmann::json& pages, Pages& out, std::vector<std::string
         while (i < PAGES && key != kNames[i]) i++;
         if (i == PAGES) { unknown++; continue; }
         Paint p;
-        const bool good = page.is_object() && page.size() == 1 && page.contains("background") && page["background"].is_string() &&
+        const bool good = page.is_object() && page.contains("background") && page["background"].is_string() &&
                           parse(page["background"].get_ref<const std::string&>(), p);
+        // What else a page has is for a newer Cinder: its colour shows all the same.
+        if (page.is_object() && page.size() > page.count("background")) add(more, kNames[i]);
+        if (page.is_object() && !page.empty() && !page.contains("background")) continue;
         if (!good) add(wrong, kNames[i]);
         else if (!(kDone >> i & 1)) add(later, kNames[i]);
         else if (!(g_can >> i & 1)) add(missing, kNames[i]);
@@ -106,6 +109,7 @@ inline int load(const nlohmann::json& pages, Pages& out, std::vector<std::string
     if (!later.empty()) notes.push_back("no own background yet for: " + later);
     if (!missing.empty()) notes.push_back("not possible in this version of Discord, the background of: " + missing);
     if (!wrong.empty()) notes.push_back("the background could not be read of: " + wrong);
+    if (!more.empty()) notes.push_back("this version of Cinder only knows the background of: " + more);
     if (unknown) notes.push_back(unknown == 1 ? "1 page that Cinder doesn't know" : std::to_string(unknown) + " pages that Cinder doesn't know");
     return shown;
 }

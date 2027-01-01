@@ -30,7 +30,8 @@ counts on every base theme:
 ```
 
 `background` is a colour (`#1d1426`) or two of them with an angle from 0 to 360, counted as in CSS: 0 goes to the top, 90 to the
-right. Other forms are skipped with a note on the Themes page. If more than one theme sets a page, the one you turned on last wins.
+right. Other forms are skipped with a note on the Themes page. Fields of a page that Cinder doesn't know get a note too, and its
+colour shows all the same. If more than one theme sets a page, the one you turned on last wins.
 
 | Page | What gets the background | Works |
 | --- | --- | --- |

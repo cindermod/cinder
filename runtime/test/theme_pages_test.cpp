@@ -117,7 +117,13 @@ int main(int argc, char** argv) {
     CHECK(notes(R"({"login":{"background":"red"},"<b>":{"background":"#102030"},"a":1})", 0, out) ==
           "the background could not be read of: login;2 pages that Cinder doesn't know;");
     for (const char* odd : {"[]", "1", "null", "\"login\""}) CHECK(notes(odd, 0, out) == "\"pages\" could not be read;");
-    for (const char* odd : {R"({"login":1})", R"({"login":{}})", R"({"login":{"background":7}})", R"({"login":{"background":"#102030","x":1}})"})
+    // Fields of a newer Cinder take nothing away: the colour shows, and the card says what this one knows.
+    const std::string more = "this version of Cinder only knows the background of: login;";
+    CHECK(notes(R"({"login":{"background":"#102030","image":"a.png","dim":0.4}})", 1, out) == more && out[LOGIN].from == 0x102030ff);
+    out = {};
+    CHECK(notes(R"({"login":{"image":"a.png"}})", 0, out) == more && out == Pages{});
+    CHECK(notes(R"({"login":{"background":"red","image":"a.png"}})", 0, out) == "the background could not be read of: login;" + more);
+    for (const char* odd : {R"({"login":1})", R"({"login":{}})", R"({"login":{"background":7}})"})
         CHECK(notes(odd, 0, out) == "the background could not be read of: login;");
     CHECK(out == Pages{});
 
