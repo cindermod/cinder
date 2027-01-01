@@ -528,6 +528,9 @@ const box = (
 ## `@components/Heading`
 
 - `Heading`: a title. `tag` goes from `h1` to `h6`.
+- `HeadingPrimary` {since: 1.2.0}: a `Heading` with `h2`.
+- `HeadingSecondary` {since: 1.2.0}: a `Heading` with `h3`.
+- `HeadingTertiary` {since: 1.2.0}: a `Heading` with `h4`.
 
 ## `@components/Icons` {since: 1.2.0}
 

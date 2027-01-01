@@ -366,6 +366,12 @@ To show the person, use [@components/UserLook](/docs-interface#components-userlo
 - `Timestamp`: a date in Discord's format.
 - `Tooltip`: shows `text` while the mouse is over its child. The child is a function that gets props.
 - `TooltipContainer`: the same, but with normal children.
+- `Clickable` {since: 1.2.0}: an element that can be clicked. It can't be reached with the keyboard.
+- `Avatar` {since: 1.2.0}: a round picture from `src`, with a dot for the `status` if you give one. For a person, [UserAvatar](/docs-interface#components-userlook) is easier.
+- `MaskedLink` {since: 1.2.0}: a link that opens `href`. Discord's asks before it opens a site you don't know, and this one doesn't.
+- `ScrollerThin` {since: 1.2.0}: a box that scrolls up and down when its `style` has a `height` or `maxHeight`. Without one it's as high as its content, and nothing scrolls sideways.
+- `ScrollerAuto` {since: 1.2.0}: the same.
+- `ScrollerNone` {since: 1.2.0}: the same, with a scroll bar too.
 - `Modal`: a complete window with `title` and `actions`, the way newer Vencord plugins use it.
 - `Forms`: the next five in one object.
 - `FormTitle`: a small title.
@@ -376,6 +382,8 @@ To show the person, use [@components/UserLook](/docs-interface#components-userlo
 
 ### Also here
 
+- `Alerts` {since: 1.2.0; on: Not on macOS}: a small window with a question. `Alerts.show({ title, body, confirmText, cancelText, onConfirm })` shows it, and the next one waits until this one is closed. `Alerts.confirm` gives you the answer as a promise.
+- `ConfirmModal` {since: 1.2.0; on: Not on macOS}: the one from [@components/ConfirmModal](/docs-interface#components-confirmmodal).
 - `openModal` {on: Not on macOS; short}: the one from [@utils/modal](/docs-interface#utils-modal).
 - `openModalLazy` {on: Not on macOS; short}: the same for a window that still has to load.
 - `closeModal`: closes a window.

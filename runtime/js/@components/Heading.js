@@ -13,3 +13,6 @@ const HeadingDefaults = {
 export function Heading({ tag = "h5", children, ...rest }) {
     return Text({ tag, ...HeadingDefaults[tag], ...rest, children });
 }
+export const HeadingPrimary = props => Heading({ tag: "h2", ...props });
+export const HeadingSecondary = props => Heading({ tag: "h3", ...props });
+export const HeadingTertiary = props => Heading({ tag: "h4", ...props });

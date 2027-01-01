@@ -24,6 +24,7 @@
     "@utils/discord/openPrivateChannel": "links", "@utils/discord/openUserProfile": "links", "@utils/discord/sendMessage": "rest",
     "@utils/misc/openUrl": "links", "@utils/modal/openMediaModal": "modal", "@utils/modal/openModal": "modal", "@utils/modal/openModalLazy": "modal",
     "@utils/modal/openModalWhenReady": "modal", "@utils/modal/ModalAPI": "modal",
+    "@webpack/common/Alerts.confirm": "modal", "@webpack/common/Alerts.show": "modal",
     "@webpack/common/ChannelActionCreators.getOrEnsurePrivateChannel": "rest", "@webpack/common/ChannelActionCreators.openPrivateChannel": "navigate",
     "@webpack/common/ChannelRouter.transitionToChannel": "navigate", "@webpack/common/ChannelRouter.transitionToThread": "navigate",
     "@webpack/common/ComponentDispatch.dispatch": "composer.text", "@webpack/common/ComponentDispatch.dispatchToLastSubscribed": "composer.text",

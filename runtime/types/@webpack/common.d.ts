@@ -489,14 +489,56 @@ export function SearchableSelect(props: {
     [name: string]: any;
 }): ReactElement;
 
+/** An element that can be clicked. It can't be reached with the keyboard. */
+export function Clickable(props: HTMLProps & { tag?: string; }): ReactElement;
+/** A box that scrolls up and down when its `style` has a `height` or `maxHeight`. Without one it is as high as its content. */
+export function ScrollerThin(props: HTMLProps & { orientation?: "vertical" | "horizontal"; fade?: boolean; }): ReactElement;
+/** The same as `ScrollerThin`. */
+export function ScrollerAuto(props: HTMLProps & { orientation?: "vertical" | "horizontal"; fade?: boolean; }): ReactElement;
+/** The same as `ScrollerThin`. */
+export function ScrollerNone(props: HTMLProps & { orientation?: "vertical" | "horizontal"; fade?: boolean; }): ReactElement;
+/** A round picture, with a dot for the status if you give one. `size` is `"SIZE_40"` if you leave it out. */
+export function Avatar(props: HTMLProps & { src?: string; size?: string | number; status?: string; statusColor?: string; isMobile?: boolean; isTyping?: boolean; }): ReactElement;
+/** A link that opens `href`. It doesn't ask first, as Discord's does. */
+export function MaskedLink(props: HTMLProps & { href?: string; title?: string; }): ReactElement;
+/** What a window of `Alerts` can have. */
+export interface AlertOptions {
+    title?: ReactNode;
+    body?: ReactNode;
+    /** `"Okay"` if you leave it out. */
+    confirmText?: string;
+    /** There is a second button only when this is set. */
+    cancelText?: string;
+    secondaryConfirmText?: string;
+    /** A name with "red" or "danger" in it makes the button red. */
+    confirmColor?: string;
+    confirmVariant?: string;
+    onConfirm?(): void;
+    onCancel?(): void;
+    onConfirmSecondary?(): void;
+    /** Runs when the window is gone, whatever the answer was. */
+    onCloseCallback?(): void;
+    [option: string]: any;
+}
+/**
+ * A small window with a question, one at a time.
+ * @example
+ * Alerts.show({ title: "Delete it?", body: "It can't be brought back.", confirmText: "Delete", cancelText: "Cancel", onConfirm: remove });
+ */
+export const Alerts: {
+    show(options: AlertOptions): void;
+    /** The answer as a promise. Closing the window is a no. */
+    confirm(options: AlertOptions): Promise<boolean>;
+    close(): void;
+};
+export { ConfirmModal } from "@components/ConfirmModal";
+
 // ---- What Vencord has here and Cinder doesn't. Written down so that an editor says so. ----
 
 /** @deprecated Not on Cinder. */
 export const AccessibilityStore: never;
 /** @deprecated Not on Cinder. */
 export const ActiveJoinedThreadsStore: never;
-/** @deprecated Not on Cinder. Use `confirmAction()` from @utils/discord. */
-export const Alerts: never;
 /** @deprecated Not on Cinder. */
 export const Animations: never;
 /** @deprecated Not on Cinder. */
@@ -505,8 +547,6 @@ export const ApplicationCommandIndexStore: never;
 export const ApplicationStore: never;
 /** @deprecated Not on Cinder. */
 export const AuthorizedAppsStore: never;
-/** @deprecated Not on Cinder. Draw an `<img>` with `user.getAvatarURL()`. */
-export const Avatar: never;
 /** @deprecated Not on Cinder. */
 export const CallStore: never;
 /** @deprecated Not on Cinder. */
@@ -515,16 +555,12 @@ export const ChannelMemberStore: never;
 export const ChannelRTCStore: never;
 /** @deprecated Not on Cinder. */
 export const ChannelSectionStore: never;
-/** @deprecated Not on Cinder. Use a `<div>` with `onClick`. */
-export const Clickable: never;
 /** @deprecated Not on Cinder. */
 export const ClientThemesBackgroundStore: never;
 /** @deprecated Not on Cinder. */
 export const CollapsedVoiceChannelStore: never;
 /** @deprecated Not on Cinder. */
 export const ColorPicker: never;
-/** @deprecated Not on Cinder. It is in @components/ConfirmModal. */
-export const ConfirmModal: never;
 /** @deprecated Not on Cinder. */
 export const ConnectedAccountsStore: never;
 /** @deprecated Not on Cinder. */
@@ -567,8 +603,6 @@ export const ListScrollerAuto: never;
 export const listScrollerClasses: never;
 /** @deprecated Not on Cinder. */
 export const ListScrollerThin: never;
-/** @deprecated Not on Cinder. Use `Link` from @components/Link. */
-export const MaskedLink: never;
 /** @deprecated Not on Cinder. */
 export const match: never;
 /** @deprecated Not on Cinder. */
@@ -604,13 +638,7 @@ export const RunningGameStore: never;
 /** @deprecated Not on Cinder. */
 export const SafetyHubStore: never;
 /** @deprecated Not on Cinder. */
-export const ScrollerAuto: never;
-/** @deprecated Not on Cinder. */
 export const scrollerClasses: never;
-/** @deprecated Not on Cinder. */
-export const ScrollerNone: never;
-/** @deprecated Not on Cinder. */
-export const ScrollerThin: never;
 /** @deprecated Not on Cinder. */
 export const SelfPresenceStore: never;
 /** @deprecated Not on Cinder. */

@@ -61,7 +61,7 @@
         "@utils": "Logger Queue clipboard constants css discord guards lazy lazyReact margins mergeDefaults misc modal onlyOnce react text types web",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate commonHelpers credits electron fallbackNames fileTypes graphemes host iconUtils keys localActivity lookups markdown moreStores native offNotice proto rest safeMode stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
+        "cinder": "accounts activities canvas collate commonComponents commonHelpers credits electron fallbackNames fileTypes graphemes host iconUtils keys localActivity lookups markdown moreStores native offNotice proto rest safeMode stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.

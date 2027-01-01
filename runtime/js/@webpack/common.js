@@ -130,6 +130,8 @@ export {
 export { Flux, GuildChannelStore, LocaleStore, PrivateChannelSortStore, SortedGuildStore, ThemeStore } from "cinder/moreStores";
 export { ApplicationAssetUtils, ChannelActionCreators, ChannelRouter, ComponentDispatch, Constants, DateUtils, lodash } from "cinder/commonHelpers";
 import { localActivity } from "cinder/commonHelpers";
+export { Alerts, Avatar, Clickable, MaskedLink, ScrollerAuto, ScrollerNone, ScrollerThin } from "cinder/commonComponents";
+export { ConfirmModal } from "@components/ConfirmModal";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client (cinder/lookups.js says how often).
 import { UserStore as _Users, getSessionId as _getSessionId } from "cinder/stores";
