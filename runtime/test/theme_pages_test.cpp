@@ -10,7 +10,8 @@ LoginFrom themes_login_from() { return {{}, "", "", g_themes_read}; }
 static theme_pages::PageSize g_kept_size{0, 0, 0};
 static std::atomic<int> g_kept_for_next{0};
 void login_first_size(int& w, int& h, int& top) { w = g_kept_size.w, h = g_kept_size.h, top = g_kept_size.top; }
-bool login_first_save(const LoginFrom&, const std::string&) { g_kept_for_next++; return std::exchange(g_login_kept, false); }
+static std::string g_last_kept;
+bool login_first_save(const LoginFrom&, const std::string& svg) { g_last_kept = svg, g_kept_for_next++; return std::exchange(g_login_kept, false); }
 static float g_window[2] = {0, 0};
 static uint64_t g_clock = 1000;
 namespace plat { uint64_t now_ms() { return g_clock; } }
@@ -115,6 +116,7 @@ static std::string g_said;                       // what the card says about a p
 namespace plat { void start_thread(size_t, std::function<void()> fn) { std::thread(std::move(fn)).detach(); } }
 static int g_done = 0, g_read = 0;
 static std::mutex g_done_mu;
+static int g_no_memory = 0;
 static std::condition_variable g_done_cv;
 static unsigned long long __fastcall own_quad(void* window, uint8_t* quad, unsigned long long c, unsigned long long d) {
     CHECK(window == (void*)9 && c == 5 && d == 6 && !*(uint32_t*)(quad + 0x48) && *(uint32_t*)quad == 7);
@@ -127,10 +129,15 @@ static unsigned long long __fastcall own_quad(void* window, uint8_t* quad, unsig
     return 77;
 }
 bool inline_images_here() { return true; }
+void inline_images_wait() {}
 namespace plat {
 bool decode_image(const std::string& file, uint32_t& w, uint32_t& h, std::string& rgba) {
+    static std::atomic<int> at_once{0};
+    struct One { One() { CHECK(!at_once++); } ~One() { at_once--; } } one;
+    Sleep(file.find("slow") == std::string::npos ? 2 : 300);
     std::lock_guard<std::mutex> lk(g_done_mu);
     g_read++;
+    if (file.find("no memory") != std::string::npos && g_no_memory-- > 0) throw std::bad_alloc();
     w = 200, h = 100;
     rgba.assign(200 * 100 * 4, 1);
     return file.find("broken") == std::string::npos;
@@ -146,10 +153,22 @@ bool inline_image_paint_in(void* window, const float* area, const float* b, cons
     g_painted.push_back(buf);
     return true;
 }
-void themes_page_picture(const std::shared_ptr<const std::string>&, const std::string& why) {
+static std::string g_still;
+void themes_page_picture(const std::shared_ptr<const std::string>&, const std::string& why, bool still) {
     std::lock_guard<std::mutex> lk(g_done_mu);
+    if (still) { g_still = why; return; }
     g_said = why, g_done++;
     g_done_cv.notify_all();
+}
+// A GIF: one that plays shows its picture (here 100 x 200), one that can't be played is a still picture, and the card says why.
+static int g_played = 0;
+struct Playing : PageSource {
+    bool now(void* window, PageFrame& out) override { CHECK(window == (void*)9); g_played++; out = {(void*)0x1234, 0, 100, 200}; return true; }
+};
+std::shared_ptr<PageSource> page_source_gif(const std::shared_ptr<const std::string>& file, std::function<void(const std::string&)>, std::string& why) {
+    if (file->find("huge") == std::string::npos) return std::make_shared<Playing>();
+    why = "the GIF is larger than 1 x 1 pixels";
+    return nullptr;
 }
 static bool wait_done(int n) {
     std::unique_lock<std::mutex> lk(g_done_mu);
@@ -335,7 +354,7 @@ int main(int argc, char** argv) {
     {
         // Discord's login picture goes from side to side and to the bottom edge; nothing else is taken for it.
         auto top = [](float x, float y, float w, float h) { const float area[4] = {x, y, w, h}; return login_top(area, 1280, 752); };
-        CHECK(top(0, 32, 1280, 720) == 32 && top(0, 80, 1280, 672) == 80 && top(0, 79.6f, 1280, 672.4f) == 80);
+        CHECK(top(0, 32, 1280, 720) == 32 && top(0, 80, 1280, 672) == 80 && top(0, 79.6f, 1280, 672.4f) == 80 && top(0, 0, 1280, 752) == 0);
         CHECK(top(72, 32, 1208, 720) == -1 && top(0, 80, 1280, 600) == -1 && top(0, 300, 1280, 452) == -1 && top(0, 32, NAN, 720) == -1);
     }
     {
@@ -483,6 +502,24 @@ int main(int argc, char** argv) {
 
     // Pictures behind pages. The page's rectangle first, the picture on it, and over that the page's colour again as strong as it says.
     CHECK(!g_can_pictures);
+    // A map without paint_quad: the login picture still gets the shape of its page.
+    {
+        CHECK(g_hooked_image && !g_hooked[5]);
+        Pages l{};
+        l[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
+        g_tell(l);
+        g_window[0] = 1280, g_window[1] = 752;
+        const float at[4] = {0, 80, 1280, 672};
+        for (int i = 0; i < 3; i++) {
+            g_clock += 1001;
+            CHECK(((void* (__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t))g_hooked_image)((void*)9, at, at, at, (void*)8, 7, 1) == (void*)66);
+        }
+        const std::string want_svg = login_picture(l[LOGIN], {1280, 672, 80});
+        for (int i = 0; i < 400 && asset(kLoginPicture) != want_svg; i++) Sleep(5);
+        CHECK(asset(kLoginPicture) == want_svg);
+        g_tell({});
+        g_login_page = {}, g_login_top = -1, g_clock += 60000;
+    }
     g_quad_in_map = g_settings_in_map = true;
     install();
     CHECK(g_can_pictures);
@@ -557,13 +594,21 @@ int main(int argc, char** argv) {
     q[DIRECT].picture = picture("more19", 0.5);
     g_tell(q);
     CHECK(server_open(false) == false && server_open(true) == false);
-    // Where the graphics memory can't be given back, there is an end to them.
+    // Where the graphics memory can't be given back, there is an end to them. Broken ones don't count.
     g_shift = -1;
+    for (int i = 0; i < 13; i++) {
+        std::mutex m;
+        std::condition_variable said;
+        std::string why;
+        auto s = page_source_still(std::make_shared<const std::string>("broken " + std::to_string(i)), 200, 100, [&](const std::string& w) { std::lock_guard<std::mutex> lk(m); why = w; said.notify_all(); });
+        std::unique_lock<std::mutex> lk(m);
+        CHECK(said.wait_for(lk, std::chrono::seconds(5), [&] { return !why.empty(); }) && why == "a broken picture");
+    }
     for (int i = 0; i < 13; i++) {
         std::string why = "nothing yet";
         std::mutex m;
         std::condition_variable said;
-        auto s = page_source_still(std::make_shared<const std::string>("old map " + std::to_string(i)), [&](const std::string& w) { std::lock_guard<std::mutex> lk(m); why = w; said.notify_all(); });
+        auto s = page_source_still(std::make_shared<const std::string>("old map " + std::to_string(i)), 200, 100, [&](const std::string& w) { std::lock_guard<std::mutex> lk(m); why = w; said.notify_all(); });
         std::unique_lock<std::mutex> lk(m);
         CHECK(said.wait_for(lk, std::chrono::seconds(5), [&] { return why != "nothing yet"; }) && why.empty() == (i < 12));
     }
@@ -575,8 +620,21 @@ int main(int argc, char** argv) {
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; ");
 
-    // The login picture follows the window: after it rested for two looks, once.
+    // A GIF: the one that plays, and the still picture where it can't.
+    auto gif_of = [&](const char* bytes) { Picture g = *picture(bytes, 0); g.kind = Picture::GIF; return std::make_shared<const Picture>(g); };
+    q[CHANNEL].picture = gif_of("moves");
+    g_tell(q);
+    area(2);
+    CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture 10,-30 100x200 in 100x100 r8; " && g_played == 1 && g_still.empty());
+    q[CHANNEL].picture = gif_of("huge");
+    g_tell(q);
+    CHECK(wait_done(24) && g_still == "the GIF is larger than 1 x 1 pixels");
+    area(2);
+    CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; " && g_played == 1);
+
+    // The login picture follows the window: once it has kept its size for a moment, also when Discord doesn't paint again.
     {
+        g_login_rest = 100;
         Pages l{};
         l[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
         g_tell(l);
@@ -591,32 +649,121 @@ int main(int argc, char** argv) {
             return asset(kLoginPicture) == login_picture(l[LOGIN], page);
         };
         CHECK(is({}));
+        // Its picture is unpacked before Discord gets it, on a thread of its own: a switch doesn't wait for that, and until then
+        // all stays as it was. One that isn't whole never gets there: its page keeps the colour, and the card says why.
+        {
+            auto with = [&](const char* file, uint32_t colour = 0x112233ff) {
+                Pages b{};
+                b[LOGIN] = {colour};
+                b[LOGIN].picture = picture(file, 0);
+                return b;
+            };
+            auto comes = [&](const std::string& svg) {
+                for (int i = 0; i < 400 && asset(kLoginPicture) != svg; i++) Sleep(5);
+                return asset(kLoginPicture) == svg;
+            };
+            auto rests = [] { for (int i = 0; i < 400; i++) { { std::lock_guard<std::mutex> lk(g_look_mu); if (!g_looking) return true; } Sleep(5); } return false; };
+            auto quick = [&](const Pages& p) {
+                const auto began = std::chrono::steady_clock::now();
+                g_tell(p);
+                return std::chrono::steady_clock::now() - began < std::chrono::milliseconds(150);
+            };
+            const std::string plain = login_picture({0x112233ff}), before = login_picture(l[LOGIN]);
+            int done = g_done;
+            g_tell(with("broken login"));
+            CHECK(comes(plain) && rests() && g_done == done + 1 && g_said == "a broken picture" && g_last_kept == plain);
+            g_tell(l);
+            CHECK(asset(kLoginPicture) == before);                                    // a gradient is there at once
+            const Pages slow = with("slow login");
+            const std::string slow_svg = login_picture(slow[LOGIN]);
+            CHECK(quick(slow) && asset(kLoginPicture) == before && g_last_kept == before);
+            CHECK(comes(slow_svg) && rests() && g_last_kept == slow_svg);
+            int read = g_read;
+            g_tell(with("slow login", 0x445566ff));
+            CHECK(asset(kLoginPicture) == login_picture(with("slow login", 0x445566ff)[LOGIN]) && g_read == read);      // the same one isn't unpacked again
+            // On, off and on before it is done, and on and off: the last one counts.
+            const Pages more = with("slow more");
+            const std::string more_svg = login_picture(more[LOGIN]);
+            CHECK(quick(more) && quick({}) && asset(kLoginPicture) == "Discord's" && g_last_kept.empty() && quick(more));
+            CHECK(comes(more_svg) && rests() && g_last_kept == more_svg);
+            const Pages third = with("slow third");
+            CHECK(quick(third));
+            Sleep(60);
+            CHECK(quick({}) && rests() && asset(kLoginPicture) == "Discord's" && g_last_kept.empty());
+            const Pages fourth = with("slow fourth"), fifth = with("slow fifth");
+            CHECK(quick(fourth));
+            Sleep(60);                                       // (the fourth is being unpacked by now)
+            CHECK(quick(fifth));
+            CHECK(comes(login_picture(fifth[LOGIN])) && rests() && asset(kLoginPicture) == login_picture(fifth[LOGIN]) && g_last_kept == login_picture(fifth[LOGIN]));
+            CHECK(quick(more) && quick(l) && asset(kLoginPicture) == before && rests() && asset(kLoginPicture) == before && g_last_kept == before);
+            // The picture kept from the last start stays until the new one was looked at.
+            g_tell({});
+            CHECK(asset_overrides_theme(kLoginPicture, "<svg kept/>"));
+            g_login_kept = true;
+            CHECK(quick(slow) && asset(kLoginPicture) == "<svg kept/>" && comes(slow_svg) && rests());
+            // Several pages with pictures of their own: one after the other (decode_image above counts them).
+            {
+                Pages many = with("slow login too");
+                many[CHANNEL].picture = picture("slow one", 0), many[DIRECT].picture = picture("slow two", 0), many[FRIENDS].picture = picture("slow three", 0);
+                done = g_done;
+                CHECK(quick(many) && wait_done(done + 3) && comes(login_picture(many[LOGIN])) && rests());
+            }
+            // No memory for it is said, and the next time it is tried again.
+            g_no_memory = 1, done = g_done;
+            const Pages large = with("no memory");
+            g_tell(large);
+            CHECK(comes(plain) && rests() && g_done == done + 1 && g_said == "no memory for it");
+            g_tell(large);
+            CHECK(comes(login_picture(large[LOGIN])) && rests() && g_done == done + 1);
+            g_tell(l);
+        }
+        {
+            LargeWindow w;
+            const int a = 0, b = 0;
+            CHECK(w.is(&a, 1000, 10000) && !w.is(&b, 1000, 11000) && !w.is(&b, 900, 14999) && w.is(&a, 800, 15000));
+            CHECK(w.is(&b, 801, 15001) && !w.is(&a, 800, 15002));
+            w.paints(&b, 19000), w.paints(&a, 23000);
+            CHECK(!w.is(&a, 800, 23999) && w.is(&a, 800, 24000) && !w.is(&b, 800, 24001));      // it was closed: the smaller one counts
+        }
         int before_look = g_kept_for_next;
-        look(1280, 800), look(1280, 800), look(1290, 800), look(1290, 800);
-        look(1920, 1040);                         // somebody drags its edge
-        look(1900, 1030), look(300, 200), look(0, 0);
-        Sleep(50);
+        look(1280, 800), look(1290, 800);
+        look(1920, 1040);                         // somebody drags its edge, and back again
+        look(1900, 1030), look(300, 200), look(0, 0), look(1280, 800);
+        Sleep(400);
         CHECK(g_kept_for_next == before_look && is({}));
-        look(1920, 1040), look(1920, 1040);
+        for (float w = 1400; w < 1900; w += 50) look(w, 1040), Sleep(20);        // (longer than it has to rest)
+        CHECK(g_kept_for_next == before_look);
+        look(1920, 1040);                         // one look is enough: nothing is painted after it
         CHECK(is({1920, 1008}) && g_kept_for_next == before_look + 1);
         look(1920, 1040), look(1920, 1040);
-        Sleep(50);
+        Sleep(400);
         CHECK(g_kept_for_next == before_look + 1);
         // A strip over the page takes some of its height. Discord paints its picture below it, and from then on Cinder knows.
         auto paints = [&](float x, float y, float w, float h) {
             const float at[4] = {x, y, w, h};
             CHECK(((void* (__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t))g_hooked_image)((void*)9, at, at, at, (void*)8, 7, 1) == (void*)66);
         };
-        look(1280, 752), look(1280, 752);
+        look(1280, 752);
         CHECK(is({1280, 720}) && g_kept_for_next == before_look + 2);
-        paints(0, 80, 1280, 672), paints(100, 80, 1000, 672), paints(0, 0, 40, 40);
+        paints(100, 80, 1000, 672), paints(0, 0, 40, 40);
+        Sleep(400);
         CHECK(g_kept_for_next == before_look + 2);
-        look(1280, 752), look(1280, 752), look(1280, 752);
+        paints(0, 80, 1280, 672);                 // once, right after a look, and then the page rests
         CHECK(is({1280, 672, 80}));
-        Sleep(50);
+        Sleep(400);
         CHECK(g_kept_for_next == before_look + 3);
-        paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
-        CHECK(is({1280, 720}));
+        // Somebody closes the strip. It's there again at the next start, which is when the picture is seen: it keeps its shape.
+        paints(0, 32, 1280, 720), look(1280, 752), paints(0, 0, 1280, 752), look(1280, 752);
+        Sleep(400);
+        CHECK(is({1280, 672, 80}) && g_kept_for_next == before_look + 3);
+        look(1920, 1040);
+        CHECK(is({1920, 960, 80}));
+        // A start without it, where the page can go up to the window's edge.
+        g_login_top = -1;
+        paints(0, 0, 1920, 1040);
+        CHECK(is({1920, 1040, 0}));
+        g_login_top = -1;
+        paints(0, 32, 1920, 1008);
         look(1920, 1040), look(1920, 1040);
         CHECK(is({1920, 1008}));
         // What else wants to see the pictures gets them all, and calls Discord's own.
