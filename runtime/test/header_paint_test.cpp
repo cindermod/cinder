@@ -79,7 +79,7 @@ struct Text {
     }
     bool green() const { float h; memcpy(&h, run + kRunColor, 4); return h > 0.33f && h < 0.34f; }
 };
-static const std::string kCount = " \xE2\x80\x94 3", kBareCount = "\xE2\x80\x94 3";
+static const std::string kCount = " \xE2\x80\x94 3", kBareCount = "\xE2\x80\x94 3", kHardCount = "\xC2\xA0\xE2\x80\x94 3";   // (U+00A0 before the dash)
 
 // A text of the user interface (TextLayout) at a place.
 static bool ui(const std::string& t, const Hsl& c, float x, float y, bool placed = true) {
@@ -170,6 +170,16 @@ int main() {
     ui(kCount, kViolet, 948, 140);
     check(!ui("Admins", kViolet, 900, 140), "a name at no known place");
     check(g_themes_told == 0, "the theme isn't searched for any of these");
+
+    // Phoenix 2.0.102204 has a space that doesn't break before the dash. In a tinted theme only the pair tells the colour.
+    for (bool linux : {false, true}) {
+        reset();
+        header_color::forget_columns();
+        auto paint = [&](const std::string& t, float x) { return linux ? line(t, kViolet, x, 100) : ui(t, kViolet, x, 100); };
+        paint("Admins", 900);
+        paint(kHardCount, 948);
+        check(paint("Admins", 900), linux ? "a header whose count begins with U+00A0, on Linux" : "a header whose count begins with U+00A0");
+    }
 
     // A header does, in every kind of colour.
     const Hsl colors[] = {kHeader, kViolet, kChat};
