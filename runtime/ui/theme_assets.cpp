@@ -152,22 +152,26 @@ void each(const nlohmann::json& theme, const char* list, const char* one, const 
 void Media::add(const Media& over) {
     for (int i = 0; i < ICONS; i++) if (over.icons[i]) icons[i] = over.icons[i];
     for (int i = 0; i < SOUNDS; i++) if (over.sounds[i]) sounds[i] = over.sounds[i];
+    for (int i = 0; i < CORNERS; i++) if (over.boost.corner[i]) boost.corner[i] = over.boost.corner[i];
+    if (over.boost.row) boost.row = over.boost.row;
 }
 int Media::icon_count() const { return (int)std::count_if(icons.begin(), icons.end(), [](const auto& p) { return p != nullptr; }); }
 int Media::sound_count() const { return (int)std::count_if(sounds.begin(), sounds.end(), [](const auto& p) { return p != nullptr; }); }
 
-bool good_path(const std::string& path, bool icon) {
+bool good_path(const std::string& path, bool icon) { return icon ? good_path_in(path, "icons/", ".png") : good_path_in(path, "sounds/", ".wav"); }
+
+bool good_path_in(const std::string& path, const std::string& folder, const std::string& ending) {
     if (path.size() > 255) return false;
     for (unsigned char c : path) if (c < 0x20 || c == 0x7f || strchr("\\:*?\"<>|", c)) return false;
     const std::string p = lower(path);
-    if (p.compare(0, icon ? 6 : 7, icon ? "icons/" : "sounds/") != 0) return false;
+    if (!p.starts_with(folder)) return false;
     for (size_t i = 0; i <= p.size();) {
         const size_t e = std::min(p.find('/', i), p.size());
         // (Windows drops a dot or a space at the end of a name, and would open another one)
         if (e == i || p[i] == '.' || p[e - 1] == '.' || p[e - 1] == ' ') return false;
         i = e + 1;
     }
-    return icon ? p.ends_with(".png") : p.ends_with(".wav");
+    return p.ends_with(ending);
 }
 
 std::string read_png(const std::string& file, Picture& out) {

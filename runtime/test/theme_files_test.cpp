@@ -237,6 +237,22 @@ int main() {
         themes_set_enabled("loud.ctheme", false);
         themes_set_enabled("second.ctheme", false);
         CHECK(now.sound_count() == 0);
+
+        // and a boost character: a link isn't followed, Discord gets one that was written anew
+        {
+            const std::string art = R"({"fr":30,"ip":0,"op":60,"w":100,"h":100,"nm":"not for Discord","layers":[{"ty":4,"ip":0,"op":60,"ks":{},"shapes":[{"ty":"el","s":{"a":0,"k":[9,9]}},{"ty":"fl","c":{"a":0,"k":[1,0,0]}}]}]})";
+            put("peek.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Peek","boost":{"character":"art/a.json","row":"art/b.json"}})"}, {"art/a.json", art}, {"art/b.json", "{}"}}));
+            fs::create_directories(dir / "Linked/art");
+            put("Linked/theme.json", R"({"name":"Linked","boost":"art/a.json"})");
+            put("Linked/art/real.json", art);
+            fs::create_symlink("real.json", dir / "Linked/art/a.json");
+            load_all();
+            CHECK(theme("peek.ctheme").peek && !theme("peek.ctheme").boost_row && !theme("Linked/theme.json").peek && !theme("loud.ctheme").peek);
+            themes_set_enabled("peek.ctheme", true);
+            CHECK(now.boost.peeks() && !now.boost.row && now.boost.corner[0]->find("not for Discord") == std::string::npos);
+            themes_set_enabled("peek.ctheme", false);
+            CHECK(!now.boost.any());
+        }
     }
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.
@@ -343,6 +359,12 @@ int main() {
     }
     g_plugin_over["a"][0] = {{1, B}};
     CHECK((shown(0, {A, 0, C, D, E, T}) == Row{A, B, C, D, E, T}));           // a plugin's colour goes before a filled one
+    // ClientTheme with a theme file, in darker: the file's colours, then the plugin's own ones for darker, then what was filled in.
+    g_plugin_over["a"][0] = {{1, B}, {3, B}, {5, B}};
+    g_plugin_over["a"][2] = {{1, E}, {3, E}};
+    CHECK((shown(3, {A, 0, C, D, 0, 0}) == Row{A, E, C, D, C, 1}));           // (none of its dark ones, as the text's)
+    CHECK((shown(2, {A, 0, C, D, 0, 0}) == Row{A, B, C, D, C, B}));           // midnight: its dark ones
+    CHECK((shown(3, {0, 0, 0, 0, 0, T}) == Row{1, E, 1, E, 1, T}));           // what a plugin leaves out isn't filled in
     g_plugin_over["a"][0] = {{2, B}};
     CHECK((shown(0, {0, 0, 0, 0, E, T}) == Row{1, 1, B, 1, E, T}));
     g_plugin_over.clear();

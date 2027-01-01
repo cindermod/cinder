@@ -155,6 +155,9 @@ paused();
 draw();
 check("panel labels keep emoji and accents intact", labels(panel).slice(0, 5),
     ["t".repeat(28) + "…", "by ", "a".repeat(32) + "…", "on ", "b".repeat(32) + "…"]);
+// The slot is a card of its own in the account panel's column: a height or a way up of its own would put the player somewhere else.
+const place = Object.entries(panel.st ?? {}).filter(([k]) => /^(h|minH|maxH|m[a-z]?|top|bottom|left|right|abs|pos)$/.test(k));
+check("the player stays where the account panel's column puts it, 8 px above the next card", Object.fromEntries(place), { m: [0, 0, 8, 0] });
 const actions = node => node ? [...(node.ptr ? [node] : []), ...(node.c ?? []).flatMap(actions)] : [];
 const metadata = actions(panel).slice(0, 3);
 check("metadata links keep the full names", metadata.map(n => [n.link, n.al]),

@@ -29,9 +29,11 @@
 #include "core/log.h"
 #include "core/hook_batch.h"
 #include "ui/name_contrast.h"
+#include "ui/refresh_gate.h"
 #include "ui/themes.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 void modal_note_member_list(uint64_t view);   // ui/modal.cpp
+void modal_refresh_views_in(uint32_t ms);
 void* modal_app();   // ui/modal.cpp
 void cinder_deco_missed(uint32_t had);   // core/js.cpp: JS was busy, the row keeps an answer of generation had
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
@@ -223,11 +225,29 @@ void* __fastcall view_hook(void* self, void* cx) {
     return g_view(self, cx);
 }
 
+// The view makes its list anew then, but the list keeps the rows it has while its key is the same: no row was asked about
+// (seen on 2.0.102170). So it gets another key when what plugins show changed. Where it is scrolled to stays, as the view
+// has that.
+RowsKey g_rows_key;
+constexpr char kRowsName[] = "member-list-rows";
+using rows_t = void* (__fastcall*)(void* out, const char* key, size_t n, u64 count, void* heights);
+rows_t g_rows;
+void* __fastcall rows_hook(void* out, const char* key, size_t n, u64 count, void* heights) {
+    uint64_t wait;
+    const uint32_t number = g_rows_key.take(GetTickCount64(), wait);
+    if (wait) modal_refresh_views_in((uint32_t)wait);
+    if (!number || n != sizeof kRowsName - 1 || memcmp(key, kRowsName, n)) return g_rows(out, key, n, count, heights);
+    const std::string mine = kRowsName + ("-" + std::to_string(number));   // (copied in there)
+    return g_rows(out, mine.data(), mine.size(), count, heights);
+}
+
 u64 __fastcall h0(ARGS12) { before(0, a2); return g_o[0](PASS12); }
 u64 __fastcall h1(ARGS12) { before(1, a2); return g_o[1](PASS12); }
 u64 __fastcall h2(ARGS12) { before(2, a2); return g_o[2](PASS12); }
 }  // namespace
 
+// From any thread: what plugins show in rows changed, in a way that can't wait for Phoenix to build them again itself.
+void member_rows_changed() { g_rows_key.changed(); }
 // Whether plugins' colours are in ("color.memberRow").
 bool member_row_colors_on() { return g_color_on && !g_color_failed && g_o[1]; }
 bool member_row_install() {
@@ -247,5 +267,7 @@ bool member_row_install() {
     vp_log("member row: %d/3 hooks", ok);
     if (!cinder_symbol_opt("member_list_view") || !cinder_hook("member_list_view", (void*)&view_hook, (void**)&g_view))
         vp_log("member row: the list's view not found, what plugins add shows when Phoenix builds a row again");
+    else if (!cinder_symbol_opt("member_list_rows") || !cinder_hook("member_list_rows", (void*)&rows_hook, (void**)&g_rows))
+        vp_log("member row: the list's rows not found, what plugins add to one shows when Phoenix builds it again");
     return ok > 0;
 }

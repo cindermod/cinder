@@ -257,7 +257,7 @@ The patcher tests that can check a real Discord build look for it in `_ref/` or 
 GitHub runs them (`.github/workflows/`). Its logs and files are public, so a test must not print anything private:
 - **checks** runs for pull requests and pushes to main and develop. The first job compares the commits, checks GitHub YAML
   and, on a pull request, checks the title, commit messages and private details. It starts only the jobs the change needs.
-  GitHub templates and Discord notifications need no Cinder tests. The website has its own tests, examples and export check.
+  GitHub templates need no Cinder tests. The website has its own tests, examples and export check.
   Its theme examples also go through Cinder's theme reader. Changes to shared inputs such as the plugin catalogue test both.
   The plan includes type checks and linters, runtime builds and installer dry runs when needed. The last job checks that
   every planned job passed and that only the others were skipped. A change to the checks themselves runs the full set.
@@ -300,6 +300,6 @@ One list per role, read by every place that installs or checks them:
 
 | File | For | Read by |
 |---|---|---|
-| `patcher/requirements-scan.txt` | https on Windows and Mac (`net.py`: truststore) and the Python scanner (`phxpatch.py`: the Windows and macOS scans, and the reference `scanner/tests` compares the Rust Linux scanner with) | `installer/requirements-build.txt`, `patcher/requirements-test.txt` (Linux installs need none of it: their scanner is `cinder-scan`) |
+| `patcher/requirements-scan.txt` | https on Windows and Mac (`net.py`: truststore) and the Python scanner (`phxpatch.py`: the Windows and macOS scans, and the reference `scanner/tests` compares the Rust Linux scanner with) | `patcher/requirements-test.txt`; `installer/requirements-build.txt` has to name the same packages (Linux installs need none of it: their scanner is `cinder-scan`) |
 | `patcher/requirements-test.txt` | the Python tests and installer dry runs | GitHub's checks (`pip install -r`) |
-| `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in) | `installer/build.py`, which checks it before building |
+| `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in), each with its exact version and hashes | `installer/build.py`, which checks it before building |

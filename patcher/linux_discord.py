@@ -719,6 +719,12 @@ def _place(dest, name):
     return os.path.join(dest, *parts)
 
 
+def _inside(dest, path):
+    """Whether path is in dest, with the links on the way followed as the system would."""
+    real = os.path.realpath(dest)
+    return os.path.commonpath([real, os.path.realpath(path)]) == real
+
+
 def unpack(package, decode, dest):
     """The package's files/ into dest: a brotli-compressed tar, which the command decode undoes. Plain files, folders and
     links inside it only."""
@@ -728,6 +734,7 @@ def unpack(package, decode, dest):
         p = subprocess.Popen(decode, stdin=f, stdout=subprocess.PIPE)
     tar = p.stdout
     assert tar
+    links = []
     try:
         with tarfile.open(fileobj=tar, mode="r|") as t:
             for m in t:
@@ -735,6 +742,8 @@ def unpack(package, decode, dest):
                 if not name.startswith("files/") or not name[6:].strip("/"):
                     continue
                 path = _place(dest, name[6:])
+                if not _inside(dest, os.path.dirname(path)):   # (by the links that are unpacked already)
+                    raise BadPackage(f"Discord's package has an entry outside its folder: {name[:200]}")
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 if m.isdir():
                     os.makedirs(path, exist_ok=True)
@@ -752,8 +761,12 @@ def unpack(package, decode, dest):
                 elif m.issym():
                     _place(dest, os.path.normpath(os.path.join(os.path.dirname(name[6:]), m.linkname)))
                     os.symlink(m.linkname, path)
+                    links.append((path, name))
                 else:
                     raise BadPackage(f"Discord's package has something that is no file: {name[:200]}")
+        for path, name in links:   # (at the end: a later link can change where an earlier one leads)
+            if not _inside(dest, path):
+                raise BadPackage(f"Discord's package has a link that leads out of its folder: {name[:200]}")
         while tar.read(1 << 20):   # (what tar doesn't read, or the decoder would stop on a closed pipe)
             pass
     except tarfile.TarError as e:

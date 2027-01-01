@@ -1035,11 +1035,17 @@ def sym_message_menu_entry_item(img):
 def _message_menu_collect_entries(img, direct=False):
     """2.0.101989's message_menu_collect: Vec::from_iter over the 16-byte entries, calling
     message_menu_entry_item directly. Checked as on 2.0.101652: the entries are at [iter + 8] up to
-    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20 (`direct`: ctx is [iter + 0x20]), and the
-    empty case writes Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
+    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20 (`direct`: ctx is [iter + 0x20], read for each
+    entry or, on canary 2.0.102344, once before the first), and the empty case writes Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
     import re
     item = sym_message_menu_entry_item(img)
     out = set()
+
+    def passes_ctx(ops):
+        """[iter + 0x20] goes to the builder as its second argument, straight or through a register."""
+        read = {m[1] for name, o in ops if name == "mov" and (m := re.match(r"^(r\w+), qword ptr \[rdx \+ 0x20\]$", o))}
+        return "rdx" in read or any(name == "mov" and o == f"rdx, {r}" for name, o in ops for r in read)
+
     for c in _call_sites(img, item):
         try:
             b, e = img.func_of(c)
@@ -1050,7 +1056,7 @@ def _message_menu_collect_entries(img, direct=False):
         ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
         has = lambda m_, pat: any(m == m_ and re.match(pat, o) for m, o in ops)
         if (has("mov", r"^r\w+, qword ptr \[rdx \+ 8\]$") and has("mov", r"^r\w+, qword ptr \[rdx \+ 0x18\]$")
-                and (has("mov", r"^rdx, qword ptr \[rdx \+ 0x20\]$") if direct else has("lea", r"^r\w+, \[rdx \+ 0x20\]$"))
+                and (passes_ctx(ops) if direct else has("lea", r"^r\w+, \[rdx \+ 0x20\]$"))
                 and has("add", r"^r\w+, 0x10$")
                 and has("mov", r"^qword ptr \[r\w+ \+ 8\], 8$")):
             out.add(b)
@@ -6569,7 +6575,8 @@ def _quick_reactions(img):
     list; ret is where the call of the hover bar's own one returns. That one is reached from the type name of its selector
     (hover_bar::quick::HoverQuickReactions): the function naming it calls the one that hands over the selector's closure,
     whose vtable {drop, size, align, call} leads to the selector. Canary 2.0.102318 calls the selector without a closure:
-    there it is one of the small functions up to four calls down from the one naming the type.
+    there it is one of the small functions up to four calls down from the one naming the type (the longest of them
+    has 90 instructions there, and 141 on 2.0.102344).
 
     list 0xe89ff0b, take 0xfbc3144, called from 0x81a7be6 on 2.0.102170."""
     cache = img.__dict__.setdefault("_quick_reactions", {})
@@ -6624,7 +6631,7 @@ def _quick_reactions(img):
     if not hits:
         level, seen = named, set(named)
         for _ in range(4):
-            level = {g for f in level for _, g in targets(f) if 0 < len(body(g)) <= 120} - seen
+            level = {g for f in level for _, g in targets(f) if 0 < len(body(g)) <= 160} - seen
             seen |= level
             for select in level:
                 for x, fn in targets(select):
@@ -11088,6 +11095,32 @@ def sym_message_deleted_remove(img):
     return _one(hits, "message_deleted_remove")
 
 
+def sym_member_list_rows(img):
+    """What makes the list out of the server's member list's rows: (out, key, the key's length, count, heights), with the
+    key "member-list-rows". The list keeps the rows it has while its key stays the same, whatever draws it anew
+    (runtime/ui/member_row.cpp gives it another one). The first call copies the key, so Cinder's only has to last that long."""
+    import re
+    key = "member-list-rows"
+
+    def makes_list(f):
+        """Only the member list calls it (canary 2.0.102310 has the same text for an id as well, made by a function of
+        thousands of callers), with five arguments, and the key goes on to its first call untouched."""
+        if len(_call_sites(img, f)) != 1 or _stack_args(img, f) != 5:
+            return False
+        head = list(img.disasm(*img.func_of(f)))[:40]
+        n = next((n for n, x in enumerate(head) if x.mnemonic == "call"), 0)
+        return n > 0 and not any(re.match(r"(rdx|edx|r8|r8d),", x.op_str) for x in head[:n])
+
+    called = set()
+    for site in {site for at in img.strings(key) for site in img.refs(at)}:
+        ins = list(img.disasm(site, min(img.func_of(site)[1], site + 0x40)))
+        n = next((n for n, x in enumerate(ins) if x.mnemonic == "call"), 0)
+        if n and ins[0].op_str.startswith("rdx, ") and ins[n].op_str.startswith("0x") and \
+                ("mov", f"r8d, {len(key):#x}") in {(x.mnemonic, x.op_str) for x in ins[:n]}:
+            called.add(int(ins[n].op_str, 16))
+    return _one({f for f in called if makes_list(f)}, "member_list_rows")
+
+
 def _channel_row(img):
     """What builds one row of a server's channel list, two calls above channel_list_item, and where it gets the list's
     view from. It upgrades a WeakEntity first (`lea rsi, [out]; mov rcx, rsi; call upgrade; cmp dword ptr [rsi], 0`) and
@@ -11140,6 +11173,7 @@ DERIVED_FIELDS["channel_row_view"] = lambda img: _channel_row(img)["view"]
 
 SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
 SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
+SYMBOLS.append(("member_list_rows", sym_member_list_rows, "discord.exe"))
 SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
 SYMBOLS.append(("message_deleted_remove", sym_message_deleted_remove, "discord.exe"))
 SYMBOLS.append(("hover_bar_quick", sym_hover_bar_quick, "discord.exe"))

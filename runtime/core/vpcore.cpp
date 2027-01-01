@@ -11,6 +11,7 @@
 #include "core/no_throw.h"
 #include "core/wpath.h"
 #include "core/asset_overrides.h"
+#include "ui/theme_boost.h"
 #include "ui/theme_home.h"
 #include "ui/theme_icons.h"
 #include "ui/theme_sounds.h"
@@ -538,7 +539,7 @@ static void gateway_hooks(uint8_t* exe) {
             {
                 g_exe_lo = exe; g_exe_hi = cinder_exe_end();
                 g_gw_poll = cinder_symbol("gateway_poll");
-                // Linux has no gateway_ws_next (inlined): ask for the tag only where it is hooked.
+                // A Linux map from before 1.2.0 has no gateway_ws_next: ask for the tag only where it is hooked.
                 int64_t tag = g_gw_poll && cinder_symbol_opt("gateway_ws_next") ? cinder_field("ws_message_tag", 26) : kNoField;
                 if (tag != kNoField) g_ws_message = tag;
                 if (tag == kNoField ||
@@ -884,6 +885,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool themes_init(uint8_t*); cinder_feature_try("theme", [&] { return themes_init(exe); }); }
     theme_icons_install();   // a theme's taskbar, badge and tray icons
     theme_sounds_install();  // and its sounds
+    theme_boost_install();   // and its boost character and boost row
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
     // 2.0.101321 and 2.0.101652; SmolStr::new is the patcher's dominant-copy pick.

@@ -20,7 +20,6 @@ const WHITE = "#f2f3f5";
 const MUTED = "#b5bac1";
 const GREEN = "#1ed760";
 const SEGMENTS = 30;
-const PANEL_SPACE = 76;   // the account panel card's height and margins
 const PANEL_WIDTH = 358;  // the account panel card's width
 const INNER = PANEL_WIDTH - 24;
 
@@ -187,16 +186,15 @@ export function Player() {
 function PlayerCard({ track }: { track: Track; }) {
     const [hovered, setHovered] = useState(false);
 
-    // Phoenix's account panel is a card floating at the bottom of the sidebar (out of the layout):
-    // the player is a card of the same look just above it, over the end of the channel list.
+    // Phoenix's account panel is a column of cards at the bottom of the sidebar, and the slot is the first card in it:
+    // the column puts the player right above the panel, so no distance is given here. It is over the end of the channel list.
     // hoverControls: the button row (32 px and its 6 px gap) only while the pointer is on the player.
     const controls = !settings.store.hoverControls || hovered;
-    const height = (track.album.name ? 146 : 128) - (controls ? 0 : 38);
     return (
         <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} style={{
             display: "flex", flexDirection: "column", gap: 6, padding: "10px 12px", background: "#24273a", borderRadius: 8,
             zIndex: 1,   // painted over the channel list, which Phoenix draws after the account panel
-            width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
+            width: PANEL_WIDTH, marginBottom: 8,
         }}>
             <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
                 {track.album.image?.url && <img src={track.album.image.url} alt="Album Image" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)}

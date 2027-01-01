@@ -18,6 +18,8 @@ struct ThemeInfo {
     bool tray = false;         // one of them is for the tray
     bool home = false;         // one of them is for the Home button
     int sounds = 0;            // sounds in it that can be used
+    bool peek = false;         // it has a character that looks out of a boost message (ui/theme_lottie.h)
+    bool boost_row = false;    // it has an animation for the boost row
     bool sounds_on = true;     // "Use this theme's sounds" on its card
     std::vector<std::string> notes;   // what could not be used (unknown variables, rules, ...)
     uint64_t revision = 0;    // shared by a folder load, unchanged when a switch is clicked
@@ -74,9 +76,10 @@ namespace theme_assets { struct Media; }
 void themes_on_media(void (*fn)(const theme_assets::Media&));
 
 // Plugin colours (ClientTheme): token names and the default colours as JSON {names, dark, light?,
-// current?} ("" before themes are ready; light once Phoenix has made its themes; current is the base
-// last resolved), and a plugin's {token, 0xRRGGBBAA} lists for the dark-family themes and for light
-// (both empty clear it; theme files still win). Returns how many tokens were known, -1 when not ready.
+// darker?, current?} ("" before themes are ready; light and darker once Phoenix has made its themes; current is the base
+// last resolved), and a plugin's {token, 0xRRGGBBAA} lists for the dark-family themes, for light, and for darker if it isn't
+// to have the dark ones (all empty clear it; theme files still win). Returns how many tokens were known, -1 when not ready.
 std::string themes_defaults_json();
 int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::pair<std::string, uint32_t>>& dark,
-                             const std::vector<std::pair<std::string, uint32_t>>& light);
+                             const std::vector<std::pair<std::string, uint32_t>>& light,
+                             const std::vector<std::pair<std::string, uint32_t>>& darker = {});
