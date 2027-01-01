@@ -11,9 +11,9 @@ const rest = [];
 let heldCovers = null;
 let held = null;      // while a list, the settings answers wait in it
 let remote = null, linksFail = false;   // the settings GET answers with; whether Discord takes a link
-let later = 0, twoConnected = false;
+let later = 0, twoConnected = false, sole = [1, 0], arrived, meId = null;   // (null: who signed in)
 const C = bootCinder({
-    now: () => Date.now() + later, changesHeld: () => twoConnected, pluginEnabled: name => on.has(name),
+    now: () => Date.now() + later, changesHeld: () => twoConnected, soleAccount: () => twoConnected ? null : sole, eventAccounts: () => arrived === undefined ? (twoConnected ? null : sole) : arrived, pluginEnabled: name => on.has(name),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
         rest.push(`${method} ${url}`);
@@ -24,11 +24,12 @@ const C = bootCinder({
             else out = JSON.parse(body).urls.map(u => ({ url: u, external_asset_path: `external/${u.length}` }));
         }
         const reply = () => {
+            if (url === "/users/@me") out = { id: meId ?? C.currentLogin()?.id };
             if (url === "/users/@me/settings-proto/1") out = remote === null ? {} : { settings: remote };
             globalThis.__cinderRestDone(id, String(status), JSON.stringify(out), status === 200 ? "" : `HTTP ${status}`);
         };
         if (heldCovers && url.endsWith("/external-assets")) heldCovers.push(reply);
-        else if (held && url === "/users/@me/settings-proto/1") held.push(reply); else setImmediate(reply);
+        else if (held && /^\/users\/@me(\/settings-proto\/1)?$/.test(url)) held.push(reply); else setImmediate(reply);
         return true;
     },
 });
@@ -400,6 +401,8 @@ await flush();
 // ---- Every event in every state ----
 await sharingTable({
     two: on => { twoConnected = on; },
+    arrive: numbers => { arrived = numbers; },
+    sole: (numbers, me = null) => { sole = numbers; meId = me; },
     wait: ms => { later += ms; C.tick(); },
     C, check, flush,
     answers: { get value() { return remote; }, set value(v) { remote = v; }, get held() { return held; }, set held(v) { held = v; } },
