@@ -66,6 +66,8 @@ def launch(runtime):
     rt = os.path.join(root, "runtime")
     os.makedirs(rt)
     shutil.copy2(runtime, os.path.join(rt, "libcinder.so"))
+    with open(os.path.join(rt, "vp-symbols.json"), "w") as f:
+        f.write("{}")
     linux.write_preload(rt, os.path.join(rt, "libcinder.so"))
     with open(os.path.join(rt, "stamp"), "w") as f:
         f.write(linux.stamp(phoenix, runtime))

@@ -16,6 +16,9 @@
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
+// The list keeps the rows it has until it is told.
+const redraw = () => (globalThis as any).__native.decorationsChanged?.();
+
 export default definePlugin({
     name: "ForceOwnerCrown",
     description: "Force the owner crown next to usernames even if the server is large.",
@@ -24,4 +27,6 @@ export default definePlugin({
     security: [],
     requires: ["text.memberRow"],
     tags: ["Roles", "Appearance", "Servers"],
+    start: redraw,
+    stop: redraw,
 });

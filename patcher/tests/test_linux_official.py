@@ -338,6 +338,7 @@ def launcher_home(h, b):
     conf = {"python": write(os.path.join(h.home, "py"), '#!/bin/sh\ncase "$*" in *--scan-only*) echo x >>"%s" ;; esac\n'
                             % os.path.join(h.home, "asked"), 0o755), "cli": "cli"}
     write(os.path.join(h.root, "runtime", "libcinder.so"), ELF)
+    write(os.path.join(h.root, "runtime", "vp-symbols.json"), "{}")
     os.chmod(h.root, 0o700)
     return types.SimpleNamespace(program=program, launcher=installed(h, b[NEW], **conf),
                                  runtime=linux.load_conf(h.root)["runtime"])
@@ -419,6 +420,7 @@ def test_a_new_build_that_cinder_is_paused_for_is_not_scanned():
         os.chmod(h.root, 0o700)
         launcher = installed(h, b[OLD])
         write(os.path.join(h.root, "runtime", "libcinder.so"), ELF)
+        write(os.path.join(h.root, "runtime", "vp-symbols.json"), "{}")
         before = write(os.path.join(h.root, "runtime", "stamp"), linux.stamp(b[OLD], linux.load_conf(h.root)["runtime"]))
         old_stamp = open(before).read()
         names(h, NEW)

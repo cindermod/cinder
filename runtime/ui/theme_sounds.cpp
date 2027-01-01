@@ -74,10 +74,11 @@ Play12 g_play12 = nullptr;
 Play13 g_play13 = nullptr;
 Loop g_loop = nullptr;
 
-// The builds both functions, their callers and what they call were read on. The finder's checks don't say which of the two
-// forms it is.
+// Which of the two it is, the map says (voice_sound_bytes: 1 a Cow, 2 pointer and length; phxpatch._voice_sound_bytes). Maps
+// from before that don't: there, only the builds on which both functions, their callers and what they call were read.
 constexpr struct { const char* build; bool apart; } kBuilds[] = {
-    {"phoenix-2.0.101989", false}, {"phoenix-2.0.102154", false}, {"phoenix-2.0.102170", false}, {"phoenix-2.0.102335", true}};
+    {"phoenix-2.0.101989", false}, {"phoenix-2.0.102154", false}, {"phoenix-2.0.102170", false}, {"phoenix-2.0.102335", true},
+    {"phoenix-2.0.102344", true}};
 
 // Discord rings without a pause between two times: its own file has the pause in it. A shorter one of a theme gets it too.
 constexpr double kRing = 5.33;
@@ -94,6 +95,7 @@ const Kept* sound(const char* name, u64 len) {
     const Own* o = name && len < 64 ? own({name, (size_t)len}) : nullptr;
     if (!o) return nullptr;
     std::lock_guard<std::mutex> lk(g_mu);
+    if (g_hooks != ON) return nullptr;     // (only one of the two is in: then none of Discord's sounds are replaced)
     const auto& a = g_media.sounds[o->sound];
     if (!a) return nullptr;
     for (const Kept& k : g_kept) if (k.own == o && (k.audio == a || k.audio->data == a->data)) return &k;
@@ -131,16 +133,20 @@ u64 __fastcall loop_hook(u64 out, u64 self, const char* name, u64 len, float vol
     return g_loop(out, self, k->name, strlen(k->name), volume, &mine);
 }
 
-// 0: not a build that was compared, or not in its map. 1, 2: the form of voice_sound_play.
+// The form of voice_sound_play, 1 or 2; 0: not known, or not in the map.
 int form() {
 #if defined(_M_ARM64) || defined(__aarch64__)
     return 0;      // (other registers there)
 #else
     if (!cinder_symbol_opt("voice_sound_play") || !cinder_symbol_opt("voice_sound_loop")) return 0;
+    if (const int64_t says = cinder_field_opt("voice_sound_bytes", 0)) return says == 1 || says == 2 ? (int)says : 0;
     for (const auto& b : kBuilds) if (strcmp(cinder_build(), b.build) == 0) return b.apart ? 2 : 1;
     return 0;
 #endif
 }
+
+// Under g_mu. Once the hooks are in, the map isn't asked any more: a hooked function isn't as the map has it.
+[[maybe_unused]] bool can() { return g_hooks == ON || (g_hooks == NOT_YET && form()); }
 
 bool hook(const char* symbol, void* fn, void** orig) {
     uint8_t* at = cinder_symbol_opt(symbol);
@@ -175,7 +181,7 @@ void theme_sounds_install() { themes_on_media(&media_changed); }
 const char* theme_sounds_note() {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lk(g_mu);
-    return g_hooks == FAILED || !form() ? "sounds can't be changed on this version of Discord" : "";
+    return !can() ? "sounds can't be changed on this version of Discord" : "";
 #else
     return "sounds are only changed on Windows for now";
 #endif

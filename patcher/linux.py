@@ -1700,10 +1700,11 @@ if [ -n "$official" ]; then   # the build Discord runs next, as linux_official.s
    next=$(LC_ALL=C sed -n '/{next}/{{s//\\1/p;q;}}' "$official/install-state/phoenix.toml" 2>/dev/null)
    want="$want|$next|$(stat -Lc '%s %Y %i' "$official/phoenix-$next/bin/discord-phoenix" 2>/dev/null)"
 fi
+made() {{ [ -f "$rt/libcinder.so" ] && [ -s "$rt/vp-symbols.json" ]; }}   # both are what the scan leaves: without its map Cinder does nothing
 # One start at a time gets Cinder ready (the check and the scan below).
 waited="${{CINDERLAUNCH_WAITED:-}}" ready=
 unset CINDERLAUNCH_WAITED
-if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
+if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || ! made; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
    command -v flock >/dev/null 2>&1 && mkdir -p "$rt" 2>/dev/null && (: >>"$rt/start.lock") 2>/dev/null; then
    exec 9>>"$rt/start.lock"
    n=0
@@ -1731,7 +1732,7 @@ if [ -n "$waited" ]; then   # what the other start left
       stock "$@"
    fi
    # It went on with Cinder, but a part of its scan is tried again: by the next start, not by those that waited.
-   [ "$(cat "$rt/start.ready" 2>/dev/null)" = "$want" ] && [ -f "$rt/libcinder.so" ] && ready=1
+   [ "$(cat "$rt/start.ready" 2>/dev/null)" = "$want" ] && made && ready=1
    rm -f "$rt/start.stock"
 fi
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
@@ -1759,7 +1760,7 @@ if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    fi
    stock "$@"
 fi
-if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }}; then
+if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || ! made; }}; then
    wait_for_gnome
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1

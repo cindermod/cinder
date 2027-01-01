@@ -44,6 +44,20 @@ const settings = definePluginSettings({
     }
 });
 
+// Cinder: each count stays on one line. The list is 72 px wide, which at 12 px is enough for "99 servers"; a longer one is
+// smaller, and what still doesn't fit is cut.
+const countStyle = (text: string) => ({
+    display: "inline-block",
+    width: "100%",
+    fontSize: text.length > 10 ? "10px" : "12px",
+    fontWeight: "600",
+    color: "var(--text-default)",
+    textTransform: "uppercase",
+    textAlign: "center",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+} as const);
+
 function FriendsIndicator() {
     const onlineFriendsCount = useStateFromStores([RelationshipStore, PresenceStore], () => {
         let count = 0;
@@ -62,15 +76,7 @@ function FriendsIndicator() {
     });
 
     return (
-        <span id="vc-friendcount" style={{
-            display: "inline-block",
-            width: "100%",
-            fontSize: "12px",
-            fontWeight: "600",
-            color: "var(--text-default)",
-            textTransform: "uppercase",
-            textAlign: "center",
-        }}>
+        <span id="vc-friendcount" style={countStyle(`${onlineFriendsCount} online`)}>
             {onlineFriendsCount} online
         </span>
     );
@@ -86,15 +92,7 @@ function ServersIndicator() {
     });
 
     return (
-        <span id="vc-guildcount" style={{
-            display: "inline-block",
-            width: "100%",
-            fontSize: "12px",
-            fontWeight: "600",
-            color: "var(--text-default)",
-            textTransform: "uppercase",
-            textAlign: "center",
-        }}>
+        <span id="vc-guildcount" style={countStyle(`${guildCount} servers`)}>
             {guildCount} servers
         </span>
     );

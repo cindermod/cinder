@@ -14,6 +14,7 @@
 #include "ui/theme_home.h"
 #include "ui/theme_icons.h"
 #include "ui/theme_sounds.h"
+#include "ui/theme_pages.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
 #include <shlobj.h>
@@ -687,7 +688,7 @@ static void record_features() {
     feature_is({"text.authorName"}, message_author_names_on(), {"header_author_name"});
     cinder_feature_try("message.authorColor", [] {
         const bool on = message_author_colors_on();
-        if (!on) cinder_symbol_unchecked("header_author_name"), cinder_build_compared();
+        if (!on) cinder_symbol_unchecked("header_author_name"), cinder_name_color_compared();
         return on;
     });
 #ifdef __linux__
@@ -879,6 +880,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #endif
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
+    theme_pages::install();   // first: a theme says on its card what this Discord can't show
     { extern bool themes_init(uint8_t*); cinder_feature_try("theme", [&] { return themes_init(exe); }); }
     theme_icons_install();   // a theme's taskbar, badge and tray icons
     theme_sounds_install();  // and its sounds
@@ -968,6 +970,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool native_page_init(uint8_t*); native_page_init(exe); }
 #endif
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
+#ifdef _WIN32
+    { extern void page_title_install(); page_title_install(); }   // Friends, forums and pages without a chat, too
+#endif
 #ifdef __linux__
     { extern void open_channel_install(); open_channel_install(); }   // forums and pages without a chat, too
     { extern void a11y_text_install(); a11y_text_install(); }   // screen readers get texts without Cinder's marks

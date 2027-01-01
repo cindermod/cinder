@@ -1,8 +1,10 @@
 // A theme's picture on the Home button (ui/theme_home.cpp), without Discord: with stand-ins for how Discord draws an SVG and
 // a picture. test/theme_home_test.sh
 #include "ui/theme_home.cpp"
+#include <array>
 #include <cstdarg>
 #include <cstdio>
+#include <deque>
 
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -13,7 +15,7 @@ static int g_redraws = 0, g_hooks = 0, g_svgs = 0, g_made_images = 0;
 void native_page_request_redraw() { g_redraws++; }
 static bool g_pictures = true, g_paints = true;
 bool inline_images_available() { return g_pictures; }
-void* inline_image_make(const uint8_t* px, int w, int h) { CHECK(w == kSide && h == kSide); g_made_images++; uint8_t* p = new uint8_t[4]; memcpy(p, px + (h / 2 * w + w / 2) * 4, 4); return p; }
+void* inline_image_make(const uint8_t* px, int w, int h) { CHECK(w == kSide && h == kSide); g_made_images++; static std::deque<std::array<uint8_t, 4>> all; memcpy(all.emplace_back().data(), px + (h / 2 * w + w / 2) * 4, 4); return all.back().data(); }
 struct Painted { float b[4], radius; uint8_t bgra[4]; };
 static std::vector<Painted> g_painted;
 bool inline_image_paint(void*, const float* b, float r, void* image) {

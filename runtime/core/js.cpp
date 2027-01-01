@@ -2487,6 +2487,7 @@ bool loading_quotes_active() { return false; }
 // core/asset_overrides.cpp is not in the macOS build either (no asset_embedded_get there yet).
 AssetOverride::AssetOverride(const char*, const char*, const char*) {}
 bool asset_overrides_set(const std::string&) { return false; }
+bool asset_overrides_theme(const std::string&, const std::string&) { return false; }
 bool asset_overrides_active() { return false; }
 #endif
 
@@ -3074,6 +3075,12 @@ void cinder_js_start() {
         std::string s = std::to_string(id);
         post([s] { call_cinder("paneChannel", {s}); });
     });
+#ifdef _WIN32
+    // The window's title says what is open also when that has no chat (core/page_title.cpp). After the pane's listener.
+    { extern void page_title_listen(void (*)(const std::string&)); page_title_listen([](const std::string& t) {
+        post([t] { call_cinder("pageTitle", {t}); });
+    }); }
+#endif
 #ifdef __linux__
     // Where Phoenix says you are, also when that has no chat (platform/linux/open_channel.cpp).
     { extern void open_channel_listen(void (*)(uint64_t)); open_channel_listen([](uint64_t id) {
