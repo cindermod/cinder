@@ -875,6 +875,7 @@ export const UserGuildSettingsStore = {
 // Read through Phoenix's own REST client the first time someone asks, and again when the gateway
 // says the frecency settings changed. Entries are custom emoji ids or unicode emoji.
 let favoriteEmojis = null;   // string[] once loaded
+let favoritesStale = false;  // a new session began: they may have changed meanwhile, and are shown until Discord has answered
 let favoritesLoading = null;  // the login with a request on its way
 let favoritesSeq = 0;        // bumped by every list the gateway gives: a request started before it is stale
 let favoritesRetryAt = 0;    // after a failed request, the next one waits until then (callers draw often)
@@ -915,6 +916,7 @@ function favoritesFromProto(base64) {
 function setFavorites(list) {
     favoritesSeq++;
     favoriteEmojis = list;
+    favoritesStale = false;
     for (const fn of favoriteListeners) try { C.callOwned(fn); } catch (e) { C.report("EmojiStore listener", e); }
 }
 // One request per account at a time: after a switch the new account asks for its own, and the old
@@ -937,9 +939,10 @@ function loadFavorites() {
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
     if (!accountCertain()) return [];
-    if (favoriteEmojis === null && favoritesLoading?.session !== login && N.now() >= favoritesRetryAt) {
+    const old = () => favoriteEmojis === null || favoritesStale;
+    if (old() && favoritesLoading?.session !== login && N.now() >= favoritesRetryAt) {
         const session = login;
-        setTimeout(() => { if (session === login && favoriteEmojis === null) loadFavorites(); }, 0);
+        setTimeout(() => { if (session === login && old()) loadFavorites(); }, 0);
     }
     return favoriteEmojis ?? [];
 }
@@ -987,6 +990,7 @@ const handlers = {
         C.dropLoginKeys?.();
         login = d.user?.id ? { id: String(d.user.id) } : null;
         if (login) authSessions.set(login.id, d.auth_session_id_hash);
+        favoritesStale = true;
         // A resume that left while this waited: RESUMED is next, and now it is known whose session that is.
         resuming = login && mySessionId && mySessionId === resumedSession ? { id: login.id } : null;
         const lists = listsOf = login;
