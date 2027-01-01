@@ -74,7 +74,7 @@ for (const [name, f] of [["CustomIdle", "hook.CustomIdle"], ["VolumeBooster", "h
     const off = sorted.filter(n => lacks.get(n)?.off), part = sorted.filter(n => lacks.has(n) && !lacks.get(n).off), full = sorted.filter(n => !lacks.has(n));
     // What the list can't say by itself. One goes as soon as its plugin isn't in that part any more.
     const notes = [
-        ["BetterFormatting", part, "**BetterFormatting** has no button in the chat bar: all it does is open a menu, and Linux's map doesn't have the function for that yet (`context_menu_open`). Text between the wrappers (`^^like this^^`) is changed when you send it."],
+        ["BetterFormatting", part, "**BetterFormatting**'s button opens its menu of formats; the one you pick is copied, to paste into the message box, because Cinder can't read that box here. Text between the wrappers (`^^like this^^`) is changed when you send it."],
         ["JumpToTop", part, "**JumpToTop** works: its button is in the chat bar instead."],
         ["KeepCurrentChannel", full, "JumpToTop and **KeepCurrentChannel** (below) go to a channel through Discord's own link handler, so the regular Discord isn't opened for it."],
     ].filter(([name, list]) => list.includes(name));

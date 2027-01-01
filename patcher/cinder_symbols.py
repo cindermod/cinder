@@ -306,7 +306,7 @@ GROUPS = [
         ("menu_profile_actions_build", "wlm", ""),
         ("user_profile_open", "w", ""),
         ("menu_search_result_build", "wlm", ""),
-        ("context_menu_open", "w", ""),
+        ("context_menu_open", "wl", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
@@ -449,6 +449,7 @@ LINUX_RUST_ONLY = (
     "rust_panic_cleanup",
     "deep_link_open",
     "gateway_ws_next",
+    "context_menu_open",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

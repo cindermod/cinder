@@ -93,7 +93,7 @@ Milestones overlap; within each, items are in priority order.
   group unblocks:
   1. message and member decorations, and the message header;
   2. composer (drafts, insert text, slash commands);
-  3. notices, the hover bar and menus that a plugin opens itself;
+  3. notices and the hover bar;
   4. the native-plugin pipeline (11 plugins).
 
   `WrappedLine::paint` is inlined on Linux, so it needs a new hook point. Paint-time recolour also needs a

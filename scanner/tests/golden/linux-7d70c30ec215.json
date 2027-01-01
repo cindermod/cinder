@@ -540,6 +540,10 @@
     "gateway_ws_next": {
       "rva": 403353168,
       "head": "554157415641554154534881eca80000"
+    },
+    "context_menu_open": {
+      "rva": 267185693,
+      "head": "4883ec484c8d442408f3410f1100f341"
     }
   },
   "fields": {

@@ -160,6 +160,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("menu_role_open", 13, false),
     ("menu_profile_actions_build", 13, false),
     ("menu_search_result_build", 13, false),
+    ("context_menu_open", 13, false),
     ("clipboard_write", 14, false),
     ("clipboard_item_new", 14, false),
     ("open_url", 15, false),

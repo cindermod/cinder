@@ -193,6 +193,8 @@ export function toggleWrap(text: string, wrapper: string): string {
 export const activeFormats = (s: Record<string, any> = settings.store) =>
     FORMATS.filter(([id]) => s[id + "Format"] && s[id + "Wrapper"]).map(([id, name]) => ({ id, name, wrapper: String(s[id + "Wrapper"]) }));
 
+const copyToPaste = (text: string) => copyWithToast(text, "Copied to clipboard (paste it into the message box)");
+
 // Writes the wrapped message into the box; where this build can't write it, copies it instead.
 export function applyFormat(wrapper: string, channelId = SelectedChannelStore.getShownChannelIds()[0]) {
     if (!accountCertain() || !channelId || channelId !== SelectedChannelStore.getShownChannelIds()[0]) return;
@@ -201,18 +203,21 @@ export function applyFormat(wrapper: string, channelId = SelectedChannelStore.ge
     if (next === draft) return;
     const result = (globalThis as any).__native.replaceDraftText?.(draft, next, channelId);
     if (result === null || result) return; // a stale destination must not copy the draft
-    copyWithToast(next, "Copied to clipboard (paste it into the message box)");
+    copyToPaste(next);
 }
 
 export function FormatMenu() {
     const channelId = SelectedChannelStore.getShownChannelIds()[0], login = currentLogin();
-    const empty = !(DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "").trim();
+    // Where the message box can't be read (Linux for now), a format is copied to paste there.
+    const box = hostWorks("composer.text");
+    const empty = box && !(DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "").trim();
+    const apply = (wrapper: string) => box ? applyFormat(wrapper, channelId) : copyToPaste(wrapper + "text" + wrapper);
     const formats = activeFormats();
     return (
         <Menu.Menu navId="vc-better-formatting" onClose={() => { }}>
             {formats.length === 0 ? <Menu.MenuItem id="vc-bf-none" label="No formats are active" disabled action={() => { }} /> : null}
             {formats.map(f => (
-                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} freshNavAction action={() => { if (login === currentLogin()) applyFormat(f.wrapper, channelId); }} />
+                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} freshNavAction action={() => { if (login === currentLogin()) apply(f.wrapper); }} />
             ))}
         </Menu.Menu>
     );
@@ -225,7 +230,7 @@ const FormatIcon = ({ height = 20, width = 20 }: { height?: number; width?: numb
 );
 
 const FormatButton: ChatBarButtonFactory = ({ isMainChat }) => {
-    // The menu is all it has: where Cinder can't open one (Linux for now), there is no button.
+    // The menu is all it has: where Cinder can't open one, there is no button.
     if (!isMainChat || !hostWorks("menu.element")) return null;
     return (
         <ChatBarButton tooltip="Format message" onClick={(e: any) => ContextMenuApi.openContextMenu(e, () => <FormatMenu />)}>
