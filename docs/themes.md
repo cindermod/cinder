@@ -237,6 +237,21 @@ One animation is enough: Cinder lets it come out of each corner of the message a
 - Turning the theme on or off counts from the next time the animation starts. Where the card says so, it takes a restart of Discord.
 - Only the looks change: what a click does stays Discord's.
 
+## Themes on macOS
+
+No part of a theme works on macOS yet, and Cinder has no Themes page there. Read from the code, not tried on a Mac:
+
+| Part | On macOS |
+| --- | --- |
+| Colours, and the ones a theme forgot | not built. The theme that is on is found in Discord, its colours aren't |
+| Backgrounds of pages, and pictures behind them | not built, no page is found. What draws a picture is found |
+| Login page | not built, the place where Discord reads its picture isn't found |
+| Home button | not built. What draws an icon is found |
+| Taskbar, badge and tray | not built |
+| Sounds | not built, no place is found |
+| Boost character and boost row | not built, no place is found |
+| `.ctheme` packages | the reader is built, nothing uses it for themes |
+
 ## Limits for icons and sounds
 
 Cinder reads nothing outside the theme, follows no links and loads nothing from the internet. What it can't use it leaves out,
