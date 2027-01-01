@@ -105,6 +105,7 @@ std::string GifFrames::open(std::shared_ptr<const std::string> file, const GifLi
             if (f.w > limits.w || f.h > limits.h) return "a broken GIF";   // (a part that isn't in the picture is fine, but not any size of one)
             if ((int)frames.size() == limits.frames) return "the GIF has more than " + std::to_string(limits.frames) + " frames";
             frames.push_back(f);
+            if (frames.size() * w * h * 4 > limits.unpacked) return "all frames of the GIF together are larger than " + std::to_string(limits.unpacked >> 20) + " MB";
         } else break;   // the end (0x3b), or nothing a GIF has
     }
     if (frames.empty()) return "a broken GIF";
@@ -127,7 +128,7 @@ size_t GifFrames::memory() const { return canvas_.capacity() + before_.capacity(
 template <class Row> void GifFrames::each_row(const Frame& f, Row row) const {
     if (f.x >= w_) return;
     const size_t bytes = (size_t)std::min<int>(f.w, w_ - f.x) * 4;
-    for (int y = f.y; y < std::min(f.y + f.h, h_); y++) row(((size_t)y * (size_t)w_ + f.x) * 4, bytes);
+    for (int y = f.y; y < (std::min)(f.y + f.h, h_); y++) row(((size_t)y * (size_t)w_ + f.x) * 4, bytes);
 }
 
 void GifFrames::undo(const Frame& f) {
@@ -197,7 +198,7 @@ void GifFrames::unpack(const Frame& f) {
         }
         size_t n = codes[c].length;
         for (int k = c, i = (int)n - 1; i >= 0; i--, k = codes[k].before) text[i] = codes[k].last;
-        n = std::min(n, total - done);
+        n = (std::min)(n, total - done);
         for (size_t i = 0; i < n; i++) put(text[i]);
         done += n;
         prev = c;

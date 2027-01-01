@@ -85,7 +85,10 @@ A theme in a folder or a `.ctheme` can put a picture over the page's background:
 
 - A file can have 2 MiB and 3840 x 2160 pixels, and all pictures of a theme together 4 MiB. Cinder draws at most 1920 x 1080.
 - Until the picture is ready, and if it can't be used, the page shows its background. The theme's card then says why.
-- A GIF stands still: its first picture is shown.
+- A GIF moves while its page is on the screen and Discord is the window you work in, with at most twelve pictures a second; a large one
+  can be slower. It stands still when your system asks for less movement, and with "Play GIFs in themes" off in Cinder's settings.
+- A moving GIF can have 1280 x 720 pixels, 600 frames, and 256 MB for all frames together when they are unpacked: about 72 frames at
+  1280 x 720 and 291 at 640 x 360. Of a larger one the first frame is shown, and the theme's card says why.
 - Where a version of Discord can only show colours, the card says so.
 
 ## Large backgrounds a theme forgot

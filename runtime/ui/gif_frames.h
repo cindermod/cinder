@@ -12,6 +12,7 @@ struct GifLimits {
     size_t bytes = 4u << 20;         // of the file
     int w = 1280, h = 720;
     int frames = 600;
+    size_t unpacked = 256u << 20;    // all frames together, as large as the picture each: what one round through it unpacks
 };
 
 class GifFrames {

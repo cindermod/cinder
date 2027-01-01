@@ -128,6 +128,9 @@ static void limits() {
     CHECK(!open(g, gif(0, 5, {plain(4, 3)})).empty() && !open(g, head(4, 3) + ";").empty());
     CHECK(open(g, gif(4, 3, std::vector<F>(600, plain(1, 1)))).empty() && g.count() == 600);
     CHECK(open(g, gif(4, 3, std::vector<F>(601, plain(1, 1)))) == "the GIF has more than 600 frames");
+    // All frames together, however small the part is that each of them draws.
+    CHECK(open(g, gif(1280, 720, std::vector<F>(72, plain(1, 1)))).empty() && g.count() == 72);
+    CHECK(open(g, gif(1280, 720, std::vector<F>(73, plain(1, 1)))) == "all frames of the GIF together are larger than 256 MB" && !g.next());
     CHECK(open(g, gif(4, 3, {plain(1, 1)}) + Bytes(4u << 20, 'x')) == "the GIF is larger than 4 MB");
     // A frame far larger than its picture, in a few bytes.
     Bytes b = head(4, 3);
