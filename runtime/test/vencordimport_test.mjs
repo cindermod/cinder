@@ -1,13 +1,14 @@
 // Node test: a Vencord settings export into Cinder (js/cinder/vencordImport.js), with made-up files.
 // Run: node runtime/test/vencordimport_test.mjs (needs tools/npm install).
+import { readFileSync } from "node:fs";
 import { setTimeout as later } from "node:timers";   // (the global one becomes Cinder's)
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const textOf = t => nodes(t).map(x => x.s ?? "").join("\n");
 
-const stored = new Map(), slots = new Map(), sets = [], backups = [], notices = [], noticeIds = [], sent = [];
-let backupWorks = true, setWorks = true, flushWorks = true, flushes = 0;
+const stored = new Map(), slots = new Map(), sets = [], backups = [], notices = [], noticeIds = [], sent = [], imports = [];
+let backupWorks = true, importWorks = true, setWorks = true, flushWorks = true, flushes = 0;
 // The disk: the answer comes later, from another thread.
 const answer = (id, what) => later(() => C.settingsDone(id, what), 1);
 const C = bootCinder({
@@ -17,12 +18,18 @@ const C = bootCinder({
     settingsFlush: id => { flushes++; answer(id, flushWorks ? "1" : ""); return true; },
     pluginEnabled: (p, def) => stored.has(`${p}.enabled`) ? stored.get(`${p}.enabled`) === "true" : !!def,
     settingsBackup: id => { backups.push(new Map(stored)); answer(id, backupWorks ? "C:/made up/Cinder/before.json" : ""); return true; },
+    settingsImport: (id, text) => {
+        imports.push(text);
+        if (importWorks) { stored.clear(); for (const [p, values] of Object.entries(JSON.parse(text).settings.plugins)) for (const [k, v] of Object.entries(values)) stored.set(`${p}.${k}`, JSON.stringify(v)); }
+        answer(id, importWorks ? "1" : "");
+        return true;
+    },
     uiSet: (slot, json) => slots.set(slot, json),
     noticeShow: (id, message) => { noticeIds.push(id); notices.push(message); return true; },
     rest: (...a) => { sent.push(a); return true; }, fetch: (...a) => { sent.push(a); return true; },
 });
 const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro"].map(n => `plugins/${n}`);
-const [{ planImport }] = await bundle(["cinder/vencordImport", ...real, { ts: `
+const [{ planImport, planRestore }] = await bundle(["cinder/vencordImport", ...real, { ts: `
     import { definePluginSettings } from "@api/Settings";
     import definePlugin, { OptionType } from "@utils/types";
     const settings = definePluginSettings({
@@ -139,6 +146,49 @@ stored.set("Beta.enabled", "true");
 await new Promise(r => later(r, 30));
 check("settings changed while the copy was written: one copy, nothing imported unseen", [backups.length - once, sets], [1, []]);
 ok("... and it says so", page().includes("have changed since"), page());
+
+// ---- a backup of Cinder's own ------------------------------------------------------------------------------
+const saved = new Map(stored), fresh = () => { stored.clear(); for (const [k, v] of [["Gamma.enabled", "true"], ["Alpha.name", '"mine"'], ["Alpha.size", "7"], ["Cinder.toasts", "true"]]) stored.set(k, v); };
+const backup = (plugins, more = {}) => JSON.stringify({ cinder: 1, settings: { plugins }, ...more });
+const mine = backup({ Alpha: { enabled: true, name: "theirs", apiKey: "sk-made-up-123" }, Gamma: {}, Core: { enabled: false }, NotHere: { enabled: true }, Cinder: { toasts: false } });
+fresh(); sets.length = 0;
+check("none of Cinder's: broken, another version, a plugin that isn't an object", ["{", "[]", backup([]), backup({ Alpha: 5 }), backup({}, { cinder: 2 }), file({})].map(planRestore), [null, null, null, null, null, null]);
+const all = planRestore(mine);
+check("what goes on and off, also by being absent", [all.on, all.off, all.unknownOn], [["Alpha"], ["Gamma"], ["NotHere"]]);
+check("options of the file, and those that go back to their defaults", all.options.map(o => [o.key, o.from, o.to]), [["size", 7, 5], ["name", "mine", "theirs"], ["apiKey", "", "sk-made-up-123"]]);
+const made = backups.length;
+C.previewVencordImport(mine, "page");
+ok("the page asks first", ["Nothing is changed yet", "replaces all", "Switch on (1)", "Switch off (1)", "Gamma", 'name: "mine" → "theirs"', "size: 7 → 5", "NotHere"].every(t => page().includes(t)) && !page().includes("sk-made-up"), page());
+check("... and nothing is changed", [imports, sets, backups.length - made], [[], [], 0]);
+await click("Cancel");
+check("Cancel: gone, nothing changed", [tree(), imports, sets, backups.length - made], [null, [], [], 0]);
+C.previewVencordImport(mine, "page");
+backupWorks = false;
+await click("Import these settings");
+backupWorks = true;
+check("no copy of the old settings: nothing is imported", [imports, page().includes("nothing was imported")], [[], true]);
+importWorks = false;
+await click("Import these settings");
+importWorks = true;
+ok("not imported: says so", page().includes("Could not import settings") && page().includes("Nothing was changed"), page());
+await click("Close");
+C.previewVencordImport(mine, "page");
+stored.set("Gamma.enabled", "false"); imports.length = 0;
+await click("Import these settings");
+check("settings changed while the page was open: nothing is imported unseen", [imports, page().includes("have changed since"), page().includes("Switch off")], [[], true, false]);
+const old = new Map(stored);
+await click("Import these settings");
+check("then the copy first, and the whole file", [[...backups.at(-1)], imports], [[...old], [mine]]);
+ok("the page names the copy", page().includes("Settings imported") && !page().includes("Vencord settings imported") && page().includes("C:/made up/Cinder/before.json"), page());
+await click("Close");
+C.previewVencordImport("\ufeff" + mine, "page");
+ok("saved with Notepad", page().includes("replaces all"), page());
+C.previewVencordImport(mine, "file");
+C.noticeEvent(noticeIds.at(-1), "close");
+ok("import-vencord.json is for Vencord's only", page().includes("not a Cinder or Vencord settings backup"), page());
+for (const f of ["ui/native_page.cpp", "platform/mac/backup_mac.mm"])
+    ok(`${f} only shows a file`, !/cinder_settings_import\(/.test(readFileSync(new URL(`../${f}`, import.meta.url), "utf8")));
+stored.clear(); for (const [k, v] of saved) stored.set(k, v);
 
 // ---- what the page must not show ------------------------------------------------------------------------
 for (const [name, values, hidden, seen] of [

@@ -919,9 +919,9 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 // Work for the disk that JavaScript waits for: work runs on a thread of its own, without the JS lock (menus, clicks and
 // the gateway wait for that one), and then __cinder.settingsDone(id, its answer) on the JS thread. "": it failed.
-JSValue settings_job(JSContext* ctx, int argc, JSValueConst* argv, std::string (*work)()) {
+JSValue settings_job(JSContext* ctx, int argc, JSValueConst* argv, std::function<std::string()> work) {
     if (argc < 1) return JS_FALSE;
-    plat::start_thread(512 << 10, [id = arg_str(ctx, argv[0]), work] {
+    plat::start_thread(512 << 10, [id = arg_str(ctx, argv[0]), work = std::move(work)] {
         std::string answer;
         cinder_no_throw("settings: a copy", [&] { answer = work(); });
         post([id, answer] { call_cinder("settingsDone", {id, answer}); });
@@ -959,6 +959,15 @@ JSValue n_settings_backup(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 // settingsFlush(id): writes the changes made so far into settings.json now. The answer: "1".
 JSValue n_settings_flush(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return settings_job(ctx, argc, argv, [] { return std::string(cinder_settings_flush() ? "1" : ""); });
+}
+// settingsImport(id, text): a Cinder backup takes the place of all settings. The answer: "1".
+JSValue n_settings_import(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_FALSE;
+    return settings_job(ctx, argc, argv, [text = arg_str(ctx, argv[1])] {
+        const bool ok = cinder_settings_import(json_file(text));
+        vp_log("settings: a backup was %s", ok ? "imported" : "not imported");
+        return std::string(ok ? "1" : "");
+    });
 }
 // Not written here: this runs under the JS lock, which menus, clicks and the gateway wait for. When the file can't be
 // written, core/file_writer.cpp says so and goes on trying.
@@ -1331,6 +1340,7 @@ void install_native() {
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
+        {"settingsImport", n_settings_import, 2},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginCut", n_user_plugin_cut, 2},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
@@ -2316,12 +2326,12 @@ void cinder_user_answer(uint64_t id, bool yes) {
     });
 }
 
-// A Vencord settings export to show on Cinder's page (js/cinder/vencordImport.js), which imports it
+// A Vencord settings export or a Cinder backup to show on Cinder's page (js/cinder/vencordImport.js), which imports it
 // only when the user says so there. problem: why there is no text ("big", "unreadable"), which the page
-// then says; a text that is too large becomes "big" here. False when JS is off: nothing can show or import it.
-bool cinder_js_preview_vencord(const std::string& text, bool from_file, const char* problem) {
+// then says; a text over max becomes "big" here. False when JS is off: nothing can show or import it.
+bool cinder_js_preview_vencord(const std::string& text, bool from_file, const char* problem, uintmax_t max) {
     if (!g_ctx) return false;
-    const std::string why = text.size() > kVencordFileMax ? "big" : problem;
+    const std::string why = text.size() > max ? "big" : problem;
     post([text = why.empty() ? text : std::string(), from_file, why] { call_cinder("previewVencordImport", {text, from_file ? "file" : "page", why}); });
     return true;
 }
