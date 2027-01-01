@@ -107,7 +107,7 @@ The settings for all plugins: `Settings.plugins.<Name>.<setting>`. It also has a
 
 Gives you `Settings` inside a component.
 
-### `SettingsStore` {since: 1.1.0}
+### `SettingsStore` {since: 1.2.0}
 
 Tells you when a plugin's setting changes, whether the plugin changed it or you did on its page. The value is saved by then.
 
@@ -123,7 +123,7 @@ SettingsStore.removeChangeListener("plugins.MyPlugin.color", onColor);
 
 For a setting of your own plugin, `onChange` is easier.
 
-### `PlainSettings` {since: 1.1.0}
+### `PlainSettings` {since: 1.2.0}
 
 Only what is saved, without the defaults, as in `PlainSettings.plugins.MyPlugin`. It's for moving old settings over. What you change in it is saved, but `enabled` stays as it is: only you switch a plugin on.
 

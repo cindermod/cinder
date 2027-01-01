@@ -184,7 +184,7 @@ The button itself. `tooltip` is the text under it, and `icon` is its icon.
 
 `selected` draws it as switched on. `onClick` runs on a left-click and `onContextMenu` on a right-click.
 
-### `HeaderBarButton` {since: 1.1.0}
+### `HeaderBarButton` {since: 1.2.0}
 
 The same button for plugins from Equicord, where it's in the title bar. In Cinder it's at the top of the channel too. `iconSize` is the size of its icon, and with `tooltip={null}` it has no text.
 
@@ -475,7 +475,7 @@ const box = (
 
 - `Card`: a box with a background. `variant` is `normal`, `warning`, `danger`, `success` or `brand`.
 
-## `@components/CheckedTextInput` {since: 1.1.0}
+## `@components/CheckedTextInput` {since: 1.2.0}
 
 - `CheckedTextInput`: a field for text that says what is wrong. `validate` gives `true` or a text, and `onChange` only runs if it was `true`.
 
@@ -501,7 +501,7 @@ const box = (
 
 - `ErrorCard`: a red `Card`.
 
-## `@components/ExpandableCard` {since: 1.1.0}
+## `@components/ExpandableCard` {since: 1.2.0}
 
 - `ExpandableSection`: a card that opens with a click. Its children always show, and `renderContent` draws what is inside.
 
@@ -521,7 +521,7 @@ const box = (
 
 - `Heading`: a title. `tag` goes from `h1` to `h6`.
 
-## `@components/Icons` {since: 1.1.0}
+## `@components/Icons` {since: 1.2.0}
 
 Vencord's icons, as in `<CopyIcon width={16} height={16} color="var(--text-muted)" />`. They are 24 pixels wide and take the colour of the text around them. In a menu, you see the icon of Discord's own that comes closest.
 
@@ -529,7 +529,7 @@ Vencord's icons, as in `<CopyIcon width={16} height={16} color="var(--text-muted
 - `AtIcon`, `AttachmentIcon`, `BookCheckIcon`, `BookmarkIcon`, `CheckmarkLargeBoldIcon`, `ChevronSmallDownIcon`, `ChevronSmallLeftIcon`, `ChevronSmallRightIcon`, `ChevronSmallUpIcon`, `ColorPaletteIcon`, `DoubleCheckmarkIcon`, `EyeSlashIcon`, `FireIcon`, `GifIcon`, `HeadphonesIcon`, `LogsIcon`, `MagnifyingGlassIcon`, `PinIcon`, `QrCodeIcon`, `RemixIcon`, `ResetIcon`, `RobotIcon`, `ShieldIcon`, `StickerIcon`, `TextIcon`, `TrashIcon`, `UserIcon`, `VideoIcon`, `WarningIcon`, `WindowTopOutlineIcon`, `XLargeBoldIcon`, `XSmallIcon`: from Equicord, a fork of Vencord.
 - `DiscordIconSizes`: how many pixels each size has.
 
-## `@api/Styles` {since: 1.1.0}
+## `@api/Styles` {since: 1.2.0}
 
 Vencord turns a plugin's style sheets on and off with this. Cinder can't use them, because there is no web page, so nothing here changes anything. Use the `style` of an [element](#which-styles-work).
 
@@ -543,11 +543,11 @@ Vencord turns a plugin's style sheets on and off with this. Cinder can't use the
 
 - `Link`: a link that opens in the browser, or in Discord if it leads there.
 
-## `@components/List` {since: 1.1.0}
+## `@components/List` {since: 1.2.0}
 
 - `UnorderedList`, `OrderedList`: a list with dots or with numbers. Each child is one line.
 
-## `@components/Notice` {since: 1.1.0}
+## `@components/Notice` {since: 1.2.0}
 
 - `Notice`: a coloured box with an icon and a text. `variant` is `info`, `warning`, `danger` or `positive`, and `action` stands at the right. It's from Equicord.
 - `NoticeVariants`: the names of the colours.

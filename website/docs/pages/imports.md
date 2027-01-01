@@ -19,7 +19,7 @@ These are always there: `console`, `fetch`, `Headers`, `Response`, `URL`, `URLSe
 
 There is no `document`, no `localStorage` and no `navigator`. The only part of `Intl` is `Intl.Collator`, so format dates and numbers yourself.
 
-In one of your own plugins, the constants of Vencord's build are there too {since: 1.1.0}. `IS_STANDALONE` and `IS_UPDATER_DISABLED` are `true`, and `VERSION` is Cinder's version.
+In one of your own plugins, the constants of Vencord's build are there too {since: 1.2.0}. `IS_STANDALONE` and `IS_UPDATER_DISABLED` are `true`, and `VERSION` is Cinder's version.
 
 `IS_WEB`, `IS_DISCORD_DESKTOP`, `IS_VESKTOP`, `IS_EQUIBOP`, `IS_EXTENSION`, `IS_USERSCRIPT`, `IS_DEV`, `IS_REPORTER` and `IS_ANTI_CRASH_TEST` are `false`. `IS_DISCORD_DESKTOP` means the older desktop app with its `DiscordNative`, which isn't there.
 
@@ -95,16 +95,16 @@ Asks for the names in the channel list again. Call it when your [channelListName
 - `classes`: puts class names together. Cinder has no CSS classes, so you rarely need it.
 - `isObject`: tells you whether a value is an object and not a list.
 - `isNonNullish`: tells you whether a value is neither `null` nor `undefined`.
-- `isObjectEmpty` {since: 1.1.0}: tells you whether an object has nothing in it.
-- `parseUrl(text)` {since: 1.1.0}: the address as a `URL`, or `null` if the text isn't one.
-- `tryOrElse(fn, fallback)` {since: 1.1.0}: what a function gives, or something else when it fails. It works with promises too.
-- `removeFromArray(list, fn)` {since: 1.1.0}: takes the first thing out of a list for which your function says yes.
-- `interpolateIfDefined` {since: 1.1.0}: a template that is an empty text when one of its values is missing.
-- `getUserAvatarUrl(user, guildId, canAnimate, size)` {since: 1.1.0}: the address of someone's picture, with the one they have in that server first. It's from Equicord.
-- `identity` {since: 1.1.0}: gives back what it gets.
-- `pluralize` {since: 1.1.0}: Equicord's name for `pluralise`.
+- `isObjectEmpty` {since: 1.2.0}: tells you whether an object has nothing in it.
+- `parseUrl(text)` {since: 1.2.0}: the address as a `URL`, or `null` if the text isn't one.
+- `tryOrElse(fn, fallback)` {since: 1.2.0}: what a function gives, or something else when it fails. It works with promises too.
+- `removeFromArray(list, fn)` {since: 1.2.0}: takes the first thing out of a list for which your function says yes.
+- `interpolateIfDefined` {since: 1.2.0}: a template that is an empty text when one of its values is missing.
+- `getUserAvatarUrl(user, guildId, canAnimate, size)` {since: 1.2.0}: the address of someone's picture, with the one they have in that server first. It's from Equicord.
+- `identity` {since: 1.2.0}: gives back what it gets.
+- `pluralize` {since: 1.2.0}: Equicord's name for `pluralise`.
 
-## `@utils/text` {since: 1.1.0}
+## `@utils/text` {since: 1.2.0}
 
 - `formatDuration(ms, human)`: `90000` becomes `"01:30"`, or `"1m 30s"` with `true`.
 - `formatDurationMs(ms, human, seconds)`: Equicord's version, with the days in the row too.
@@ -118,48 +118,48 @@ Asks for the names in the channel list again. Call it when your [channelListName
 - `wordsFromCamel`, `wordsFromSnake`, `wordsFromKebab`, `wordsFromPascal`, `wordsFromTitle`: take a name apart into words.
 - `wordsToCamel`, `wordsToSnake`, `wordsToKebab`, `wordsToPascal`, `wordsToTitle`: put words together into a name.
 
-## `@utils/web` {since: 1.1.0}
+## `@utils/web` {since: 1.2.0}
 
 Files, through the windows of your system. [@api/Upload](/docs-data#api-upload) can do more.
 
 - `chooseFile(mimeTypes)`: lets you choose a file. You get a `File`, or `null` if none was chosen. The window shows every kind of file, so check the type yourself.
 - `saveFile(file)`: lets you choose where to save a `File`.
 
-## `@utils/Queue` {since: 1.1.0}
+## `@utils/Queue` {since: 1.2.0}
 
 - `Queue`: does one thing after the other. `new Queue(5)` lets 5 wait and then drops the oldest.
 
-## `@shared/debounce` {since: 1.1.0}
+## `@shared/debounce` {since: 1.2.0}
 
 - `debounce(fn, delay)`: waits until a function hasn't been called for a while, and then runs it once.
 
-## `@utils/lazy` {since: 1.1.0}
+## `@utils/lazy` {since: 1.2.0}
 
 - `makeLazy(fn)`: makes something the first time it's needed, and keeps it.
 - `proxyLazy(fn)`: the same, but you use it as if it were there already.
 - `SYM_LAZY_GET`, `SYM_LAZY_CACHED`: where such an object keeps its parts.
 
-## `@utils/lazyReact` {since: 1.1.0}
+## `@utils/lazyReact` {since: 1.2.0}
 
 - `LazyComponent(fn)`: a component that's only made when it's first drawn.
 
-## `@utils/onlyOnce` {since: 1.1.0}
+## `@utils/onlyOnce` {since: 1.2.0}
 
 - `onlyOnce(fn)`: a function that only runs once, and gives the same result every time.
 
-## `@utils/mergeDefaults` {since: 1.1.0}
+## `@utils/mergeDefaults` {since: 1.2.0}
 
 - `mergeDefaults(object, defaults)`: adds what is missing in an object, also in the objects inside of it.
 
-## `@utils/guards` {since: 1.1.0}
+## `@utils/guards` {since: 1.2.0}
 
 - `isTruthy`, `isNonNullish`: for `filter()`, to leave out what is empty.
 
-## `@utils/margins` {since: 1.1.0}
+## `@utils/margins` {since: 1.2.0}
 
 - `Margins`: the same as in [@components/margins](/docs-interface#components-margins).
 
-## `@utils/css` {since: 1.1.0}
+## `@utils/css` {since: 1.2.0}
 
 Cinder has no CSS classes, so these only matter if your plugin also runs on Vencord.
 
@@ -190,14 +190,14 @@ logger.info("Ready");
 - `useAwaiter`: loads something for a component. You get `[value, error, pending]`.
 - `useForceUpdater`: gives you a function that redraws the component.
 - `areStatesTheSame`: compares two objects by their top-level values.
-- `areArraysTheSame` {since: 1.1.0}: the same for two lists.
-- `useTimer({ interval, deps })` {since: 1.1.0}: how long the component has been there, in milliseconds. It's drawn again each time, at most 20 times a second.
-- `useFixedTimer({ interval, initialTime })` {since: 1.1.0}: the same from a time you choose. It's from Equicord.
-- `useFluxSubscription(event, fn)` {since: 1.1.0}: listens to an event as long as the component is there.
-- `useCleanupEffect(fn, deps)` {since: 1.1.0}: runs when the component goes away.
-- `isPrimitiveReactNode` {since: 1.1.0}: tells you whether something is only a text or a number, and not an element.
-- `NoopComponent` {since: 1.1.0}: draws nothing.
-- `LazyComponent` {since: 1.1.0}: the same as in [@utils/lazyReact](#utils-lazyreact).
+- `areArraysTheSame` {since: 1.2.0}: the same for two lists.
+- `useTimer({ interval, deps })` {since: 1.2.0}: how long the component has been there, in milliseconds. It's drawn again each time, at most 20 times a second.
+- `useFixedTimer({ interval, initialTime })` {since: 1.2.0}: the same from a time you choose. It's from Equicord.
+- `useFluxSubscription(event, fn)` {since: 1.2.0}: listens to an event as long as the component is there.
+- `useCleanupEffect(fn, deps)` {since: 1.2.0}: runs when the component goes away.
+- `isPrimitiveReactNode` {since: 1.2.0}: tells you whether something is only a text or a number, and not an element.
+- `NoopComponent` {since: 1.2.0}: draws nothing.
+- `LazyComponent` {since: 1.2.0}: the same as in [@utils/lazyReact](#utils-lazyreact).
 
 ## `@utils/constants`
 
@@ -530,8 +530,8 @@ For plugins that do something later for the account that's signed in.
 
 Vencord's plugins sometimes import from here. In a new plugin, take the module itself.
 
-- `@api/index` {since: 1.1.0}: each module of `@api` by its name, as in `DataStore.get(...)`.
-- `@components/index` {since: 1.1.0}: what is in the modules of `@components`.
+- `@api/index` {since: 1.2.0}: each module of `@api` by its name, as in `DataStore.get(...)`.
+- `@components/index` {since: 1.2.0}: what is in the modules of `@components`.
 
 ## Inner parts {group: inner}
 
@@ -554,8 +554,8 @@ These modules can be imported as well, but they are Cinder's own. They can chang
 - `cinder/graphemes` {since: 1.1.0}: groups text so that reversing it keeps common emoji and accents together.
 - `cinder/offNotice`: the text shown when a plugin had to be turned off.
 - `cinder/safeMode` {since: 1.0.1}: the text for safe mode.
-- `cinder/styleSheet` {since: 1.1.0}: what an import of a `.css` file gives.
+- `cinder/styleSheet` {since: 1.2.0}: what an import of a `.css` file gives.
 - `cinder/userplugins`: what the page of one of the user's own plugins does.
-- `cinder/vencordGlobals` {since: 1.1.0}: the constants of Vencord's build.
+- `cinder/vencordGlobals` {since: 1.2.0}: the constants of Vencord's build.
 - `cinder/vencordImport` {since: 1.0.1}: brings settings over from Vencord.
 - `cinder/welcome`: the first start.
