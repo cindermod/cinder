@@ -173,14 +173,30 @@
         refusals.set(e, it);
         return e;
     }
-    // Runs fn, and tells say what it asked for in vain: in words, or "".
+    // The same for a toast: Phoenix cuts one after two lines of about 30 letters (core/toast.h).
+    const shortWords = it => it.name ? `Cinder doesn't have ${it.name[0] === "(" ? it.words : it.name}.` : "This plugin's native.ts can't run.";
+    // Runs fn, and tells say what it asked for in vain: in words, and as it is for refusal(); "" and null when it was nothing.
     function refusedIn(fn, say) {
         lastRefused = null;
-        try { return fn(); } finally { say(lastRefused ? wordsOf(lastRefused) : ""); }
+        try { return fn(); } finally { say(lastRefused ? wordsOf(lastRefused) : "", lastRefused); }
     }
     // Somebody clicked, and the log and the plugin's page are far from there.
     const refusedWords = e => refusals.has(e) ? wordsOf(refusals.get(e)) : "";
-    const sayRefused = e => { if (refusals.has(e) && realFn("toast")) N.toast(refusedWords(e), "failure"); };
+    const said = new WeakSet();   // (openModal says it itself, whoever called it)
+    function sayRefused(e) {
+        if (!refusals.has(e) || said.has(e) || !realFn("toast")) return;
+        said.add(e);
+        N.toast(shortWords(refusals.get(e)), "failure");
+    }
+    // Somebody sent a message, and it went out without what this plugin does to it: once for each part that isn't there, and once
+    // for the errors of a plugin of the user's (many of Vencord's first meet something of a web page here, like crypto).
+    const saidSent = new Set();
+    function saySentWithout(plugin, e) {
+        const it = refusals.get(e), key = `${plugin}|${it?.name ?? ""}`;
+        if (!it && !fromUser.has(plugin) || !realFn("toast") || saidSent.has(key)) return;
+        saidSent.add(key);
+        N.toast(`Sent without ${shownName(plugin ?? "a plugin")}: ${it ? shortWords(it) : "it had an error."}`, "failure");
+    }
     // Whether the log gets this error: each name once. Anything but a refusal: yes.
     function tellRefusal(e) {
         const it = refusals.get(e);
@@ -3188,7 +3204,7 @@
                 dropKeyCmds("the channel changed");
             return runFlux(type, () => ({ type, ...action }));
         },
-        userFile, newPart, refusal, refusedIn, refusedWords, sayRefused, askedFor, drawsNothing, loadingUser,
+        userFile, newPart, refusal, refusedIn, refusedWords, sayRefused, saySentWithout, askedFor, drawsNothing, loadingUser,
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,

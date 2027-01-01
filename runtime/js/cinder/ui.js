@@ -595,14 +595,16 @@ C.uiClick = (id, button, mods = 0) => {
         if (h?.hoverBg && +button >= 3 && !N.hoverEnd) schedule(true);
         return;
     }
+    const wrong = e => { C.report?.("ui click", e, h.owner); if (+button < 3) C.sayRefused?.(e); };
     try {
         if ((+button === 0 || +button === 2) && h.current && !h.current()) return schedule(true);
         if (+button === 0 && h.once && secondClick(+id)) return;
-        C.runAs(h.owner, fn, undefined, {
+        const r = C.runAs(h.owner, fn, undefined, {
             button: +button === 2 ? 2 : 0, ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8),
             preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null,
         });
-    } catch (e) { C.report?.("ui click", e); if (+button < 3) C.sayRefused?.(e); }
+        if (typeof r?.catch === "function") r.catch(wrong);
+    } catch (e) { wrong(e); }
     schedule(true);
 };
 
