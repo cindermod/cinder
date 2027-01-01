@@ -139,6 +139,20 @@ int main(int argc, char** argv) {
         return bad ? 1 : 0;
     }
     unsetenv("WAYLAND_DISPLAY");
+    {   // a link to a channel: this Discord's, never a regular one's beside it
+        const std::string url = "discord://-/channels/1/2", launcher = g_dir + "/a launcher";
+        unsetenv("CINDER_LAUNCHER");
+        check("a discord:// link without Cinder's launcher: xdg-open", os_open(url, why) && given() == "1 " + url + "\n");
+        setenv("CINDER_LAUNCHER", (g_dir + "/gone").c_str(), 1);
+        check("... and with one that isn't there any more", os_open(url, why) && given() == "1 " + url + "\n");
+        setenv("CINDER_LAUNCHER", launcher.c_str(), 1);
+        check("with it: the launcher gets the link, xdg-open doesn't", os_open(url, why) && given() == "launcher 1 " + url + "\n");
+        check("... and only discord:// links", os_open("https://example.com", why) && given() == "1 https://example.com\n");
+        setenv("FAKE_EXIT", "4", 1);
+        check("a launcher that fails is told, and no other Discord opens", !os_open(url, why) && given() == "launcher 1 " + url + "\n" && why == "Cinder's launcher failed (4)");
+        unsetenv("FAKE_EXIT");
+        unsetenv("CINDER_LAUNCHER");
+    }
     // As ui/native_page.cpp and ui/themes.cpp build them.
     const std::wstring base = L"/media/a disk/.local/share/cinder";
     struct { std::wstring path; const char* want; } buttons[] = {
