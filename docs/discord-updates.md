@@ -362,7 +362,7 @@ own check before they ship.
 
 Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
 finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either, nor on the
-newer Canary builds up to 2.0.102310. This list is about Linux only.
+newer Canary builds up to 2.0.102318. This list is about Linux only.
 
 - **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
   borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
@@ -383,7 +383,9 @@ newer Canary builds up to 2.0.102310. This list is about Linux only.
 - The server list's items no longer hold the code of `rail/pending.rs`.
 - Moved, and read from each build: `app_pending_updates`, `app_propagate`, `tokio_context`, `rest_future_size`,
   `theme_def_id`, `settings_page_off`, `ui_window_viewport`, `window_modifiers` and the button's fields. Unchanged: the style
-  box, element ids, the sizes of Switch and Select, message rows, and up to 2.0.102220 the channel, group and server menus.
+  box, element ids, the sizes of Switch and Select, message rows, and up to 2.0.102220 the items of the channel, group and
+  server menus. Of their builders, the channel's no longer gets the menu's name (4 arguments, before 6), and the group's has
+  a flag as a new third one (4, before 3). Cinder reads the first two, which are the same, and hands on all others as they are.
 - **Themes, since 2.0.102220** (the only change that mattered from 2.0.102218 to it). Discord's setters of a theme first ask
   for the theme of a window, with a function that looks just like the one for the theme of the app. `theme_current` is the one
   after which a setter falls back to the built-in theme. The setters are a sixth smaller, and a handle to a colour table can
@@ -405,8 +407,8 @@ newer Canary builds up to 2.0.102310. This list is about Linux only.
     maps since 2.0.102221 have the two: before, Cinder adds to an older kind of this menu that the picker doesn't show.
   - An item of that older kind of emoji menu is 0x130 bytes (0xe8 before) and the place for its element is at +0xd8
     (+0x38 before).
-  - The arguments of the builders of all other menus and what a click hands on are the same, and so are the functions for
-    a click on a message.
+  - The arguments of the builders of all other menus and what a click hands on are as on 2.0.102220, and so are the
+    functions for a click on a message.
 - **Modals, since 2.0.102240.** There is one more way to open a modal: a hook with a slot of its own (0xb98 on 2.0.102247),
   whose opener gets a key that is already made. `smol_str_new` was the one call that all openers without options share, and
   this one doesn't make it, so none was left. Now only openers of the same slot are compared, and the function has to look
@@ -456,9 +458,20 @@ newer Canary builds up to 2.0.102310. This list is about Linux only.
     place of `rail_render`, and a hook of its own. An older Cinder finds neither, and its own windows wait for the first
     chat. The finder reads from the code which argument the list, the window and the App come from and what is returned, and
     any other mix is an error.
-  - The builder of the channel menu has one argument more, in front of the last one. Cinder only reads the first two there
-    and hands on all others as they are.
+  - The builder of the channel menu has one argument more, in front of the last one (5 now).
   - The settings' state has 0x60 more bytes in front of the page (`settings_page_off`, `settings_prev_off`).
+- **Since 2.0.102318.** An item of the server menu has one more byte in front of its red one, which is at +0x541 now (+0x540
+  on 2.0.102305). The item is as large as before, so its size alone says nothing. The map has the place, read from the build.
+  What was at +0x541 and is "none" (0xff) in a new item is at +0x542. The other functions Cinder uses take and give the same as
+  on 2.0.102305.
+- **Changed, but not used on Linux.** These are in no map for Linux. Who adds a finder for one has to give the newer form the
+  name it has on Windows, with Linux's own numbers (2.0.102204, then 2.0.102305):
+  - The time of a message (`header_time_build_21`): 19 arguments, then 20. The visible time is the tenth in both, the date for
+    the tooltip the 17th, then the 18th.
+  - A DM's row (`dm_row_render_view`): 5 arguments, then 4, (out, &view, window, app).
+  - The typing dots' animation (`typing_dots_anim_r9`): what it plays is the second argument (rsi), then the fourth (rcx).
+  - The GIF tab (`gif_tab_new_cx6`): 4 arguments, then 6.
+  - The settings' sidebar: 5 arguments, then 6, with a flag as the new fourth one.
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: 2.0.102218 stops connecting on 8 January 2027, and each newer build 14 days after it was made.
 
