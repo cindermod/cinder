@@ -390,7 +390,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             info.icons = media->icon_count();
             info.home = media->icons[theme_assets::HOME] != nullptr;
             info.tray = std::any_of(media->icons.begin() + theme_assets::TRAY, media->icons.end(), [](const auto& p) { return p != nullptr; });
-            if (media->sound_count()) info.notes.push_back("sounds are not supported yet");
+            info.sounds = media->sound_count();
         }
     }
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
@@ -538,9 +538,10 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
     if (imports) info.notes.push_back("@import is not supported");
 }
 
-std::vector<std::string> enabled_list() {
+constexpr const char* kSoundsOff = "themeSoundsOff";       // themes whose sounds aren't wanted
+std::vector<std::string> enabled_list(const char* key = "enabledThemes") {
     std::vector<std::string> out;
-    nlohmann::json v = cinder_setting("Cinder", "enabledThemes");
+    nlohmann::json v = cinder_setting("Cinder", key);
     if (v.is_array()) for (auto& e : v) if (e.is_string()) out.push_back(e);
     return out;
 }
@@ -646,26 +647,28 @@ std::vector<ThemeFile> read_files() {
     return files;
 }
 
-void (*g_on_media)(const theme_assets::Media&) = nullptr;   // g_mu
+std::vector<void (*)(const theme_assets::Media&)> g_on_media;   // g_mu
 theme_assets::Media g_media;                                // of the themes that are on (g_mu)
 std::mutex g_media_mu;                                      // one listener's call at a time, each with the newest (taken before g_mu)
 void tell_media() {
     std::lock_guard<std::mutex> one(g_media_mu);
     std::unique_lock<std::mutex> lk(g_mu);
     const theme_assets::Media m = g_media;
-    const auto fn = g_on_media;
+    const auto listeners = g_on_media;
     lk.unlock();
-    if (fn) fn(m);
+    for (auto fn : listeners) fn(m);
 }
 
 // Enabled themes in the order they were turned on; later ones win.
 void choose_locked() {
     std::lock_guard<std::mutex> lk(g_mu);
     const std::vector<std::string> on = enabled_list();   // (under g_mu: Reload Themes must not end with an older list than a switch)
+    const std::vector<std::string> quiet = enabled_list(kSoundsOff);
     g_themes.clear();
     for (const ThemeFile& f : g_files) {
         g_themes.push_back(f.info);
         g_themes.back().enabled = std::find(on.begin(), on.end(), f.info.file) != on.end();
+        g_themes.back().sounds_on = std::find(quiet.begin(), quiet.end(), f.info.file) == quiet.end();
     }
     for (auto& over : g_file_over) over.clear();
     for (const std::string& name : on)
@@ -676,7 +679,11 @@ void choose_locked() {
     g_media = {};
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
-            if (f.info.file == name && !cinder_safe_start()) g_media.add(f.media);
+            if (f.info.file == name && !cinder_safe_start()) {
+                theme_assets::Media m = f.media;
+                if (std::find(quiet.begin(), quiet.end(), name) != quiet.end()) m.sounds = {};
+                g_media.add(m);
+            }
 }
 void choose() { choose_locked(); tell_media(); }
 
@@ -906,7 +913,7 @@ bool themes_init(uint8_t* /*exe*/) {
 bool themes_ready() { return g_ready; }
 
 void themes_on_media(void (*fn)(const theme_assets::Media&)) {
-    { std::lock_guard<std::mutex> lk(g_mu); g_on_media = fn; }
+    { std::lock_guard<std::mutex> lk(g_mu); g_on_media.push_back(fn); }
     tell_media();
 }
 
@@ -1082,15 +1089,17 @@ std::vector<ThemeInfo> themes_list() {
     return g_themes;
 }
 
-void themes_set_enabled(const std::string& file, bool on) {
-    std::vector<std::string> list = enabled_list();
+static void set_in_list(const char* key, const std::string& file, bool in) {
+    std::vector<std::string> list = enabled_list(key);
     list.erase(std::remove(list.begin(), list.end(), file), list.end());
-    if (on) list.push_back(file);
+    if (in) list.push_back(file);
     nlohmann::json arr = nlohmann::json::array();
     for (auto& f : list) arr.push_back(f);
-    cinder_setting_set("Cinder", "enabledThemes", arr);
+    cinder_setting_set("Cinder", key, arr);
     choose();
 }
+void themes_set_enabled(const std::string& file, bool on) { set_in_list("enabledThemes", file, on); }
+void themes_set_sounds(const std::string& file, bool on) { set_in_list(kSoundsOff, file, !on); }
 
 // ------------------------------------------------------------------ plugin colours (ClientTheme)
 

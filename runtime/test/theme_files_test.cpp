@@ -30,11 +30,13 @@ bool modal_run_ui(std::function<void(const void*, void*, void*)>) { g_applied++;
 static std::vector<std::thread> g_threads;
 void plat::start_thread(size_t, std::function<void()> fn) { g_threads.emplace_back(std::move(fn)); }
 static int g_unlocked = 0;     // the list of themes that are on was read while g_mu was free
-nlohmann::json cinder_setting(const char*, const char*) {
+nlohmann::json g_quiet;     // themeSoundsOff
+nlohmann::json cinder_setting(const char*, const char* key) {
+    if (!strcmp(key, "themeSoundsOff")) return g_quiet;
     std::thread([] { if (g_mu.try_lock()) { g_mu.unlock(); g_unlocked++; } }).join();
     return g_enabled;
 }
-bool cinder_setting_set(const char*, const char*, const nlohmann::json& v) { g_enabled = v; return true; }
+bool cinder_setting_set(const char*, const char* key, const nlohmann::json& v) { (!strcmp(key, "themeSoundsOff") ? g_quiet : g_enabled) = v; return true; }
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
 int64_t cinder_field_opt(const char*, int64_t baseline) { return baseline; }
 MH_STATUS cinder_enable_hook(void*) { return MH_OK; }
@@ -212,6 +214,29 @@ int main() {
         CHECK(now.icons[theme_assets::TASKBAR]->rgba[0] == 0xff);
         themes_set_enabled("Folder/theme.json", false);
         CHECK(now.icon_count() == 0 && told == 6);
+
+        // Sounds, and the switch for them on the theme's card: it is for this theme only, and it is remembered
+        const std::string wav = std::string("RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0abcd", 48);
+        put("loud.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Loud","icons":{"taskbar":"icons/a.png"},"sounds":{"message":"sounds/a.wav","ring":"sounds/a.wav","mute":"sounds/no.wav"}})"},
+                                             {"icons/a.png", blue}, {"sounds/a.wav", wav}}));
+        put("second.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Second","sounds":{"message":"sounds/b.wav"}})"}, {"sounds/b.wav", wav}}));
+        load_all();
+        auto theme = [](const char* file) { for (const auto& t : themes_list()) if (t.file == file) return t; return ThemeInfo{}; };
+        CHECK(theme("loud.ctheme").sounds == 2 && theme("loud.ctheme").sounds_on && theme("loud.ctheme").icons == 1 && theme("second.ctheme").sounds == 1);
+        CHECK(now.sound_count() == 0);
+        themes_set_enabled("loud.ctheme", true);
+        CHECK(now.sound_count() == 2 && now.icon_count() == 1);
+        themes_set_sounds("loud.ctheme", false);
+        CHECK(now.sound_count() == 0 && now.icon_count() == 1 && !theme("loud.ctheme").sounds_on && theme("loud.ctheme").enabled);
+        themes_set_enabled("second.ctheme", true);
+        CHECK(now.sound_count() == 1);
+        load_all();
+        CHECK(now.sound_count() == 1 && !theme("loud.ctheme").sounds_on && theme("second.ctheme").sounds_on);
+        themes_set_sounds("loud.ctheme", true);
+        CHECK(now.sound_count() == 2);
+        themes_set_enabled("loud.ctheme", false);
+        themes_set_enabled("second.ctheme", false);
+        CHECK(now.sound_count() == 0);
     }
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.
