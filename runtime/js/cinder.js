@@ -167,7 +167,7 @@
         ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
         ["slot.channelToolbar", "", "Buttons at the top of a channel"],
-        ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
+        ["slot.message", "messageTopSlot drawnMessages", "Elements under a message, or above its text"],
         ["slot.messagePopover", "messagePopoverWant", "Buttons in the bar over a message under the mouse"],
         ["slot.serverList", "", "Elements in the server list"],
         ["slot.memberList", "", "Elements above the member list"],

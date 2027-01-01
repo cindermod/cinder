@@ -25,7 +25,7 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 
 # Harmless on any PC: they write at most into runtime\out.
 RUN = {T + n for n in """
-    arm64_reasons_test broken_test character_counter_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test features_test fetch_policy_test
+    arm64_reasons_test broken_test character_counter_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test drawn_messages_test experiment_override_test features_test fetch_policy_test
     fetch_win_test first_events_win_test gateway_events_test gateway_frame_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test js_lock_test memberrow_native_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_sent_test rest_test
