@@ -46,8 +46,15 @@ Five colours fill most of the window: `app-frame-background`, `background-base-l
 the colour of the nearest one. Otherwise they keep Discord's colour, which is black in midnight: that is how the page beside
 the settings menu (`background-base-low`) stayed black with many themes.
 
+Discord draws the chat with `background-base-lower` and, on the pages we looked at, nothing with `chat-background`. So a theme that
+sets `chat-background` and not `background-base-lower` gets its colour there, also when it is the only one of the five.
+
 Nothing that a theme or a plugin sets is changed, and a colour that can be seen through isn't copied. To keep one of the five in
 Discord's colour, set it to that colour. Which page uses which one: [the list](themes-research.md#7-the-large-background-of-each-page).
+
+With one of Nitro's colour themes on, Discord's gradient goes before the large areas: the server list, the channel list, the chat,
+Friends and Discover keep it. The theme still changes the settings, menus, cards and text. To see all of a theme, choose one of
+Discord's plain themes under Appearance.
 
 ## Sharing the colours of a theme
 

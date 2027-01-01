@@ -555,7 +555,8 @@ const Backdrop kBackdrops[] = {
 };
 
 // The colours for the large backgrounds that `set` (the theme files' colours for one base) has none for. Nothing when it has
-// fewer than two of them: a theme that changes one place only means that place. One that can be seen through isn't copied.
+// fewer than two of them: a theme that changes one place only means that place. But chat-background alone means the chat, which
+// Discord draws with background-base-lower (docs/themes-research.md, 7). One that can be seen through isn't copied.
 std::vector<std::pair<int, uint32_t>> forgotten(const std::vector<std::pair<int, uint32_t>>& set) {
     std::map<std::string, uint32_t> has;
     for (const Backdrop& b : kBackdrops) {
@@ -564,7 +565,12 @@ std::vector<std::pair<int, uint32_t>> forgotten(const std::vector<std::pair<int,
         for (auto& [idx, rgba] : set) if (idx == at->second) has[b.name] = rgba;   // the last one counts
     }
     std::vector<std::pair<int, uint32_t>> out;
-    if (has.size() < 2) return out;
+    if (has.size() < 2) {
+        const auto chat = has.find("chat-background");
+        const auto drawn = g_token_idx.find("background-base-lower");
+        if (chat != has.end() && drawn != g_token_idx.end() && (chat->second & 0xff) == 0xff) out.emplace_back(drawn->second, chat->second);
+        return out;
+    }
     for (const Backdrop& b : kBackdrops) {
         auto at = g_token_idx.find(b.name);
         if (at == g_token_idx.end() || has.count(b.name)) continue;
