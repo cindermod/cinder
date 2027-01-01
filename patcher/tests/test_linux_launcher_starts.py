@@ -33,6 +33,7 @@ def home(data="data", **conf):
         phoenix = write(os.path.join(t, "discord"), f"#!/bin/sh\nenv >>'{t}/env'\n", 0o755)
         so = write(os.path.join(t, "libcinder.so"), b"\x7fELF")
         write(os.path.join(root, "runtime", "libcinder.so"), b"\x7fELF")
+        write(os.path.join(root, "runtime", "vp-symbols.json"), "{}")
         os.chmod(root, 0o700)
         write(os.path.join(root, "runtime", "stamp"), linux.stamp(phoenix, so))
         for name in ("update.json", "discord.json"):       # just written: no check for updates beside this start
@@ -180,6 +181,26 @@ def test_a_scan_starts_after_gnome_has_moved_the_launcher():
         assert ran("--scan-only", False) == 10              # (never moved: half a second in all, not for each)
         write(sh, f"echo \"--check-update $(cat '{group}')\" >>'{h.home}/ran'\n")
         assert ran("--check-update", True) == 3
+
+
+def test_a_start_without_the_symbol_map_makes_it_again():
+    """Its stamp is there, so Discord and Cinder are the ones that were scanned."""
+    with home() as h:
+        made = {n: os.path.join(h.root, "runtime", n) for n in ("vp-symbols.json", "libcinder.so")}
+        cli = write(os.path.join(h.home, "cli.py"), f"import sys\nif sys.argv[1] != '--scan-only':\n    sys.exit()\n"
+                    f"open({h.home + '/ran'!r}, 'a').write('scan ')\nfor path in {list(made.values())!r}:\n    open(path, 'w').write('{{}}')\n")
+        with open(h.launcher) as f:
+            text = f.read()
+        write(h.launcher, text.replace(f"cli={h.conf['cli']}\n", f"cli={cli}\n"), 0o755)
+        assert start(h)[0] == 0 and "LD_PRELOAD=" in said(h) and said(h, "ran") == ""      # all there: no scan
+        for name, left in (("vp-symbols.json", None), ("vp-symbols.json", ""), ("libcinder.so", None)):
+            os.remove(made[name])
+            if left is not None:
+                write(made[name], left)
+            assert start(h)[0] == 0 and "LD_PRELOAD=" in said(h), (name, left)
+            assert said(h, "ran") == "scan " and os.path.getsize(made[name]), (name, left)
+            os.remove(os.path.join(h.home, "ran"))
+            assert start(h)[0] == 0 and said(h, "ran") == "", (name, left)                  # once
 
 
 def test_the_notice_of_a_start_without_cinder():

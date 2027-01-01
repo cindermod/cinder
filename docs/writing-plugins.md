@@ -619,7 +619,7 @@ row when their children flow inline and a column when they stack (`display: flex
 `fontWeight` (`<strong>`/`<b>` are bold), `padding*`, `margin*`, `width` (px or `"100%"`),
 `height`, `maxHeight` (px, or `"100vh"`: as high as Discord's window leaves room for, for a modal's root), `position` (`"absolute"`/`"relative"`) with `top`/`right`/`bottom`/`left`
 in px, `overflow`/`overflowY` (`"auto"`/`"scroll"` scroll vertically, with the
-offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
+offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `whiteSpace: "nowrap"`, `borderRadius`, `gap`, `zIndex`
 (any positive value: the element is painted after the rest of the window, so it can overlap
 Phoenix's own elements, e.g. with a negative margin; it keeps its place in the layout). Colours must
 be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables, see

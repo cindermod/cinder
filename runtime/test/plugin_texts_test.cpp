@@ -238,6 +238,13 @@ static void zoom() {
     g_ui_spacing = &spacing;
 }
 
+// white-space: nowrap (the text style's Option<WhiteSpace>): a narrow box cuts the text and is as high as one line
+static void one_line() {
+    const auto first = [](const string& style) { draw(box(text("x"), ",\"st\":" + style)); return g_style[0xcd]; };
+    const uint8_t theirs = first("{\"size\":12}");
+    check("a text stays on one line when its plugin says so", theirs != 1 && first("{\"size\":12,\"nowrap\":1}") == 1);
+}
+
 int main(int argc, char** argv) {
     g_old = argc > 1 && !strcmp(argv[1], "old");
     printf("a build %s SmolStr::new\n", g_old ? "without" : "with");
@@ -246,6 +253,7 @@ int main(int argc, char** argv) {
     if (g_bad) { printf("%s", g_log.c_str()); return 1; }
 
     zoom();
+    one_line();
     const string longer = "A text of the plugin that is longer than what fits inside, number ", accents = "\xc3\xa9t\xc3\xa9 \xf0\x9f\x8f\xae ";
     using V = std::vector<string>;
     check("a short, a long and an accented text", draw(box(text("short") + "," + text(longer) + "," + text(accents + longer))) == V{"short", longer, accents + longer});

@@ -99,14 +99,22 @@ int main(int argc, char** argv) {
     render();
     render();
     check("another zoom: the part is as high as that makes it, measured once", h.home == 65 && g_remeasures == 3);
+    bool room = true;
+    for (const int percent : {50, 67, 75, 80, 90, 100, 110, 125, 150}) {   // Discord's steps
+        zoom = percent / 100.f;
+        g_real = percent;
+        render();
+        room = room && h.home == percent;
+    }
+    check("room for it at every zoom from 50 to 150%", room && g_remeasures == 12);
     g_part = nullptr;
     g_real = 40;
     render();
-    check("the part went: no gap stays", h.home == 40 && g_remeasures == 4);
+    check("the part went: no gap stays", h.home == 40 && g_remeasures == 13);
     zoom = 1;
     render();
-    check("without a part the zoom is Discord's own matter", g_remeasures == 4);
-    check("every render went on", g_renders == 9);
+    check("without a part the zoom is Discord's own matter", g_remeasures == 13);
+    check("every render went on", g_renders == 18);
     printf("%s\n", g_bad ? "rail_heights: FAILED" : g_direct ? "rail_heights: all pass (direct)" : "rail_heights: all pass");
     return g_bad != 0;
 }
