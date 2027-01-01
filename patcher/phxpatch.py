@@ -8303,8 +8303,10 @@ def _channel_list_click(img):
     mouse, else the count at +0x08) is checked at the upload button's listener, which reads both."""
     import struct
     what = "channel_list_click"
-    builder = _one({b for b, _ in funcs_referencing(img, "ch-chat-ix")} & {b for b, _ in funcs_referencing(img, "ch-inv-ix")},
-                   f"{what}: the channel row's builder")
+    builders = {b for b, _ in funcs_referencing(img, "ch-chat-ix")} & {b for b, _ in funcs_referencing(img, "ch-inv-ix")}
+    if not builders and not any(img.refs(at) for key in ("ch-chat-ix", "ch-inv-ix") for at in img.strings(key)):
+        builders = {b for b in _sidebar_rows(img) if _stack_args(img, b) == 4}      # 2.0.102307 names its buttons otherwise
+    builder = _one(builders, f"{what}: the channel row's builder")
     rd = img.secs[".rdata"]
     lo, hi = rd.VirtualAddress, rd.VirtualAddress + rd.Misc_VirtualSize
 
