@@ -6,7 +6,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_in
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, json, os, re, shutil, signal, subprocess, sys, tempfile, types, unittest
+import contextlib, io, json, os, re, shutil, signal, subprocess, sys, tempfile, types, unittest, unittest.mock
 from typing import Any
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1918,7 +1918,7 @@ want() { sed -n "/^$1() {/,/^}/p" "$SCRIPT"; }
 for f in brotli_venv remove_brotli_venv brotli_python; do eval "$(want $f)"; done
 py_has_brotli() { return 1; }
 phoenix_home() { printf '%s' "$APPS/cinder-phoenix"; }
-python3() { [ "$STOP" = venv ] && return 1; mkdir -p "$3/bin" && printf '#!/bin/sh\\n[ "$STOP" != pip ]\\n' >"$3/bin/python" && chmod +x "$3/bin/python"; }
+python3() { [ "$STOP" = venv ] && return 1; mkdir -p "$4/bin" && printf '#!/bin/sh\\n[ "$STOP" != pip ]\\n' >"$4/bin/python" && chmod +x "$4/bin/python"; }
 dry_run= state_dir=$APPS/data
 remove_brotli_venv; ls -A "$APPS" >"$work/before"
 py=$(brotli_python) && [ -x "$py" ] && echo made
@@ -1948,6 +1948,58 @@ def test_the_installer_removes_only_the_brotli_folder_it_made():
             assert made.startswith(".cinder-brotli.") and made not in seen, (stop, made)
             seen.add(made)
             assert all(os.path.isfile(k) for k in kept), (stop, kept)
+
+
+PLANTED = """
+want() { sed -n "/^$1() {/,/^}/p" "$SCRIPT"; }
+for f in py_has_brotli json_last_phoenix pf_missing full_disk; do eval "$(want $f)"; done
+eval "$(sed -n "/^PY_UNBROTLI='/,/'$/p" "$SCRIPT")"
+need() { command -v "$1" >/dev/null; }; needs_brotli_venv() { true; }; room() { echo 9999; }; tilde() { echo "$1"; }
+os=linux dry_run= state_dir=$PWD work=$PWD log=$PWD/log
+py_has_brotli; json_last_phoenix; pf_missing; full_disk 1; python3 -c "$PY_UNBROTLI" </dev/null
+python3 -I -m venv --without-pip "$PWD/made"
+"""
+
+
+def test_no_python_module_comes_from_the_folder_it_is_started_in():
+    """Somebody else's json.py in /tmp or in Downloads must not run when Cinder is installed from there."""
+    if not sys.platform.startswith("linux"):
+        return
+    import linux_discord
+    install = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    with temp_home() as h:
+        here, ran = os.path.join(h.home, "Downloads"), os.path.join(h.home, "ran")
+        for name in ("argparse", "brotli", "ensurepip", "json", "locale", "pip", "ssl", "venv"):
+            write(os.path.join(here, name + ".py"), f"open({ran!r}, 'a').write({name!r} + ' ')\n")
+        write(os.path.join(here, "linux.json"), '{"phoenix": "/a\\\\b"}\n')
+        write(os.path.join(here, "log"), "one\ntwo\n")
+        subprocess.run([sys.executable, "-c", "import json"], cwd=here, capture_output=True, timeout=30)
+        assert os.path.isfile(ran)           # (a plain -c does take it)
+        os.remove(ran)
+        subprocess.run(["sh", "-c", PLANTED], cwd=here, capture_output=True, timeout=60, env=dict(os.environ, SCRIPT=install))
+        assert not os.path.exists(ran), open(ran).read()
+        was, quiet = os.getcwd(), linux_discord._quiet
+        os.chdir(here)
+        try:
+            linux.linux_start.lasting_python()
+            linux_discord._quiet = lambda cmd, timeout=None: quiet(cmd, timeout) if "pip" not in cmd else 1
+            with unittest.mock.patch.object(shutil, "which", lambda name: None), contextlib.suppress(OSError):
+                subprocess.run(linux_discord.decoder(os.path.join(h.home, "Discord")), stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        finally:
+            os.chdir(was)
+            linux_discord._quiet = quiet
+        assert not os.path.exists(ran), open(ran).read()
+
+
+def test_every_python_call_leaves_out_the_current_folder():
+    """python3 -c and -m look there first: each has -I, or takes the folder out itself (brotli's, for pip's --user modules)."""
+    repo = os.path.dirname(PATCHER)
+    for name in ("install-linux.sh", "install/install.sh", "patcher/linux_discord.py", "patcher/linux_start.py"):
+        with open(os.path.join(repo, name), encoding="utf-8") as f:
+            for line in f:
+                if line.lstrip().startswith(("#", '"""')) or "sys.path[:] =" in line or "IMPORT_BROTLI" in line or "PY_UNBROTLI" in line:
+                    continue
+                assert not re.search(r"""(python3|_py"|executable,|SYSTEM_PYTHON,|\[py,) "?-[cm]\b""", line), (name, line)
 
 
 def test_purge_does_not_delete_through_a_link():
