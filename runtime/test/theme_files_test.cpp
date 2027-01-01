@@ -309,13 +309,17 @@ int main() {
         CHECK((shown(base, {A, 0, C, D, E, T}) == Row{A, C, C, D, E, T}));    // the page beside the settings menu
         CHECK((shown(base, {A, B, C, D, E, T}) == Row{A, B, C, D, E, T}));    // nothing forgotten
         CHECK((shown(base, {0, 0, 0, D, E, 0}) == Row{D, E, E, D, E, 1}));    // the nearest, and the text stays Discord's
-        CHECK((shown(base, {0, 0, 0, 0, E, T}) == Row{1, 1, 1, 1, E, T}));    // one place only: it means that place
+        CHECK((shown(base, {0, 0, 0, D, 0, T}) == Row{1, 1, 1, D, 1, T}));    // one place only: it means that place
+        CHECK((shown(base, {0, 0, 0, 0, E, T}) == Row{1, 1, E, 1, E, T}));    // the chat: Discord draws it with background-base-lower
+        CHECK((shown(base, {0, 0, 0, 0, 0x0e0e0e80, T}) == Row{1, 1, 1, 1, 0x0e0e0e80, T}));
         CHECK((shown(base, {0, 0, 0, 0, 0, T}) == Row{1, 1, 1, 1, 1, T}));
         CHECK((shown(base, {A, 0, 0x0c0c0c80, 0, 0, 0}) == Row{A, A, 0x0c0c0c80, A, A, 1}));   // one to see through isn't copied
         for (int other = 0; other < kBases; other++) if (other != base) CHECK(g_over[other].empty());
     }
     g_plugin_over["a"][0] = {{1, B}};
     CHECK((shown(0, {A, 0, C, D, E, T}) == Row{A, B, C, D, E, T}));           // a plugin's colour goes before a filled one
+    g_plugin_over["a"][0] = {{2, B}};
+    CHECK((shown(0, {0, 0, 0, 0, E, T}) == Row{1, 1, B, 1, E, T}));
     g_plugin_over.clear();
     g_token_idx.erase("background-base-low");                                 // a build without one of them
     CHECK((shown(0, {A, 0, 0, D, 0, 0}) == Row{A, 1, D, D, D, 1}));
