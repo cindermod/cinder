@@ -17,6 +17,8 @@ uint8_t* cinder_symbol_opt(const char* name) {
     if (!strcmp(name, "paint_quad")) return g_quad_in_map ? (uint8_t*)1 : nullptr;
     return g_in_map ? (uint8_t*)1 : nullptr;
 }
+static int64_t g_shift = 8;
+int64_t cinder_field_opt(const char*, int64_t absent) { return g_shift < 0 ? absent : g_shift; }
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 // Discord's own lookup: every path is there, and its bytes are borrowed.
@@ -479,6 +481,17 @@ int main(int argc, char** argv) {
     q[DIRECT].picture = picture("more19", 0.5);
     g_tell(q);
     CHECK(server_open(false) == false && server_open(true) == false);
+    // Where the graphics memory can't be given back, there is an end to them.
+    g_shift = -1;
+    for (int i = 0; i < 13; i++) {
+        std::string why = "nothing yet";
+        std::mutex m;
+        std::condition_variable said;
+        auto s = page_source_still(std::make_shared<const std::string>("old map " + std::to_string(i)), [&](const std::string& w) { std::lock_guard<std::mutex> lk(m); why = w; said.notify_all(); });
+        std::unique_lock<std::mutex> lk(m);
+        CHECK(said.wait_for(lk, std::chrono::seconds(5), [&] { return why != "nothing yet"; }) && why.empty() == (i < 12));
+    }
+    g_shift = 8;
     q = {};
     q[CHANNEL].picture = picture("one", 0);
     g_tell(q);

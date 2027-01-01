@@ -5,6 +5,7 @@
 #include "core/no_throw.h"
 #include "core/platform.h"
 #include "core/seh.h"
+#include "core/symbols.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -14,6 +15,10 @@
 namespace {
 
 constexpr int kMaxW = 1920, kMaxH = 1080;
+// Without render_image_shift in the map Phoenix can't be told that a picture is gone: its place in the graphics memory stays
+// taken (8 MB for the largest). There only so many are made until Discord starts again.
+constexpr int kMaxUnfreed = 12;
+std::atomic<int> g_unfreed{0};
 struct Still : PageSource {
     explicit Still(const std::shared_ptr<const std::string>& f) : file(f) {}
     ~Still() override { if (void* made = image.load()) inline_image_free(made); }      // (who paints it holds the PageSource)
@@ -27,6 +32,7 @@ struct Still : PageSource {
         return true;
     }
     std::string unpack() {
+        if (cinder_field_opt("render_image_shift", -1) < 0 && g_unfreed.fetch_add(1) >= kMaxUnfreed) return "there were too many until Discord starts again";
         const auto began = std::chrono::steady_clock::now();
         uint32_t fw = 0, fh = 0;
         std::string rgba;
