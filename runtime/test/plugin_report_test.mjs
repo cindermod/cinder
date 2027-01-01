@@ -1,6 +1,8 @@
 // What a plugin needs that Cinder doesn't have (tools/plugin-report): the code is taken apart, never run. Small plugins made for
 // this test, translated as Cinder does it. Run: node test/plugin_report_test.mjs (needs tools/npm install).
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { facts } from "../tools/plugin-report/facts.mjs";
 import { KINDS, LONGEST, NAMES, reader } from "../tools/plugin-report/read.mjs";
@@ -212,5 +214,18 @@ ok("the tables of cinder.js were found", found.fields.flux && found.menus["user-
 ok("the modules too", found.modules["@webpack/common"].UserStore.split(" ").includes("getUser") && "default" in found.modules["@utils/types"] && found.node.includes("fs"));
 const twice = text => text.split(" ").filter((n, i, all) => all.indexOf(n) !== i);
 check("no name twice", ["gateway", "globals", "constants", "fields", "asks"].flatMap(k => twice(known[k])), []);
+
+// The build reads tables of cinder.js. When one has another name by then, it says which.
+{
+    const copy = mkdtempSync(join(tmpdir(), "cinder-plugin-report-"));
+    for (const name of ["tools", "js", "core/js.cpp", "core/user_plugins.h"]) cpSync(join(R, name), join(copy, name), { recursive: true, filter: from => !from.includes("node_modules") });
+    for (const name of ["esbuild", "@esbuild", "sucrase"]) cpSync(realpathSync(join(R, "tools/node_modules", name)), join(copy, "tools/node_modules", name), { recursive: true });
+    mkdirSync(join(copy, "plugins"));
+    const build = () => { const r = spawnSync(process.execPath, [join(copy, "tools/build_plugins.mjs")], { encoding: "utf8" }); return [r.status, r.stderr.trim()]; };
+    check("the build works in a copy", build(), [0, ""]);
+    writeFileSync(join(copy, "js/cinder.js"), read("js/cinder.js").replace("const MENU_FEATURES =", "const MENUS ="));
+    check("... and says what it didn't find", build(), [1, "could not build the translator: plugin-report: js/cinder.js has no table MENU_FEATURES"]);
+    rmSync(copy, { recursive: true, maxRetries: 5 });
+}
 
 done();
