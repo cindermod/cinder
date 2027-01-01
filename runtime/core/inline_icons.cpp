@@ -1025,7 +1025,8 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint32_t& 
 }
 
 // Builds the RenderImage of w x h BGRA pixels, which are its from here on. arc null: no memory, and px is freed.
-Picture make_picture(uint8_t* px, uint32_t w, uint32_t h) {
+// disc: whether to look if anything shows through its disc.
+Picture make_picture(uint8_t* px, uint32_t w, uint32_t h, bool disc = true) {
     // The atlas keeps an image by its id, so one that is loaded again needs a new one. Phoenix counts from 1.
     static std::atomic<uint64_t> ids{1ull << 40};
     const size_t len = (size_t)w * h * 4, sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
@@ -1058,7 +1059,7 @@ Picture make_picture(uint8_t* px, uint32_t w, uint32_t h) {
     *(uint32_t*)(fm + 0x1c) = h;
     *(uint64_t*)(fm + 0x20) = 0x10d01;
     *(uint64_t*)(fm + 0x28) = 1ull << 32;
-    return {a, px, alive, len, image_policy::solid_disc(px, w, h)};
+    return {a, px, alive, len, disc && image_policy::solid_disc(px, w, h)};
 }
 
 // Discord's CDN serves .webp by default, which WIC may lack: ask for PNG instead.
@@ -1233,20 +1234,52 @@ static std::string image_key(const std::string& url, float w, float h, float rad
 bool inline_images_available() { return g_paint_image != nullptr; }
 
 void* inline_image_make(const uint8_t* bgra, int w, int h) {
-    if (!g_paint_image || !bgra || w < 1 || h < 1 || w > 512 || h > 512) return nullptr;
+    if (!g_paint_image || !bgra || w < 1 || h < 1 || w > 1920 || h > 1080) return nullptr;
     const size_t len = (size_t)w * h * 4;
     uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
     if (!px) return nullptr;
     memcpy(px, bgra, len);
-    return make_picture(px, (uint32_t)w, (uint32_t)h).arc;
+    return make_picture(px, (uint32_t)w, (uint32_t)h, false).arc;
+}
+
+void inline_image_free(void* image) {
+    static std::vector<Picture> waiting;   // g_mu: let go, while a paint still had them
+    const size_t sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
+    std::vector<Picture> gone;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (image) {   // (what make_picture put into it)
+            uint8_t* d = (uint8_t*)image + 0x10;
+            waiting.push_back({(uint8_t*)image, *(uint8_t**)(d + 0x108 + sh), sh ? *(uint64_t**)d : nullptr, *(size_t*)(d + 0x100 + sh), false});
+        }
+        std::erase_if(waiting, [&](const Picture& p) {
+            if (!reusable(p)) return false;
+            gone.push_back(p);
+            return true;
+        });
+    }
+    free_pictures(gone);
+}
+
+bool inline_images_here() {
+#ifdef _WIN32
+    return true;
+#else
+    const int64_t shift = cinder_field_opt("render_image_shift", -1);
+    return shift == 0 || shift == 8;
+#endif
 }
 
 bool inline_image_paint(void* window, const float* bounds, float radius, void* image) {
+    const float radii[4] = {radius, radius, radius, radius};
+    return inline_image_paint_in(window, bounds, bounds, radii, image, 0);
+}
+
+bool inline_image_paint_in(void* window, const float* area, const float* bounds, const float* radii, void* image, uint32_t frame) {
     if (!g_paint_image || !image) return false;
     InterlockedIncrement64((volatile LONG64*)image);   // paint_image takes one
-    const float radii[4] = {radius, radius, radius, radius};
     g_painting = true;
-    void* err = g_paint_image(window, bounds, bounds, radii, image, 0, 0);
+    void* err = g_paint_image(window, area, bounds, radii, image, frame, 0);
     g_painting = false;
     if (!err) return true;
     (*(void (**)(void*))*(void**)err)(err);

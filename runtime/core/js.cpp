@@ -40,6 +40,7 @@
 #include "ui/ui_inject.h"
 #include "ui/tooltip.h"
 #include "ui/native_page.h"
+#include "ui/theme_pages.h"
 #include "ui/themes.h"
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
@@ -818,7 +819,7 @@ JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_NewBool(ctx, asset_overrides_set(arg_json_text(ctx, argv[0])));
 }
 // assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
-// only for now: the patcher finds asset_embedded_get only in the Windows build).
+// only for now: on Linux the hook is there for a theme's login page, and plugins' overrides aren't tried yet).
 JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*) {
 #if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
     return JS_TRUE;
@@ -1163,6 +1164,7 @@ std::atomic<uint64_t> g_open_guild{0};
 JSValue n_guild_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const uint64_t id = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
     if (g_open_guild.exchange(id) != id) role_colors_guild_open();
+    if (theme_pages::server_open(id != 0)) native_page_request_redraw();
     return JS_UNDEFINED;
 }
 

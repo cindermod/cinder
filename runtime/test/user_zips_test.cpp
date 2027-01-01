@@ -86,6 +86,8 @@ int main() {
         auto t = pack({theme, {"icons/home.png", "icon"}, {"icons/page-settings.png", "page"}, {"sounds/message.mp3", "sound"}});
         std::string text;
         check("read the theme in memory", t.problem().empty() && t.index() == theme.name && t.read(t.index(), text) && text == theme.data);
+        check("pictures behind pages", pack({theme, {"assets/a.png", "a"}, {"assets/b.jpg", "b"}, {"assets/c.jpeg", "c"}, {"assets/d.gif", "d"}}).problem().empty());
+        check("no other files there", !pack({theme, {"assets/a.svg", "a"}}).problem().empty() && !pack({theme, {"assets/a.js", "a"}}).problem().empty());
         check("a theme is not a plugin", !why({theme}).empty());
         check("no scripts in a theme", !pack({theme, {"index.ts", ""}}).problem().empty());
         check("require a manifest", !pack({{"preview.png", ""}}).problem().empty());
