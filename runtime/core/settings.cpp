@@ -404,6 +404,7 @@ void reload_locked(std::unique_lock<std::mutex>& lk, bool before_write = false) 
         if (left_to_writer() || (g_unkept && keep_last_good(lk))) return;
         if (g_blocked) { g_warning.clear(); ++g_generation; }
         g_blocked = false;
+        g_unreadable = 0;
         g_disk.clear();
         if (!before_write && !g_dirty) {
             auto text = serialized();
