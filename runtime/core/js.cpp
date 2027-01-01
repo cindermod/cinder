@@ -2126,7 +2126,7 @@ void list_plugins(bool start) {
         const userplugins::Plugin* const read_for = file.empty() ? nullptr : g_user_plugins.read_for(name);
         if (read_for) all += "\n" + read_for->key + "\n" + read_for->hash;
         const userplugins::Loader::Ours ours = file.empty() ? userplugins::Loader::Ours{} : g_user_plugins.ours_for(name);
-        for (const std::string& one : ours.names) all += "\n" + one;
+        for (const std::string& one : ours.names) all += "\n" + one + std::to_string((int)ours.how);
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
         all += char(10) + removal;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
