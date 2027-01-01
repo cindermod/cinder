@@ -907,6 +907,44 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
 
 namespace {
 
+#ifdef _WIN32
+// The RenderImage for pixels (BGRA, tw x th, from the process' heap): Phoenix never frees either. Null: the pixels stay the caller's.
+uint8_t* make_image(uint8_t* px, uint32_t tw, uint32_t th, uint64_t id) {
+    const size_t len = (size_t)tw * th * 4;
+    size_t sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
+    uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150 + sh);
+    if (!a) return nullptr;
+    *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
+    *(uint64_t*)(a + 0x08) = 1;            // weak
+    uint8_t* d = a + 0x10;
+    if (sh) {   // the first field: an Arc of nothing, never freed either
+        static uint64_t* unit = [] {
+            uint64_t* u = (uint64_t*)HeapAlloc(GetProcessHeap(), 0, 16);
+            if (u) { u[0] = 1ull << 40; u[1] = 1; }
+            return u;
+        }();
+        if (!unit) { HeapFree(GetProcessHeap(), 0, a); return nullptr; }
+        *(uint64_t**)d = unit;
+    }
+    if (g_ri_shift >= 0) {   // as RenderImage::new leaves them
+        *(uint8_t*)(d + 0x50 + sh) = 2;
+        *(uint32_t*)(d + 0xe4 + sh) = 0xffffffffu;
+        *(float*)(d + 0x138 + sh) = 1.0f;
+    }
+    *(uint64_t*)(d + 0xf0 + sh) = id;
+    *(uint64_t*)(d + 0xf8 + sh) = 1;
+    uint8_t* fm = d + 0x100 + sh;
+    *(uint64_t*)(fm + 0x00) = len;
+    *(uint8_t**)(fm + 0x08) = px;
+    *(uint64_t*)(fm + 0x10) = len;
+    *(uint32_t*)(fm + 0x18) = tw;
+    *(uint32_t*)(fm + 0x1c) = th;
+    *(uint64_t*)(fm + 0x20) = 0x10d01;
+    *(uint64_t*)(fm + 0x28) = 1ull << 32;
+    return a;
+}
+#endif
+
 // Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
 // and builds the RenderImage. Worker thread.
 uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels, bool& solid) {
@@ -945,36 +983,8 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
         if (!px) break;
         if (FAILED(cv->CopyPixels(nullptr, tw * 4, (UINT)len, px))) { HeapFree(GetProcessHeap(), 0, px); break; }
-        size_t sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
-        uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150 + sh);
+        uint8_t* a = make_image(px, tw, th, id);
         if (!a) { HeapFree(GetProcessHeap(), 0, px); break; }
-        *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
-        *(uint64_t*)(a + 0x08) = 1;            // weak
-        uint8_t* d = a + 0x10;
-        if (sh) {   // the first field: an Arc of nothing, never freed either
-            static uint64_t* unit = [] {
-                uint64_t* u = (uint64_t*)HeapAlloc(GetProcessHeap(), 0, 16);
-                if (u) { u[0] = 1ull << 40; u[1] = 1; }
-                return u;
-            }();
-            if (!unit) { HeapFree(GetProcessHeap(), 0, a); HeapFree(GetProcessHeap(), 0, px); break; }
-            *(uint64_t**)d = unit;
-        }
-        if (g_ri_shift >= 0) {   // as RenderImage::new leaves them
-            *(uint8_t*)(d + 0x50 + sh) = 2;
-            *(uint32_t*)(d + 0xe4 + sh) = 0xffffffffu;
-            *(float*)(d + 0x138 + sh) = 1.0f;
-        }
-        *(uint64_t*)(d + 0xf0 + sh) = id;
-        *(uint64_t*)(d + 0xf8 + sh) = 1;
-        uint8_t* fm = d + 0x100 + sh;
-        *(uint64_t*)(fm + 0x00) = len;
-        *(uint8_t**)(fm + 0x08) = px;
-        *(uint64_t*)(fm + 0x10) = len;
-        *(uint32_t*)(fm + 0x18) = tw;
-        *(uint32_t*)(fm + 0x1c) = th;
-        *(uint64_t*)(fm + 0x20) = 0x10d01;
-        *(uint64_t*)(fm + 0x28) = 1ull << 32;
         pixels = px;
         solid = image_policy::solid_disc(px, tw, th);
         arc = a;
@@ -1065,6 +1075,35 @@ static bool image_ok(const std::string& url, float w, float h, float& radius) {
 
 static std::string image_key(const std::string& url, float w, float h, float radius) {
     return url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
+}
+
+bool inline_images_available() { return g_paint_image != nullptr; }
+
+void* inline_image_make(const uint8_t* bgra, int w, int h) {
+#ifdef _WIN32
+    if (!g_paint_image || !bgra || w < 1 || h < 1 || w > 512 || h > 512) return nullptr;
+    static std::atomic<uint64_t> made{0};
+    const size_t len = (size_t)w * h * 4;
+    uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
+    if (!px) return nullptr;
+    memcpy(px, bgra, len);
+    uint8_t* image = make_image(px, (uint32_t)w, (uint32_t)h, (1ull << 41) + ++made);   // never the number of a downloaded one
+    if (!image) HeapFree(GetProcessHeap(), 0, px);
+    return image;
+#else
+    (void)bgra; (void)w; (void)h;
+    return nullptr;
+#endif
+}
+
+bool inline_image_paint(void* window, const float* bounds, float radius, void* image) {
+    if (!g_paint_image || !image) return false;
+    InterlockedIncrement64((volatile LONG64*)image);   // paint_image takes one
+    const float radii[4] = {radius, radius, radius, radius};
+    void* err = g_paint_image(window, bounds, bounds, radii, image, 0, 0);
+    if (!err) return true;
+    (*(void (**)(void*))*(void**)err)(err);
+    return false;
 }
 
 bool inline_image_ready(const std::string& url, float w, float h, float radius) {

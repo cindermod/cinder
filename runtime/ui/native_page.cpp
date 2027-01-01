@@ -78,6 +78,7 @@ extern char** environ;
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/theme_home.h"
 #include "ui/theme_icons.h"
 #include "ui/theme_sounds.h"
 #include "ui/text_pool.h"
@@ -3283,6 +3284,7 @@ void build_themes(DivBuf& root) {
             if (t.sounds) has(t.sounds, " sound", " sounds");
             for (const std::string& n : t.notes) info += ", " + n;
             if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
+            if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
             const char* no_sounds = t.sounds ? theme_sounds_note() : "";
             if (*no_sounds) info += std::string(", ") + no_sounds;
             add_label(c, pooled(info), 12, 0, g_look.muted);

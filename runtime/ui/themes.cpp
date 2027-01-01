@@ -390,11 +390,8 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
         }
         if (read && media) {
             *media = theme_assets::load(j, read, info.notes);
-            if (media->icons[theme_assets::HOME]) {
-                media->icons[theme_assets::HOME] = nullptr;
-                info.notes.push_back("the home icon is not supported yet");
-            }
             info.icons = media->icon_count();
+            info.home = media->icons[theme_assets::HOME] != nullptr;
             info.tray = std::any_of(media->icons.begin() + theme_assets::TRAY, media->icons.end(), [](const auto& p) { return p != nullptr; });
             info.sounds = media->sound_count();
         }

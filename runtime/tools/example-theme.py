@@ -53,6 +53,16 @@ def ember(top, bottom, mark=None):
     return png(pixel)
 
 
+def tile(high, low, top, bottom):
+    """A flame in the middle of a full square."""
+    def pixel(x, y):
+        k = (y + 1) / 2
+        inside = min(1, max(0, flame(x * 1.5, y * 1.5) * 128 * 8 / 255))
+        under, over = ([a + (b - a) * k for a, b in zip(*pair)] for pair in ((high, low), (top, bottom)))
+        return (*(round(a + (b - a) * inside) for a, b in zip(under, over)), 255)
+    return png(pixel)
+
+
 def dot(color):
     return png(lambda x, y: (*color, max(0, min(255, round((0.95 - math.hypot(x, y)) * 128 * 4)))))
 
@@ -89,12 +99,13 @@ def files():
     warm, gold = (255, 196, 64), (226, 62, 24)
     made = sounds()
     icons = {
+        "home": tile((92, 40, 30), (34, 16, 24), warm, gold),
         "taskbar": ember(warm, gold), "badge": dot((255, 138, 30)),
         "tray": ember(warm, gold), "tray-unread": ember(warm, gold, (255, 255, 255)),
         "tray-call": ember((180, 255, 150), (20, 150, 70)), "tray-speaking": ember((235, 255, 170), (110, 220, 60)),
         "tray-muted": ember((205, 205, 210), (105, 105, 115)), "tray-deafened": ember((255, 130, 130), (150, 20, 40)),
     }
-    theme = {"format": 1, "name": "Embers", "author": "Cinder", "description": "An example: icons for the taskbar and the tray, and sounds.",
+    theme = {"format": 1, "name": "Embers", "author": "Cinder", "description": "An example: icons for the Home button, the taskbar and the tray, and sounds.",
              "icons": {name: f"icons/{name}.png" for name in icons}, "sounds": {name: f"sounds/{name}.wav" for name in made}}
     return {"theme.json": json.dumps(theme, indent=2).encode() + b"\n", **{f"icons/{n}.png": data for n, data in icons.items()},
             **{f"sounds/{n}.wav": data for n, data in made.items()}}

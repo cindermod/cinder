@@ -16,6 +16,7 @@ struct ThemeInfo {
     int colours = 0;           // overrides this theme sets
     int icons = 0;             // pictures in it that can be used (ui/theme_assets.h)
     bool tray = false;         // one of them is for the tray
+    bool home = false;         // one of them is for the Home button
     int sounds = 0;            // sounds in it that can be used
     bool sounds_on = true;     // "Use this theme's sounds" on its card
     std::vector<std::string> notes;   // what could not be used (unknown variables, rules, ...)
