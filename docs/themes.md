@@ -30,7 +30,7 @@ counts on every base theme:
 ```
 
 `background` is a colour (`#1d1426`) or two of them with an angle from 0 to 360, counted as in CSS: 0 goes to the top, 90 to the
-right. Other forms are skipped with a note on the Themes page. Fields of a page that Cinder doesn't know get a note too, and its
+right. A page can also have a picture, see below. Other forms are skipped with a note on the Themes page. Fields of a page that Cinder doesn't know get a note too, and its
 colour shows all the same. If more than one theme sets a page, the one you turned on last wins.
 
 | Page | What gets the background | Works |
@@ -48,6 +48,29 @@ Nitro's colour themes on, `channel`, `direct` and `friends` stay Discord's gradi
 
 Discord keeps the login picture once it has drawn it. So if the login page was already on the screen, a theme that you turn on or
 off shows there after the next start of Discord. Cards and fields on the login page take the shared colours.
+
+### A picture behind a page
+
+A theme in a folder or a `.ctheme` can put a picture over the page's background:
+
+```json
+"pages": {
+  "friends": { "background": "#1d1426", "image": "assets/friends.png", "fit": "cover", "focus": "50% 30%", "dim": 0.4 }
+}
+```
+
+| Field | What it does | Without it |
+| --- | --- | --- |
+| `image` | a PNG, JPEG or GIF in the theme's folder `assets` | no picture |
+| `fit` | `cover`: fills the page and is cut at the edges; `contain`: all of it is seen, and the background beside it | `cover` |
+| `focus` | the point that stays in view, in whole percents from the left and the top | `50% 50%` |
+| `dim` | how strongly the background lies over the picture, from 0 to 1, so that text stays readable | 0 |
+| `background` | the colour or gradient for all of that | Discord's own colour, on the login page black |
+
+- A file can have 2 MiB and 3840 x 2160 pixels, and all pictures of a theme together 4 MiB. Cinder draws at most 1920 x 1080.
+- Until the picture is ready, and if it can't be used, the page shows its background. The theme's card then says why.
+- A GIF stands still: its first picture is shown.
+- Where a version of Discord can only show colours, the card says so.
 
 ## Large backgrounds a theme forgot
 

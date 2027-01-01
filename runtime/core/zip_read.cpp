@@ -132,7 +132,8 @@ std::string Zip::open(Kind kind) {
             const bool image = path == "preview.png" || (path.starts_with("icons/") && path.ends_with(".png"));
             const bool sound = path.starts_with("sounds/") && (path.ends_with(".wav") || path.ends_with(".mp3"));
             const bool art = path.starts_with("art/") && (path.ends_with(".json") || path.ends_with(".png"));
-            if (path != "theme.json" && !image && !sound && !art) return "unexpected file in the theme.";
+            const bool behind = path.starts_with("assets/") && (path.ends_with(".png") || path.ends_with(".jpg") || path.ends_with(".jpeg") || path.ends_with(".gif"));
+            if (path != "theme.json" && !image && !sound && !art && !behind) return "unexpected file in the theme.";
             const size_t limit = path == "theme.json" ? 256 * 1024 : 2 * 1024 * 1024;
             if (e.size > limit) return kTooBig;
             files_.emplace(path, e);

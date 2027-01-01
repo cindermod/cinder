@@ -253,6 +253,35 @@ int main() {
             themes_set_enabled("peek.ctheme", false);
             CHECK(!now.boost.any());
         }
+
+        // and pictures behind pages: a page may have one and no colour, and what is found out later about it goes on the card
+        {
+            static theme_pages::Pages pages{};
+            const int could = theme_pages::g_can;
+            theme_pages::g_can = theme_pages::kDone, theme_pages::g_can_pictures = true;
+            themes_on_pages([](const theme_pages::Pages& p) { pages = p; });
+            put("behind.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Behind","pages":{"settings":{"image":"assets/a.png"},"friends":{"background":"#102030","image":"assets/gone.png"}}})"}, {"assets/a.png", blue}}));
+            put("plain.json", R"({"name":"Plain","pages":{"settings":{"image":"assets/a.png"}}})");
+            load_all();
+            by.clear();
+            for (const auto& t : themes_list()) by[t.file] = t;
+            CHECK(theme("behind.ctheme").colours == 2 && note("behind.ctheme", "the picture of friends can't be used: the file isn't there"));
+            CHECK(theme("plain.json").colours == 0 && theme("plain.json").notes.size() == 1);
+            themes_set_enabled("behind.ctheme", true);
+            CHECK(pages[theme_pages::SETTINGS].picture && !pages[theme_pages::SETTINGS].set() && pages[theme_pages::SETTINGS].picture->w == 32);
+            CHECK(pages[theme_pages::FRIENDS].from == 0x102030ff && !pages[theme_pages::FRIENDS].picture);
+            const auto file = pages[theme_pages::SETTINGS].picture->file;
+            const int applied = g_applied;
+            themes_page_picture(file, "");
+            CHECK(g_applied == applied + 1);
+            for (int i = 0; i < 2; i++) themes_page_picture(file, "a broken picture");
+            CHECK(theme("behind.ctheme").notes.size() == 2 && theme("behind.ctheme").notes[1] == "the picture of settings can't be used: a broken picture");
+            themes_set_enabled("behind.ctheme", false);
+            CHECK(theme("behind.ctheme").notes.size() == 2 && pages == theme_pages::Pages{});
+            theme_pages::g_can = could, theme_pages::g_can_pictures = false;
+            fs::remove(dir / "behind.ctheme"), fs::remove(dir / "plain.json");
+            load_all();
+        }
     }
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.

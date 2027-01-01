@@ -166,6 +166,7 @@ NICE = {
     "chat_column": "a theme's own background for channels and direct messages",
     "friends_page": "a theme's own background for the Friends page",
     "chat_column_background": "a theme's own background for channels, direct messages and the Friends page",
+    "paint_quad": "a theme's pictures behind pages",
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",

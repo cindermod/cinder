@@ -3,15 +3,18 @@
 // With a path as its argument it only writes the picture of a gradient there, to be looked at.
 #include "core/asset_overrides.cpp"
 #include "ui/theme_pages.cpp"
+#include "ui/page_picture.cpp"
+#include <condition_variable>
 
 void vp_log(const char*, ...) {}
 bool cinder_plugin_enabled(const char*, bool) { return true; }
-static bool g_in_map = true, g_settings_in_map = false, g_chat_in_map = false, g_friends_in_map = false;
+static bool g_in_map = true, g_settings_in_map = false, g_chat_in_map = false, g_friends_in_map = false, g_quad_in_map = false;
 uint8_t* cinder_symbol_opt(const char* name) {
     if (!strncmp(name, "settings_body", 13)) return g_settings_in_map ? (uint8_t*)1 : nullptr;
     if (!strcmp(name, "rust_alloc")) return (uint8_t*)+[](size_t size, size_t) -> void* { return malloc(size); };
     if (!strncmp(name, "chat_column", 11)) return g_chat_in_map ? (uint8_t*)1 : nullptr;
     if (!strcmp(name, "friends_page")) return g_friends_in_map ? (uint8_t*)1 : nullptr;
+    if (!strcmp(name, "paint_quad")) return g_quad_in_map ? (uint8_t*)1 : nullptr;
     return g_in_map ? (uint8_t*)1 : nullptr;
 }
 static int g_checks = 0, g_failed = 0;
@@ -31,10 +34,11 @@ static Style g_styles[2];
 static Node g_root{{1, 1}, {}, &g_styles[0]}, g_page{{1, 1}, {}, &g_styles[1]};
 static uint32_t g_low = 0x202024ff, g_drawn = 0, g_moved = 0;      // g_moved: a Discord with its background elsewhere
 static int g_shown = -1;
-static const void* g_hooked[5];
+static const void* g_hooked[6];
 int settings_entry_shown() { return g_shown; }
 void native_hsla(uint8_t* p, uint32_t rgba) { const float v[4] = {(rgba >> 24) / 255.f, (rgba >> 16 & 255) / 255.f, (rgba >> 8 & 255) / 255.f, 1}; memcpy(p, v, 16); }
 static uint32_t g_was = 0, g_lower = 0x1a1a1eff, *g_lent = nullptr;
+uint32_t themes_on_screen(const char* token) { return !strcmp(token, "background-base-lower") ? g_lower : !strcmp(token, "background-base-low") ? g_low : 0; }
 ThemesDrawWith::ThemesDrawWith(const char* token, uint32_t rgba) {
     if (!rgba || g_was) return;
     g_lent = !strcmp(token, "background-base-lower") ? &g_lower : !strcmp(token, "background-base-low") ? &g_low : nullptr;
@@ -80,6 +84,66 @@ template <int kAreas> static unsigned long long __fastcall own_area(unsigned lon
     g_drawn = g_lower;
     return a;
 }
+// The painting: what goes to the screen, in its order. A picture file is {..}: one byte for the width in the file is enough here.
+static std::vector<std::string> g_painted;
+static std::string g_said;                       // what the card says about a picture ("" when it was drawn again)
+namespace plat { void start_thread(size_t, std::function<void()> fn) { std::thread(std::move(fn)).detach(); } }
+static int g_done = 0, g_read = 0;
+static std::mutex g_done_mu;
+static std::condition_variable g_done_cv;
+static unsigned long long __fastcall own_quad(void* window, uint8_t* quad, unsigned long long c, unsigned long long d) {
+    CHECK(window == (void*)9 && c == 5 && d == 6 && !*(uint32_t*)(quad + 0x48) && *(uint32_t*)quad == 7);
+    float at[4], alpha, border;
+    memcpy(at, quad + 0x4c, 16), memcpy(&alpha, quad + 4 + (*(uint32_t*)(quad + 4) ? 0x28 : 0x14), 4), memcpy(&border, quad + 0x6c, 4);
+    char buf[120];
+    snprintf(buf, sizeof buf, "%s %g,%g %gx%g a%.2f b%g", *(uint32_t*)(quad + 4) ? "gradient" : "colour", at[0], at[1], at[2], at[3], alpha, border);
+    g_painted.push_back(buf);
+    memset(quad, 0xcc, 0x8c);                     // it is moved there
+    return 77;
+}
+bool inline_images_here() { return true; }
+namespace plat {
+bool decode_image(const std::string& file, uint32_t& w, uint32_t& h, std::string& rgba) {
+    std::lock_guard<std::mutex> lk(g_done_mu);
+    g_read++;
+    w = 200, h = 100;
+    rgba.assign(200 * 100 * 4, 1);
+    return file.find("broken") == std::string::npos;
+}
+}
+void* inline_image_make(const uint8_t*, int w, int h) { CHECK(w == 200 && h == 100); return (void*)0x1234; }
+bool inline_image_paint_in(void* window, const float* area, const float* b, const float* radii, void* image, uint32_t frame) {
+    CHECK(window == (void*)9 && image == (void*)0x1234 && !frame);
+    char buf[120];
+    snprintf(buf, sizeof buf, "picture %g,%g %gx%g in %gx%g r%g", b[0], b[1], b[2], b[3], area[2], area[3], radii[0]);
+    g_painted.push_back(buf);
+    return true;
+}
+void themes_page_picture(const std::shared_ptr<const std::string>&, const std::string& why) {
+    std::lock_guard<std::mutex> lk(g_done_mu);
+    g_said = why, g_done++;
+    g_done_cv.notify_all();
+}
+static bool wait_done(int n) {
+    std::unique_lock<std::mutex> lk(g_done_mu);
+    return g_done_cv.wait_for(lk, std::chrono::seconds(20), [&] { return g_done >= n; });
+}
+static std::string painted() {
+    std::string all;
+    for (auto& one : g_painted) all += one + "; ";
+    g_painted.clear();
+    return all;
+}
+// gpui paints an element: its background goes into a quad at 10,20 with corners of 8 and a border of 1.
+static std::string paint(const uint8_t* background, float w, float h) {
+    alignas(8) uint8_t quad[0x8c] = {};
+    *(uint32_t*)quad = 7;                          // the kind of border
+    memcpy(quad + 4, background, 0x48);
+    const float at[4] = {10, 20, w, h}, corners[4] = {8, 8, 8, 8}, borders[4] = {1, 1, 1, 1};
+    memcpy(quad + 0x4c, at, 16), memcpy(quad + 0x5c, corners, 16), memcpy(quad + 0x6c, borders, 16);
+    CHECK(((unsigned long long (__fastcall*)(void*, uint8_t*, unsigned long long, unsigned long long))g_hooked[5])((void*)9, quad, 5, 6) == 77);
+    return painted();
+}
 void cinder_hooks_unit_begin() {}
 void cinder_hooks_unit_end() {}
 bool cinder_hook(const char* name, void* detour, void** orig) {
@@ -88,6 +152,7 @@ bool cinder_hook(const char* name, void* detour, void** orig) {
     else if (!strcmp(name, "chat_column")) g_hooked[2] = detour, *orig = (void*)&own_area<2>;
     else if (!strcmp(name, "friends_page")) g_hooked[3] = detour, *orig = (void*)&own_area<1>;
     else if (!strcmp(name, "chat_column_background")) g_hooked[4] = detour, *orig = (void*)&own_div_background;
+    else if (!strcmp(name, "paint_quad")) g_hooked[5] = detour, *orig = (void*)&own_quad;
     else *orig = (void*)&own;
     return true;
 }
@@ -148,12 +213,76 @@ int main(int argc, char** argv) {
     CHECK(notes(R"({"login":{"background":"red"},"<b>":{"background":"#102030"},"a":1})", 0, out) ==
           "the background could not be read of: login;2 pages that Cinder doesn't know;");
     for (const char* odd : {"[]", "1", "null", "\"login\""}) CHECK(notes(odd, 0, out) == "\"pages\" could not be read;");
-    // Fields of a newer Cinder take nothing away: the colour shows, and the card says what this one knows.
-    const std::string more = "this version of Cinder only knows the background of: login;";
-    CHECK(notes(R"({"login":{"background":"#102030","image":"a.png","dim":0.4}})", 1, out) == more && out[LOGIN].from == 0x102030ff);
+    // Fields of a newer Cinder take nothing away: the colour shows, and the card says that there is more.
+    const std::string more = "this version of Cinder doesn't know everything that the theme has for: login;";
+    CHECK(notes(R"({"login":{"background":"#102030","blur":4}})", 1, out) == more && out[LOGIN].from == 0x102030ff);
     out = {};
-    CHECK(notes(R"({"login":{"image":"a.png"}})", 0, out) == more && out == Pages{});
-    CHECK(notes(R"({"login":{"background":"red","image":"a.png"}})", 0, out) == "the background could not be read of: login;" + more);
+    CHECK(notes(R"({"login":{"blur":4}})", 0, out) == more && out == Pages{});
+
+    // Pictures: what a file is counts by its content, and its size before anything is unpacked.
+    auto png = [](int w, int h) { return std::string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", 18) + (char)(w >> 8) + (char)w + std::string(2, 0) + (char)(h >> 8) + (char)h + "rest"; };
+    const std::string gif("GIF89a\x80\x02\x68\x01", 10), jpeg("\xff\xd8\xff\xe0\0\x04..\xff\xff\xc2\0\x0b\x08\x04\x38\x07\x80\3...", 27);
+    Picture m;
+    CHECK(measure(png(1920, 1080), m).empty() && m.kind == Picture::PNG && m.w == 1920 && m.h == 1080);
+    CHECK(measure(gif, m).empty() && m.kind == Picture::GIF && m.w == 640 && m.h == 360);
+    CHECK(measure(jpeg, m).empty() && m.kind == Picture::JPEG && m.w == 1920 && m.h == 1080);
+    CHECK(measure(png(3840, 2160), m).empty() && !measure(png(4097, 1), m).empty() && !measure(png(4000, 4000), m).empty() && !measure(png(0, 5), m).empty());
+    for (const std::string& whole : {png(640, 360), gif, jpeg})
+        for (size_t n = 0; n < whole.size() - (whole[1] == 'P' ? 4 : 0); n++) { Picture cut; if (measure(whole.substr(0, n), cut).empty()) CHECK(whole == jpeg && cut.w == 1920); }
+    CHECK(!measure("<svg/>", m).empty() && !measure(std::string("\xff\xd8\xff\xe0\0\0\0\0\0\0", 10), m).empty());
+    double fx = 9, fy = 9;
+    CHECK(parse_focus("50% 30%", fx, fy) && fx == 0.5 && fy == 0.3 && parse_focus("0% 100%", fx, fy) && fx == 0 && fy == 1);
+    for (const char* bad : {"", "50%", "50 30", "50% 30", "101% 0%", "-1% 0%", "50%  30%", "50% 30% ", "1000% 0%", "center"}) CHECK(!parse_focus(bad, fx, fy));
+    auto same = [](Box b, double x, double y, double w, double h) { return std::abs(b.x - x) + std::abs(b.y - y) + std::abs(b.w - w) + std::abs(b.h - h) < 1e-6; };
+    CHECK(same(place({10, 20, 100, 100}, 200, 100, false, 0.5, 0.5), -40, 20, 200, 100) && same(place({10, 20, 100, 100}, 200, 100, false, 1, 0), -90, 20, 200, 100));
+    CHECK(same(place({10, 20, 100, 100}, 200, 100, true, 0.5, 0.5), 10, 45, 100, 50) && same(place({10, 20, 100, 100}, 200, 100, true, 0, 1), 10, 70, 100, 50));
+
+    std::map<std::string, std::string> files{{"assets/a.png", png(200, 100)}, {"assets/b.gif", gif}, {"assets/text.png", "text"}};
+    for (int i = 0; i < 3; i++) files["assets/big" + std::to_string(i) + ".png"] = png(200, 100) + std::string((2 << 20) - 28, (char)('0' + i));
+    int reads = 0;
+    const Read read = [&](const std::string& path, size_t max, std::string& text) -> std::string {
+        reads++;
+        if (!files.count(path)) return "it isn't there";
+        if (files[path].size() > max) return "too big";
+        text = files[path];
+        return "";
+    };
+    auto pictures = [&](const char* text, int shown) {
+        std::vector<std::string> n;
+        out = {};
+        CHECK(load(nlohmann::json::parse(text), out, n, read) == shown);
+        std::string all;
+        for (auto& one : n) all += one + ";";
+        return all;
+    };
+    g_can = kDone, g_can_pictures = true;
+    CHECK(pictures(R"({"settings":{"background":"#102030","image":"assets/a.png","fit":"contain","focus":"50% 30%","dim":0.4},"friends":{"image":"assets/a.png"}})", 2).empty());
+    CHECK(reads == 1 && out[SETTINGS].from == 0x102030ff && !out[FRIENDS].set() && out[FRIENDS].any() && out[FRIENDS].picture->file == out[SETTINGS].picture->file);
+    CHECK(out[SETTINGS].picture->contain && out[SETTINGS].picture->y == 0.3 && out[SETTINGS].picture->dim == 0.4 && !out[FRIENDS].picture->contain && out[FRIENDS].picture->dim == 0);
+    for (const char* bad : {R"("image":7)", R"("image":"assets/text.png")", R"("image":"assets/gone.png")", R"("image":"icons/a.png")", R"("image":"assets/../a.png")", R"("image":"assets/a.svg")",
+                            R"("image":"assets/a.png","fit":"fill")", R"("image":"assets/a.png","focus":"center")", R"("image":"assets/a.png","dim":1.5)", R"("image":"assets/a.png","dim":"1")"}) {
+        const std::string with = std::string(R"({"settings":{"background":"#102030",)") + bad + "}}";
+        CHECK(pictures(with.c_str(), 1).starts_with("the picture of settings can't be used: ") && out[SETTINGS].set() && !out[SETTINGS].picture);      // the colour stays
+        CHECK(pictures((std::string(R"({"settings":{)") + bad + "}}").c_str(), 0).starts_with("the picture of settings") && out == Pages{});
+    }
+    CHECK(pictures(R"({"settings":{"image":"assets/big0.png"},"channel":{"image":"assets/big1.png"},"friends":{"image":"assets/big2.png"}})", 2) ==
+          "the picture of settings can't be used: the theme's pictures are too big together;");
+    g_can_pictures = false;
+    CHECK(pictures(R"({"settings":{"background":"#102030","image":"assets/a.png"},"login":{"image":"assets/a.png"}})", 2) == "no pictures in this version of Discord, only colours, for: settings;");
+    CHECK(out[LOGIN].picture && !out[SETTINGS].picture);
+    CHECK(login_picture(out[LOGIN]).find("fill=\"#000000\"") != std::string::npos);
+    CHECK(pictures(R"x({"login":{"background":"linear-gradient(90deg, #ff7a3d, #5a2a7a)","image":"assets/b.gif","fit":"contain","focus":"0% 0%","dim":0.25}})x", 1).empty());
+    const std::string photo = login_picture(out[LOGIN]);
+    const std::string embedded = "<image x=\"0\" y=\"0\" width=\"14400\" height=\"8100\" preserveAspectRatio=\"none\" href=\"data:image/gif;base64,R0lGODlhgAJoAQ==\"/>"
+                                 "<rect width=\"14400\" height=\"9000\" fill=\"url(#g)\" opacity=\"0.25\"/></svg>";
+    CHECK(photo.ends_with(embedded));
+    CHECK(base64("").empty() && base64("a") == "YQ==" && base64("ab") == "YWI=" && base64("abc") == "YWJj");
+    {
+        std::vector<std::string> n;
+        out = {};
+        CHECK(load(nlohmann::json::parse(R"({"login":{"image":"assets/a.png"}})"), out, n) == 0 && n.size() == 1);      // a .json file alone
+    }
+    out = {};
     for (const char* odd : {R"({"login":1})", R"({"login":{}})", R"({"login":{"background":7}})"})
         CHECK(notes(odd, 0, out) == "the background could not be read of: login;");
     CHECK(out == Pages{});
@@ -172,7 +301,7 @@ int main(int argc, char** argv) {
     CHECK(line(135) == "x1=\"1350\" y1=\"-1350\" x2=\"13050\" y2=\"10350\"");
 
     // In Discord: nothing changes until a theme says so, and its own picture is back when the theme is off.
-    g_can = 0;
+    g_can = 0, g_can_pictures = false;
     g_in_map = false;
     g_orig = &own;
     asset_overrides_install();
@@ -270,6 +399,74 @@ int main(int argc, char** argv) {
     g_tell({});
     CHECK(area(2) == 0x1a1a1eff && !g_area[1][0x150]);
     CHECK(g_low == 0x202024ff);
+
+    // A picture made smaller: colours without what can't be seen, and its shape stays.
+    {
+        int w = 0, h = 0;
+        std::string two("\xff\0\0\xff\0\xff\0\0", 8), wide;
+        std::vector<uint8_t> px = page_picture_fitted(two, 2, 1, w, h);
+        CHECK(w == 2 && h == 1 && px[0] == 0 && px[2] == 255 && px[3] == 255 && px[7] == 0);
+        for (int i = 0; i < 3840 * 4; i += 2) wide += two;
+        px = page_picture_fitted(wide, 3840, 4, w, h);
+        CHECK(w == 1920 && h == 2 && px.size() == 1920 * 2 * 4 && px[0] == 0 && px[1] == 0 && px[2] == 255 && px[3] == 127);
+        std::string full;
+        for (int i = 0; i < 1080 * 1081; i++) full += "\1\2\3\4";
+        px = page_picture_fitted(full, 1080, 1081, w, h);
+        CHECK(w == 1079 && h == 1080 && px.back() == 4 && px[0] == 3 && px[px.size() - 2] == 1);
+    }
+
+    // Pictures behind pages. The page's rectangle first, the picture on it, and over that the page's colour again as strong as it says.
+    CHECK(!g_can_pictures);
+    g_quad_in_map = g_settings_in_map = true;
+    install();
+    CHECK(g_can_pictures);
+    auto picture = [&](const std::string& bytes, double dim, bool contain = false) {
+        Picture one;
+        one.file = std::make_shared<const std::string>(bytes), one.w = 200, one.h = 100, one.dim = dim, one.contain = contain;
+        return std::make_shared<const Picture>(one);
+    };
+    Pages q{};
+    g_tell(q);
+    area(2);
+    CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");
+    q[CHANNEL] = {0x112233ff}, q[CHANNEL].picture = picture("one", 0.4);
+    q[FRIENDS].picture = picture("one", 0, true);
+    q[SETTINGS] = {0xff7a3dff, 0x5a2a7aff, 135}, q[SETTINGS].picture = picture("one", 0.5);
+    g_tell(q);
+    CHECK(wait_done(1) && g_said.empty() && g_read == 1);      // the same file is unpacked once
+    server_open(true);
+    CHECK(area(2) == 0x112233ff);
+    CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; colour 10,20 100x100 a0.40 b0; ");
+    CHECK(paint(g_area[0] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");          // not behind the other area
+    CHECK(paint(g_area[1] + 0x150, 0, 100) == "colour 10,20 0x100 a1.00 b1; ");
+    CHECK(area(3) == 0x1a1a1eff && paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture 10,45 100x50 in 100x100 r0; ");    // Discord's own colour
+    CHECK(draw(q, -1) == 0xd6664cff && paint(background, 200, 100) == "gradient 10,20 200x100 a1.00 b1; picture 10,20 200x100 in 200x100 r8; gradient 10,20 200x100 a0.50 b0; ");
+    server_open(false);
+    CHECK(area(2) == 0x1a1a1eff && paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");          // direct messages have none
+    server_open(true);
+    area(2);
+    uint8_t still_there[0x48];
+    memcpy(still_there, g_area[1] + 0x150, sizeof still_there);
+    g_tell({});
+    CHECK(paint(still_there, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");               // the theme went off since it was built
+    q = {}, q[CHANNEL].picture = picture("broken", 0);
+    g_tell(q);
+    CHECK(wait_done(2) && g_said == "a broken picture");
+    area(2);
+    CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");
+    int done = 2;
+    for (int i = 0; i < 11; i++) {
+        q[CHANNEL].picture = picture("more" + std::to_string(i), 0);
+        g_tell(q);
+        CHECK(wait_done(++done) && g_said.empty());
+    }
+    q[CHANNEL].picture = picture("one too many", 0);
+    g_tell(q);
+    CHECK(wait_done(++done) && g_said.starts_with("too many pictures"));
+    q[CHANNEL].picture = picture("one", 0);
+    g_tell(q);
+    area(2);
+    CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; ");
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

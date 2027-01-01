@@ -27,7 +27,10 @@ bool inline_image_solid(const std::string& url, float w, float h, float radius);
 // A picture of Cinder's own (ui/theme_home.cpp): made from BGRA pixels, straight alpha, for good (Phoenix may keep pointers to
 // it), and painted from a paint hook. Null and false where pictures can't be drawn.
 bool inline_images_available();
+bool inline_images_here();      // the same for this system, known before inline_icons_init
 void* inline_image_make(const uint8_t* bgra, int w, int h);
+// The picture at `bounds` (x, y, width, height), only as far as it is inside `area`, whose corners are `radii`.
+bool inline_image_paint_in(void* window, const float* area, const float* bounds, const float* radii, void* image, uint32_t frame);
 bool inline_image_paint(void* window, const float* bounds, float radius, void* image);
 // Text as a screen reader should say it: no icon and image markers, an icon's tooltip in the icon's place. Never longer
 // than before. True when something changed.

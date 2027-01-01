@@ -8746,8 +8746,9 @@ def _hands_over_a_quad(img, site):
 
 def sym_paint_quad(img):
     """gpui's Window::paint_quad(window, &quad): paints one rectangle, with every background of Discord among them. For
-    pictures behind a page (not used yet). The quad begins with the background (kind, then the colour at +8 or the
-    gradient); its bounds are at +0x4c (x, y, width, height), the corners at +0x5c, the borders' widths at +0x6c.
+    pictures behind a page (ui/theme_pages.cpp). The quad begins with the kind of border; at +4 it has the background (kind,
+    then the colour at +8 or the gradient), at +0x4c the bounds (x, y, width, height), at +0x5c the corners, at +0x6c the
+    borders' widths and at +0x7c their colour.
 
     Two signs that don't depend on each other. What it does: it calls one of the few-times-used helpers that the painters
     of pictures call too ("the atlas built no tile": paint_image), and begins with reading the bounds and the four borders

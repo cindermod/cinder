@@ -100,6 +100,6 @@ def test_two_are_none(monkeypatch):
         find(monkeypatch, {QUAD: quad(), OTHER: quad(OTHER), **callers(), **callers(target=OTHER, first=CALLERS + 0x1000)})
 
 
-def test_looked_for_on_windows_only_and_not_needed():
+def test_looked_for_on_both_systems_and_not_needed():
     assert "paint_quad" in {n for n, *_ in P.SYMBOLS} and "paint_quad" in C.declared("w") and "paint_quad" in C.LINUX_RUST_ONLY
     assert "paint_quad" in P.OPTIONAL_SYMBOLS

@@ -400,7 +400,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             info.boost_row = media->boost.row != nullptr;
         }
     }
-    if (j.contains("pages")) info.colours += theme_pages::load(j["pages"], c.pages, info.notes);
+    if (j.contains("pages")) info.colours += theme_pages::load(j["pages"], c.pages, info.notes, packaged ? read : nullptr);
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
     if (j.contains("description") && j["description"].is_string()) info.description = j["description"];
@@ -742,7 +742,7 @@ void choose_locked() {
         for (const ThemeFile& f : g_files)
             if (f.info.file == name && !cinder_safe_start()) {   // (listed as on, but not drawn)
                 for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
-                for (size_t i = 0; i < theme_pages::PAGES; i++) if (f.c.pages[i].set()) g_pages_now[i] = f.c.pages[i];
+                for (size_t i = 0; i < theme_pages::PAGES; i++) if (f.c.pages[i].any()) g_pages_now[i] = f.c.pages[i];
             }
     compose();
     g_media = {};
@@ -1006,6 +1006,23 @@ bool themes_init(uint8_t* /*exe*/) {
 
 bool themes_ready() { return g_ready; }
 
+void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why) {
+    if (why.empty()) {
+        modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });   // (a frame alone shows each view as it was)
+        native_page_request_redraw();
+        return;
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (ThemeFile& f : g_files)
+        for (int i = 0; i < theme_pages::PAGES; i++) {
+            if (!f.c.pages[i].picture || (f.c.pages[i].picture->file != file && *f.c.pages[i].picture->file != *file)) continue;
+            const std::string note = theme_pages::picture_note(i, why);
+            if (std::find(f.info.notes.begin(), f.info.notes.end(), note) != f.info.notes.end()) continue;
+            f.info.notes.push_back(note);
+            for (ThemeInfo& t : g_themes) if (t.file == f.info.file) t.notes.push_back(note);
+        }
+}
+
 void themes_on_media(void (*fn)(const theme_assets::Media&)) {
     { std::lock_guard<std::mutex> lk(g_mu); g_on_media.push_back(fn); }
     tell_media();
@@ -1056,6 +1073,16 @@ bool themes_under_gradient(void* app) {
     // With a gradient Discord draws with a table of its own making, so not with a built-in one (tag 0): a build that keeps something
     // else in that byte isn't taken for one with a gradient.
     return theme && tag != 0 && has_gradient(theme);
+}
+
+uint32_t themes_on_screen(const char* token) {
+    if (!g_ready) return 0;
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_token_idx.find(token);
+    if (!g_screen || g_sure <= 0 || it == g_token_idx.end()) return 0;
+    uint32_t now = 0;
+    SEH_TRY { now = g_screen[it->second]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { now = 0; }
+    return now;
 }
 
 ThemesDrawWith::ThemesDrawWith(const char* token, uint32_t rgba) {

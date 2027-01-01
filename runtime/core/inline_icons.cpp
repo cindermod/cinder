@@ -1241,12 +1241,25 @@ void* inline_image_make(const uint8_t* bgra, int w, int h) {
     return make_picture(px, (uint32_t)w, (uint32_t)h).arc;
 }
 
+bool inline_images_here() {
+#ifdef _WIN32
+    return true;
+#else
+    const int64_t shift = cinder_field_opt("render_image_shift", -1);
+    return shift == 0 || shift == 8;
+#endif
+}
+
 bool inline_image_paint(void* window, const float* bounds, float radius, void* image) {
+    const float radii[4] = {radius, radius, radius, radius};
+    return inline_image_paint_in(window, bounds, bounds, radii, image, 0);
+}
+
+bool inline_image_paint_in(void* window, const float* area, const float* bounds, const float* radii, void* image, uint32_t frame) {
     if (!g_paint_image || !image) return false;
     InterlockedIncrement64((volatile LONG64*)image);   // paint_image takes one
-    const float radii[4] = {radius, radius, radius, radius};
     g_painting = true;
-    void* err = g_paint_image(window, bounds, bounds, radii, image, 0, 0);
+    void* err = g_paint_image(window, area, bounds, radii, image, frame, 0);
     g_painting = false;
     if (!err) return true;
     (*(void (**)(void*))*(void**)err)(err);
