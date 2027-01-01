@@ -420,6 +420,9 @@ check("a name typed before an account switch goes to neither account", [savedOf(
 check("... and says so", toasts.at(-1), "The name could not be saved.");
 await turn();
 check("the open list is the new account's", [text(panel()).includes("office*"), text(panel()).includes("phone*")], [true, false]);
+check("the device it runs on is named so, once", [text(panel()).includes("Rome, Italy · This device"), text(panel()).split("This device").length - 1], [true, 1]);
+await login("2", "b2"); await turn();
+check("... and is the first, whatever Discord's order", text(panel()).indexOf("Linux · Chrome") < text(panel()).indexOf("office*"), true);
 await close();
 
 done();

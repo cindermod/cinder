@@ -358,8 +358,8 @@ def changed(base):
 NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
     ("launcher/tests", "cinder_mac doctor_mac launcher uninstall_lists updater"),
     ("patcher/tests", "arm_discord linux_check_deadline linux_crash linux_desktop linux_discord linux_found linux_install "
-                      "linux_launcher_starts linux_maps linux_official linux_replace linux_steps linux_update linux_whole_files "
-                      "mapapply pkg_hints stale_maps symbol_decls"),
+                      "linux_launcher_starts linux_maps linux_official linux_replace linux_stale_map linux_steps linux_update "
+                      "linux_whole_files mapapply pkg_hints stale_maps symbol_decls"),
     ("tools", "mapai mapneeds own_cinder release"),
 ) for name in names.split()}
 
