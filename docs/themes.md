@@ -129,7 +129,8 @@ colours as a plain `Dusk.json` file.
 ## Icons in a theme
 
 A theme folder or a `.ctheme` can also have pictures for the Home button, for Discord's icon in the taskbar, its badge and its icon in the tray. It
-needs no colours: one picture is a theme, too. They work on Windows, for now.
+needs no colours: one picture is a theme, too. They work on Windows. On Linux
+the tray's work too, and the Home button's not yet. The taskbar icon and its badge can't be changed on Linux.
 
 ```json
 {
@@ -163,13 +164,15 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
 - Turning the theme off brings Discord's icons back at once. Icons only change while Discord runs: a shortcut, and a button
   that is pinned to the taskbar while Discord is closed, keep theirs. A badge that Discord showed before the first theme with
   one was turned on changes with the next unread message.
+- On Linux the tray changes at once on desktops that show Discord's icon through the session bus, such as KDE, and GNOME with
+  an extension for it. In an older X11 tray it changes the next time Discord's own icon does.
 - The Home button keeps its click, its colour under the mouse and its number of unread messages. Where your picture can be seen
   through, the button's own colour shows.
 - With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
 
 ## Sounds in a theme
 
-In the same way a theme can have sounds, alone or with colours and icons. They work on Windows, for now.
+In the same way a theme can have sounds, alone or with colours and icons. They work on Windows and Linux.
 
 ```json
 {
@@ -199,7 +202,7 @@ In the same way a theme can have sounds, alone or with colours and icons. They w
 ## A boost character in a theme
 
 A theme can replace the character that looks out of a boost message while the mouse is on its boost icon, what flies around it,
-and the animation behind the boost row of the channel list. They work on Windows with an Intel or AMD processor, for now.
+and the animation behind the boost row of the channel list. They work on Windows and Linux with an Intel or AMD processor.
 
 ```json
 {
@@ -224,7 +227,7 @@ One animation is enough: Cinder lets it come out of each corner of the message a
 | --- | --- |
 | `character` | the character, up to 160 pixels wide or high. Draw it for the corner at the bottom right; on the left it is mirrored, and at the top it hangs upside down, as Discord's does |
 | `top-left`, `top-right`, `bottom-left`, `bottom-right` | another file for this corner. It is shown as it is drawn |
-| `particles` | something small (30 pixels). Eight of them fly out from behind the character |
+| `particles` | something small (30 pixels). Eight of them fly out from behind the character, and fade before the edge of a square of 196 x 196 in that corner: that is all the room Discord gives the animation |
 | `row` | the boost row, 224 x 32. Discord repeats it every 10 seconds, so a length such as 2, 5 or 10 seconds has no jump |
 
 - The files are Lottie animations (`.json`), in the folder `art` of the theme, at most 1 MiB each and 3 MiB together. They have 16
