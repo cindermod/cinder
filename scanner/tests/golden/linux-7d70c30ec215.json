@@ -664,6 +664,18 @@
     "dm_event_handler": {
       "rva": 436754144,
       "head": "554157415641554154534881ec380800"
+    },
+    "typing_dots_anim": {
+      "rva": 356154544,
+      "head": "554157415641554154534883ec484989"
+    },
+    "typing_dots_anim_ret": {
+      "rva": 353824665,
+      "head": "89442410f30f1144241485c00f94c041"
+    },
+    "typing_dots_leaf_ret": {
+      "rva": 359361555,
+      "head": "89c5f30f114424140f2805fe640bec0f"
     }
   },
   "fields": {

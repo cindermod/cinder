@@ -36,6 +36,7 @@ pub mod theme_media;
 pub mod themes;
 pub mod toast;
 pub mod trust;
+pub mod typing_dots;
 pub mod util;
 
 use util::{Fields, Miss, Scan, R};
@@ -221,6 +222,9 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("reply_quote", "reply", reply::symbol),
     ("dm_sort_key", "dms", dms::symbol),
     ("dm_event_handler", "dms", dms::symbol),
+    ("typing_dots_anim", "typing_dots", typing_dots::symbol),
+    ("typing_dots_anim_ret", "typing_dots", typing_dots::symbol),
+    ("typing_dots_leaf_ret", "typing_dots", typing_dots::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -628,11 +632,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_170() {
+    fn symbols_are_unique_and_173() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 170);
+        assert_eq!(n.len(), 173);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 170);
+        assert_eq!(n.len(), 173);
     }
 }

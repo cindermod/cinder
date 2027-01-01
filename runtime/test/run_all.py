@@ -93,6 +93,7 @@ ELSEWHERE = {T + n for n in """
     entity_slot_test frame_wake_test ui_task_test plugin_texts_test
     pindms_native_test
     safe_mode_test safe_mode_themes_test
+    notypinganimation_native_test
     utf8_text_test wayland_keys_test
     a11y_text_test card_colors_test dm_row_test rail_heights_test user_look_layout_test voice_name_test role_names_test replytimestamp_native_test
     open_channel_test

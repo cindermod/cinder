@@ -364,9 +364,10 @@ GROUPS = [
         ("quick_reactions_list", "w", ""),             # moreQuickReactions
         ("quick_reactions_take", "w", ""),
         ("quick_reactions_ret", "w", ""),              # a return address, not a function
-        ("typing_dots_anim", "w", ""),                 # noTypingAnimation
+        ("typing_dots_anim", "wl", ""),                # noTypingAnimation
         ("typing_dots_anim_r9", "w", ""),              # 2.0.102307: in its place, with its spec in r9 instead of rdx
-        ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
+        ("typing_dots_anim_ret", "wl", ""),            # a return address, not a function
+        ("typing_dots_leaf_ret", "l", ""),             # a return address, not a function
         ("msg_image_link_hide", "wl", ""),             # imageLink
         ("msg_image_link_reply", "wl", ""),            # imageLink
         ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
@@ -496,6 +497,9 @@ LINUX_RUST_ONLY = (
     "reply_quote",
     "dm_sort_key",
     "dm_event_handler",
+    "typing_dots_anim",
+    "typing_dots_anim_ret",
+    "typing_dots_leaf_ret",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).

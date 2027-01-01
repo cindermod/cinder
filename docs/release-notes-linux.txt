@@ -2,7 +2,7 @@
 
 This is the first release for Linux, and it is early. Plugins, themes, Cinder's settings pages, buttons in the chat bar and plugin items in right-click menus work.
 
-Of the 137 plugins that come with Cinder, 72 have all they need on Linux, 27 work in part and 38 can't do anything yet. Those 38 have no switch, and each plugin's page says what is missing. The whole list: https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md
+Of the 137 plugins that come with Cinder, 73 have all they need on Linux, 27 work in part and 37 can't do anything yet. Those 37 have no switch, and each plugin's page says what is missing. The whole list: https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md
 
 A Discord update can turn more off until Cinder catches up.
 

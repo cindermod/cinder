@@ -20,7 +20,12 @@
 // spec by rewriting the stub's saved rdx: the stub pushes rcx, rdx, r8, r9 in that order below the
 // return address, so the saved rdx is at entry_rsp - 0x10 (core/prehook.cpp). Since canary 2.0.102307 the driver has two
 // more arguments before the spec, which is in r9 (typing_dots_anim_r9), saved at entry_rsp - 0x20.
+// Linux (2.0.101989 to 2.0.102204; scanner/src/finders/typing_dots.rs): the same driver, spec and exit.
+// A hook there can return eax and xmm0 itself, so it is an ordinary one. Phoenix has a second set of
+// typing dots, the element "typing-dots-leaf", which gives the driver the very same spec; its call
+// (typing_dots_leaf_ret) is answered the same way, and it then draws its dots still as well.
 #include <windows.h>
+#include <intrin.h>
 #include <cstdint>
 #include <cstring>
 #include "MinHook.h"
@@ -51,27 +56,39 @@ uint8_t* g_ret = nullptr;
 uintptr_t g_saved = 0x10;   // the stub saved the spec's register this far below the return address
 void* g_tramp = nullptr;
 
-void __cdecl on_anim(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
-    if (*(uint8_t**)entry_rsp != g_ret || !cinder_plugin_enabled("NoTypingAnimation", false)) return;
-    uintptr_t* spec = (uintptr_t*)(entry_rsp - g_saved);   // the dots' spec
-    if (!*spec) return;
-    memcpy(t_spec, (const void*)*spec, kSpec);
+// Phoenix's spec with the two fields set, for this call.
+void* still(const void* spec) {
+    memcpy(t_spec, spec, kSpec);
     const uint64_t secs = 0;
     const uint32_t nanos = 0, first_state = 1000000000;
     memcpy(t_spec + 0x00, &secs, 8);
     memcpy(t_spec + 0x08, &nanos, 4);
     memcpy(t_spec + 0x18, &first_state, 4);
-    *spec = (uintptr_t)t_spec;
+    return t_spec;
+}
+
+#ifdef __linux__
+struct Pulse { uint64_t running; double progress; };   // in eax and xmm0
+using anim_t = Pulse (*)(void* id, const void* spec, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6);
+anim_t g_orig = nullptr;
+uint8_t* g_leaf_ret = nullptr;   // the other dots' call, or none
+
+Pulse anim_hook(void* id, const void* spec, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
+    uint8_t* from = (uint8_t*)_ReturnAddress();
+    if ((from == g_ret || (g_leaf_ret && from == g_leaf_ret)) && spec && cinder_plugin_enabled("NoTypingAnimation", false))
+        spec = still(spec);
+    return g_orig(id, spec, a3, a4, a5, a6);
+}
+#endif
+
+void __cdecl on_anim(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
+    if (*(uint8_t**)entry_rsp != g_ret || !cinder_plugin_enabled("NoTypingAnimation", false)) return;
+    uintptr_t* spec = (uintptr_t*)(entry_rsp - g_saved);   // the dots' spec
+    if (!*spec) return;
+    *spec = (uintptr_t)still((const void*)*spec);
 }
 
 void start() {
-#ifndef _WIN32
-    // The patcher finds the dots on Windows only (typing_dots_* are "w" symbols), and Linux has no
-    // pre-hook stub yet (platform/linux/os.cpp).
-    cinder_feature_none();
-    vp_log("NoTypingAnimation: Windows only for now, off on this platform");
-    return;
-#endif
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
     uint8_t* in_r9 = cinder_symbol_opt("typing_dots_anim_r9");
@@ -79,6 +96,15 @@ void start() {
     uint8_t* ret = cinder_symbol_opt("typing_dots_anim_ret");
     if (!fn || !ret) { vp_log("NoTypingAnimation: typing dots not found on this build (%d%d)", !!fn, !!ret); return; }
     g_ret = ret;
+#ifdef __linux__
+    g_leaf_ret = cinder_symbol_opt("typing_dots_leaf_ret");
+    if (!g_leaf_ret) vp_log("NoTypingAnimation: the second set of typing dots not found on this build, it keeps its animation");
+    MH_STATUS lst = MH_CreateHook(fn, (void*)&anim_hook, (void**)&g_orig);
+    if (lst == MH_OK) lst = cinder_enable_hook(fn);
+    vp_log("NoTypingAnimation: hook @ +%#llx (dots' calls return to +%#llx, +%#llx): %s", (unsigned long long)(fn - exe),
+           (unsigned long long)(ret - exe), (unsigned long long)(g_leaf_ret ? g_leaf_ret - exe : 0), MH_StatusToString(lst));
+    return;
+#endif
     if (in_r9) g_saved = 0x20;
     void* stub = make_prehook_stub((void*)&on_anim, 0, &g_tramp);
     if (!stub) { vp_log("NoTypingAnimation: no pre-hook stub on this platform, off"); return; }
