@@ -115,6 +115,8 @@ Discord's plain themes under Appearance.
 
 Known: with a picture behind a channel, a small piece in the channel's plain colour can stay left of the buttons at the top.
 
+Known: after changing a theme, some channel names keep the old colour until you point at them or open them.
+
 ## Sharing the colours of a theme
 
 On builds with package support, put a folder such as `Dusk` in the themes folder and save
