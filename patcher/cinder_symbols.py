@@ -36,7 +36,7 @@ GROUPS = [
         ("gateway_on_message", "wlm", "wl"),
         ("gateway_decode_text", "wlm", "wl"),
         ("gateway_poll", "wlm", "wl"),
-        ("gateway_ws_next", "wm", "w"),
+        ("gateway_ws_next", "wlm", "w"),
         ("gateway_utf8_got", "l", "l"),
         ("gateway_utf8_ret_a", "l", "l"),
         ("gateway_utf8_ret_b", "l", "l"),
@@ -202,7 +202,7 @@ GROUPS = [
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
     ]),
     ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
-        ("deep_link_open", "w", ""),
+        ("deep_link_open", "wl", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
         ("click_row_render", "wlm", ""),
@@ -309,7 +309,7 @@ GROUPS = [
         ("menu_profile_actions_build", "wlm", ""),
         ("user_profile_open", "w", ""),
         ("menu_search_result_build", "wlm", ""),
-        ("context_menu_open", "w", ""),
+        ("context_menu_open", "wl", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
@@ -450,6 +450,9 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "deep_link_open",
+    "gateway_ws_next",
+    "context_menu_open",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -467,6 +470,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "ws_message_tag",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

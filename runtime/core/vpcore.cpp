@@ -539,7 +539,7 @@ static void gateway_hooks(uint8_t* exe) {
             {
                 g_exe_lo = exe; g_exe_hi = cinder_exe_end();
                 g_gw_poll = cinder_symbol("gateway_poll");
-                // Linux has no gateway_ws_next (inlined): ask for the tag only where it is hooked.
+                // A Linux map from before 1.2.0 has no gateway_ws_next: ask for the tag only where it is hooked.
                 int64_t tag = g_gw_poll && cinder_symbol_opt("gateway_ws_next") ? cinder_field("ws_message_tag", 26) : kNoField;
                 if (tag != kNoField) g_ws_message = tag;
                 if (tag == kNoField ||
