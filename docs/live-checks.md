@@ -162,7 +162,7 @@ Windows.
    connected in step 1, the check says nothing.
 
 ## Pictures in an open settings window
-Windows. Needs this as `Cinder/userplugins/pictures.js`, then a restart, and `CINDER_DIAG` off:
+Windows and Linux. Needs this as `Cinder/userplugins/pictures.js`, then a restart, and `CINDER_DIAG` off:
 ```js
 import definePlugin, { OptionType } from "@utils/types";
 import { definePluginSettings } from "@api/Settings";
@@ -188,6 +188,23 @@ export default definePlugin({
 5. Close it, wait 5 seconds, open the settings of a plugin with other pictures (ReviewDB's list): they load.
 6. In an open settings window, a component that changes by itself (Updater during a check) shows the
    change within a second, with no hover.
+
+## Pictures on Linux
+Every Phoenix build Cinder supports. The log has "inline icons: paint_image found", and "inline icons: first image drawn" after
+the first one; no "could not draw image", no "images are left blank".
+1. ServerInfo's window of a server with an icon, and ReviewDB's of anyone with reviews: the icon and avatars are
+   there without moving the mouse, round where Vencord's are, in the colours Discord shows them in (red is not
+   blue), and a picture with soft or see-through edges has no dark or light rim.
+2. A message that links another with a picture (MessageLinkEmbeds): the card has the author's avatar and the picture,
+   sharp and not stretched. Scroll it out of view and back, switch the channel and come back: still there.
+3. MessageLogger with a deleted message under which a plugin's card is: Discord's own pictures in it are grey, and
+   the hover shows them again.
+4. Memory: open and close ServerInfo's Friends and Members tabs of ten servers, note the memory of Discord and of
+   the graphics card (`nvtop`, or `/proc/PID/fdinfo`), and open the ten again. It doesn't grow the second time: up to 8 MB
+   of pictures are kept, more than that goes after two minutes.
+5. Leave a card with pictures open and untouched for five minutes, then hover the row: the pictures stay.
+6. Play a video or scroll a long channel while 60 pictures load (PicturesTest above): it stays smooth.
+   With `CINDER_DIAG=1` the "paint_line hook" lines show about the same time per call as without pictures.
 
 ## NoPendingCount
 Windows, 2.0.101989, 2.0.102170, 2.0.102335 or 2.0.102344. Needs the other account, not a friend of yours. Each count is its own result:

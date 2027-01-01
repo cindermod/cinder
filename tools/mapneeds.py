@@ -194,7 +194,7 @@ NICE = {
     "#footer_text_bytes #footer_text_colour #footer_text_colour_off #footer_text_loc #footer_text_variant #footer_text_size":
         "the version line stands lower or has another colour",
     "text_align_x": "icons in text that isn't left-aligned",
-    "paint_image #render_image_shift": "pictures in text",
+    "paint_image #render_image_shift": "pictures in plugins' windows, cards and pages, and in text",
     "#text_paint_app": "nothing: the runtime has another way",
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",
