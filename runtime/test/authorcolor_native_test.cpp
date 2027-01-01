@@ -24,10 +24,13 @@ static int g_fail = 0, g_checks = 0;
 
 using u64 = uint64_t;
 static std::string g_build, g_rename;
-static uint8_t g_time_fn[16], g_name_fn[0xc00], g_dealloc_fn[16];
+static uint8_t g_time_fn[16], g_name_fn[0xc00];
+static void dealloc(void*, size_t, size_t) {}
 static uint32_t g_background = 0x323339ff, g_gen = 1;
 static bool g_js_free = true, g_js_colored = false;
 static int32_t g_js_rgb = -1;
+static std::string g_badge;            // a plugin's decoration
+static bool g_texts_free = true;       // JS, when it is asked for a name or a decoration
 static int g_js_calls = 0;
 alignas(16) static uint8_t g_arc[64];
 
@@ -36,7 +39,7 @@ const char* cinder_build() { return g_build.c_str(); }
 uint8_t* cinder_exe_base() { return g_time_fn; }
 uint8_t* cinder_symbol_opt(const char* n) {
     std::string s = n;
-    return s == "header_time_build" ? g_time_fn : s == "header_author_name" ? g_name_fn : s == "rust_dealloc" ? g_dealloc_fn : nullptr;
+    return s == "header_time_build" ? g_time_fn : s == "header_author_name" ? g_name_fn : s == "rust_dealloc" ? (uint8_t*)&dealloc : nullptr;
 }
 void* native_alloc(size_t, size_t) { return g_arc; }
 bool cinder_smolstr_make(void*, const char*, size_t) { return false; }
@@ -46,8 +49,8 @@ void* modal_app() { return nullptr; }
 static int g_redraws = 0;
 void native_page_request_redraw() { g_redraws++; }
 uint32_t themes_token(void*, const char*, uint32_t) { return g_background; }
-bool cinder_js_message_decoration(uint64_t, std::string&) { return false; }
-bool cinder_js_message_author_name(uint64_t, const std::string&, std::string& out) { out = g_rename; return true; }
+bool cinder_js_message_decoration(uint64_t, std::string& out) { if (g_texts_free) out = g_badge; return g_texts_free; }
+bool cinder_js_message_author_name(uint64_t, const std::string&, std::string& out) { if (g_texts_free) out = g_rename; return g_texts_free; }
 bool cinder_js_author_color(uint64_t, const std::string& name, bool colored, int32_t* rgb) {
     g_js_calls++;
     if (!g_js_free) return false;
@@ -92,6 +95,13 @@ static bool draw(Color theirs, bool new_message = true) {
     CHECK(g_rename.empty() ? g_seen[1] == (u64)arc && g_seen[2] == 5 : g_seen[1] == (u64)g_arc && g_seen[2] == g_rename.size());
     for (u64 i = 4; i < 16; i++) CHECK(g_seen[i] == i + 1);
     return g_seen[3] == (u64)&theirs;
+}
+// Draws the time of a message: what the producer got in its place ("" for Phoenix's own).
+static std::string draw_time(u64 id) {
+    struct { u64 cap; const char* ptr; u64 len; } time{7, "2:41 PM", 7};
+    using body_t = u64(__fastcall*)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);
+    ((body_t)g_hooks.at(g_time_fn))(id, 2, 3, 0, 5, 6, 7, 8, 9, (u64)&time, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20);
+    return time.len == 7 ? "" : std::string(time.ptr + 7, time.len - 7);
 }
 static bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
 
@@ -165,6 +175,43 @@ int main() {
     CHECK(g_redraws == redraws + 1);                    // it answered in between
     g_js_free = true;
     g_js_rgb = 0x66ff66;
+
+    // The same for a name and for a decoration: a plugin was switched on, and JS is busy while the messages are drawn.
+    g_rename = "bob";
+    g_badge = "badge";
+    g_gen++;
+    for (bool name : {true, false}) {
+        auto shown = [&](u64 id) {   // with the plugin's
+            if (!name) return draw_time(id) == "  \xc2\xb7  badge";
+            alignas(16) uint8_t arc[32] = {5, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 'a', 'l', 'i', 'c', 'e'};
+            Color theirs = role;
+            ((name_t)g_hooks.at(g_name_fn))(id, (u64)arc, 5, (u64)&theirs, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+            return g_seen[1] == (u64)g_arc && g_seen[2] == 3;
+        };
+        const u64 id = g_id += 100;
+        g_texts_free = false;
+        g_redraws = 0;
+        CHECK(!shown(id) && g_redraws == 1);
+        Sleep(120);
+        CHECK(!shown(id) && g_redraws == 2);            // still busy then: asked once more
+        g_texts_free = true;
+        CHECK(shown(id) && g_redraws == 2);
+        g_texts_free = false;
+        g_redraws = 0;
+        for (int i = 0; i < 40; i++) { shown(id + 1); Sleep(20); }
+        const int most = g_redraws;
+        shown(id + 1);
+        CHECK(most > 2 && g_redraws == most);           // JS stays busy: not for ever
+        g_texts_free = true;
+        CHECK(shown(id + 1));
+        g_texts_free = false;
+        g_redraws = 0;
+        CHECK(shown(id) && g_redraws == 0);             // an answer from before nothing changed is good enough
+        g_texts_free = true;
+    }
+    g_rename.clear();
+    g_badge.clear();
+    g_gen++;
 
     // Every hue, too dark and too light, on dark, light, grey, black and white backgrounds.
     for (uint32_t bg : {0x323339u, 0xfbfbfbu, 0x777777u, 0x000000u, 0xffffffu, 0x1a1a1eu})
