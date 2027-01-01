@@ -145,9 +145,9 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   # the staff pages are views of their own: older Cinders have no settings there
-                                  "settings_page_has_view": None,
+                                  "settings_page_has_view": "1.2.0",
                                   # the message menu's builder gets ctx, not &ctx: older Cinders have no plugin entries there
-                                  "message_menu_collect_direct": None,
+                                  "message_menu_collect_direct": "1.2.0",
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
                                   "global_banner_new": "1.0.1",
                                   # without ui_switch_row, an older Cinder turns its settings pages off
@@ -210,6 +210,8 @@ NICE = {
     "rich_text_glyph_runs": "on Linux, icons in the middle of formatted text",
     "ui_site_account_panel": "the place above the account panel on older versions",
     "user_panels_child_call": "the place above the account panel",
+    "member_list_child_node_call member_list_child_node": "the place above the member list on newer versions",
+    "user_panels_child_node_call user_panels_child_node": "the place above the account panel on newer versions",
     "entity_read_rich_text rich_text_set_text entity_handle_clone entity_weak_drop #pane_composer": "plugins that read or write the message box",
     "click_hitbox_is_hovered click_row_render #app_propagate #listeners_mouse_down #listeners_mouse_move #row_message_id":
         "clicks on plugins' parts and on messages",

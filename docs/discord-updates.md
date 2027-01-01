@@ -415,6 +415,13 @@ some finders go by have other names or are gone. Not everything is found yet.
 - **DM row.** `dm_row_render` is `(out, &view, window, app)`: the row and the DM are one struct, which the render only borrows
   (name at +0x80, channel +0x90, user +0x38). Before it was `(out, &DmRowView, &row, window, cx)`. The older hook would take
   the window for the row, so its finder refuses fewer than 5 arguments, and this form is `dm_row_render_view`.
+- **Names in voice channels.** `voice_name_leaf` and `role_text_color` change the element in its place: `(div, env)` and
+  `(div, rgba)`, with the element back in rax. Before they were `(out, in, env)` and `(out, in, rgba)`. The older hook would
+  take the env for the element, so these are `voice_name_leaf_in_place` and `role_text_color_in_place`. The row is the same.
+- **Reply previews.** `reply_quote` is there twice: the crate that draws the timeline has a copy of its own. Both write the
+  same, and the second is `reply_quote_b`.
+- **Server list items and the send button.** Both take the same arguments as before, but name fewer source files: the items only
+  `rail/items.rs` (found with "rail-home" and the bounds check it begins with), the send button none (found by what it hands back).
 - **GIF tab.** `GifTab::new` has its context as argument 6 instead of 4. The older hook hands on argument 4, so this form is
   `gif_tab_new_cx6`.
 - **Typing dots.** The animation driver has two more arguments before its spec, which is now in r9 instead of rdx. The
@@ -428,6 +435,22 @@ some finders go by have other names or are gone. Not everything is found yet.
 - **User menu.** Built as since 2.0.101989, and the arguments are the same, but the per-kind builder no longer names
   `builders.rs`. It is the function with "Mark As Read" that the list builder calls back; the menu's builder still names the file.
   The short menu of a DM (`dm_menu.rs`) is inside the menu's builder now and hands its list to the same collector.
+
+## What changes on Windows in canary 2.0.102318
+
+Two more places are made of nodes (`f(node, ..) -> node`, docs/ui-inject-research.md) instead of Divs that a function fills in, and some
+names and files that finders go by are gone.
+
+- **Above the account panel and the member list.** The first card and the list go in through `child(node, child) -> node`. These calls are
+  `user_panels_child_node_call` and `member_list_child_node_call`, and what they call has the name without `_call`. The slot goes in as
+  a keyed element before, as above a message. The account panel's right-click layer needs a Div and is off there.
+- **Quick reactions.** The selector is called without a closure. In the hover bar's step the message's id goes through two registers.
+- **Secret ringtone.** The same roll with a third set of bytes, which the runtime has to know (`kRolls`).
+- **Attachment links.** The click checks the link through a small function of its own.
+- **Emoji autocomplete.** The search takes 13 arguments and has a second caller, so `emoji_search` is absent. `emoji_query` takes the same
+  eight arguments and has the same three callers.
+- **GIF picker.** The handler uses the insert flag's register for something else after the callback has the flag, on a path that never
+  gets to the flag's test.
 
 ## Discord's own updates
 
