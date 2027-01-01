@@ -1920,10 +1920,12 @@
     // Registration through the two APIs above already invalidates cached rows. A hook on
     // definePlugin does not go through either API. Remember it until stop, even if stop()
     // removes the hook before we can ask again.
+    // userColor counts here too: it colours names in the member list, and nothing else tells the list.
+    const changesRows = p => drawsRows(p) || can(p, "userColor");
     const rowPlugins = new WeakSet();
     pluginHooks.add({
         start(p) {
-            if (!drawsRows(p)) return;
+            if (!changesRows(p)) return;
             rowPlugins.add(p);
             N.decorationsChanged?.();
         },
