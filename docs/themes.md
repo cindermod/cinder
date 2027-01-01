@@ -166,9 +166,10 @@ except for two: the taskbar icon and its badge can't be changed on Linux.
   one was turned on changes with the next unread message.
 - On Linux the tray changes at once on desktops that show Discord's icon through the session bus, such as KDE, and GNOME with
   an extension for it. In an older X11 tray it changes the next time Discord's own icon does.
-- The Home button keeps its click, its colour under the mouse and its number of unread messages. Where your picture can be seen
-  through, the button's own colour shows. If you chose an app icon in Discord (with Nitro), the button shows that one, and a
-  theme's picture stays away. The Themes page says so.
+- The Home button keeps its click and its number of unread messages, with the gap around it. A picture that fills the button
+  hides its colours, also the one under the mouse. Where less than three quarters of your picture are solid, such as a sign on
+  nothing, the button's own colour shows around it. If you chose an app icon in Discord (with Nitro), the button shows that
+  one, and a theme's picture stays away. The Themes page says so.
 - With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
 
 ## Sounds in a theme

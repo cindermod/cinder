@@ -13,16 +13,24 @@ static std::string g_log;
 void vp_log(const char* f, ...) { char b[600]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); g_log += b; g_log += '\n'; }
 static int g_redraws = 0, g_hooks = 0, g_svgs = 0, g_made_images = 0;
 static bool g_makes = true;
-void native_page_request_redraw() { g_redraws++; }
+static int g_frames = 0;                        // (of g_redraws) a frame that shows the server list as it was
+static bool g_list_drawn = false;
+void native_page_request_redraw() { g_redraws++, g_frames++; }
+bool modal_redraw_rail() { if (g_list_drawn) g_redraws++; return g_list_drawn; }
 static bool g_pictures = true, g_paints = true;
 bool inline_images_available() { return g_pictures; }
-void* inline_image_make(const uint8_t* px, int w, int h) { CHECK(w == kSide && h == kSide); if (!g_makes) return nullptr; g_made_images++; static std::deque<std::array<uint8_t, 4>> all; memcpy(all.emplace_back().data(), px + (h / 2 * w + w / 2) * 4, 4); return all.back().data(); }
-struct Painted { float b[4], radius; uint8_t bgra[4]; };
+void* inline_image_make(const uint8_t* px, int w, int h) { CHECK(w == kSide && h == kSide); if (!g_makes) return nullptr; g_made_images++; static std::deque<std::vector<uint8_t>> all; return all.emplace_back(px, px + w * h * 4).data(); }
+struct Painted {
+    float b[4], radius;
+    uint8_t bgra[4];                 // in the middle
+    const uint8_t* px;
+    int alpha(float x, float y) const { return px[((int)(y * kSide / 40) * kSide + (int)(x * kSide / 40)) * 4 + 3]; }      // in a tile of 40
+};
 static std::vector<Painted> g_painted;
 bool inline_image_paint(void*, const float* b, float r, void* image) {
     if (!g_paints) return false;
-    Painted p{{b[0], b[1], b[2], b[3]}, r, {}};
-    memcpy(p.bgra, image, 4);
+    Painted p{{b[0], b[1], b[2], b[3]}, r, {}, (const uint8_t*)image};
+    memcpy(p.bgra, p.px + (kSide / 2 * kSide + kSide / 2) * 4, 4);
     g_painted.push_back(p);
     return true;
 }
@@ -100,6 +108,19 @@ static bool draw(const Sprite& s, float x, float y, float side) {   // true: a p
     CHECK(!r == (g_painted.size() > painted));
     return g_painted.size() > painted;
 }
+// A sprite that has nothing drawn for it
+static bool left_out(const Sprite& s, float x, float y, float side) {
+    const float b[4] = {x, y, side, side};
+    const int svgs = g_svgs;
+    const size_t painted = g_painted.size();
+    if (g_five) g_entry5(s.mem, &g_state, b, &g_window, &g_app);
+    else g_entry(s.mem, &g_state, &g_other, b, &g_other, &g_other, &g_window, &g_app);
+    CHECK(g_painted.size() == painted);
+    return g_svgs == svgs;
+}
+// The same icon on a tile with these numbers (side, number's width, height, stretch, more, line, disc, small sign, sign, twice)
+static Sprite on_tile(Tile t) { Sprite s("<svg>home</svg>"); memcpy(s.mem + 0x2b0, &t, sizeof t); return s; }
+static Sprite shape(uint8_t line = 0) { Sprite s("", 3); s.mem[0x288 + 7] = line; return s; }
 static bool draw(float x, float y, float side) { return draw(Sprite("<svg>home</svg>"), x, y, side); }
 
 static float g_zoom = 100;
@@ -124,7 +145,8 @@ int main() {
     CHECK(!g_hooks && !*theme_home_note());
 
     theme_home_set(red);
-    CHECK(g_hooks == 1 && g_redraws == 1);
+    CHECK(g_hooks == 1 && g_redraws == 1 && g_frames == 1);
+    g_list_drawn = true;                                                               // from here on its view is told
     CHECK(draw(26, 50, 20));
     // As large as the button's tile, its middle where the icon's was
     Painted p = g_painted.back();
@@ -156,6 +178,50 @@ int main() {
     CHECK(!draw(26, 50, 9));
     g_zoom = 100;
 
+    // The gap around a number, which Discord cuts out of the button and of its icon: 4 wider and higher, in the corner
+    CHECK(draw(on_tile({40, 0, 0, 20, 4}), 16, 40, 40) && g_painted.back().alpha(39, 39) == 255);
+    CHECK(draw(on_tile({40, 16, 16, 20, 4}), 16, 40, 40));
+    p = g_painted.back();
+    CHECK(p.alpha(32, 32) == 0 && p.alpha(39, 32) == 0 && p.alpha(23, 32) == 0 && p.alpha(21, 32) == 255 && p.alpha(32, 21) == 255 && p.alpha(23, 23) == 255);
+    CHECK(p.alpha(20, 20) == 255 && p.alpha(5, 5) == 255 && p.bgra[2] == 255);
+    { bool soft = false; for (int i = 0; i < kSide * kSide; i++) soft |= p.px[i * 4 + 3] > 20 && p.px[i * 4 + 3] < 235; CHECK(soft); }
+    const int made_cut = g_made_images;
+    CHECK(draw(on_tile({40, 16, 16, 20, 4}), 16, 40, 40) && g_painted.back().px == p.px && g_made_images == made_cut);      // made once
+    CHECK(draw(on_tile({40, 28, 16, 20, 4}), 16, 40, 40) && g_painted.back().alpha(12, 32) == 0 && g_painted.back().alpha(8, 32) == 255);
+    CHECK(draw(on_tile({40, 0, 0, 20, 4, 0, 0, 0, 1}), 16, 40, 40) && g_painted.back().alpha(32, 8) == 0 && g_painted.back().alpha(32, 32) == 255);
+    // Not the numbers of a tile: no gap
+    for (Tile t : {Tile{0, 16, 16, 20, 4}, Tile{9999, 16, 16, 20, 4}, Tile{40, 41, 16, 20, 4}, Tile{40, 16, 200, 20, 4}, Tile{40, 16, 16, 61, 4},
+                   Tile{40, 16, 16, 20, 99}, Tile{40, 16, 16, 20, 4, 0, 2}, Tile{40, 16, 16, 20, 4, 0, 0, 0, 7}, Tile{40, 16, 16, 20, 4, 0, 0, 0, 0, 9}})
+        CHECK(draw(on_tile(t), 16, 40, 40) && g_painted.back().alpha(32, 32) == 255 && g_painted.back().alpha(32, 8) == 255);
+
+    // The button's own tile under a picture that fills it isn't drawn, but only there, and only while the icon follows it
+    int asked = g_redraws;
+    CHECK(draw(16, 40, 40) && g_redraws == asked && left_out(shape(), 16, 40, 40) && draw(16, 40, 40) && g_redraws == asked);
+    CHECK(!left_out(shape(), 16, 88, 40) && !left_out(shape(), 300, 40, 40) && !left_out(shape(), 16, 40, 20) && !left_out(shape(1), 16, 40, 40));
+    for (int kind = 0; kind < 256; kind++) CHECK(left_out(Sprite("", (uint8_t)kind), 16, 40, 40) == (kind == 3) && draw(16, 40, 40));
+    CHECK(g_redraws == asked);
+    // The list moved: one more frame, and no more once it stands still
+    CHECK(!left_out(shape(), 16, 30, 40) && draw(16, 30, 40) && g_redraws == asked + 1 && left_out(shape(), 16, 30, 40) && draw(16, 30, 40) && g_redraws == asked + 1);
+    // Another button is there now (the next tile comes, and no icon did): it is drawn from the next frame on
+    CHECK(left_out(shape(), 16, 30, 40) && !left_out(shape(), 16, 78, 40) && g_redraws == asked + 2);
+    CHECK(!left_out(shape(), 16, 30, 40) && !left_out(shape(), 16, 78, 40) && g_redraws == asked + 2);
+    // A sign on nothing: the button's colour is around it
+    auto sign = one(0, 255, 0);
+    for (size_t i = 0; i < sign->rgba.size() / 3; i++) if (i % 4 == 3) sign->rgba[i] = 0;
+    theme_home_set(sign);
+    asked = g_redraws;
+    CHECK(draw(16, 40, 40) && !left_out(shape(), 16, 40, 40) && draw(16, 40, 40) && g_redraws == asked);
+    theme_home_set(red);
+    CHECK(draw(16, 40, 40) && left_out(shape(), 16, 40, 40));
+    theme_home_set(nullptr);
+    CHECK(!left_out(shape(), 16, 40, 40));
+    theme_home_set(red);
+    // It can't be painted any more: the tile is back, with one redraw
+    asked = g_redraws, g_paints = false;
+    CHECK(!draw(16, 40, 40) && g_redraws == asked + 1 && !left_out(shape(), 16, 40, 40) && !draw(16, 40, 40) && g_redraws == asked + 1);
+    g_paints = true;
+    CHECK(draw(16, 40, 40));
+
     // A picture that can't be painted: Discord's own is there
     g_paints = false;
     g_log.clear();
@@ -165,16 +231,16 @@ int main() {
     CHECK(draw(26, 50, 20) && !*theme_home_note());
 
     // Another theme, off, and on again: at once, and the same picture is made only once
-    const int redraws = g_redraws;
+    const int redraws = g_redraws, before = g_made_images;
     theme_home_set(one(0, 0, 255));
-    CHECK(g_redraws == redraws + 1 && draw(26, 50, 20) && g_painted.back().bgra[0] == 255 && g_made_images == 2);
+    CHECK(g_redraws == redraws + 1 && draw(26, 50, 20) && g_painted.back().bgra[0] == 255 && g_made_images == before + 1);
     theme_home_set(nullptr);
     CHECK(g_redraws == redraws + 2 && !draw(26, 50, 20));
     theme_home_set(one(255, 0, 0));
-    CHECK(draw(26, 50, 20) && g_painted.back().bgra[2] == 255 && g_made_images == 2 && g_hooks == 1);
+    CHECK(draw(26, 50, 20) && g_painted.back().bgra[2] == 255 && g_made_images == before + 1 && g_hooks == 1);
     // A theme that is edited over and over
     for (int i = 0; i < 60; i++) theme_home_set(one(1, 2, (uint8_t)i));
-    CHECK(g_made_images == (int)kMost && *theme_home_note() && !draw(26, 50, 20));
+    CHECK(g_made.size() == kMost && *theme_home_note() && !draw(26, 50, 20));
     theme_home_set(one(255, 0, 0));
     CHECK(!*theme_home_note() && draw(26, 50, 20));
 
@@ -214,6 +280,7 @@ int main() {
     theme_home_set(red);
     CHECK(!g_hooks && *theme_home_note() && !draw(26, 50, 20));
 
+    CHECK(g_frames == 1 && g_redraws > 9);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }
