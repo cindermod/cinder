@@ -464,6 +464,10 @@ newer Canary builds up to 2.0.102335. This list is about Linux only.
   on 2.0.102305). The item is as large as before, so its size alone says nothing. The map has the place, read from the build.
   What was at +0x541 and is "none" (0xff) in a new item is at +0x542. The other functions Cinder uses take and give the same as
   on 2.0.102305.
+- **Since 2.0.102318.** `ui/chat_column.rs`, which names the function that colours the chat's background, is in the crate
+  `discord-desktop-shell-view` (`discord-desktop-workspace` before). The function is found in either.
+- `ui_div` also has to make the box that a Div's style lies in (it allocates and moves the same number of bytes, and the style's
+  place is inside). Being called most often before `Div::flex` is no longer enough.
 - **Changed, but not used on Linux.** These are in no map for Linux. Who adds a finder for one has to give the newer form the
   name it has on Windows, with Linux's own numbers (2.0.102204, then 2.0.102305):
   - The time of a message (`header_time_build_21`): 19 arguments, then 20. The visible time is the tenth in both, the date for
