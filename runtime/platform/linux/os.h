@@ -12,6 +12,7 @@ std::string os_pick_file_ex(bool save, const std::string& title, const std::stri
                             std::string& error);
 // Whether one of Phoenix's windows has the keyboard (platform/linux/keys.cpp). False too when it can't be told.
 bool os_app_focused();
+bool os_reduced_motion();   // platform/linux/motion.cpp: waits for the desktop's answer, a second at most
 // Whether the pointer is over one of them: 1, 0, or -1 when it can't be told.
 int os_pointer_inside();
 // Image bytes (PNG, JPEG, GIF's first frame, BMP; WebP with the system's libwebp) to straight-alpha

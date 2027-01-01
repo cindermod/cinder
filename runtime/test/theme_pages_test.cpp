@@ -123,7 +123,7 @@ bool inline_image_paint_in(void* window, const float* area, const float* b, cons
     g_painted.push_back(buf);
     return true;
 }
-void themes_page_picture(const std::shared_ptr<const std::string>&, const std::string& why) {
+void themes_page_picture(const std::shared_ptr<const std::string>&, const std::string& why, bool) {
     std::lock_guard<std::mutex> lk(g_done_mu);
     g_said = why, g_done++;
     g_done_cv.notify_all();

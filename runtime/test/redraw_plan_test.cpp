@@ -139,6 +139,17 @@ int main() {
     views.closed(11);
     CHECK(notified(true, true) == "1");   // the view is not known: the Workspace is still redrawn
 
+    // One view that Cinder learned while it painted (a moving picture): that one, in one frame, whoever else asks.
+    RedrawPlan one;
+    SingleViews single;
+    one.want_view(), single.want(5), single.want(6), single.want(5);
+    CHECK(one.waiting());
+    const RedrawFrame f = one.next();
+    CHECK(f.view && f.any() && !f.window && !f.workspace && !f.page && !one.waiting() && !one.next().any());
+    CHECK(single.take() == std::vector<uint64_t>({5, 6}) && single.take().empty());
+    for (uint64_t id = 1; id < 100; id++) single.want(id);
+    CHECK(single.take().size() == 16);
+
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
