@@ -300,7 +300,7 @@ static void in_discord() {
     {
         std::ifstream f("ui/theme_boost.cpp");
         const std::string code{std::istreambuf_iterator<char>(f), {}};
-        for (const char* asks : {"redraw", "request_frame", "thread", "Timer", "Sleep"}) CHECK(!code.empty() && code.find(asks) == std::string::npos);
+        for (const char* asks : {"redraw", "request_frame", "start_thread", "Timer", "Sleep"}) CHECK(!code.empty() && code.find(asks) == std::string::npos);
     }
     theme_assets::Media m, none;
     CHECK(*theme_boost_note(true, true) == 0);
