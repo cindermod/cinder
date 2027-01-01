@@ -443,6 +443,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "render_image_shift",
     "a11y_label",
     "a11y_role",
     "a11y_node_role",

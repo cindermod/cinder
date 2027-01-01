@@ -27,6 +27,8 @@ bool inline_image_solid(const std::string& url, float w, float h, float radius);
 // Text as a screen reader should say it: no icon and image markers, an icon's tooltip in the icon's place. Never longer
 // than before. True when something changed.
 bool inline_icons_spoken(std::string& text);
+// UI thread: whether the paint_image that runs now was called for such an image (platform/linux/grey_images.cpp).
+bool inline_image_painting();
 // From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);
 // Whether pictures (avatars, previews) are drawn; without them their place stays blank.

@@ -313,9 +313,13 @@ own check before they ship.
 - RenderImage's fields all sit 8 bytes later: it starts with a new field, an Arc of nothing (0x10
   bytes, counts 1 and 1) that RenderImage::new (inlined; 0xb813d80, 0xea4de15) always sets. The
   patcher reads the shift from those constructors (field `render_image_shift`, 0 before) and
-  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, its own
-  never-freed Arc first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0,
-  plus the shift). Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
+  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, an Arc of its
+  own first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0, plus the shift).
+  Linux has the same layout on 2.0.101686, 101989, 102170 and 102204 (scanner/src/finders/pictures.rs reads it).
+  The Arc says whether the image is alive: a window keeps a Weak of it with the image's id, and takes
+  the image out of its sprite atlas once the Arc is gone. So each image has its own, and Cinder ends it
+  when it gives the image's memory back. One that is shared and never ends leaves every picture in the
+  atlas for as long as the window is open. Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
   themes) and several plugin helpers have no finder on this build yet. The window's redraw token
   is not found in the new window procedure, so a plugin element changes on Phoenix's next redraw.
 - The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
