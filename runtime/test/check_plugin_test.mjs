@@ -52,22 +52,34 @@ for (const path of [example, copy]) {
     check("Android has no verdict", result.profiles.find(p => p.id === "android")?.reason, "No result yet");
 }
 
-for (const [name, specifier] of [["VencordImport", "@api/Themes"], ["NodeImport", "node:fs"]]) {
+for (const [name, specifier] of [["CinderImport", "cinder/nowhere"], ["NodeImport", "node:fs"]]) {
     const result = report(fixture(name, "start() {}", `import "${specifier}";`), 1);
     ok(name + " identifies the missing module", result.diagnostics.some(d => d.code === "import" && d.message.includes(specifier)), JSON.stringify(result));
 }
 
 // What the plugin needs that Cinder doesn't have (tools/plugin-report, test/plugin_report_test.mjs): read, also when it can't start.
 {
-    const needs = report(fixture("Missing", "patches: [{ find: 'a' }], start() {}", 'import "@api/Styles";'), 1).needs;
+    const needs = report(fixture("Missing", "patches: [{ find: 'a' }], start() {}", 'import "cinder/nowhere";'), 1).needs;
     check("the report for each desktop system", Object.fromEntries(Object.entries(needs).map(([id, r]) => [id, r.verdict])), { windows: "stops", linux: "stops", macos: "stops" });
-    check("... with what is missing", needs.linux.lines, [{ kind: "module", names: ["@api/Styles"], more: 0, stops: true }, { kind: "patches", names: [], more: 1, stops: false }]);
+    check("... with what is missing", needs.linux.lines, [{ kind: "library", names: ["cinder/nowhere"], more: 0, stops: true }, { kind: "patches", names: [], more: 1, stops: false }]);
     mkdirSync(join(cwd, "folder"));
     writeFileSync(join(cwd, "folder/index.tsx"), 'import definePlugin from "@utils/types"; import { a } from "./a"; export default definePlugin({ name: "F", description: "", authors: [], start() { a(); } });');
     writeFileSync(join(cwd, "folder/a.js"), 'export const a = () => { document.title = "a"; };');
     check("the other files of its folder are read", report("folder/index.tsx", 1).needs.windows.lines, [{ kind: "page", names: ["document"], more: 0, stops: true }]);
     const text = run("folder/index.tsx").stdout;
     ok("as text", text.includes("Windows, Linux, macOS: It can't start here.\n  Parts of the web page or the web client: document"), text);
+}
+
+// A part of Vencord's that Cinder doesn't have: the plugin loads here as it does in Cinder, and using the part is refused.
+{
+    const parts = 'import { GoneStore } from "@webpack/common"; import { useGone } from "@api/Nowhere"; const Types = GoneStore.Types;';
+    const loads = report(fixture("Loads", "start() { GoneStore.addChangeListener(useGone); }, onBeforeMessageSend(_, m) { if (m.content === 'never') m.content = `${Types}${GoneStore.a}`; }", parts), 0, ["missing-part", "missing-part"]);
+    check("a missing part alone stops nothing", statuses(loads), all);
+    ok("... and it is named", loads.diagnostics[0].message.includes("@webpack/common has no GoneStore") && loads.diagnostics[1].message.includes("no @api/Nowhere"), JSON.stringify(loads.diagnostics));
+    const starts = report(fixture("NeedsIt", "start() { useGone(); }", parts), 1);
+    ok("a start() that uses one: its name", starts.diagnostics.some(d => d.code === "start" && d.message.endsWith("This plugin uses Vencord's useGone, which Cinder doesn't have.")), JSON.stringify(starts.diagnostics));
+    const sending = report(fixture("SendsIt", "onBeforeMessageSend(_, m) { m.content += GoneStore.name; }", parts), 1);
+    check("a message that uses one", sending.diagnostics.map(d => d.code), ["missing-part", "send"]);
 }
 
 // A plugin without its notes still passes: a user's own may leave them out.

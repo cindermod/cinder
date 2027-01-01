@@ -22,7 +22,8 @@ const labels = {
     field: "Fields of definePlugin that Cinder doesn't use", feature: "Not here on this system", style: "Style sheets",
 };
 
-// hosts: [{ id, info }]. Reports by id, or null when the plugin itself has a mistake in it.
+// hosts: [{ id, info }]. needs: reports by id, or null when the plugin itself has a mistake in it. gone: what its main file
+// imports of Vencord's and Cinder doesn't have, { "@webpack/common": { there, whole, names } } (compile.mjs).
 export async function reports(file, hosts) {
     const slashes = path => path.replaceAll("\\", "/");
     const entry = slashes(absolute(file)), own = /^index\.[jt]sx?$/.test(basename(file)) ? slashes(dirname(entry)) : "";
@@ -39,7 +40,7 @@ export async function reports(file, hosts) {
         bytes += source?.length ?? 0;
         return source !== null;
     };
-    const { scan, judge } = reader(await facts(absolute(import.meta.dirname, "../..")));
+    const known = await facts(absolute(import.meta.dirname, "../..")), { scan, judge } = reader(known);
     const files = {}, native = own && ENDS.map(end => own + "/native" + end).find(has) || "";
     const todo = [entry, native].filter(path => path && has(path));
     while (todo.length) {
@@ -47,14 +48,22 @@ export async function reports(file, hosts) {
         if (Object.hasOwn(files, path)) continue;
         files[path] = null;
         const ending = extname(path), code = ending === ".js" ? "=" + sources.get(path) : translate(sources.get(path), ending);
-        if (code[0] !== "=") { if (path === entry) return null; continue; }
+        if (code[0] !== "=") { if (path === entry) return { needs: null, gone: {} }; continue; }
         try { files[path] = scan(code.slice(1)); } catch { continue; }
         for (const spec of [...files[path].imports.map(i => i[0]), ...files[path].again.map(a => a[0]), ...files[path].dynamic]) {
             const next = ownFile(path, spec, own, has);
             if (next) todo.push(next);
         }
     }
-    return Object.fromEntries(hosts.map(({ id, info }) => [id, judge({ files, entry, native, own, host: info })]));
+    const gone = {};
+    for (const [spec, imported] of files[entry]?.imports ?? []) {
+        if (spec !== "~plugins" && !(spec[0] === "@" && known.folders.includes(spec.slice(1).split("/")[0])) || ownFile(entry, spec, own, has)) continue;
+        const module = known.modules[spec.replace(/\.js$/, "")], asked = Object.values(imported).filter(n => /^[A-Za-z_$][\w$]*$/.test(n));
+        const at = gone[spec] ??= { there: !!module, whole: false, names: [] };
+        for (const name of asked) if (module && Object.hasOwn(module, name)) at.whole ||= name === "default"; else if (!at.names.includes(name)) at.names.push(name);
+    }
+    for (const spec of Object.keys(gone)) if (gone[spec].there && !gone[spec].names.length) delete gone[spec];
+    return { needs: Object.fromEntries(hosts.map(({ id, info }) => [id, judge({ files, entry, native, own, host: info })])), gone };
 }
 
 // Each different report once, with the systems it is for.

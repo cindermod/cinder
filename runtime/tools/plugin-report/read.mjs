@@ -5,7 +5,7 @@
 //   scan(code)     what one file (JavaScript, after the translator) imports, defines and uses, as an object for JSON.
 //                  Throws when the code can't be taken apart.
 //   judge(plugin)  the report. plugin: { files: { path: what scan() said, or null for one that couldn't be read }, entry,
-//                  native, own (the plugin's folder, "" for a single file), host (hostInfo(), core/js.cpp), standIns }
+//                  native, own (the plugin's folder, "" for a single file), host (hostInfo(), core/js.cpp) }
 //
 // The report, which core/plugin_report.h reads:
 //   verdict  "stops"    something is missing without which its code doesn't run
@@ -18,6 +18,9 @@
 //            others there are. For "patches" there are no names, more is their number.
 //   found    what of it can work: features (js/cinder.js), and "settings"
 //   words    what the features in it do, in Cinder's words
+//
+// A part of Vencord's that Cinder doesn't have keeps no plugin from loading (core/stand_ins.h). It refuses when it is used: so
+// it stops a plugin whose files or start() surely use it, and otherwise what uses it is what doesn't happen.
 //
 // It looks at names, not at what the code does with them, so it can be wrong in both directions. The words "works" and
 // "safe" appear nowhere, and must not be made from it.
@@ -145,7 +148,9 @@ export function reader(given) {
     const facts = { ...given, features: bare(given.features), fields: bare(given.fields), menus: bare(given.menus), does: bare(given.does), answers: new Set(given.answers) };
     const pages = words(facts.globals.join(" ")), constants = words(facts.constants.join(" ")), elements = words(facts.elements);
     const events = new Set([...facts.gateway.split(" "), ...facts.made]), differs = words(facts.differs), quiet = words(facts.quiet);
-    const dead = new Set(facts.dead), node = new Set(facts.node);
+    const dead = new Set(facts.dead), node = new Set(facts.node), folders = new Set(facts.folders);
+    // What of `document` and of the window can be called and does nothing (js/cinder/page.js).
+    const idle = { document: new Set(facts.page.document), window: new Set(facts.page.window) };
     const members = Object.fromEntries(Object.entries(facts.modules).map(([id, all]) => [id, new Map(Object.entries(all).map(([n, inside]) => [n, inside && new Set(inside.split(" "))]))]));
 
     // ---- one file ---------------------------------------------------------------------------------------------------
@@ -231,6 +236,12 @@ export function reader(given) {
                 (sure ? straight : other).add(text);
                 if (sure && later && (prev === "await" || prev === "return")) waits.add(text);
             };
+            // Whether what l[i], `document`, is used for does nothing and ends nothing.
+            const onPage = (l, i) => {
+                const member = dot(l[i + 1]) ? l[i + 2] : "", more = dot(l[i + 3]) ? l[i + 4] : "", call = l[i + 3];
+                return member === "createElement" ? quoted(call?.[0]) && key(call[0]).toLowerCase() === "style"
+                    : idle.document.has(member) && (member !== "head" || !more || ["append", "appendChild", "removeChild"].includes(more));
+            };
             const texts = (group, k) => (isGroup(group) ? split(group, ",") : [])[k]?.filter(quoted).map(key) ?? [];
             function walk(l, i, sure) {
                 let now = sure, gone = false, asked = false;   // gone: it may have returned before this. asked: after a "?"
@@ -297,13 +308,14 @@ export function reader(given) {
                         continue;
                     }
                     if (["window", "globalThis", "self", "unsafeWindow"].includes(t) && !declared.has(t)) {
+                        if (idle.window.has(member) || member === "document" && onPage(l, i + 2)) { put("page:" + member, false); continue; }
                         if (pages.has(member) || constants.has(member)) put((pages.has(member) ? "page:" : "constant:") + member, now && (call?.open === "(" || call === "."));
                         else if (member === "open") put("open:", false);
                         continue;
                     }
                     if (t === "Intl" && member && member !== "Collator" && !declared.has(t)) { put("page:Intl." + member, now); continue; }
                     if (!declared.has(t) && !top.has(t)) {
-                        if (pages.has(t)) put("page:" + t, now);
+                        if (pages.has(t)) put("page:" + t, now && !idle.window.has(t) && !(t === "document" && onPage(l, i)));
                         else if (constants.has(t)) put("constant:" + t, now);
                         else if (t === "open" && next?.open === "(") put("open:", false);
                         else if (t === "eval" || t === "Function" && prev === "new") put("code:", false);
@@ -382,7 +394,7 @@ export function reader(given) {
     }
 
     // ---- the plugin -------------------------------------------------------------------------------------------------
-    function judge({ files, entry, native = "", own = "", host = null, standIns = false }) {
+    function judge({ files, entry, native = "", own = "", host = null }) {
         const has = path => Object.hasOwn(files, path);
         // hostInfo() as js/cinder.js reads it (stateIn).
         const lacks = f => {
@@ -410,8 +422,8 @@ export function reader(given) {
             else if (ownFile(from, spec, own, has)) to = { file: ownFile(from, spec, own, has) };
             to ??= { miss: /\.(css|scss|sass|less|styl)(\?.*)?$/i.test(spec) || /[?&]managed\b/.test(spec) ? "style"
                 : isRelative(spec) || spec.startsWith("file:") ? "file"
-                : /^@(plugins|equicordplugins|userplugins|vencordplugins|testcordplugins)\//.test(spec) || spec === "~plugins" ? "plugin"
-                : /^@(api|utils|components|webpack|vencord|shared|equicord|vesktop|debug|main|equicordplugins|plugins)(\/|$)/.test(spec) ? "module"
+                : spec === "~plugins" || /^@\w*plugins\//.test(spec) && folders.has(spec.slice(1).split("/")[0]) ? "plugin"
+                : spec[0] === "@" && folders.has(spec.slice(1).split("/")[0]) ? "module"
                 : node.has(spec.replace(/^node:/, "").split("/")[0]) ? "node" : "library" };
             targets.set(id, to);
             return to;
@@ -421,7 +433,7 @@ export function reader(given) {
         // Every file that is loaded with the entry, and what is missing for that.
         const loaded = new Set(), todo = [native, entry].filter(has);
         let unread = !has(entry);
-        const soft = new Set(standIns ? ["module", "export", "plugin", "style"] : []);
+        const soft = new Set(["module", "export", "plugin", "style"]);   // (these load all the same)
         const absent = (from, spec, names, stops) => {
             const to = target(from, spec);
             if (to.file) { if (stops && !loaded.has(to.file)) todo.push(to.file); return; }
@@ -472,6 +484,16 @@ export function reader(given) {
             }
             return undefined;
         }
+        // What a name means that has a stand-in: "export:ColorPicker", "module:@api/Gone". "" for any other.
+        function goneIn(path, name, member) {
+            for (const [spec, names] of files[path]?.imports ?? []) {
+                if (!Object.hasOwn(names, name)) continue;
+                const to = target(path, spec), what = names[name] === "*" ? member : names[name];
+                if (to.api) return what && !members[to.api].has(what) && !facts.empty.includes(`${to.api}/${what}`) ? `export:${what === "default" ? to.api : what}` : "";
+                return ["module", "plugin"].includes(to.miss) ? `${to.miss}:${shownSpec(to.miss, spec)}` : "";
+            }
+            return "";
+        }
 
         // What an export of Cinder's, a store or a finder's answer has inside; undefined when that isn't known.
         const inside = (id, name) => members[id]?.get(name) || undefined;
@@ -509,7 +531,6 @@ export function reader(given) {
                     let to = meaning(where, name);
                     if (to?.all) to = member ? exported(to.all, member) : undefined;
                     if (!to) {
-                        // Only with standIns: otherwise the plugin stops.
                         if (isDeed(name, member) && files[where].imports.some(([, names]) => Object.hasOwn(names, name))) see("gone:");
                         continue;
                     }
@@ -528,7 +549,8 @@ export function reader(given) {
         }
         // What surely happens when this code runs: the parts of a web page in it, which end it. late: they only end an async
         // function, and the one who called it goes on.
-        function straight(path, plugin, from) {
+        // running: reading something of a part that isn't there ends it too (js/cinder/standin.js); at the top of a file it doesn't.
+        function straight(path, plugin, from, running) {
             const seen = new Set(), next = [[path, plugin, from]], ends = new Set();
             let late = !!from.w;
             while (next.length) {
@@ -542,8 +564,16 @@ export function reader(given) {
                 };
                 for (const text of u.d ?? []) {
                     if (/^(page|constant):/.test(text)) { ends.add(text); continue; }
-                    if (!text.endsWith("()") || seen.has(where + "\n" + text)) continue;
-                    const [name, member] = text.slice(0, -2).split(".");
+                    const called = text.endsWith("()"), [name, member] = (called ? text.slice(0, -2) : text).split(".");
+                    if (called || running && member) {
+                        const gone = goneIn(where, name, member);
+                        const what = gone && (member ?? files[where].imports.find(([, names]) => Object.hasOwn(names, name))[1][name]);
+                        if (gone && !facts.silent.includes(what) && (running || !/Lazy$/.test(what))) { ends.add(gone); continue; }
+                        // ("@webpack"'s finders give the same for what they don't find)
+                        const looked = /^find:find(?:By|Store|Component|ExportedComponent)/.test(unitIn(where, name)?.unit.a?.[0] ?? "") && unitIn(where, name).unit.a[0];
+                        if (looked && finder(looked) === false) { ends.add("finder:" + looked.slice(looked.indexOf(":", 5) + 1).split("|")[0]); continue; }
+                    }
+                    if (!called || seen.has(where + "\n" + text)) continue;
                     if (name === "this") { if (p && Object.hasOwn(p.fields, member)) go(where, p, p.fields[member], text); continue; }
                     let to = meaning(where, name);
                     if (to?.all) to = member ? exported(to.all, member) : undefined;
@@ -556,8 +586,8 @@ export function reader(given) {
             }
             return { ends, late };
         }
-        const stop = all => { for (const text of all) { const [kind, name] = text.split(":"); miss(kind, name, true); } };
-        for (const path of loaded) for (const u of files[path]?.units ?? []) if (!u.f && u.p === undefined) stop(straight(path, null, u).ends);
+        const stop = all => { for (const text of all) { const at = text.indexOf(":"); miss(text.slice(0, at), text.slice(at + 1), true); } };
+        for (const path of loaded) for (const u of files[path]?.units ?? []) if (!u.f && u.p === undefined) stop(straight(path, null, u, false).ends);
 
         // The ways in: what makes the plugin do something. strong: it changes something by itself.
         const ways = [];
@@ -598,7 +628,7 @@ export function reader(given) {
             const gone = w.features.length > 0 && w.features.every(lacks);
             for (const f of w.features) if (lacks(f)) miss("feature", f);
             if (gone) continue;
-            const { ends, late } = straight(w.path, w.plugin, w.use);
+            const { ends, late } = straight(w.path, w.plugin, w.use, w.kind !== "top");
             if (w.kind === "start" && ends.size && !late) { stop(ends); continue; }
             if (w.kind !== "top") left++;
             for (const f of w.features) if (!lacks(f) && f !== "gateway.events") found.add(f);

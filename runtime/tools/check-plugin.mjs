@@ -108,11 +108,14 @@ async function main() {
     } catch {
         return report(json, 2, [{ code: "input", message: "Choose a readable plugin file of at most 256 KiB." }]);
     }
-    const needs = await reports(path, desktops);
+    const { needs, gone } = await reports(path, desktops);
     let bundle, diagnostics;
     try {
-        bundle = await compile(source, loader);
-        diagnostics = [...diagnose(source, loader), ...missingNotes(source, loader)];
+        bundle = await compile(source, loader, gone);
+        const lacks = Object.entries(gone).map(([spec, { there, names }]) => ({ code: "missing-part", message: there
+            ? `${spec} has no ${names.join(", ")} in Cinder. The plugin loads, and what uses ${names.length > 1 ? "them" : "it"} is refused. Use a name listed in docs/writing-plugins.md.`
+            : `Cinder has no ${spec}. The plugin loads, and what uses something of it is refused.` }));
+        diagnostics = [...lacks, ...diagnose(source, loader), ...missingNotes(source, loader)];
     } catch (e) {
         const error = e.errors?.[0];
         const text = clean(error?.text);

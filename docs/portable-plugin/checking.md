@@ -34,7 +34,7 @@ The last lines say what a plugin uses that isn't there, for each desktop system.
 
 | It says | Meaning |
 |---|---|
-| It can't start here | Its code ends before it can do anything, for example because it imports a module that doesn't exist. |
+| It can't start here | Its code ends before it can do anything, for example because it needs a library that isn't among its files, or `start()` uses a part of Vencord's that Cinder doesn't have. |
 | It most likely does nothing here | It starts, but it only has patches, events that don't come, or other parts that Cinder leaves out. A toast or a message about something that is missing doesn't count. |
 | Some of what it needs isn't here | A part is missing and another isn't. It may do little or nothing. |
 | Nothing missing was found | No more than that. Whether it does what it should, only a test can tell. |
@@ -50,6 +50,7 @@ Below that are the missing parts by kind, with their names: modules, events, men
 - If startup needs `fetch`, the checker refuses the request. **Starts with less** and `offline-fetch` mean the network-dependent behavior still needs a separate test. If the plugin catches that refusal and then throws a different error, startup fails.
 - A profile can report **Starts with less** when a plugin uses a source patch or a webpack lookup returns a placeholder. For example, `findByPropsLazy("startTyping")` can return a stand-in that does nothing. Look for `webpack-placeholder` in the profile and replace the lookup with a supported hook or store.
 - Static checks flag common webpack code searches and source patches, unguarded feature calls in `start()` without matching `requires`, and settings with no visible reader. These hints alone leave the exit code at 0. For an unused setting, check whether a native component reads it.
+- `missing-part` names what the plugin imports of Vencord's and Cinder doesn't have. It loads all the same, and what uses such a part is refused (`runtime/js/cinder/standin.js`). If `start()` uses one, startup fails and the message names it. A plugin that comes with Cinder can't have any: the build fails.
 - `missing-notes` asks for the `privacy` and `security` lists. A plugin that comes with Cinder needs both. Your own runs without them, but its page then says that it doesn't tell what it does with data. See [Privacy and security notes](../writing-plugins.md#privacy-and-security-notes).
 - A pass leaves rendering, live event delivery, other callbacks, dynamically registered listeners, and behavior with different settings for separate tests. For example, DraftPrefix starts with its prefix switched off. Run `node runtime/test/run_all.mjs portable_plugin` to check the switch, menu and changed text.
 

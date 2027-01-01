@@ -131,13 +131,14 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
         if (typeof start === "function") p.start = function (...args) {
             return started = start.apply(this, args);
         };
+        let lacks = "";   // a part of Vencord's or of a web page that start() asked for
         try {
-            C.sync();
+            C.refusedIn(() => C.sync(), words => { lacks = words; });
             try { await settle(C, started); }
-            catch (e) { if (!offline.has(e)) throw e; }
+            catch (e) { lacks ||= C.refusedWords(e); if (!offline.has(e)) throw e; }
             if (p.cinderFailed || loggedError || (!p.started && C.host.usable(p))) throw new Error();
         } catch {
-            return error("start", "Check start() and the hooks it registers. Startup failed or logged an error.");
+            return error("start", "Check start() and the hooks it registers. Startup failed or logged an error." + (lacks && " " + lacks));
         } finally {
             if (typeof start === "function") p.start = start;
         }

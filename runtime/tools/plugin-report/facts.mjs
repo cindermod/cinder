@@ -55,14 +55,21 @@ export async function facts(root) {
     modules["cinder/version"] = { version: "", gitHash: "" };
     // A browser's names, and Vencord's, that Cinder has by now. (Node's own context knows WebAssembly, QuickJS doesn't.)
     const there = new Set(JSON.parse(run(`JSON.stringify(${JSON.stringify([...known.globals.split(" "), ...known.constants.split(" ")])}.filter(n => n !== "WebAssembly" && n in globalThis))`)));
+    // js/cinder/page.js: what of a page can be called and does nothing. The rest of it says that it isn't there.
+    const page = { document: JSON.parse(run('JSON.stringify(__modules["cinder/page"].documentHas)')), window: JSON.parse(run('JSON.stringify(__modules["cinder/page"].windowHas)')) };
+    for (const n of ["document", ...page.window]) there.delete(n);
     const names = text => text.split(" ").filter(n => !there.has(n));
     const sources = ["cinder.js", ...ids.map(id => id + ".js")].map(f => readFileSync(join(js, f), "utf8")).join("\n");
     const all = re => [...new Set([...sources.matchAll(re)].map(m => m[1]))].sort();
-    const own = readFileSync(join(root, "core/user_plugins.h"), "utf8").match(/^inline std::string node_module\([\s\S]*?^\}/m)?.[0] ?? "";
+    const header = readFileSync(join(root, "core/user_plugins.h"), "utf8"), own = header.match(/^inline std::string node_module\([\s\S]*?^\}/m)?.[0] ?? "";
     const node = [...own.matchAll(/first == "([\w-]+)"/g), ...(own.match(/for \(const char\* n : \{([^}]*)\}/)?.[1] ?? "").matchAll(/"(\w+)"/g)].map(m => m[1]);
     if (node.length < 20) throw new Error("plugin-report: could not read node_module() in core/user_plugins.h");
+    // What gets a stand-in, and what of one does nothing instead of refusing.
+    const folders = [...(header.match(/kVencordFolders\[\] = \{([^}]*)\}/)?.[1] ?? "").matchAll(/"(\w+)"/g)].map(m => m[1]);
+    const silent = [...(readFileSync(join(js, "cinder/standin.js"), "utf8").match(/^const QUIET = new Set\(\[([^\]]*)\]/m)?.[1] ?? "").matchAll(/"(\w+)"/g)].map(m => m[1]);
+    if (folders.length < 10 || silent.length < 4) throw new Error("plugin-report: could not read kVencordFolders or QUIET");
     return {
-        modules, node, does: known.does, answers: known.answers, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
+        modules, node, folders, silent, page, does: known.does, answers: known.answers, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
         empty: JSON.parse(run("JSON.stringify(Object.entries(__modules).flatMap(([id, m]) => Object.keys(m).filter(k => m[k] === undefined).map(k => id + '/' + k)))")),
         features: Object.fromEntries(Object.entries(table(core, "FEATURES")).map(([id, f]) => [id, f.what[0].toLowerCase() + f.what.slice(1)])),
         fields: table(core, "FIELD_FEATURES"), menus: table(core, "MENU_FEATURES"),

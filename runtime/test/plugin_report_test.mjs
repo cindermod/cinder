@@ -59,8 +59,7 @@ says("a library", `import { gif } from "made-up-gif"; import definePlugin from "
 says("... that is there", `import { gif } from "made-up-gif"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: gif() }) }] });`, ["clear"], { files: { "made-up-gif.js": "export const gif = () => 1" } });
 says("Node's modules, in native.ts", `start() {}`, ["stops", "!node fs"], { files: { "native.ts": `import { readFile } from "node:fs"; export const a = () => readFile("x");` } });
 says("a file that isn't there", `import { a } from "./b/c"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { a(); } });`, ["stops", "!file ./b/c"]);
-says("a style sheet", `import "./style.css"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", patches: [{}] });`, ["stops", "!style ./style.css", "patches +1"]);
-says("... when it would load", `import "./style.css"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", patches: [{}] });`, ["nothing", "patches +1", "style ./style.css"], { standIns: true });
+says("a style sheet stops nothing", `import "./style.css"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", patches: [{}] });`, ["nothing", "patches +1", "style ./style.css"]);
 says("types alone stop nothing", `import type { A } from "@api/Nowhere"; import { type B } from "./gone"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: (a: A, b: B) => ({ content: "hi" }) }] });`, ["clear"]);
 says("the page, as soon as it is read", `const box = document.createElement("div"); import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { box.remove(); } });`, ["stops", "!page document"]);
 says("the page, first thing in start()", `start() { this.go(); }, go() { document.title = "a"; }`, ["stops", "!page document"]);
@@ -124,15 +123,31 @@ const emptyOne = found.empty.find(e => e.startsWith("@webpack/common/")) ?? foun
 says("something of Cinder's that is empty", `${types} import { ${emptyName} } from "${emptyOne.slice(0, emptyOne.lastIndexOf("/"))}"; export default definePlugin({ name: "a", start() { ${emptyName}(); }, ${command} });`, ["stops", `!member ${emptyName}`]);
 says("a part that isn't there, in start()", `${types} import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", start() { UserStore.makeUpSomething(); }, ${command} });`, ["stops", "!member UserStore.makeUpSomething"]);
 
-// As if what is missing were there but did nothing.
-for (const [what, line, code] of [["a module", "module @api/Nowhere", `import { gone } from "@api/Nowhere";`], ["a name", "export gone", `import { gone } from "@utils/misc";`], ["another plugin", "plugin other", `import gone from "@plugins/other";`]]) {
-    says(`stand-ins: ${what}`, `${types} ${code} export default definePlugin({ name: "a", start() { gone(); }, ${command} });`, ["some", line], { standIns: true });
-    says(`stand-ins: ${what}, and a toast about it`, `${types} ${code} import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { gone(); showToast("x"); } });`, ["nothing", line], { standIns: true });
+// What is missing has a stand-in: the plugin loads, and what uses it is refused.
+for (const [what, line, code] of [["a module", "module @api/Nowhere", `import { gone } from "@api/Nowhere";`], ["a name", "export gone", `import { gone } from "@utils/misc";`], ["another plugin", "plugin other", `import gone from "@plugins/other";`],
+    ["a module, as a whole", "module @api/Nowhere", `import * as all from "@api/Nowhere"; const gone = () => all.gone();`]]) {
+    says(`stand-ins: ${what}, only on a click`, `${types} ${code} export default definePlugin({ name: "a", onMessageClick() { gone(); }, ${command} });`, ["some", line]);
+    says(`stand-ins: ${what}, in start()`, `${types} ${code} export default definePlugin({ name: "a", start() { gone(); }, ${command} });`, ["stops", "!" + line]);
+    says(`stand-ins: ${what}, in start() behind a question`, `${types} ${code} export default definePlugin({ name: "a", start() { if (x) gone(); }, ${command} });`, ["some", line]);
+    says(`stand-ins: ${what}, in start() after an await`, `${types} ${code} export default definePlugin({ name: "a", async start() { await x; gone(); }, ${command} });`, ["some", line]);
+    says(`stand-ins: ${what}, and a toast about it`, `${types} ${code} import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { gone(); showToast("x"); } });`, ["nothing", line]);
 }
-says("stand-ins: an icon is only drawn", `${types} import { EyeIcon } from "@components/Icons"; import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { showToast(<EyeIcon />); } });`, ["some", "module @components/Icons"], { standIns: true });
+says("stand-ins: called at the top of the file", `${types} import { gone } from "@utils/misc"; const a = gone("x"); export default definePlugin({ name: "a", ${command} });`, ["stops", "!export gone"]);
+says("stand-ins: made there", `${types} import { Gone } from "@utils/misc"; const a = new Gone(); export default definePlugin({ name: "a", ${command} });`, ["stops", "!export Gone"]);
+says("stand-ins: read there", `${types} import { Gone } from "@utils/misc"; const a = Gone.Types; class B extends Gone {} export default definePlugin({ name: "a", ${command} });`, ["some", "export Gone"]);
+says("stand-ins: read in start()", `${types} import { Gone } from "@utils/misc"; export default definePlugin({ name: "a", start() { this.a = Gone.size; }, ${command} });`, ["stops", "!export Gone"]);
+says("stand-ins: a listener does nothing", `${types} import { GoneStore } from "@webpack/common"; export default definePlugin({ name: "a", start() { GoneStore.addChangeListener(this.a); }, ${command} });`, ["some", "export GoneStore"]);
+says("stand-ins: an icon is only drawn", `${types} import { GoneIcon } from "@components/Icons"; import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { showToast(<GoneIcon />); } });`, ["some", "export GoneIcon"]);
+says("no stand-in: Cinder's own modules, and other people's", `${types} import { a } from "cinder/nowhere"; import { b } from "@made-up/library"; export default definePlugin({ name: "a", tags: [a, b], ${command} });`, ["stops", "!library cinder/nowhere @made-up/library"]);
+for (const [what, body] of [["a key", "document.addEventListener('keydown', this.a);"], ["a key, of the window", "window.addEventListener('keydown', this.a); addEventListener('blur', this.a);"],
+    ["a style sheet", "const s = document.createElement('style'); s.textContent = 'a{}'; document.head.appendChild(s);"], ["one by its id", "document.getElementById('a')?.remove();"], ["the window's", "window.document.addEventListener('keydown', this.a);"]])
+    says(`of a page, this ends nothing: ${what}`, `start() { ${body} }, ${command}`, ["some", /^(window|add).*keydown.*blur/.test(body) ? "page addEventListener" : "page document"]);
+for (const [what, body] of [["another element", "document.createElement('div');"], ["one that nobody can know", "document.createElement(x);"], ["the body", "document.body.classList.add('a');"], ["something in the head", "document.head.querySelector('style');"]])
+    says(`... and this does: ${what}`, `start() { ${body} }, ${command}`, ["stops", "!page document"]);
 says("window.document, with a type", `start() { (window as any).document.title = "a"; }`, ["stops", "!page document"]);
 says("a name of its own is no page", `start() { const document = { title: "" }, x = { location: 1 }; document.title = "a"; return x.location; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
-says("what Vencord's build puts in", `start() { if (IS_WEB) return; }`, ["stops", "!constant IS_WEB"]);
+says("what Vencord's build puts in", `start() { if (IS_WEB) return; }`, ["clear"]);
+says("... and Cinder doesn't have", `start() { if (IS_COMPANION_TEST) return; }`, ["stops", "!constant IS_COMPANION_TEST"]);
 
 // Ways in that are gone.
 says("only an event that doesn't come", `flux: { SPEAKING({ userId }) { showToast(userId); } }`, ["nothing", "event SPEAKING"]);
@@ -152,6 +167,8 @@ says("... and one that copies something", `
     const copy = text => copyToClipboard(text);
     export default definePlugin({ name: "a", patches: [{}], contextMenus: { "user-context": (children, { user }) => { children.push(<Menu.MenuItem id="a" label="A" action={() => copy(user.id)} />); } } });`, ["some", "patches +1"]);
 says("something looked for in the web client", `import definePlugin from "@utils/types"; import { findByPropsLazy } from "@webpack"; const Actions = findByPropsLazy("makeUpSomething"); export default definePlugin({ name: "a", onMessageClick() { Actions.makeUpSomething(); } });`, ["nothing", "finder makeUpSomething"]);
+says("... which ends its start", `import definePlugin from "@utils/types"; import { findByPropsLazy } from "@webpack"; const Actions = findByPropsLazy("makeUpSomething"); export default definePlugin({ name: "a", start() { Actions.makeUpSomething(); }, onMessageClick() { } });`, ["stops", "!finder makeUpSomething"]);
+says("a getter that only says what will be needed ends nothing", `import definePlugin from "@utils/types"; import { getUserSettingLazy } from "@api/Gone"; const Status = getUserSettingLazy("a", "b"); export default definePlugin({ name: "a", onMessageClick() { Status.getSetting(); } });`, ["nothing", "module @api/Gone"]);
 says("... that Cinder has", `import definePlugin from "@utils/types"; import { findStoreLazy } from "@webpack"; const Users = findStoreLazy("UserStore"); export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: Users.getCurrentUser().id }) }] });`, ["clear"]);
 says("a part that Cinder's store doesn't have", `import definePlugin from "@utils/types"; import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: UserStore.makeUpSomething() }) }] });`, ["nothing", "member UserStore.makeUpSomething"]);
 says("... when it is only asked sometimes", `import definePlugin from "@utils/types"; import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: args => ({ content: args.length ? UserStore.makeUpSomething() : "" }) }] });`, ["some", "member UserStore.makeUpSomething"]);
@@ -160,7 +177,7 @@ says("a field that Cinder doesn't use", `toolboxActions: { "Do it": () => {} }`,
 says("code that it loads", `start() { fetch("https://example.com/a.js").then(r => r.text()).then(eval); }`, ["some", "code"]);
 says("no plugin at all", `export const a = 1; // definePlugin`, ["unread", "none"]);
 says("a file that couldn't be read", null, ["unread"]);
-says("... another one of it, and still a reason", `import { a } from "./b"; import c from "@api/Nowhere"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { a(c); } });`, ["stops", "!module @api/Nowhere"], { files: { "b.js": null } });
+says("... another one of it, and still a reason", `import { a } from "./b"; import c from "@api/Nowhere"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { c(a); } });`, ["stops", "!module @api/Nowhere"], { files: { "b.js": null } });
 says("... and no other reason", `import { a } from "./b"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { a(); }, ${command} });`, ["unread"], { files: { "b.js": null } });
 says("fields that come from somewhere", `...other, patches: [{}]`, ["some", "patches +1"]);
 says("text, comments and patterns that look like code", "/* document.title */ start() { const a = `document ${`IS_WEB`} location`, b = /document\\.title`'/, c = \"document.cookie\"; return [a, b, c]; }, commands: [{ name: \"a\", execute: () => ({ content: \"hi\" }) }] // IS_WEB", ["clear"]);
