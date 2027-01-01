@@ -17,6 +17,20 @@ Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it
 works inside: [themes-research.md](themes-research.md).
 
+## An example with everything
+
+`python runtime/tools/example-theme.py FOLDER` makes the theme **Embers**, as a folder and as `Embers.ctheme`. Everything in it is
+drawn or calculated by that program, so you can take any part of it as a start for your own theme. Its `theme.json` has this, in
+the order of the sections below:
+
+| In `theme.json` | What it shows |
+| --- | --- |
+| `pages` | `login` has a gradient, `settings` a colour and `friends` a picture with `fit`, `focus` and `dim` |
+| `base`, `colors` | six colours for Discord's dark themes. Only two of the five large backgrounds are in it: Cinder fills in the others |
+| `icons` | the Home button, the taskbar, the badge and all six pictures for the tray |
+| `sounds` | all ten sounds |
+| `boost` | a character, what flies around it, and the boost row |
+
 ## A page's own background
 
 `pages` in a theme.json (or a plain .json theme) gives one page a background of its own. It goes before the shared colours and
