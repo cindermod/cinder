@@ -7026,6 +7026,8 @@ def _gif_paste(img):
         fwd = [j for j in uses if ins[j].mnemonic == "mov" and ins[j].op_str.startswith("r9d, ")
                and ins[j].op_str.split(", ")[1] in fam and ins[j + 1].mnemonic == "call"
                and ins[j + 1].op_str.startswith("qword ptr [rip")]
+        if len(fwd) == 1:
+            uses = [j for j in uses if j <= fwd[0] or j not in _dead_run(ins, fwd[0] + 1, tests[0], fam)]
         if len(uses) != len(fwd) or len(fwd) > 1:
             other = next((ins[j] for j in uses if j not in fwd), ins[fwd[-1]] if fwd else None)
             raise Refused(f"gif paste handler: the insert flag is used before its test at {other.address:#x}")
@@ -7046,6 +7048,23 @@ def _gif_paste(img):
         raise Refused(f"gif paste: unexpected code ({ex!r})")
     cache["handler"] = handler
     return handler
+
+
+def _dead_run(ins, k, test, fam):
+    """The indexes from where the code after k first writes the whole register `fam` anew up to the `jmp` that leaves for after
+    `test`, when nothing between jumps elsewhere: there the register is something else, and the test never sees it
+    (canary 2.0.102318 copies the picker's state through rsi once the callback has the flag). Else none."""
+    wide = {r for r in fam if r.startswith("r") and not r.endswith(("b", "w", "d"))}
+    start = next((j for j in range(k, test) if fam & set(re.findall(r"\b\w+\b", ins[j].op_str))), None)
+    if start is None or ins[start].mnemonic not in ("mov", "lea"):
+        return range(0)
+    dst, _, src = ins[start].op_str.partition(", ")
+    if dst not in wide or fam & set(re.findall(r"\b\w+\b", src)):
+        return range(0)
+    end = next((j for j in range(start, test) if ins[j].mnemonic.startswith("j") or ins[j].mnemonic in ("ret", "ud2")), None)
+    if end is None or ins[end].mnemonic != "jmp" or not ins[end].op_str.startswith("0x") or int(ins[end].op_str, 16) <= ins[test].address:
+        return range(0)
+    return range(start, end)
 
 
 def _reg_family(reg):

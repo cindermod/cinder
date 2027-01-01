@@ -450,6 +450,8 @@ names and files that finders go by are gone.
 - **Attachment links.** The click checks the link through a small function of its own.
 - **Emoji autocomplete.** The search takes 13 arguments and has a second caller, so `emoji_search` is absent. `emoji_query` takes the same
   eight arguments and has the same three callers.
+- **GIF picker.** The handler uses the insert flag's register for something else after the callback has the flag, on a path that never
+  gets to the flag's test.
 - **Reply preview.** It is there twice, once for the timeline view and once behind `prepare.rs`. `reply_quote` is absent: one hook can't cover both.
 
 ## Discord's own updates
