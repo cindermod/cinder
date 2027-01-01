@@ -112,8 +112,10 @@ int main() {
     g_name_fn[0x34] = 0x4c;
     CHECK(message_header_install() && draw(none) && g_js_calls == 0);
     g_name_fn[0x34] = 0x4d;
-    g_build = "phoenix-2.0.102335";                     // compared, and argument 4 is no colour there
-    CHECK(message_header_install() && draw(none) && g_js_calls == 0);
+    for (const char* b : {"phoenix-2.0.102335", "phoenix-2.0.102344"}) {   // compared, and argument 4 is no colour there
+        g_build = b;
+        CHECK(message_header_install() && draw(none) && g_js_calls == 0);
+    }
     g_build = "phoenix-2.0.102170";                     // compared as well
     CHECK(message_header_install() && !draw(none) && g_js_calls == 1);
     g_js_calls = 0;
