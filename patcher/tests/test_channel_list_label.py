@@ -56,9 +56,9 @@ def test_found_by_both_callers(monkeypatch):
 def test_no_category_key(monkeypatch):
     """2.0.102307: the voice row's call alone counts, and only when nothing else has such a call."""
     assert P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, voice=[CHANNEL])) == LABEL
-    for kw in ({}, {"voice": [OTHER]}, {"voice": [CHANNEL], "others": [row(7, OTHER)]}):
+    for voice, others in (([], []), ([OTHER], []), ([CHANNEL], [row(7, OTHER)])):
         with pytest.raises(P.Refused, match="0 functions"):
-            P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, **kw))
+            P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), None, others, voice=voice))
     # with the key, the voice row alone is not enough
     with pytest.raises(P.Refused, match="0 functions"):
         P.sym_channel_list_label(make(monkeypatch, row(7, LABEL), row(8, OTHER), voice=[CHANNEL]))
