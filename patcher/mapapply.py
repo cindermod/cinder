@@ -402,11 +402,11 @@ def not_looked_for(m):
     map never did, sorted; the map is stale when there are any. A map says what became of every
     symbol its finders knew: found (symbols) or not in this build (missing, or not_in_this_build with
     the reason). One in none of them wasn't known yet. crash_reports_gate_branch_2 and up don't count
-    (a build has as many as it has). Of fields a map says only which it has, and a scan whose finder for
-    one fails makes no map. So one of LATER_FIELDS that isn't there wasn't looked for."""
+    (a build has as many as it has). The same goes for the fields in LATER_FIELDS: one that was looked for
+    and not found is in not_in_this_build."""
     import cinder_symbols                # plain data
     known = set(m.get("symbols") or {}) | set(m.get("missing") or ()) | not_needed(m)
-    letter = FINDERS.get((m.get("discord") or {}).get("platform"))
+    letter = FINDERS.get((m.get("discord") or {}).get("platform") or "", "")
     lacks = [n for n in (cinder_symbols.declared(letter) if letter else ())
              if n not in known and not n.startswith("crash_reports_gate_branch_")]
     has, fields = m.get("symbols") or {}, m.get("fields") or {}
@@ -620,7 +620,7 @@ def candidates(expect, dirs=(), env=None):
     if kind == "map":
         out.append(where)
     elif kind == "path":
-        if os.path.isdir(where):
+        if where and os.path.isdir(where):
             folders.append(where)
         else:
             out.append(where)
