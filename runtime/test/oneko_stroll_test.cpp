@@ -83,6 +83,21 @@ int main() {
         w.cat.mouse(100, 100);
         check(until([&] { return near(w.now(), 100, 100) && sits(w.now()); }), "the mouse wakes it");
 
+        int on_time = 0;
+        for (int i = 0; i < 5; i++) {
+            const double x = i % 2 ? 690 : 400;
+            w.cat.mouse(x, 490);
+            check(until([&] { return near(w.now(), x, 490) && sits(w.now()); }), "it runs there");
+            std::this_thread::sleep_for(150ms + i * 60ms);   // into its rest
+            const auto moved = std::chrono::steady_clock::now();
+            w.cat.mouse(x + 3, 490);
+            until([&] { return w.now().picture == oneko::Picture{2, 0}; });
+            const auto after = std::chrono::steady_clock::now() - moved;
+            check(after >= 590ms, "not before the minute is over");
+            on_time += after < 750ms;
+        }
+        check(on_time >= 4, "asleep a minute after the mouse last moved, whenever in its rest that was");
+
         w.hidden = true;
         const int shown = w.asked();
         w.cat.mouse(900, 700);

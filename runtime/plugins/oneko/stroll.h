@@ -46,7 +46,7 @@ public:
         if (x < 0 || y < 0 || x >= width_ || y >= height_ || (x == mouse_x_ && y == mouse_y_)) return;
         mouse_x_ = x;
         mouse_y_ = y;
-        moved_ = true;
+        moved_ = Clock::now();
         if (resting_ && far()) cv_.notify_one();
     }
     void stop() {
@@ -61,7 +61,7 @@ public:
         cv_.wait(lk, [&] { return stopped_ || width_ > 0; });
         Clock::time_point at = Clock::now();
         while (!stopped_) {
-            const int steps = asleep_ ? kForever : ahead();
+            const int steps = asleep_ ? kForever : std::min(ahead(), awake());
             resting_ = steps > 1;
             const auto woken = [&] { return stopped_ || (resting_ && far()); };
             if (steps == kForever) cv_.wait(lk, woken);
@@ -77,7 +77,6 @@ public:
                 if (at + tick_ < now) at = now;   // the machine slept, or was busy
             }
             asleep_ = false;
-            quiet_ = std::exchange(moved_, false) ? 0 : quiet_ + steps;
             cat_.mouse_x = mouse_x_;
             cat_.mouse_y = mouse_y_;
             bool tricks = true;
@@ -87,7 +86,7 @@ public:
                 lk.lock();
             }
             step(rng_, cat_, tricks);
-            if (quiet_ >= kQuiet && !far()) asleep_ = true;
+            if (!far() && now - moved_ >= kQuiet * tick_) asleep_ = true;
             if (same(look(), shown_)) continue;
             owed_ = true;
             lk.unlock();
@@ -117,6 +116,11 @@ private:
     void step(std::minstd_rand& rng, Cat& cat, bool tricks) const {
         cat.step(width_, height_, [&](int n) { const int r = (int)(rng() % (unsigned)n); return !tricks && n == 200 ? 1 : r; });
     }
+    // How many steps are left until it sleeps because the mouse is still.
+    int awake() const {
+        const auto quiet = (Clock::now() - moved_) / tick_;
+        return quiet < kQuiet ? kQuiet - (int)quiet : 1;
+    }
     // How many steps from now the cat looks different, if the mouse stays where it is.
     int ahead() const {
         if (far()) return 1;
@@ -139,8 +143,8 @@ private:
     Cat cat_;
     Seen shown_{-1, -1, {}};
     double width_ = 0, height_ = 0, mouse_x_ = 0, mouse_y_ = 0;
-    int quiet_ = 0;
-    bool stopped_ = false, owed_ = false, resting_ = false, moved_ = false, asleep_ = false;
+    Clock::time_point moved_ = Clock::now();   // when the mouse last did
+    bool stopped_ = false, owed_ = false, resting_ = false, asleep_ = false;
 };
 
 }  // namespace oneko
