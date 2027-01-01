@@ -66,6 +66,18 @@ int main() {
     const std::string svg = "<svg>one</svg>", other = "<svg>two</svg>";
     asset_overrides_install();
 
+    // Too early to know Cinder's folder: a file where Discord was started is none of ours, and the log says so.
+    {
+        const fs::path known = std::exchange(g_root, fs::path()), was = fs::current_path();
+        fs::create_directories(known), fs::current_path(known);
+        put(known / "login-picture.bin", "somebody's");
+        start();
+        login_first_load();
+        CHECK(asks() == "Discord's" && g_log.find("Cinder's folder isn't known yet") != std::string::npos);
+        fs::remove("login-picture.bin"), fs::current_path(was);
+        g_root = known;
+    }
+
     // None: nothing happens, and nothing is said.
     start();
     login_first_load();

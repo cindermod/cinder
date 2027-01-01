@@ -103,6 +103,7 @@ const char* read_kept(const fs::path& path, std::string& mark, std::string& svg)
 
 void login_first_load() {
     if (!asset_overrides_active() || cinder_safe_start()) return;
+    if (folder().empty()) { vp_log("themes: the login picture of the last start isn't used: Cinder's folder isn't known yet"); return; }
     std::error_code ec;
     const fs::path path = kept();
     if (fs::symlink_status(path, ec).type() == fs::file_type::not_found) return;
