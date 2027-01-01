@@ -66,6 +66,34 @@ int main() {
     closed = 2;
     check("the one drawn last is closed: one try", go(nullptr, last.b) == kPaneGone && tried == "2");
 
+    {
+        const float left[4] = {500, 667, 190, 32}, right[4] = {1030, 667, 190, 32}, head[4] = {500, 89, 200, 32};
+        ChatAreas a;
+        const auto press = [&](float x, float y) {
+            a.header(head, 1);
+            a.row((const float[4]){375, 300, 426, 60}, true, x, y, 1);
+            a.row((const float[4]){801, 300, 464, 60}, true, x, y, 1);
+            return std::array<int, 2>{a.press(left, x, y), a.press(right, x, y)};
+        };
+        const std::array<int, 2> first{ChatAreas::kIn, ChatAreas::kNo}, second{ChatAreas::kNo, ChatAreas::kIn}, none{};
+        check("the edge between two chats that touch", press(800.5f, 690) == first && press(801, 690) == second);
+        check("the outer edges", press(375, 690) == first && press(374, 690) == none && press(1264, 690) == second && press(1265, 690) == none);
+        check("from the header down", press(400, 80) == first && press(400, 60) == none && press(900, 200) == second);
+        a.header(head, 5);
+        a.row((const float[4]){375, 300, 426, 60}, false, 400, 320, 5);   // a menu is over the message, and takes the press
+        a.header(head, 9);
+        a.row((const float[4]){375, 300, 426, 60}, true, 400, 320, 9);
+        check("a press that a menu took says nothing about the next", a.press(left, 400, 320) == ChatAreas::kIn);
+        ChatAreas wide;   // the thread was closed, and the channel is as wide as both
+        wide.row((const float[4]){801, 300, 464, 60}, true, 0, 0, 1);
+        wide.press(left, 0, 0);
+        wide.row((const float[4]){375, 300, 890, 60}, true, 900, 690, 2);
+        check("a closed chat's place is the other's", wide.press((const float[4]){1030, 667, 190, 32}, 900, 690) == ChatAreas::kIn && wide.spans[1].right == 0);
+        ChatAreas no;
+        no.start(1);
+        check("no rows and no header: only a press beside the boxes, and not certain", no.press(left, 460, 690) == ChatAreas::kUnsure && no.press(left, 460, 300) == ChatAreas::kNo);
+    }
+
     check("message ids", plausible_snowflake(200000000000000001ull) && plausible_snowflake(175928847299117063ull));
     check("no ids: small numbers, pointers, all ones", !plausible_snowflake(0) && !plausible_snowflake(48) &&
           !plausible_snowflake(0x7f1234567890ull) && !plausible_snowflake(~0ull));

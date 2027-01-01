@@ -25,7 +25,8 @@ struct ChatPanes {
     uint64_t asked = 0, wait = kGoneMs;   // when a redraw was asked for, 0: not now. The next time it waits longer
 
     // report: another pane or channel is in use now, or `moved`. ask: a redraw has to show whether the one in use is there
-    struct Draw { int slot; bool in_use, report, ask; };
+    // typed: in the box of the one in use
+    struct Draw { int slot; bool in_use, report, ask, typed = false; };
 
     // The pane `key` is drawn with `channel` open. text: what its message box has, nullptr when that isn't known.
     Draw draw(const void* key, uint64_t channel, const std::string* text, uint64_t now) {
@@ -48,7 +49,7 @@ struct ChatPanes {
             const bool again = moved || (typed && pointed);
             if (typed) pointed = false;
             moved = false;
-            return {at, true, again, false};
+            return {at, true, again, false, typed};
         }
         p.alone++;
         if (fresh || typed || back || used < 0) { take(at); return {at, true, true, false}; }
@@ -78,6 +79,12 @@ struct ChatPanes {
         if (slot != used) take(slot);
         pointed = !click;
         return true;
+    }
+    // Whether more than one is open, as far as one can tell.
+    bool several() const {
+        int n = 0;
+        for (const Pane& p : panes) n += p.key && !p.gone;
+        return n > 1;
     }
     // Where a pane with this channel is, -1 for none.
     int find(uint64_t channel) const {
