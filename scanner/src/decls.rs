@@ -174,6 +174,8 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("menu_profile_actions_build", 14, false),
     ("menu_search_result_build", 14, false),
     ("context_menu_open", 14, false),
+    ("msg_image_link_hide", 15, false),
+    ("msg_image_link_reply", 15, false),
     ("voice_sound_play", 15, false),
     ("voice_sound_loop", 15, false),
     ("masked_link_paste", 15, false),

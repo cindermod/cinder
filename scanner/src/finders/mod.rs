@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod footer;
 pub mod gate;
 pub mod gateway;
+pub mod imagelink;
 pub mod links;
 pub mod masked;
 pub mod menus;
@@ -207,6 +208,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("masked_link_download_warning", "trust", trust::symbol),
     ("masked_link_download_ret", "trust", trust::symbol),
     ("masked_link_download_attachment_ret", "trust", trust::symbol),
+    ("msg_image_link_hide", "imagelink", imagelink::symbol),
+    ("msg_image_link_reply", "imagelink", imagelink::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -612,11 +615,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_161() {
+    fn symbols_are_unique_and_163() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 161);
+        assert_eq!(n.len(), 163);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 161);
+        assert_eq!(n.len(), 163);
     }
 }

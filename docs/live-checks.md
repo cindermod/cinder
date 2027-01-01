@@ -259,6 +259,12 @@ Answer "Go Back" in every dialog, so that nothing is saved.
 4. Keep a server selected and check a header from a different server or DM, then reverse the selection.
    Each header should keep the pronouns for its own conversation.
 
+## ImageLink on Linux
+
+Needs a message that is only a link to a picture.
+1. Plugin off: only the picture shows, also after switching channels and back.
+2. Plugin on: the link shows above the picture. A reply to that message quotes the link.
+
 ## ViewIcons
 Clicking avatars and banners is not ported; these are menu items. "View Avatar" with the default settings and the server menu's
 items passed on Windows (2.0.102170).

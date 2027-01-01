@@ -628,6 +628,14 @@
     "masked_link_download_attachment_ret": {
       "rva": 389592118,
       "head": "48837c2408ff741241bf01000000488d"
+    },
+    "msg_image_link_hide": {
+      "rva": 425926560,
+      "head": "415653504883f9010f85810000004883"
+    },
+    "msg_image_link_reply": {
+      "rva": 425926848,
+      "head": "415741564154534881ecc80000004989"
     }
   },
   "fields": {

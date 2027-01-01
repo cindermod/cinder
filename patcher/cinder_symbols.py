@@ -366,8 +366,8 @@ GROUPS = [
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_r9", "w", ""),              # 2.0.102307: in its place, with its spec in r9 instead of rdx
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
-        ("msg_image_link_hide", "w", ""),              # imageLink
-        ("msg_image_link_reply", "w", ""),             # imageLink
+        ("msg_image_link_hide", "wl", ""),             # imageLink
+        ("msg_image_link_reply", "wl", ""),            # imageLink
         ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
         ("sound_play", "w", ""),                       # notificationVolume
         ("sound_send", "w", ""),
@@ -486,6 +486,8 @@ LINUX_RUST_ONLY = (
     "masked_link_download_warning",
     "masked_link_download_ret",
     "masked_link_download_attachment_ret",
+    "msg_image_link_hide",
+    "msg_image_link_reply",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).

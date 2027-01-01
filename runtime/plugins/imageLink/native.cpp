@@ -16,6 +16,8 @@
 //   and embeds itself. When true, the quote shows its stand-in instead of the link. One of its two
 //   callers is also reached from a surface not identified yet (0xe83a070 on 2.0.101989), which the
 //   hook changes the same way.
+// Linux has the same two (0x1963ba60 and 0x1963bb80 on 2.0.102204; scanner/src/finders/imagelink.rs),
+// and stores the same None for the text.
 // The patcher (phxpatch.sym_msg_image_link_hide / sym_msg_image_link_reply) finds both by shape;
 // each is optional, and a build without one keeps Phoenix's behaviour there. While the plugin is
 // on, the link is drawn as any other text in the message, in replies to it and in message requests.
@@ -31,7 +33,6 @@
 
 namespace {
 
-#ifdef _WIN32
 using hide_t = bool(__fastcall*)(void*, uintptr_t, void*, uintptr_t, uintptr_t, uintptr_t);
 using reply_t = bool(__fastcall*)(void*);
 hide_t g_orig = nullptr;
@@ -39,7 +40,7 @@ reply_t g_orig_reply = nullptr;
 
 bool __fastcall hide_hook(void* content, uintptr_t content_len, void* embeds, uintptr_t embeds_len, uintptr_t a5,
                           uintptr_t a6) {
-    // Phoenix's own first test (`cmp r9, 1; jne -> false`), ahead of the settings lookup.
+    // Phoenix's own first test (`cmp embeds_len, 1; jne -> false`), ahead of the settings lookup.
     if (embeds_len != 1) return false;
     if (cinder_plugin_enabled("ImageLink", false)) return false;
     return g_orig(content, content_len, embeds, embeds_len, a5, a6);
@@ -50,23 +51,20 @@ bool __fastcall reply_hook(void* message) {
     return g_orig_reply(message);
 }
 
-void hook(uint8_t* exe, const char* sym, const char* what, void* detour, void** orig) {
-    uint8_t* fn = cinder_symbol_opt(sym);
+void hook(uint8_t* exe, uint8_t* fn, const char* name, const char* what, void* detour, void** orig) {
     if (!fn) { vp_log("ImageLink: %s is not found on this build", what); return; }
     MH_STATUS st = MH_CreateHook(fn, detour, orig);
-    if (st == MH_OK) st = cinder_enable_hook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn, name);
     vp_log("ImageLink: %s hook @ +%#llx: %s", what, (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
-    hook(exe, "msg_image_link_hide", "the image link check", (void*)&hide_hook, (void**)&g_orig);
-    hook(exe, "msg_image_link_reply", "the reply quote's image link check", (void*)&reply_hook, (void**)&g_orig_reply);
+    hook(exe, cinder_symbol_opt("msg_image_link_hide"), "msg_image_link_hide", "the image link check", (void*)&hide_hook, (void**)&g_orig);
+    hook(exe, cinder_symbol_opt("msg_image_link_reply"), "msg_image_link_reply", "the reply quote's image link check", (void*)&reply_hook,
+         (void**)&g_orig_reply);
 }
-#else
-void start() { cinder_feature_none(); vp_log("ImageLink: Windows only for now, off on this platform"); }
-#endif
 
 }  // namespace
 
