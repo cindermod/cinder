@@ -621,7 +621,7 @@ def test_help_is_for_people_who_installed_cinder(h):
     assert [command for command, _ in lines] == [
         "cinder", "cinder --status", "cinder --version", "cinder --doctor", "cinder --doctor --share", "cinder --safe", "cinder --stock", "cinder --retry",
         "cinder --phoenix FOLDER", "cinder --update", "cinder --update-now", "cinder --updates MODE", "cinder --links on",
-        "cinder --uninstall", "cinder --uninstall --purge"]
+        "cinder --app-access off", "cinder --uninstall", "cinder --uninstall --purge"]
     assert ("cinder --update", "install the newest Cinder (in a source checkout: pull and rebuild)") in lines
     assert all(len(line) <= 100 for line in users.splitlines()) and "LD_PRELOAD" not in r.stdout
     # the options that nobody types are named nowhere, and every other one once

@@ -119,6 +119,12 @@ int wmain() {
     refresh();
     const std::wstring ready = cinder_row();
     check("Cinder is ready: it can be started", state_note() + (enabled(kLaunch) ? L"on" : L"off"), L"on");
+    put(L"Cinder\\launcher.json", "{\"paused\": \"2.0.8\"}");
+    refresh();
+    check("paused for another Discord: that counts for nothing now", state_note(), L"");
+    put(L"Cinder\\launcher.json", "{\"paused\": \"2.0.9\"}");
+    refresh();
+    check("paused for this one: it says so", state_note(), L"Cinder is paused for Discord 2.0.9, so Discord opens without it until an update supports that version. ");
     put(L"Cinder\\app\\install-unfinished");
     refresh();
     check("setup isn't finished: nothing to start", enabled(kLaunch) ? L"on" : L"off", L"off");

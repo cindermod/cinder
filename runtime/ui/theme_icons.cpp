@@ -2,7 +2,8 @@
 //
 // Everything here is Windows' own, so it needs no function of Discord's from the map:
 //   taskbar  WM_SETICON on Discord's windows (gpui's "Zed::Window"), the ones that are there and, by a window event of this
-//            process, each new one. The icons a window had are given back when the theme goes off.
+//            process, each new one. The icons a window had are given back when the theme goes off; for a window that had
+//            none of its own, its class's: with none at all the taskbar keeps showing the theme's.
 //   badge    ITaskbarList3::SetOverlayIcon, through NoSystemBadge's hook.
 //   tray     Shell_NotifyIconW. Discord's NIM_ADD or NIM_MODIFY goes on with the theme's icon in it. Which state it stands
 //            for (unread, muted, ...) says the loader of the tray's pictures, through NoSystemBadge's hook there; where a
@@ -21,6 +22,7 @@
 #include <atomic>
 #include <cstring>
 #include <map>
+#include <set>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -94,7 +96,7 @@ std::atomic<uint32_t> g_gen{0};             // grows with every change of g_medi
 DWORD g_thread = 0;
 struct Badge { Icon own; std::wstring text; bool hidden = false; };
 std::map<HWND, Badge> g_badges;             // Discord's own, by window
-struct Tray { HWND hwnd = nullptr; UINT id = 0; bool by_guid = false; GUID guid{}; Icon own; bool known = false; };
+struct Tray { HWND hwnd = nullptr; UINT id = 0; bool by_guid = false; GUID guid{}; Icon own; bool known = false, shown = false; };
 Tray g_tray;
 std::atomic<bool> g_tray_ok{false};         // both hooks for the tray could be made
 int g_state = -1;
@@ -133,7 +135,7 @@ BOOL WINAPI notify_hook(DWORD message, PNOTIFYICONDATAW d) {
     if (!d || d->cbSize < kLeast || d->cbSize > sizeof(NOTIFYICONDATAW) || ours(d->hWnd)) return g_notify_orig(message, d);
     if (message == NIM_DELETE) {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (same_tray(d)) g_tray = Tray{};
+        if (same_tray(d)) g_tray.shown = false;   // still known: after a restart of Explorer it comes back with no picture loaded
     }
     if ((message != NIM_ADD && message != NIM_MODIFY) || !(d->uFlags & NIF_ICON) || !d->hIcon) return g_notify_orig(message, d);
     Pic pic;
@@ -142,7 +144,7 @@ BOOL WINAPI notify_hook(DWORD message, PNOTIFYICONDATAW d) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_loaded || same_tray(d)) {     // (not somebody else's icon in this process)
             g_loaded = false;
-            g_tray.hwnd = d->hWnd, g_tray.id = d->uID, g_tray.known = true;
+            g_tray.hwnd = d->hWnd, g_tray.id = d->uID, g_tray.known = g_tray.shown = true;
             g_tray.by_guid = (d->uFlags & NIF_GUID) && d->cbSize >= offsetof(NOTIFYICONDATAW, guidItem) + sizeof(GUID);
             if (g_tray.by_guid) g_tray.guid = d->guidItem;
             g_tray.own = Icon(CopyIcon(d->hIcon));
@@ -167,7 +169,7 @@ void apply_tray() {
     Pic pic;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_tray.known || !g_notify_orig) return;
+        if (!g_tray.shown || !g_notify_orig) return;
         d.hWnd = g_tray.hwnd, d.uID = g_tray.id, d.uFlags = NIF_ICON;
         if (g_tray.by_guid) d.uFlags |= NIF_GUID, d.guidItem = g_tray.guid;
         own = Icon(CopyIcon(g_tray.own.h));
@@ -203,8 +205,10 @@ void apply_badges(ITaskbarList3* tb) {
 
 // ------------------------------------------------------------------ the windows (all on the icons' thread)
 
-struct Window { HICON before[2] = {}; Icon set[2]; bool on = false; };     // ICON_SMALL, ICON_BIG
+struct Window { HICON before[2] = {}; Icon set[2]; };     // ICON_SMALL, ICON_BIG
 std::map<HWND, Window> g_windows;
+std::set<HWND> g_late;                      // didn't answer in time, as a new window while Discord starts: asked again
+UINT_PTR g_late_timer = 0;
 
 bool discord_window(HWND h) {
     DWORD pid = 0;
@@ -219,31 +223,55 @@ bool send(HWND h, UINT m, WPARAM w, LPARAM l, HICON* answer) {
     return true;
 }
 
-void apply_window(HWND h, const Pic& pic) {
+// The icon that stands for a window's own where it has none
+HICON class_icon(HWND h, int big) {
+    const HICON own = (HICON)GetClassLongPtrW(h, big ? GCLP_HICON : GCLP_HICONSM);
+    return own ? own : (HICON)GetClassLongPtrW(h, big ? GCLP_HICONSM : GCLP_HICON);
+}
+
+// False if the window didn't answer: then it has to be asked again.
+bool apply_window(HWND h, const Pic& pic) {
     auto it = g_windows.find(h);
-    if (!pic && it == g_windows.end()) return;
+    if (!pic && it == g_windows.end()) return true;
+    HICON answer = nullptr;
+    if (!send(h, WM_NULL, 0, 0, &answer)) return !IsWindow(h);
+    bool done = true;
     Window& w = it == g_windows.end() ? g_windows[h] : it->second;
     for (int i = 0; i < 2; i++) {           // ICON_SMALL is 0, ICON_BIG is 1
         HICON now = nullptr;
         if (pic) {
             Icon icon = make_icon(*pic, GetSystemMetrics(i ? SM_CXICON : SM_CXSMICON));
-            if (!icon.h || !send(h, WM_SETICON, i, (LPARAM)icon.h, &now)) continue;
-            if (!w.on || now != w.set[i].h) w.before[i] = now;      // Discord's own, also one that it set meanwhile
+            if (!icon.h) continue;
+            if (!send(h, WM_SETICON, i, (LPARAM)icon.h, &now)) { done = false; continue; }
+            if (now != w.set[i].h) w.before[i] = now;      // Discord's own, also one that it set meanwhile
             w.set[i] = std::move(icon);     // (the one before goes with `icon`, when the window no longer has it)
-        } else if (w.set[i].h && send(h, WM_GETICON, i, 0, &now) && now == w.set[i].h) {
-            send(h, WM_SETICON, i, (LPARAM)w.before[i], &now);
+        } else if (w.set[i].h) {
+            if (!send(h, WM_GETICON, i, 0, &now)) done = false;
+            else if (now == w.set[i].h && !send(h, WM_SETICON, i, (LPARAM)(w.before[i] ? w.before[i] : class_icon(h, i)), &now)) done = false;
         }
     }
-    w.on = pic != nullptr;
-    if (!pic) g_windows.erase(h);
+    if (!pic && done) g_windows.erase(h);
+    return done || !IsWindow(h);
 }
 
 Pic taskbar_pic() { std::lock_guard<std::mutex> lk(g_mu); return pick(theme_assets::TASKBAR); }
 
+void CALLBACK late_windows(HWND, UINT, UINT_PTR, DWORD);
+void apply_or_later(HWND h, const Pic& pic) {
+    if (apply_window(h, pic)) g_late.erase(h);
+    else g_late.insert(h);
+    if (!g_late.empty() && !g_late_timer) g_late_timer = SetTimer(nullptr, 0, 500, &late_windows);
+}
+void CALLBACK late_windows(HWND, UINT, UINT_PTR, DWORD) {
+    const Pic pic = taskbar_pic();
+    for (HWND h : std::vector<HWND>(g_late.begin(), g_late.end())) apply_or_later(h, pic);
+    if (g_late.empty() && g_late_timer) { KillTimer(nullptr, g_late_timer); g_late_timer = 0; }
+}
+
 void CALLBACK window_event(HWINEVENTHOOK, DWORD event, HWND h, LONG object, LONG child, DWORD, DWORD) {
     if (object != OBJID_WINDOW || child != CHILDID_SELF || !h) return;
-    if (event == EVENT_OBJECT_DESTROY) { g_windows.erase(h); return; }
-    if (!g_windows.count(h) && discord_window(h)) if (const Pic pic = taskbar_pic()) apply_window(h, pic);
+    if (event == EVENT_OBJECT_DESTROY) { g_windows.erase(h); g_late.erase(h); return; }
+    if (!g_windows.count(h) && discord_window(h)) if (const Pic pic = taskbar_pic()) apply_or_later(h, pic);
 }
 
 DWORD WINAPI icons_thread(void* ready) {
@@ -261,7 +289,7 @@ DWORD WINAPI icons_thread(void* ready) {
         const Pic pic = taskbar_pic();
         std::vector<HWND> all;
         EnumWindows([](HWND h, LPARAM to) -> BOOL { if (discord_window(h)) ((std::vector<HWND>*)to)->push_back(h); return TRUE; }, (LPARAM)&all);
-        for (HWND h : all) apply_window(h, pic);
+        for (HWND h : all) apply_or_later(h, pic);
         apply_tray();
         if (tb) apply_badges(tb);
         vp_log("themes: icons: %s, %zu window%s", pic ? "taskbar from a theme" : "taskbar Discord's own", all.size(), all.size() == 1 ? "" : "s");

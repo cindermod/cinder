@@ -829,9 +829,18 @@ Phoenix shows "No Access" to accounts Discord has not let in.
     `--app-access` makes such a build fail.
   - A signed patch map is made without this patch and is used all the same: the patcher looks for this one
     patch in Discord's program itself, which takes seconds (see [patch-maps.md](patch-maps.md)).
-- Linux and macOS: Cinder has no gate code. install.sh says so in plain words before anything is
+- Linux: the same answer, changed in memory (`runtime/core/app_access.h`, `app_access_open` in `runtime/core/vpcore.cpp`).
+  The runtime writes the 3 bytes before Discord's `main()` runs, so Discord's file on disk stays as it is.
+  - `cinder-scan` finds the place the same way (`scanner/src/finders/gate.rs`, symbol `app_access_answer`), and refuses
+    anything that doesn't fit exactly. The map is made without it then, and Discord's page stays.
+  - The choice is `app_access` in `launcher.json`, as on Windows: on unless the user said no. `cinder --app-access off` leaves
+    Discord's page as it is, `on` opens it, both from Discord's next start on.
+  - `cinder --status` says whether it is open, and the runtime's log says why when it isn't. When `launcher.json` can't be read,
+    it may have said no: Discord's page stays.
+  - install.sh doesn't ask. Its "Good to know" says it before anything is downloaded, with the command that turns it off.
+- macOS: Cinder has no gate code. install.sh says so in plain words before anything is
   downloaded ("Good to know": the new app is open to some accounts only, "No Access" otherwise, and the
-  regular Discord keeps working). It shows for every install, also with a Phoenix the user already
+  regular Discord keeps working). On both systems it shows for every install, also with a Phoenix the user already
   has or names with `--phoenix`: an official build that was never logged in to is just as gated.
 
 ## The question about privacy notes
@@ -1090,12 +1099,9 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
 
 ## What still needs native work
 
-1. **Access gate on Linux**: hook the app-access experiment evaluators in `libcinder` at startup
-   (same experiments as `APP_ACCESS_EXPERIMENTS` in `patcher/phxpatch.py`; locate them in the ELF in
-   `patcher/linux.py`'s scan and write their addresses to the symbol map; a runtime hook under
-   `runtime/platform/linux/` returns true), plus a gate-only start (load only that hook) so install.sh
-   can add a "Cinder (access gate only)" entry.
-2. **Access gate on macOS**: the same for the arm64 Mach-O (locator in the mac scanner, hook in the
+1. **Access gate only, on Linux**: a start that opens the gate and loads nothing else of Cinder, so that install.sh can add a
+   "Cinder (access gate only)" entry, as Windows has with `--gate-only`.
+2. **Access gate on macOS**: what Linux has, for the arm64 Mach-O (a finder in the mac scanner, the change in the
    mac runtime).
 3. **Access gate on Windows 2.0.101652**: run `python patcher/phxpatch.py access-check` on its
    `Discord.exe`. If it says no, `app_access_gate` needs a way to find the question there.

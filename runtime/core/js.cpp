@@ -71,6 +71,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
+#include "core/js_bytes.h"
 #include "core/json_parts.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
@@ -1042,21 +1043,10 @@ JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // fetch(id, method, url, headersJson, body): runs on a worker thread, then calls
 // __cinder.fetchDone(id, status, error, headers, body) on the JS thread.
-// Bytes of an ArrayBuffer or typed array (a Uint8Array, a DataView...), else the value as UTF-8 text.
+// Bytes of an ArrayBuffer or typed array (a Uint8Array...), else the value as UTF-8 text.
 std::string arg_bytes(JSContext* ctx, JSValueConst v) {
-    size_t n = 0;
-    if (uint8_t* p = JS_GetArrayBuffer(ctx, &n, v)) return std::string((const char*)p, n);
-    JS_FreeValue(ctx, JS_GetException(ctx));   // not an ArrayBuffer: clear the TypeError
-    size_t off = 0, len = 0, per = 0;
-    JSValue buf = JS_GetTypedArrayBuffer(ctx, v, &off, &len, &per);
-    if (!JS_IsException(buf)) {
-        uint8_t* p = JS_GetArrayBuffer(ctx, &n, buf);
-        std::string out = p && off + len <= n ? std::string((const char*)p + off, len) : std::string();
-        JS_FreeValue(ctx, buf);
-        return out;
-    }
-    JS_FreeValue(ctx, JS_GetException(ctx));
-    return arg_str(ctx, v);
+    std::string out;
+    return js_with_bytes(ctx, v, [&](const char* p, size_t n) { out.assign(p, n); }) ? out : arg_str(ctx, v);
 }
 
 JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1417,7 +1407,7 @@ void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
-        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
+        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0}, {"utf8Text", n_utf8_text, 1},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"channelNamesChanged", n_channel_names_changed, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
