@@ -333,16 +333,17 @@ function AutoTranslateConfirmModal(props: any) {
 }
 
 // Vencord's "Auto Translate Enabled" above the button, for two seconds after a message was translated.
-let setShouldShowTranslateEnabledTooltip: undefined | ((show: boolean) => void);
+// Cinder: a thread beside its channel has a button of its own, so each says which chat it is in.
+const tooltips = new Map<(show: boolean) => void, string>();
 let tooltipTimeout: ReturnType<typeof setTimeout> | undefined;
 
-const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
+const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat, channel }) => {
     const { autoTranslate } = settings.use(["autoTranslate"]);
     const [shouldShowTranslateEnabledTooltip, setter] = useState(false);
     useEffect(() => {
-        setShouldShowTranslateEnabledTooltip = setter;
-        return () => { setShouldShowTranslateEnabledTooltip = undefined; };
-    }, []);
+        tooltips.set(setter, channel?.id);
+        return () => { tooltips.delete(setter); };
+    }, [channel?.id]);
     if (!isMainChat) return null;
     const toggle = () => {
         const newState = !autoTranslate;
@@ -467,12 +468,12 @@ export default definePlugin({
     // Not async: a promise only when there is something to translate, so a message waits for
     // Translate only with Auto Translate on (where the host can't wait, a promise makes the send an
     // answer that comes later).
-    onBeforeMessageSend(_, message) {
+    onBeforeMessageSend(channelId, message) {
         if (!settings.store.autoTranslate) return;
         if (!message.content) return;
-        setShouldShowTranslateEnabledTooltip?.(true);
+        for (const [show, id] of tooltips) if (id === channelId) show(true);
         clearTimeout(tooltipTimeout);
-        tooltipTimeout = setTimeout(() => setShouldShowTranslateEnabledTooltip?.(false), 2000);
+        tooltipTimeout = setTimeout(() => tooltips.forEach((_, show) => show(false)), 2000);
         return translate("sent", message.content).then(trans => { message.content = trans.text; });
     },
 

@@ -1399,7 +1399,15 @@ C.setSelected = (channelId, guildId) => {
 };
 // The channel of the chat in use: the open one's, or a thread's or post's beside it. Its message box is the one
 // DraftStore reads. (Where only the pane says what is open, that is the selection.)
-export const shownChannelId = () => pointedChannelId ?? (paneKnown && (openKnown || (paneChannelId === besideChannelId && paneChannelId !== undefined && besideWhich(pageTitle, paneChannelId) === selectedChannelId)) ? paneChannelId : selectedChannelId);
+// (While a chat's own bar is made, that chat's: what is made there is shown in that chat, and a click there makes it the
+// one in use before the click's handler runs.)
+let madeFor = undefined;
+C.inChat = (channelId, fn) => {
+    const before = madeFor;
+    madeFor = channelId;
+    try { return fn(); } finally { madeFor = before; }
+};
+export const shownChannelId = () => madeFor ?? pointedChannelId ?? (paneKnown && (openKnown || (paneChannelId === besideChannelId && paneChannelId !== undefined && besideWhich(pageTitle, paneChannelId) === selectedChannelId)) ? paneChannelId : selectedChannelId);
 // Every channel whose messages can be on screen, that one first.
 export function channelsOnScreen() {
     const ids = [];
@@ -1806,7 +1814,7 @@ export const DraftStore = {
     ...listeners(),
     getDraft(channelId, type = DraftType.ChannelMessage) {
         if (type !== DraftType.ChannelMessage || String(channelId) !== String(shownChannelId())) return "";
-        return globalThis.__native.draftText?.() ?? "";
+        return globalThis.__native.draftText?.(String(channelId)) ?? "";
     },
     getState: () => ({}),
     getName: () => "DraftStore",

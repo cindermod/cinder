@@ -60,6 +60,8 @@ colour shows all the same. If more than one theme sets a page, the one you turne
 Where a page isn't possible in your version of Discord, the theme's card names it and the page keeps the shared colours. With one of
 Nitro's colour themes on, `channel`, `direct` and `friends` stay Discord's gradient.
 
+On the Friends page the picture ends where the "Active Now" column begins. That column shows the page's `background` without the picture.
+
 Discord keeps the login picture once it has drawn it, and it draws it before Cinder has read your themes. So the login page shows a
 theme that you turn on, change or turn off from the next start of Discord. The picture is made in the shape that the
 login page had last, or Discord's window since then. Of it, 5:3 fits best in the window that Discord opens with (1280 x 768), and 16:9 or a little wider
@@ -78,14 +80,20 @@ A theme in a folder or a `.ctheme` can put a picture over the page's background:
 | Field | What it does | Without it |
 | --- | --- | --- |
 | `image` | a PNG, JPEG or GIF in the theme's folder `assets` | no picture |
-| `fit` | `cover`: fills the page and is cut at the edges; `contain`: all of it is seen, and the background beside it | `cover` |
+| `fit` | `cover`: fills the page and is cut at the edges; `contain`: all of it is seen, and the background beside it. In the settings, Plugins and Themes the bar with the page's title covers the top of a picture that is as high as the page | `cover` |
 | `focus` | the point that stays in view, in whole percents from the left and the top | `50% 50%` |
 | `dim` | how strongly the background lies over the picture, from 0 to 1, so that text stays readable | 0 |
 | `background` | the colour or gradient for all of that | Discord's own colour, on the login page black |
 
 - A file can have 2 MiB and 3840 x 2160 pixels, and all pictures of a theme together 4 MiB. Cinder draws at most 1920 x 1080.
 - Until the picture is ready, and if it can't be used, the page shows its background. The theme's card then says why.
-- A GIF stands still: its first picture is shown.
+- A GIF stands still until you turn on "Play GIFs in themes" in Cinder's settings. Then it moves while its page is on the screen and
+  Discord is the window you work in, with at most twelve pictures a second; a large one can be slower. When your system asks for less
+  movement, it stays still.
+- Playing takes noticeably more of the processor, and a lot on a computer without a graphics card.
+- On the login page a GIF stands still.
+- A moving GIF can have 1280 x 720 pixels, 600 frames, and 256 MB for all frames together when they are unpacked: about 72 frames at
+  1280 x 720 and 291 at 640 x 360. Of a larger one the first frame is shown, and the theme's card says why.
 - Where a version of Discord can only show colours, the card says so.
 
 ## Large backgrounds a theme forgot
@@ -104,6 +112,10 @@ Discord's colour, set it to that colour. Which page uses which one: [the list](t
 With one of Nitro's colour themes on, Discord's gradient goes before the large areas: the server list, the channel list, the chat,
 Friends and Discover keep it. The theme still changes the settings, menus, cards and text. To see all of a theme, choose one of
 Discord's plain themes under Appearance.
+
+Known: with a picture behind a channel, a small piece in the channel's plain colour can stay left of the buttons at the top.
+
+Known: after changing a theme, some channel names keep the old colour until you point at them or open them.
 
 ## Sharing the colours of a theme
 
@@ -129,8 +141,8 @@ colours as a plain `Dusk.json` file.
 ## Icons in a theme
 
 A theme folder or a `.ctheme` can also have pictures for the Home button, for Discord's icon in the taskbar, its badge and its icon in the tray. It
-needs no colours: one picture is a theme, too. They work on Windows. On Linux
-the tray's work too, and the Home button's not yet. The taskbar icon and its badge can't be changed on Linux.
+needs no colours: one picture is a theme, too. They work on Windows and Linux,
+except for two: the taskbar icon and its badge can't be changed on Linux.
 
 ```json
 {
@@ -166,8 +178,10 @@ the tray's work too, and the Home button's not yet. The taskbar icon and its bad
   one was turned on changes with the next unread message.
 - On Linux the tray changes at once on desktops that show Discord's icon through the session bus, such as KDE, and GNOME with
   an extension for it. In an older X11 tray it changes the next time Discord's own icon does.
-- The Home button keeps its click, its colour under the mouse and its number of unread messages. Where your picture can be seen
-  through, the button's own colour shows.
+- The Home button keeps its click and its number of unread messages, with the gap around it. A picture that fills the button
+  hides its colours, also the one under the mouse. Where less than three quarters of your picture are solid, such as a sign on
+  nothing, the button's own colour shows around it. If you chose an app icon in Discord (with Nitro), the button shows that
+  one, and a theme's picture stays away. The Themes page says so.
 - With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
 
 ## Sounds in a theme

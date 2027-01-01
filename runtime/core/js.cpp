@@ -741,14 +741,14 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     ui_inject_set(arg_str(ctx, argv[0]), arg_json_text(ctx, argv[1]));
     return JS_UNDEFINED;
 }
-// draftText(): the open message box's text (ui/ui_inject.cpp; Vencord's DraftStore).
-JSValue n_draft_text(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+// draftText(channel?): the open message box's text (ui/ui_inject.cpp; Vencord's DraftStore), with two open that channel's.
+JSValue n_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     static bool listening = false;
     if (!listening) {
         listening = true;
         ui_inject_set_draft_listener([](bool) { post([] { call_cinder("draftChanged", {}); }); });
     }
-    std::string t = ui_inject_draft();
+    std::string t = argc > 0 ? ui_inject_draft_in(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)) : ui_inject_draft();
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
 // modalOpen(key): opens Cinder modal `key` (its tree is the slot "modal:<key>"); false when
@@ -1480,6 +1480,10 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
         std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
         if (p.rfind("user:", 0) == 0) {
             p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
+            if (p.empty()) {
+                JS_ThrowReferenceError(ctx, "%s", userplugins::left_out(n).c_str());
+                return nullptr;
+            }
             const std::string file = userplugins::resolve(p, [](const std::string& f) { return g_user_files.count(f) > 0; });
             out = "user:" + (file.empty() ? p : file);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
@@ -1751,15 +1755,25 @@ userplugins::PluginSources& plugin_sources() {
     static userplugins::PluginSources& all = *new userplugins::PluginSources(cinder_js_files);
     return all;
 }
+// The checksums of the texts that g_user_files was made from, by path.
+std::map<std::string, std::string> g_user_texts;
 // The plugin's files into g_user_files. Only what the user allowed gets here (userplugins::Loader).
 bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
     std::unique_ptr<translate::Translator> own;
     if (!g_translator) own = new_translator();
     translate::Translator& t = own ? *own : *g_translator;
-    std::map<std::string, std::string> files;
+    std::map<std::string, std::string> files, texts;
     if (p.entry.find('\x01') != std::string::npos) g_user_modules.later(p.entry, p.number);
+    // A file outside of the plugins folder has the same path after a change (userplugins::moved). When one of them has another
+    // text now, all of these are loaded again, as they can import each other. Who has them already keeps the old ones.
+    bool changed = false;
     for (const auto& [path, src] : p.files) {
-        if (g_user_files.count(path)) continue;   // another plugin's too
+        const auto was = g_user_texts.find(path);
+        changed = (was != g_user_texts.end() && was->second != (texts[path] = userplugins::sha256(src))) || changed;
+    }
+    const auto again = [&](const std::string& path) { return changed && path != p.entry && path != p.native; };
+    for (const auto& [path, src] : p.files) {
+        if (g_user_files.count(path) && !again(path)) continue;   // another plugin's too
         if (translate::ending(path).empty()) { files.emplace(path, src); continue; }
         const auto ahead = g_translated.find(path);
         translate::Result r = ahead != g_translated.end() && ahead->second.first == src ? std::move(ahead->second.second) : t.file(src, path);
@@ -1769,7 +1783,12 @@ bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
         vp_log("js: %s can't be translated, line %d", name.c_str(), r.line);   // (what is wrong can quote the code)
         return false;
     }
-    g_user_files.merge(files);
+    for (auto& [path, code] : files) {
+        if (g_user_files.count(path)) g_user_modules.renew(path);
+        std::string& text = texts[path];
+        g_user_texts[path] = text.empty() ? userplugins::sha256(p.files.at(path)) : std::move(text);
+        g_user_files.insert_or_assign(path, std::move(code));
+    }
     return true;
 }
 
@@ -1916,7 +1935,15 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     d.ask = g_dev_dir.empty();   // whoever works on Cinder's own JavaScript changes files all the time
     d.read = [](const std::string& p, std::string& out) {
         // A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
-        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && std::filesystem::file_size(upath(p), kind) <= userplugins::kMaxBytes && read_file(upath(p), out); } catch (const std::exception&) { return false; }
+    };
+    d.size = [](const std::string& p) -> uint64_t {
+        try {
+            std::error_code kind;
+            if (!std::filesystem::is_regular_file(upath(p), kind)) return 0;
+            const uint64_t n = std::filesystem::file_size(upath(p), kind);
+            return kind ? 0 : n;
+        } catch (const std::exception&) { return 0; }
     };
     if (!all.empty()) all.into(d);
     return d;
@@ -2741,6 +2768,7 @@ void cinder_add_plugin() {
 
 // ... from a link. Under the JS lock: what was downloaded last and is on the screen now.
 static user_link::Got g_link;
+static std::string g_link_plugin;   // whose update it is, or ""
 static uint64_t g_link_turn = 0;   // (an answer that comes after the window was closed or asked again is dropped)
 namespace {
 JSValue new_str(JSContext* ctx, const std::string& s) { return JS_NewStringLen(ctx, s.data(), s.size()); }
@@ -2751,6 +2779,7 @@ JSValue n_user_plugin_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst
     std::string url = plugin.empty() ? (argc ? arg_str(ctx, argv[0]) : "") : g_user_plugins.link_of(plugin);
     const uint64_t turn = ++g_link_turn;
     g_link = {};
+    g_link_plugin = plugin;
     if (url.empty()) return new_str(ctx, plugin.empty() ? "" : "Cinder doesn't know where this plugin came from.");
     if (const std::string why = user_link::bad_address(url); !why.empty()) return new_str(ctx, why);
     const std::string name = plugin.empty() ? user_link::file_name(url) : g_user_plugins.item_of(plugin);
@@ -2798,7 +2827,7 @@ JSValue n_user_plugin_review(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         if (g_download.id) return JS_FALSE;
         if (++g_review_id == 0) ++g_review_id;
         PluginDownload notice{g_review_id, plugin_notes::short_name(g_link.name),
-                      plugin_notes::short_name(user_link::host_of(g_link.url)), !g_link.previous.empty()};
+                      plugin_notes::short_name(user_link::host_of(g_link.url)), !g_link.previous.empty(), g_link_plugin};
         if (!g_review_bytes.begin(g_review_id, g_link)) return JS_FALSE;
         g_download = std::move(notice);
     }
@@ -2944,7 +2973,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
 }
 
 // The questions for Cinder's Plugins page, and the user's click on one of them (ui/native_page.cpp).
-std::vector<userplugins::Shown> cinder_user_questions() { return g_user_questions.drawn((int64_t)plat::now_ms()); }
+std::vector<userplugins::Shown> cinder_user_questions(const std::string& name) { return g_user_questions.drawn((int64_t)plat::now_ms(), name); }
 void cinder_user_answer(uint64_t id, bool yes) {
     // Keep the time of the click, but check the question on the loader thread. Its source may change while this waits.
     const auto clicked = (int64_t)plat::now_ms();
