@@ -75,11 +75,11 @@ const Entry* find(const Table* t, std::string_view path) {
 }
 
 // Discord keeps the login picture that it gets first. So the log says when it asks, and for which one it is in time.
+std::atomic<int> g_login_times{0};
 void login_asked(const char* path, size_t len) {
     static constexpr std::string_view login = "auth/welcome-background.svg";
-    static std::atomic<int> times{0};
-    if (len != login.size() || !path || std::string_view(path, len) != login || times.load(std::memory_order_relaxed) >= 3) return;
-    times.fetch_add(1, std::memory_order_relaxed);
+    if (len != login.size() || !path || std::string_view(path, len) != login || g_login_times.load(std::memory_order_relaxed) >= 3) return;
+    g_login_times.fetch_add(1, std::memory_order_relaxed);
     if (asset_overridden(path, len)) vp_log("asset overrides: Discord asks for the login picture and gets another one");
     else vp_log("asset overrides: Discord asks for the login picture and gets its own");
 }
@@ -226,5 +226,7 @@ bool asset_overridden(const char* path, size_t len) {
     g_readers.fetch_sub(1);
     return there;
 }
+
+bool asset_login_asked() { return g_login_times.load(std::memory_order_relaxed) > 0; }
 
 bool asset_overrides_active() { return g_on; }

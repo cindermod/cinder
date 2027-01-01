@@ -29,5 +29,7 @@ bool asset_overrides_set(const std::string& json);
 bool asset_overrides_theme(const std::string& path, const std::string& data);
 // Whether a file of Discord's is read from somewhere else now. Any thread, takes no lock.
 bool asset_overridden(const char* path, size_t len);
+// Whether Discord has asked for its login picture since it started. Any thread.
+bool asset_login_asked();
 // Whether the hook is on.
 bool asset_overrides_active();

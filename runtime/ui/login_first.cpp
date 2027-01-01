@@ -33,6 +33,7 @@ std::string g_mark;          // of what the file has now, as far as this start k
 uint64_t g_sum = 0;          // (g_mu)
 bool g_given = false;        // Discord has the kept picture, and the themes haven't been read since (g_mu)
 bool g_saved = false;        // login_first_save was here (g_mu)
+theme_pages::PageSize g_size{0, 0, 0};     // what the kept picture was made for (g_mu)
 
 fs::path folder() { return fs::path(wpath(native_page_cinder_dir())); }
 fs::path kept() { return folder() / "login-picture.bin"; }
@@ -109,6 +110,7 @@ void login_first_load() {
     std::string mark, svg;
     const char* why = read_kept(path, mark, svg);
     std::lock_guard<std::mutex> lk(g_mu);
+    theme_pages::login_size(svg, g_size);      // (svg is empty for a file that isn't whole)
     if (g_saved) return;              // (the themes were faster)
     if (!*why && !asset_overrides_theme(theme_pages::kLoginPicture, svg)) why = "Discord can't be given one";
     if (*why) { vp_log("themes: the login picture of the last start isn't used: %s", why); return; }
@@ -116,6 +118,11 @@ void login_first_load() {
     g_mark = std::move(mark);
     g_given = true;
     vp_log("themes: the login picture of the last start is in, %zu KB, %llu ms", svg.size() / 1024, (unsigned long long)(plat::now_ms() - began));
+}
+
+void login_first_size(int& w, int& h, int& top) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    w = g_size.w, h = g_size.h, top = g_size.top;
 }
 
 bool login_first_save(const LoginFrom& from, const std::string& svg) {

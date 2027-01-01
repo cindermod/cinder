@@ -1287,6 +1287,17 @@ BOOL CALLBACK tallest_zed(HWND h, LPARAM lp) {
     if (GetClientRect(h, &r) && (!*out || (GetClientRect(*out, &best) && r.bottom > best.bottom))) *out = h;
     return TRUE;
 }
+// The largest window of Phoenix in logical pixels.
+bool client_size_win(float& w, float& h) {
+    HWND at = nullptr;
+    EnumWindows(tallest_zed, (LPARAM)&at);
+    RECT r;
+    if (!at || !GetClientRect(at, &r)) return false;
+    const UINT dpi = GetDpiForWindow(at);
+    w = (float)(r.right - r.left) * 96.0f / (float)(dpi ? dpi : 96);
+    h = (float)(r.bottom - r.top) * 96.0f / (float)(dpi ? dpi : 96);
+    return true;
+}
 float client_height_win() {
     HWND h = GetForegroundWindow();
     DWORD pid = 0;
@@ -3463,6 +3474,18 @@ const void* find_set_value_vtable(uint8_t* exe) {
 #endif
 }
 }  // namespace
+
+bool native_page_window_size(const void* window, float& w, float& h) {
+#ifdef _WIN32
+    if (!kViewport) return client_size_win(w, h);
+#endif
+    if (!kViewport || !window) return false;
+    SEH_TRY {
+        memcpy(&w, (const uint8_t*)window + kViewport, 4);
+        memcpy(&h, (const uint8_t*)window + kViewport + 4, 4);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return true;
+}
 
 // Switch::label/description where the build inlined them into each caller (2.0.101652): the same
 // steps with the inner part's setter (ui_switch_inner_*), which the patcher checked works on the
