@@ -64,6 +64,7 @@ def test_what_a_start_leads_to():
     assert linux_crash.CRASH_LIMIT == 2
     for kind, before, plugins_off, trial, want in (
             # ended from outside: says nothing, whatever was before
+            ("handed", 1, False, False, (keep, 1)), ("handed", 2, True, True, (keep, 2)),
             ("killed", 0, False, False, (keep, 0)), ("killed", 1, False, True, (keep, 1)), ("killed", 2, True, False, (keep, 2)),
             # it lasted, or ended by itself
             ("good", 0, False, False, (fine, 0)), ("good", 1, False, True, (fine, 0)), ("exit", 1, False, False, (fine, 0)),
@@ -121,7 +122,7 @@ def test_a_first_crash_that_can_not_be_noted_counts_as_the_last_one():
 
 
 def test_a_start_that_lasts_or_ends_plainly_clears_the_count():
-    for rc, secs in ((139, linux.CRASH_SECS), (0, 2), (1, 2), (3, 40), (143, linux.CRASH_SECS + 5)):
+    for rc, secs in ((139, linux.CRASH_SECS), (0, 4), (1, 2), (3, 40), (143, linux.CRASH_SECS + 5)):
         with temp_root() as h:
             linux.exited(h.root, KEY, 139, 1, told()[1])
             assert linux.exited(h.root, KEY, rc, secs, told()[1]) == 0
@@ -136,6 +137,50 @@ def test_a_kill_from_outside_leaves_the_count():
             assert linux.exited(h.root, KEY, rc, 4, tell) == 0
         assert state(h.root)["crashes"][KEY]["count"] == 1 and not calls
         assert linux.exited(h.root, KEY, 139, 1, tell) == linux.EXIT_SAFE   # still in a row
+
+
+def test_a_second_click_does_not_end_a_row_of_crashes():
+    """The second Discord hands over to the first one and ends well. Then the first one crashes, as before."""
+    with temp_root() as h:
+        said = []
+        for rc, secs, safe in ((139, 8, False), (0, 1, False), (139, 8, False), (0, 1, False), (139, 8, True)):
+            said.append(linux.exited(h.root, KEY, rc, secs, told()[1], safe=safe))
+        assert said == [0, 0, linux.EXIT_SAFE, 0, linux.EXIT_STOCK], said
+    import linux_update
+    with temp_root() as h, mock.patch.object(linux_update, "take_back", lambda *a, **k: "1.0.0+abc"):
+        on_trial(h.root)
+        assert [linux.exited(h.root, KEY, rc, 2, told()[1]) for rc in (139, 0, 139)] == [0, 0, linux.EXIT_RELAUNCH]
+
+
+@contextlib.contextmanager
+def open_discord(h, lock="app.lock"):
+    """A stand-in Discord that is open and holds this file."""
+    exe = os.path.join(h.home, "discord")
+    if not os.path.exists(exe):
+        shutil.copy2(os.path.realpath("/bin/sh"), exe)
+    linux.save_conf(h.root, {"phoenix": exe})
+    with open(os.path.join(h.home, lock), "w") as f, subprocess.Popen([exe, "-c", "read line"], stdin=subprocess.PIPE, stdout=f) as p:
+        try:
+            yield p
+        finally:
+            p.kill()
+
+
+@unittest.skipUnless(sys.platform == "linux", "it looks in /proc")
+def test_a_slow_second_start_is_told_from_a_quick_quit():
+    def after(h, secs):
+        linux.save_state(h.root, {"crashes": {KEY: {"count": 1}}})
+        assert linux.exited(h.root, KEY, 0, secs, told()[1]) == 0
+        return bool(state(h.root))
+    with temp_root() as h:
+        with open_discord(h):
+            time.sleep(2.5)   # it has been open for a moment
+            assert after(h, 3)           # began after it: handed over
+            assert not after(h, 30)      # began before it, as at a restart with Ctrl+R: that one ended by itself
+        assert not after(h, 3)           # none is open: closed by the user
+        with open_discord(h, lock="another"):   # a helper program of Discord's that is still there
+            time.sleep(2.5)
+            assert not after(h, 3)
 
 
 def test_after_a_start_with_plugins_off_one_crash_is_enough():
@@ -181,7 +226,7 @@ def test_the_first_crash_after_an_update_is_said_once():
             assert linux.exited(h.root, KEY, rc, 2, tell) == 0 and not calls, rc
         assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 1, calls
         assert calls[0][0] == "Discord closed right after Cinder's update" and "Open Discord again" in calls[0][1]
-        linux.exited(h.root, KEY, 0, 2, tell)                                 # closed, and one more that is the first of a row
+        linux.exited(h.root, KEY, 0, 20, tell)                                # closed, and one more that is the first of a row
         assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 1
         on_trial(h.root)                                                      # the next update
         assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 2
@@ -460,7 +505,8 @@ if [ -n "${LD_PRELOAD:-}" ]; then
    grep -q abort "$CINDER_DATA_DIR/runtime/libcinder.so" && kill -s ABRT $$   # a release whose library aborts
    case "$(cat "$T/mode" 2>/dev/null)" in
       segv) kill -s SEGV $$ ;;
-      plugin) [ -n "${CINDER_SAFE_MODE:-}" ] || kill -s SEGV $$ ;;   # a plugin that crashes on start
+      plugin) [ -n "${CINDER_SAFE_MODE:-}" ] || kill -s SEGV $$; sleep 3 ;;   # a plugin that crashes on start
+      used) sleep 3 ;;   # closed a moment later. One that ends at once has only handed over its link.
       exit3 | stays) exit 3 ;;
       sleep) exec sleep 30 ;;   # (one process, as Discord is for the launcher: a signal ends all of it)
       quits) exec "$PY" -c '
@@ -586,8 +632,9 @@ def test_shell_a_plugin_that_crashes_on_start_leads_to_a_start_with_plugins_off(
         # still on: one crash, and plugins are off again
         rc, runs = start(s, "plugin")
         assert rc == 0 and len(runs) == 2 and " safe=" not in runs[0] and runs[1].endswith("safe=crashed"), runs
-        # turned off meanwhile: an ordinary start
-        rc, runs = start(s, "ok")
+        # turned off meanwhile: an ordinary start, after one that only hands over to the open Discord
+        assert start(s, "ok")[0] == 0 and state(s.root)["crashes"][s.key]["count"] == 1
+        rc, runs = start(s, "used")
         assert rc == 0 and len(runs) == 1 and " safe=" not in runs[0] and state(s.root) is None, runs
 
 
@@ -743,7 +790,7 @@ def test_shell_stock_with_a_damaged_cinder():
 
 def test_shell_a_start_that_lasts_clears_the_count_while_discord_runs():
     with tempfile.TemporaryDirectory() as t:
-        secs, linux.CRASH_SECS = linux.CRASH_SECS, 1
+        secs, linux.CRASH_SECS = linux.CRASH_SECS, linux.linux_start.HANDED_SECS
         try:
             s = shell_home(t)
         finally:
