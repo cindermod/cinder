@@ -10143,13 +10143,11 @@ def sym_click_hitbox_is_hovered(img):
     return ranked[0][1]
 
 
-def sym_paint_svg(img):
-    """Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) -> Result: the
-    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x43b4]` on
-    2.0.101989, 0x57b4 from canary 2.0.102086 on). 2.0.101989's gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
-    -1, `cmp dword [r + 8], -1`); there the 8-argument wrapper that passes None is taken (the
-    small caller that stores the -1), so the runtime's call is the same on every build."""
+def _paint_svg(img):
+    """(the function that paints an SVG, the wrapper to call it with 8 arguments or None): see sym_paint_svg."""
     import re, collections
+    if "_paint_svg" in img.__dict__:
+        return img.__dict__["_paint_svg"]
     calls = collections.Counter()
     for f in _location_funcs_any(img, _DESKTOP + "vendor/gpui-pre/src\\elements\\svg.rs"):
         b, e = img.func_of(f)
@@ -10167,16 +10165,39 @@ def sym_paint_svg(img):
             inner.add(b)
     inner = _one(inner, "paint_svg")
     ins = img.disasm(*img.func_of(inner))
-    if not any(x.mnemonic == "cmp" and re.match(r"^dword ptr \[\w+ \+ 8\], -1$", x.op_str) for x in ins):
-        return inner   # 8 arguments (2.0.101321, 2.0.101652)
-    wrap = set()
-    for c in _call_sites(img, inner):
-        b, e = img.func_of(c)
-        body = img.disasm(b, e)
-        if e - b <= 0x80 and any(x.mnemonic == "mov" and x.op_str.endswith("], 0xffffffff") for x in body) \
-                and sum(x.mnemonic == "call" for x in body) == 1:
-            wrap.add(b)
-    return _one(wrap, "paint_svg (8-argument wrapper)")
+    wrapper = None
+    if any(x.mnemonic == "cmp" and re.match(r"^dword ptr \[\w+ \+ 8\], -1$", x.op_str) for x in ins):
+        wrap = set()
+        for c in _call_sites(img, inner):
+            b, e = img.func_of(c)
+            body = img.disasm(b, e)
+            if e - b <= 0x80 and any(x.mnemonic == "mov" and x.op_str.endswith("], 0xffffffff") for x in body) \
+                    and sum(x.mnemonic == "call" for x in body) == 1:
+                wrap.add(b)
+        wrapper = _one(wrap, "paint_svg (8-argument wrapper)")
+    img.__dict__["_paint_svg"] = inner, wrapper
+    return inner, wrapper
+
+
+def sym_paint_svg(img):
+    """Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) -> Result: the
+    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x43b4]` on
+    2.0.101989, 0x57b4 from canary 2.0.102086 on). 2.0.101989's gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
+    -1, `cmp dword [r + 8], -1`); there the 8-argument wrapper that passes None is taken (the
+    small caller that stores the -1), so the runtime's call is the same on every build."""
+    inner, wrapper = _paint_svg(img)
+    return wrapper or inner   # no wrapper: 8 arguments (2.0.101321, 2.0.101652)
+
+
+def sym_paint_svg_inner(img):
+    """gpui's Window::paint_svg itself, with its 9 arguments, where paint_svg is the small wrapper around it. Discord's own
+    icons (elements/svg.rs) call this one, so a hook that wants to see them goes here (ui/theme_home.cpp)."""
+    inner, wrapper = _paint_svg(img)
+    if wrapper is None:
+        raise Absent("paint_svg_inner: paint_svg has no wrapper on this build and is the function itself")
+    if (n := _stack_args(img, inner)) != 9:
+        raise PatchError(f"paint_svg_inner: {inner:#x} takes {n or 'an unknown number of'} arguments, not 9")
+    return inner
 
 
 def _listener_fields(img):
@@ -11071,6 +11092,7 @@ SYMBOLS.append(("reply_quote_b", sym_reply_quote_b, "discord.exe"))
 SYMBOLS.append(("voice_name_leaf_in_place", _voice_name_form("voice_name_leaf", True), "discord.exe"))
 SYMBOLS.append(("role_text_color_in_place", _voice_name_form("role_text_color", True), "discord.exe"))
 SYMBOLS.append(("header_time_build_21", sym_header_time_build_21, "discord.exe"))
+SYMBOLS.append(("paint_svg_inner", sym_paint_svg_inner, "discord.exe"))
 SYMBOLS.append(("rail_render", sym_rail_render, "discord.exe"))
 SYMBOLS.append(("rail_render_direct", sym_rail_render_direct, "discord.exe"))
 SYMBOLS.append(("rail_remeasure", lambda img: _rail(img)["remeasure"], "discord.exe"))
@@ -14287,7 +14309,7 @@ def _takes_at_most(name, n):
 HOOK_ARGS = {
     "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_row_render_view": 4, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12, "reply_quote": 12, "reply_quote_b": 12,
-    "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
+    "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "paint_svg_inner": 9, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
 }
