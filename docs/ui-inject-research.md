@@ -361,6 +361,12 @@ longer with the page's name, and nothing (None) when no channel is open. `kv_sto
 there, so the open channel stays the one they belong to. Both chat panes report their channel then, in turns, each time
 they are drawn; without the record the selection would go back and forth with them.
 
+On Windows `kv_store_set` is not in the map. There the window's title says it (runtime/core/page_title.cpp, a hook on
+Windows' own SetWindowTextW). Seen on 2.0.102170: "#general | server - Discord" for a channel, a forum, a locked one and one
+that asks for your age; "@name - Discord" for a DM; "Friends", "Shop", "Quests" and "Servers" with " - Discord"; "Discord"
+alone for Nitro and Server Boosts. A post beside a forum and the settings leave it as it was. Not seen: a group DM, a thread
+in full view and a voice channel's chat. So a pane that has just opened is believed before the title.
+
 ## 13. The server list's heights (runtime/ui/rail_heights.cpp)
 
 The server list is a gpui list in RailView, and its items keep the height they were first measured with. Phoenix has the
