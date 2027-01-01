@@ -612,6 +612,10 @@
     "ringtone_secret_roll": {
       "rva": 346299140,
       "head": "734c48b900000000010000004821c848"
+    },
+    "masked_link_paste": {
+      "rva": 455213952,
+      "head": "41574156534881ec800000004989d649"
     }
   },
   "fields": {
