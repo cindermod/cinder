@@ -21,10 +21,11 @@ namespace header_color {
 inline std::atomic<uint32_t> g_known{0};   // the headers' colour, 0xRRGGBBAA; 0: not known
 inline std::atomic<bool> g_seen{false};    // a role's name had it, so it is right
 
-// " — 3", " — 1,234": the form of the number of members after a header's name.
+// " — 3", " — 1,234": the form of the number of members after a header's name. The space before the dash can be one that
+// doesn't break (U+00A0).
 inline bool count(const char* t, size_t n) {
-    size_t i = n && t[0] == ' ' ? 1 : 0;
-    if (n < i + 5 || n > 16 || memcmp(t + i, "\xE2\x80\x94 ", 4)) return false;
+    size_t i = n && t[0] == ' ' ? 1 : n > 1 && !memcmp(t, "\xC2\xA0", 2) ? 2 : 0;
+    if (n < i + 5 || n > i + 16 || memcmp(t + i, "\xE2\x80\x94 ", 4)) return false;
     bool digit = false;
     for (i += 4; i < n; i++) {
         if (t[i] >= '0' && t[i] <= '9') digit = true;
@@ -132,6 +133,11 @@ public:
         const bool news = learn(color_);
         confirm(c);
         return news;
+    }
+
+    // Whether a text at this place would stand right of the last one, in its row.
+    bool beside(const Place* at) const {
+        return n_ && at && at->x > at_.x && std::fabs(at->y - at_.y) < at_.line / 2;
     }
 
     // The place of the header that the last text completed, null if it was none.
