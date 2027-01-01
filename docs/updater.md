@@ -409,7 +409,7 @@ Discord doesn't take over a start of the one with Cinder: with Replace, Cinder a
 good run. Still running after 90 seconds, or any other non-crash exit, clears the count. At two
 crashes in a row the user is asked: Yes starts stock Discord now and on later starts until
 Discord or Cinder updates; No clears the count and starts Cinder again.
-On Windows, Discord sometimes closes right after its start at the login page; Cinder opens it once more. That is when it ends
+Discord on Windows sometimes closes right after its start; Cinder opens it once more. That is when it ends
 with `0xC0000409` within 15 seconds and no other Discord of that build is open. It happens once per start and isn't counted;
 when it closes again, that counts as above.
 
