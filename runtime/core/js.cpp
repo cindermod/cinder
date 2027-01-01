@@ -3110,9 +3110,9 @@ void cinder_js_start() {
         return;
     }
     // The open chat pane's channel (SelectedChannelStore; js/cinder/stores.js).
-    ui_inject_set_channel_listener([](uint64_t id) {
+    ui_inject_set_channel_listener([](uint64_t id, bool pointed) {
         std::string s = std::to_string(id);
-        post([s] { call_cinder("paneChannel", {s}); });
+        post([s, pointed] { call_cinder("paneChannel", {s, pointed ? "1" : ""}); });
     });
 #ifdef _WIN32
     // The window's title says what is open also when that has no chat (core/page_title.cpp). After the pane's listener.
