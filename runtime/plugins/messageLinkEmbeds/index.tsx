@@ -18,7 +18,7 @@
 
 // Cinder: Vencord draws the linked message with Discord's own Embed and ChannelMessage components;
 // Phoenix has neither for plugins, so the preview is a message accessory drawn as an embed-like
-// card: where the message is ("Server - #channel" / "Direct Message - @name"), its author, time,
+// card: where the message is ("Server - its name › #channel" / "Direct Message - @name"), its author, time,
 // text (Discord's markdown through Cinder's Parser: blocks drawn, inline styles as words), images and a line per other
 // file. Vencord's automod embeds setting picks a smaller card (same rule for "prefer"). Messages not in
 // Cinder's store are fetched one at a time (the history around them, as Vencord does) and kept.
@@ -27,7 +27,7 @@ import { definePluginSettings } from "@api/Settings";
 import { fetchMessage } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Button, ChannelStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, SelectedChannelStore, UserStore } from "@webpack/common";
+import { Button, ChannelStore, GuildMemberStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, SelectedChannelStore, Timestamp, UserStore } from "@webpack/common";
 import { onAccountsChange } from "cinder/accounts";
 import { graphemePrefix } from "cinder/graphemes";
 import { hideSpoilers, isSpoilerAttachment, spoilerLinkTest } from "cinder/markdown";
@@ -229,7 +229,7 @@ function where(channel: any): [string, string | undefined] {
     if (channel.isGroupDM())
         return [`Group DM - ${channel.name || "Group"}`, channel.icon ? `${CDN}/channel-icons/${channel.id}/${channel.icon}.png?size=32` : undefined];
     const guild = GuildStore.getGuild(channel.guild_id);
-    return [`Server - #${channel.name ?? "unknown"}`, guild?.icon ? `${CDN}/icons/${guild.id}/${guild.icon}.png?size=32` : undefined];
+    return [`Server - ${guild?.name ? `${guild.name} › ` : ""}#${channel.name ?? "unknown"}`, guild?.icon ? `${CDN}/icons/${guild.id}/${guild.icon}.png?size=32` : undefined];
 }
 
 // The words of a message as one line of text (mentions, emoji, timestamps as Discord shows them).
@@ -349,6 +349,17 @@ export function extras(message: any): { title?: string, text?: string, pics: Ret
     return out.filter(x => x.title || x.text || x.pics.length);
 }
 
+// As in a message's header: the nickname in the role's colour, and the time as Discord writes it.
+function NameAndTime({ author, message, guildId, size }: { author: any; message: any; guildId?: string | null; size: number; }) {
+    const member = guildId && author?.id ? GuildMemberStore.getMember(guildId, author.id) : null;
+    return (
+        <>
+            <span style={{ fontWeight: 600, color: member?.colorString ?? undefined }}>{member?.nick ?? author?.globalName ?? author?.username ?? "Unknown"}</span>
+            {message.timestamp && <Timestamp timestamp={new Date(message.timestamp)} style={{ fontSize: size, color: "var(--text-muted)" }} />}
+        </>
+    );
+}
+
 // The automod embed's look: smaller, the place and author on one line each, a bar on the left.
 function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
     const [label, icon] = where(channel);
@@ -357,7 +368,6 @@ function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
     const text = message.content
         ? Parser.parse(message.content, false, { guildId: channel.guild_id })
         : (message.attachments?.length ?? 0) <= pics.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
-    const time = message.timestamp ? new Date(message.timestamp).toLocaleString() : "";
     return (
         // (Cinder's UI draws no borders and has no maxWidth: the bar is a 4 px child, stretched.)
         <div style={{
@@ -372,8 +382,7 @@ function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 13 }}>
                 <img src={avatarOf(author)} width={16} height={16} style={{ borderRadius: "50%" }} />
-                <span style={{ fontWeight: 600 }}>{author?.globalName ?? author?.username ?? "Unknown"}</span>
-                {time && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{time}</span>}
+                <NameAndTime author={author} message={message} guildId={channel.guild_id} size={11} />
             </div>
             {text && <div style={{ fontSize: 13 }}>{text}</div>}
             {pics.map(p => <Picture {...p} owner={message.id} />)}
@@ -392,7 +401,6 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
     const text = message.content
         ? Parser.parse(message.content, false, { guildId: channel.guild_id })
         : (message.attachments?.length ?? 0) <= pics.length || files.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
-    const time = message.timestamp ? new Date(message.timestamp).toLocaleString() : "";
     return (
         <div style={{
             display: "flex", flexDirection: "column", gap: 6, padding: 10, marginTop: 4, borderRadius: 4, width: 432,
@@ -404,8 +412,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <img src={avatarOf(author)} width={20} height={20} style={{ borderRadius: "50%" }} />
-                <span style={{ fontWeight: 600 }}>{author?.globalName ?? author?.username ?? "Unknown"}</span>
-                {time && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{time}</span>}
+                <NameAndTime author={author} message={message} guildId={channel.guild_id} size={12} />
             </div>
             {text && <div>{text}</div>}
             {pics.map(p => <Picture {...p} owner={message.id} />)}

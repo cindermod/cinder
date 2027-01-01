@@ -65,8 +65,19 @@ gw("MESSAGE_CREATE", msg("400000000000000001", GEN, `hello <@${BOB}> in <#${GEN}
 const linking = msg("400000000000000002", GEN, `look ${link(GEN, "400000000000000001")}`, { author: { id: BOB, username: "bob" } });
 let v = view(linking);
 check("in the store: no request", requests, []);
-check("card: where it is", v.text.includes("Server - #general"), true);
-check("card: author and time", [v.text.includes("Alice"), v.text.includes(new Date("2026-12-01T10:00:00.000Z").toLocaleString())], [true, true]);
+check("card: where it is", v.text.includes("Server - Forge › #general"), true);
+check("card: author and time", [v.text.includes("Alice"), v.text.some(t => /^12\/1\/2026 \d+:00 [AP]M$|^12\/1\/2026 \d+:30 [AP]M$/.test(t))], [true, true]);
+const styleOf = (el, words) => {
+    if (el == null || typeof el !== "object") return undefined;
+    if (Array.isArray(el)) { for (const e of el) { const st = styleOf(e, words); if (st) return st; } return undefined; }
+    if (typeof el.type === "function") return styleOf(el.type(el.props ?? {}), words);
+    return [el.props?.children].flat().join("") === words ? el.props.style : styleOf(el.props?.children, words);
+};
+gw("GUILD_ROLE_CREATE", { guild_id: G, role: { id: "300000000000000002", name: "red", position: 2, color: 0xff0000, permissions: "0" } });
+gw("GUILD_MEMBER_UPDATE", { guild_id: G, user: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" }, nick: "Al", roles: ["300000000000000002"] });
+const named = Plugin.renderMessageAccessory({ message: linking });
+check("card: the nickname in the role's colour", [view(linking).text.includes("Al"), styleOf(named, "Al")?.color], [true, "#ff0000"]);
+gw("GUILD_MEMBER_UPDATE", { guild_id: G, user: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" }, nick: null, roles: [] });
 check("card: text with mentions, channel, emoji and role by name", v.text.includes("hello @bob in #general :blob: @mods"), true);
 check("card: server icon and author avatar", v.img, ["https://cdn.discordapp.com/icons/100000000000000001/gi.png?size=32", "https://cdn.discordapp.com/avatars/200000000000000002/a1.png?size=32"]);
 
