@@ -86,7 +86,7 @@ ELSEWHERE = {T + n for n in """
     owned_body_test
     rest_request_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
     entity_slot_test frame_wake_test ui_task_test plugin_texts_test
-    safe_mode_test safe_mode_themes_test
+    safe_mode_test safe_mode_themes_test settings_staff_test
     utf8_text_test wayland_keys_test
     a11y_text_test card_colors_test dm_row_test rail_heights_test user_look_layout_test voice_name_test role_names_test replytimestamp_native_test
     open_channel_test
