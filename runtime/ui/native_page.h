@@ -53,6 +53,7 @@ bool native_page_layers();
 // Inputs in element trees: the App and Window of the render that builds them (set before
 // native_tree_build), and who hears typing (id, text).
 void native_tree_set_context(void* app, void* window);
+void native_tree_report_typing();   // before a click: text typed since the last frame goes to the input listener
 // The key of the plugin's window that is built next (null: none is), for the scrollbars of its scrolling boxes.
 void native_tree_set_window(const std::string* key);
 // Whether an input with "rows" is a box of several lines on this build; else it has one line and keeps no line breaks.
