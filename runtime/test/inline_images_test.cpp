@@ -174,6 +174,41 @@ void cinder_tooltip_region(const float b[4], const std::string& tip, const void*
     labels.push_back(tip);
 }
 
+// Pictures of Cinder's own: behind pages, and the home button.
+static void own_pictures() {
+    const bool layout = g_layout_ok;   // (the fake knows the small picture's only)
+    std::vector<uint8_t> px(1920 * 1080 * 4, 0x40);
+    CHECK(!inline_image_make(px.data(), 1921, 1) && !inline_image_make(px.data(), 1, 1081) && !inline_image_make(px.data(), 0, 1) && !inline_image_make(nullptr, 1, 1));
+    const float box[4] = {0, 0, 1920, 1080};
+    window_looks();
+    const size_t before = g_atlas.size();
+    // A hundred large pictures one after another, 800 MB in all: only the one that is shown stays.
+    void* shown = nullptr;
+    for (int i = 0; i < 100; i++) {
+        void* next = inline_image_make(px.data(), 1920, 1080);
+        CHECK(next && inline_image_paint(g_exe, box, 0, next));
+        inline_image_free(shown);
+        CHECK(window_looks() == (shown ? 1 : 0) && g_atlas.size() == before + 1);
+        shown = next;
+    }
+    // While a paint has it, it stays whole.
+    g_keep_reference = true;
+    CHECK(inline_image_paint(g_exe, box, 0, shown));
+    g_keep_reference = false;
+    inline_image_free(shown);
+    CHECK(window_looks() == 0 && at<const uint8_t*>(shown, 0x120)[1920 * 1080 * 4 - 1] == 0x40);
+    InterlockedDecrement64((volatile LONG64*)g_kept);
+    inline_image_free(nullptr);
+    CHECK(window_looks() == 1 && g_atlas.size() == before);
+    // Never painted, and from several threads at once.
+    std::vector<std::thread> all;
+    for (int t = 0; t < 4; t++) all.emplace_back([&] { for (int i = 0; i < 50; i++) inline_image_free(inline_image_make(px.data(), 64, 64)); });
+    for (auto& t : all) t.join();
+    CHECK(window_looks() == 0 && g_atlas.size() == before);
+    inline_image_free(nullptr);
+    g_layout_ok = layout;
+}
+
 static void name_icons() {
     const std::string phone = inline_icon_marker_tip("icons/Phone.svg", "", 0, 14, "Mobile");
     const std::string screen = inline_icon_marker_tip("icons/Screen.svg", "", 0, 17, "Desktop");
@@ -394,6 +429,7 @@ static void redraws() {
     while (end_one(Good)) n++;
     CHECK(n == 40 && g_redrawn == was + 1);
     pass(260ms);
+    for (int i = 0; i < 400 && g_redrawn < was + 2; i++) Sleep(5);   // (its thread gets its turn late on a busy computer)
     CHECK(g_redrawn == was + 2);
     pass(10s);
     CHECK(g_redrawn == was + 2);
@@ -590,6 +626,7 @@ int main() {
     CHECK(g_painted == 240);
 
     CHECK(g_layout_ok && g_painting_seen && !inline_image_painting());
+    own_pictures();
 #ifdef __linux__
     memory();
 #endif

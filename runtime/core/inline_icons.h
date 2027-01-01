@@ -24,13 +24,17 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
 bool inline_image_ready(const std::string& url, float w, float h, float radius);
 // The same, and nothing can be seen through it when it is drawn round.
 bool inline_image_solid(const std::string& url, float w, float h, float radius);
-// A picture of Cinder's own (ui/theme_home.cpp): made from BGRA pixels, straight alpha, for good (Phoenix may keep pointers to
-// it), and painted from a paint hook. Null and false where pictures can't be drawn.
+// A picture of Cinder's own (ui/theme_home.cpp): made from BGRA pixels, straight alpha, at most 1920 x 1080, and painted from
+// a paint hook. Null and false where pictures can't be drawn.
 bool inline_images_available();
 bool inline_images_here();      // the same for this system, known before inline_icons_init
 void* inline_image_make(const uint8_t* bgra, int w, int h);
 // The picture at `bounds` (x, y, width, height), only as far as it is inside `area`, whose corners are `radii`.
 bool inline_image_paint_in(void* window, const float* area, const float* bounds, const float* radii, void* image, uint32_t frame);
+// Any thread, once, when nobody is going to paint it any more: whoever still gives it to paints keeps it until they are over.
+// Its memory goes back at once, and Phoenix's windows take it out of the graphics memory after their next frames. One that a
+// paint has just now goes with a later call; null: only those.
+void inline_image_free(void* image);
 bool inline_image_paint(void* window, const float* bounds, float radius, void* image);
 // Text as a screen reader should say it: no icon and image markers, an icon's tooltip in the icon's place. Never longer
 // than before. True when something changed.
