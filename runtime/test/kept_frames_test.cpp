@@ -30,9 +30,9 @@ int main() {
         check("for two minutes nothing goes, whatever its size", k.count() == 2 && a->size() == ready.size());
         k.forget(121001);
         check("then the oldest goes, and only that", k.count() == 1 && b->size() == ready.size() && k.bytes() == ready.size());
-        check("the frame just before, again: it stays two minutes more", k.again(b, 200000) && (k.forget(320000), k.count() == 1));
+        check("the frame just before, again: it stays two minutes more", k.again(b, 100000, 200000) && (k.forget(320000), k.count() == 1));
         k.forget(320001);
-        check("and then goes as well", k.count() == 0 && k.bytes() == 0 && !k.again(b, 320001));
+        check("and then goes as well", k.count() == 0 && k.bytes() == 0 && !k.again(b, 100000, 320001));
     }
     {
         KeptFrames k;
@@ -44,6 +44,14 @@ int main() {
         check("small frames stay as long as they are small, where they were", same);
         for (int i = 0; i < 5000; i++) k.keep("x", 1000);
         check("4096 at most", k.count() == 4096 && k.bytes() == 4096);
+    }
+    {
+        KeptFrames k;
+        const std::string* a = k.keep("a", 1000);
+        const std::string* b = nullptr;
+        for (int i = 0; i < 100000 && b != a; i++) b = k.keep("b", 2000);
+        printf("     a dropped frame's address %s used again\n", b == a ? "was" : "wasn't");
+        check("another frame at a dropped one's address isn't that one", !k.again(a, 1000, 2000) && (b != a || k.again(b, 2000, 2000)));
     }
     return bad != 0;
 }

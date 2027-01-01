@@ -4,7 +4,8 @@
 // ReplyTimestamp: the replied-to message's time on reply previews, "Name [6:39 PM]", as Vencord's. The name before it may
 // be another plugin's (messageReplyName: EditUsers, ShowMeYourName), also while ReplyTimestamp is off.
 //
-// Phoenix (2.0.101321) builds a message's reply preview in reply_quote (0xad3f4b3)(out, props, ...):
+// Phoenix (2.0.101321) builds a message's reply preview in reply_quote (0xad3f4b3)(out, props, ...), since canary 2.0.102307
+// also in a second copy of it, reply_quote_b:
 // out is the preview's props, written in full in one block before it is drawn (lazily, later).
 // Checked live: out+0x00 1 when the author is known (0 for a deleted original), out+0x08 author
 // id, out+0x18 the replied-to message id, out+0x110 the author name as Arc<str> {ptr, len};
@@ -44,7 +45,7 @@ using u64 = uint64_t;
 #define ARGS12 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12
 #define PASS12 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12
 using fn_t = u64(__fastcall*)(ARGS12);
-fn_t g_orig = nullptr;
+fn_t g_orig = nullptr, g_orig_b = nullptr;
 using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 
@@ -130,8 +131,8 @@ std::string name_of(u64 ref, u64 author, u64 base, const std::string& name) {
     return last[key] = ours;
 }
 
-u64 __fastcall hook(ARGS12) {
-    u64 r = g_orig(PASS12);
+// Phoenix has written the preview into a1, and answered r.
+u64 written(u64 r, u64 a1, u64 a2) {
     if (!a1 || !g_dealloc) return r;
     u64 ref = 0, base = 0, author = 0;
     Name name;
@@ -160,6 +161,15 @@ u64 __fastcall hook(ARGS12) {
     return r;
 }
 
+u64 __fastcall hook(ARGS12) { return written(g_orig(PASS12), a1, a2); }
+u64 __fastcall hook_b(ARGS12) { return written(g_orig_b(PASS12), a1, a2); }
+
+void hook_at(uint8_t* p, const char* name, fn_t detour, fn_t* original) {
+    MH_STATUS st = MH_CreateHook(p, (void*)detour, (void**)original);
+    if (st == MH_OK) st = cinder_enable_hook(p, name);
+    vp_log("ReplyTimestamp: hook %s", MH_StatusToString(st));
+}
+
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
@@ -170,9 +180,8 @@ void start() {
     if (ref == kNoField || len == kNoField || len < 8) { vp_log("ReplyTimestamp: reply preview fields not found on this build"); return; }
     g_ref_id = ref;
     g_name = len - 8;
-    MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
-    if (st == MH_OK) st = cinder_enable_hook(p);
-    vp_log("ReplyTimestamp: hook %s", MH_StatusToString(st));
+    hook_at(p, "reply_quote", &hook, &g_orig);
+    if (uint8_t* b = cinder_symbol_opt("reply_quote_b")) hook_at(b, "reply_quote_b", &hook_b, &g_orig_b);
 }
 
 }  // namespace

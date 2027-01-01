@@ -16,6 +16,7 @@
  * marked "(not on Cinder yet)". Gradient role colours show their primary colour.
  */
 
+import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
@@ -25,9 +26,12 @@ import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, UserSto
 // Cinder: Phoenix paints a mention as the text "@Name", so mentions are matched by the name it
 // shows (server nickname, else display name, else username) among the open server's members, and a
 // member list group header ("Name — N") by the name of a hoisted role.
+// A color picked for somebody in EditUsers is used as on Vencord.
 // Painting only looks a name up: it has a few ms, and a big server has tens of thousands of members.
 // The lists are made outside of it, a slice at a time, and the ones before stay until they are complete.
 // (slices by number: Date.now moves in steps of up to 16 ms on Windows)
+const editedColors = (): ((userId: string, hasRoleColor: boolean) => string | undefined) | undefined =>
+    isPluginEnabled("EditUsers") ? plugins.EditUsers?.getNameColor : undefined;
 const SLICE = 200, PAUSE_MS = 10, FRESH_MS = 5000, RETRY_MS = 5000, MAX_RETRY_MS = 5 * 60_000;
 type Names = { guildId: string, colors: Map<string, string | number>; };
 let mentions: Names | undefined, headers: Names | undefined;
@@ -56,15 +60,18 @@ function listNames(guildId: string) {
         if (!ids) {
             listHeaders(guildId);
             ids = GuildMemberStore.getMemberIds(guildId) as string[];
-        } else
+        } else {
+            const edited = editedColors();
             for (const end = Math.min(at + SLICE, ids.length); at < end; at++) {
                 const member = GuildMemberStore.getMember(guildId, ids[at]);
-                const color = member?.colorString || member?.colorStrings?.primaryColor;
-                if (!color) continue;
+                const roleColor = member?.colorString || member?.colorStrings?.primaryColor;
+                const color = edited?.(ids[at], !!roleColor) ?? roleColor;
+                if (!member || !color) continue;
                 const user = UserStore.getUser(ids[at]);
                 const shown = member.nick || user?.globalName || user?.username;
                 if (shown && !colors.has(shown)) colors.set(shown, color);
             }
+        }
         if (at < ids.length) {
             next(slice, PAUSE_MS);
             return;
@@ -165,7 +172,9 @@ export default definePlugin({
         const guildId = ChannelStore.getChannel(channelOrGuildId)?.guild_id ?? GuildStore.getGuild(channelOrGuildId)?.id;
         if (guildId == null) return null;
         const member = GuildMemberStore.getMember(guildId, userId);
-        return member ? { guildId, member } : null;
+        if (!member) return null;
+        const color = editedColors()?.(userId, !!(member.colorString || member.colorStrings?.primaryColor));
+        return { guildId, member: color ? { ...member, colorString: color, colorStrings: null } : member };
     },
 
     getColorInt(userId: string, channelOrGuildId: string) {

@@ -4,13 +4,18 @@
 //   phoenix run on|off SECOND LOG TEXT   waits until LOG has TEXT, looks at what Cinder did and ends. on|off: whether crash
 //                                   reports are still on. SECOND: "" or the LD_PRELOAD of a second start in between
 //   phoenix second on|off           Cinder isn't in this one: nothing but its constructor ran
+//   phoenix stuck                   opened while the last one doesn't end: it runs without Cinder, after a wait
+//   phoenix beside                  opened while one with another folder runs: it runs without Cinder, at once
+//   phoenix ends SECONDS            what goes on a while and then ends with a lot of memory, which takes the system some time
 //   phoenix child                   a program that Phoenix starts: libcinder.so isn't in it, another library is
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <link.h>
 #include <netdb.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -89,6 +94,12 @@ static int again(std::vector<const char*> args, std::vector<std::string> env = {
     return waitpid(pid, &status, 0) == pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+// As Phoenix does it at the beginning of its main(): only the one that gets its app.lock goes on. The lock stays with the process.
+static bool take(const char* name) {
+    const int fd = open((std::string(getenv("HOME")) + "/" + name).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    return fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
+}
+
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     const std::string mode = argc > 1 ? argv[1] : "";
@@ -107,10 +118,33 @@ int main(int argc, char** argv) {
     if (mode == "second" && argc == 3) {
         check("a second start: Cinder does nothing in it", mapped("/libcinder") && threads() == 1);
         check("a second start: crash reports as in the first", gate(1) == (strcmp(argv[2], "on") == 0));
+        const auto from = std::chrono::steady_clock::now();
+        check("a second start: it takes a lock, and not the one of the first", take("second.lock") && !take("app.lock"));
+        check("a second start: it isn't held up, and Cinder still does nothing in it", threads() == 1 && std::chrono::steady_clock::now() - from < std::chrono::seconds(2));
+        return g_bad;
+    }
+    if (mode == "stuck") {
+        const auto from = std::chrono::steady_clock::now();
+        const bool got = take("app.lock");
+        const auto took = std::chrono::steady_clock::now() - from;
+        check("the last one doesn't end: this one goes on after a wait", got && took > std::chrono::seconds(10) && took < std::chrono::seconds(20));
+        return g_bad;
+    }
+    if (mode == "ends" && argc == 3) {
+        std::vector<char> memory(400u << 20, 1);
+        sleep((unsigned)atoi(argv[2]));
+        _exit(memory[memory.size() / 2] - 1);
+    }
+    if (mode == "beside") {
+        const auto from = std::chrono::steady_clock::now();
+        const bool got = take("app.lock");
+        check("one with another folder runs: this one goes on at once", got && threads() == 1 && std::chrono::steady_clock::now() - from < std::chrono::seconds(2));
         return g_bad;
     }
     if (mode != "run" || argc != 6) return 2;
 
+    check("the lock of the only one is taken", take("app.lock"));
+    check("Cinder's thread runs when Phoenix goes on", threads() > 1);
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     bool there = false;
     while (!(there = slurp(argv[4]).find(argv[5]) != std::string::npos) && std::chrono::steady_clock::now() < end)

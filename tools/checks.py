@@ -83,7 +83,7 @@ NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap icon_after_update inherited installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "broken_download distros found_discord no_terminal ready_message real_wget update_channel".split()},
           "install/tests/test_full_disk.py": "linux",   # needs /dev/full
-          "install/tests/test_open_discord.py": "linux",
+          **{"install/tests/test_" + n + ".py": "linux" for n in "folded_text open_discord uninstall_rest".split()},
           "tools/test_own_cinder.py": "unix",
           **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
                                                                   "linux_start_lock linux_steps sanitize_preload url_handler").split()},
@@ -358,8 +358,8 @@ def changed(base):
 NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
     ("launcher/tests", "cinder_mac doctor_mac launcher uninstall_lists updater"),
     ("patcher/tests", "arm_discord linux_check_deadline linux_crash linux_desktop linux_discord linux_found linux_install "
-                      "linux_launcher_starts linux_maps linux_official linux_replace linux_steps linux_update linux_whole_files "
-                      "mapapply pkg_hints stale_maps symbol_decls"),
+                      "linux_launcher_starts linux_maps linux_official linux_replace linux_stale_map linux_steps linux_update "
+                      "linux_whole_files mapapply pkg_hints stale_maps symbol_decls"),
     ("tools", "mapai mapneeds own_cinder release"),
 ) for name in names.split()}
 

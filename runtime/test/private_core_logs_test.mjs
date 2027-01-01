@@ -57,7 +57,8 @@ const KNOWN = {
     "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date", "cinder_release()",   // (cinder_release: Discord's version number)
         // why: utf8_install()'s off() is only called with fixed string literals
         // what: the literals that session_hooks() calls its step() with ("settings", "message log", ...)
-        "why", "what"],
+        // kept: a line that another vp_log() call made (each is looked at here) before the log was open
+        "why", "what", "kept"],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/node_slots.cpp": ["slot.what", "what", "f.sym", "why"],

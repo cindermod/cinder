@@ -21,8 +21,8 @@ FLOOR = {"GLIBC": (2, 35), "GLIBCXX": (3, 4, 30), "CXXABI": (1, 3, 13)}
 # libcurl, it opens while it runs.
 LIBRARIES = {"libstdc++.so.6", "libm.so.6", "libgcc_s.so.1", "libc.so.6", "ld-linux-x86-64.so.2"}
 # The functions that libcinder.so gives to the whole program. It is preloaded, so its names come before everybody
-# else's: these five of libc's on purpose (platform/linux/exit.cpp, relaunch.cpp and win32.cpp), anything else by mistake.
-EXPORTS = {"_exit", "execvp", "posix_spawnp", "sigaction", "signal", "vp_init"}
+# else's: these six of libc's on purpose (platform/linux/exit.cpp, first.cpp, relaunch.cpp and win32.cpp), anything else by mistake.
+EXPORTS = {"_exit", "execvp", "flock", "posix_spawnp", "sigaction", "signal", "vp_init"}
 
 
 def sections(data):
