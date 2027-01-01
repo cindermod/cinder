@@ -253,6 +253,11 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
     check("what Electron has and Cinder doesn't allow is such a refusal too", [lines.length, asked.at(-1), cuts.length], [2, ["Runner", "shell.openPath", true], 0]);
     check("what stands for Electron's", ["webFrameMain", "powerMonitor", "utilityProcess"].map(n => why(() => electron[n].x()).replace(/^This plugin wants to (.*)\. Cinder doesn't allow that\.$/, "$1")), ["reach into Discord's windows", "see whether you are at your computer", "start programs"]);
 
+    const asks = f => { at.start = f; settings.set("Runner.enabled", false); C.sync(); settings.set("Runner.enabled", true); C.sync(); return asked.at(-1)[1]; }, CONTROL = "This plugin wants to control Discord's program. Cinder doesn't allow that.";
+    check("new and a call say it too, and each has its own name", [why(() => new electron.BrowserWindow({})), why(() => electron.nativeImage()), asks(() => new electron.BrowserWindow()), asks(() => electron.session.defaultSession)],
+        [CONTROL, CONTROL, "BrowserWindow", "session.defaultSession"]);
+    check("... and it is no promise, and no text", [await electron.net === electron.net, why(() => `${electron.app}`), why(() => JSON.stringify(electron.app))], [true, CONTROL, CONTROL]);
+
     // native.ts that can't be loaded
     const begin = before => C.beginUser("{}", JSON.stringify(before), '["Half"]', "user plugin 4 of 4"), helpers = VencordNative.pluginHelpers, define = () => C.definePlugin({ name: "Half", authors: [], start() { } });
     begin([]);
