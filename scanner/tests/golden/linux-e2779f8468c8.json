@@ -532,6 +532,74 @@
     "rust_panic_cleanup": {
       "rva": 447661850,
       "head": "554889e5415653ff15c112a6004889c3"
+    },
+    "deep_link_open": {
+      "rva": 299794974,
+      "head": "415741564154534883ec784889d34989"
+    },
+    "gateway_ws_next": {
+      "rva": 403313392,
+      "head": "554157415641554154534881eca80000"
+    },
+    "context_menu_open": {
+      "rva": 267159453,
+      "head": "4883ec484c8d442408f3410f1100f341"
+    },
+    "settings_body": {
+      "rva": 185565002,
+      "head": "554157415641554154534881ecc80300"
+    },
+    "settings_body_background": {
+      "rva": 185902773,
+      "head": "534883ec204889fb48897c2408488d7c"
+    },
+    "chat_column": {
+      "rva": 299148713,
+      "head": "554157415641554154534881ec580600"
+    },
+    "chat_column_background": {
+      "rva": 360213264,
+      "head": "55534881ec9800000089d54889fb488d"
+    },
+    "friends_page": {
+      "rva": 215046885,
+      "head": "554157415641554154534881ecf80800"
+    },
+    "asset_embedded_get": {
+      "rva": 404537574,
+      "head": "554157415641554154534881ece80000"
+    },
+    "paint_quad": {
+      "rva": 376228176,
+      "head": "554157415641554154534881ecd80200"
+    },
+    "voice_sound_play": {
+      "rva": 323627584,
+      "head": "554157415641554154534883ec68f30f"
+    },
+    "voice_sound_loop": {
+      "rva": 323619868,
+      "head": "4157415641554154534881ec80000000"
+    },
+    "boost_peek_lottie": {
+      "rva": 314578021,
+      "head": "4156534883ec48f30f114424044989f6"
+    },
+    "boost_row_lottie": {
+      "rva": 286114252,
+      "head": "534883ec50f30f1144240c4889fb0f10"
+    },
+    "tray_icon_load": {
+      "rva": 323506783,
+      "head": "554157415641554154534881ec480100"
+    },
+    "paint_svg_inner": {
+      "rva": 376294960,
+      "head": "554157415641554154534881ec280200"
+    },
+    "app_access_answer": {
+      "rva": 382108458,
+      "head": "0f94c04883c408c3b001c34156415541"
     }
   },
   "fields": {
@@ -586,6 +654,9 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "ws_message_tag": 27,
+    "voice_sound_bytes": 1,
+    "window_view_stack": 11832
   }
 }
