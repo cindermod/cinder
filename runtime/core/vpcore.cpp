@@ -683,7 +683,7 @@ static void record_features() {
     feature_is({"text.authorName"}, message_author_names_on(), {"header_author_name"});
     cinder_feature_try("message.authorColor", [] {
         const bool on = message_author_colors_on();
-        if (!on) cinder_symbol_unchecked("header_author_name"), cinder_build_compared();
+        if (!on) cinder_symbol_unchecked("header_author_name"), cinder_name_color_compared();
         return on;
     });
 #ifdef __linux__
