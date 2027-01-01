@@ -29,8 +29,6 @@ PREFIXES = ("ui_site_chatbar_", "ui_site_", "ui_", "click_", "crash_reports_gate
 # feature that can never turn on.
 UNDECLARED_LOOKUPS = {
     "click_listeners_push": "click_actions.cpp: no patcher finds it yet; without it plugin clicks use own_push",
-    "boost_peek_lottie": "theme_boost.cpp: its finder comes next; without it Discord's own character stays",
-    "boost_row_lottie": "theme_boost.cpp: its finder comes next; without it Discord's own particles stay",
 }
 
 
