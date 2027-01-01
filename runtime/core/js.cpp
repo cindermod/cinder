@@ -2380,8 +2380,21 @@ void tell_step(const userplugins::Loader::Step& s) {
     toast_show(s.name + " has an error: " + plugin_notes::short_text(s.problem, 200, 0) + (s.kept ? " The version from before keeps running." : ""), 2);
 }
 
+// The watch ends with the folder, and git or a sync tool takes the folder away for a moment. So it begins anew once the folder
+// is back. One that soon ends again is tried less and less often: each time, the whole folder is read.
+void watch_again() {
+    static uint64_t next = 0, pause = 1000;
+    const uint64_t now = plat::now_ms();
+    if (g_folder_watched || now < next) return;
+    if (now > next + 60000) pause = 1000;
+    if (!cinder_watch_user_plugins()) return;
+    next = now + pause;
+    pause = std::min<uint64_t>(pause * 2, 600000);
+}
+
 // How long until it wants to be asked again, in ms, or more than that.
 uint32_t user_plugins_turn() {
+    watch_again();
     if (native_plugins::removal_warning())
         tell_user("Cinder couldn't save a C++ removal. Leave the folder out until you fix free space or permissions. Its old approval may return after restart.");
     if (!g_user_plugins.retry_revocation())
@@ -2643,14 +2656,15 @@ static void folder_changed() {
     { std::lock_guard<std::mutex> lk(jsq().mu); jsq().wake = true; }
     jsq().cv.notify_one();
 }
-void cinder_watch_user_plugins() {
+bool cinder_watch_user_plugins() {
     std::error_code ec;
-    if (g_user_dir.empty() || cinder_safe_start() || !g_plugins_loaded || !std::filesystem::is_directory(g_user_dir, ec) || g_folder_watched.exchange(true)) return;
+    if (g_user_dir.empty() || cinder_safe_start() || !g_plugins_loaded || !std::filesystem::is_directory(g_user_dir, ec) || g_folder_watched.exchange(true)) return false;
     plat::watch_folder(g_user_dir, [](bool over) {
         if (over) g_folder_watched = false;
         folder_changed();
     });
     folder_changed();   // (what came between the start's look at the folder and now)
+    return true;
 }
 void cinder_user_plugin_remove(const std::string& name, const std::string& expected) {
     post([name, expected] {

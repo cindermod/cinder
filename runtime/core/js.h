@@ -23,8 +23,8 @@ bool cinder_js_init(const std::filesystem::path& user_dir);
 void cinder_sync_dev_files(bool startup = false);
 // Makes a plugin to begin with. The name of its folder, or "".
 std::string cinder_new_plugin();
-// The plugins folder is there: from now on Cinder notices what changes in it. Again and again is fine.
-void cinder_watch_user_plugins();
+// The plugins folder is there: from now on Cinder notices what changes in it. Again and again is fine. True when that began now.
+bool cinder_watch_user_plugins();
 // The switch for live reload on a user plugin's page. On: it is asked about first.
 void cinder_end_live_reload();
 void cinder_user_plugin_live(const std::string& name, bool on);
