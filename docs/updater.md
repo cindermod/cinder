@@ -582,8 +582,8 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 - If a crash left `app/` missing, the launcher uses the previous copy of the CLI to restore
   the app under the same lock before running any checks.
 - check and stage: `linux.py --update-check` in the background (Discord is not held up) when
-  `update.json` is older than 6 hours or a request is waiting. After a check that failed or was cut short it is 25 minutes: the
-  launcher looks at each start and every 30 minutes while Discord runs. A downloaded release stays `staged` during a check
+  `update.json` is older than 6 hours or a request is waiting. After a check that failed or was cut short it is 25 minutes (the
+  updater sets the file's time back): the launcher looks at each start and every 30 minutes while Discord runs. A downloaded release stays `staged` during a check
   (`"looking": true`), so the next start installs it also when the check was cut short. Mode "auto" (or an "install"
   request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
   `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
