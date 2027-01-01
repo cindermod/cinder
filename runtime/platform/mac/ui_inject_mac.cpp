@@ -202,6 +202,7 @@ void on_press(void* data, const uint8_t* ev, uint32_t phase, const void* hitbox,
     // The settings pages' own links (ui/native_page.cpp) first, then JS.
     if (!native_page_press(id, button == kButtonLeft ? 0 : 2)) {
         if (!g_click) return;
+        native_tree_report_typing();
         g_click(id, button == kButtonLeft ? 0 : 2);
     }
     app[g_propagate] = 0;   // cx.stop_propagation()
