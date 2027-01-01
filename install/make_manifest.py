@@ -40,7 +40,7 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
+import argparse, datetime, gzip, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -95,6 +95,31 @@ def cinder_version():
     short = subprocess.run([sys.executable, tool], capture_output=True, text=True, check=True).stdout.strip()
     full = subprocess.run([sys.executable, tool, "--full"], capture_output=True, text=True, check=True).stdout.strip()
     return short, full
+
+
+def commit_time():
+    """When this checkout's commit was made, 0 without git. The files of the Linux bundle have this time: the same for
+    everybody who builds the commit, and another one in the next release (an installed libcinder.so is known by its
+    size, time and place: linux.py stamp)."""
+    try:
+        r = subprocess.run(["git", "-C", REPO, "log", "-1", "--format=%ct"], capture_output=True, text=True)
+    except OSError:
+        return 0
+    return int(r.stdout) if r.returncode == 0 and r.stdout.strip() else 0
+
+
+def write_bundle(path, entries, when):
+    """A .tar.gz of entries: (name, mode, bytes or the path of a file). It has nothing of the machine it is made on
+    (user, modes, times), so the same files give the same bytes."""
+    with open(path, "wb") as f, gzip.GzipFile(filename="", fileobj=f, mode="wb", mtime=when) as z, \
+            tarfile.open(fileobj=z, mode="w") as t:
+        for name, mode, data in entries:
+            if isinstance(data, str):
+                with open(data, "rb") as source:
+                    data = source.read()
+            info = tarfile.TarInfo(name)     # (no user: the numbers are 0 and the names empty)
+            info.size, info.mode, info.mtime = len(data), mode, when
+            t.addfile(info, io.BytesIO(data))
 
 
 def classify(name):
@@ -309,27 +334,14 @@ def collect(dist):
         if source and mapplatforms.built_from(scan) != source:
             raise SystemExit(f"{scan} was built from other source than scanner/ has now: build it again with scanner/build_release.sh")
 
-        def nobodys(ti, mode=None):   # (else the release says which user built it)
-            ti.uid = ti.gid = 0
-            ti.uname = ti.gname = ""
-            ti.mode = mode or ti.mode
-            return ti
-
-        with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
-            t.add(so, "libcinder.so", filter=nobodys)
-            # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
-            # needs it, but a bundle unpacked by hand should run as it is.
-            t.add(scan, "cinder-scan", filter=lambda ti: nobodys(ti, 0o755))
-            # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
-            for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-                t.add(os.path.join(REPO, doc), doc, filter=nobodys)
-            for name, path in linux_patcher().items():
-                t.add(path, name, filter=nobodys)
-            data = (full + "\n").encode()
-            info = tarfile.TarInfo("VERSION")
-            info.size = len(data)
-            info.mode = 0o644
-            t.addfile(info, io.BytesIO(data))
+        # cinder-scan is 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
+        # needs it, but a bundle unpacked by hand should run as it is. Its Capstone (BSD) wants its notice with the
+        # binary; the rest come along.
+        write_bundle(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), [
+            ("libcinder.so", 0o755, library), ("cinder-scan", 0o755, scan),
+            *((doc, 0o644, os.path.join(REPO, doc)) for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md")),
+            *((name, 0o644, path) for name, path in linux_patcher().items()),
+            ("VERSION", 0o644, (full + "\n").encode())], commit_time())
         note("cinder-linux-x86_64.tar.gz")
         shutil.copy2(so + ".debug", os.path.join(dist, DEBUG_FILE))
         note(DEBUG_FILE)

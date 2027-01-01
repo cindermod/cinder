@@ -239,7 +239,8 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
    `git fetch --tags` and `python tools/version.py --release` there (`--release --linux` for Linux). It prints the number, and says so when that one is out
    already: then don't build. The number also has to be higher than every test build that was handed out
    ([why, and how to set it](#setting-the-version)). On each machine,
-   `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
+   `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names. The Linux bundle's files have the commit's
+   time and fixed modes, so the same built programs and the same commit give the same bytes.
    - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
      `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or
      brotli is not frozen into Cinder.exe). The program that starts Cinder.exe is compiled here too, from

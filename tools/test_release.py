@@ -5,7 +5,7 @@ Fake assets (shaped like install/tests/make_fixtures.py's), a real run of releas
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
 import base64, contextlib, filecmp, functools, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
-import plistlib, tempfile, threading, types, zipfile
+import plistlib, tempfile, threading, time, types, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -307,6 +307,24 @@ def test_the_bundle_that_collect_makes_passes_the_check(tmp_path, monkeypatch):
         packed = {n for n in archive.getnames() if n.startswith("patcher/")}
     assert {"patcher/linux.py", "patcher/updater.py"} <= packed and "patcher/phxpatch.py" not in packed
     release.check_linux_bundle(str(dist / name), name)
+
+    # the same files on another day, by somebody with another umask: the same bytes
+    first = (dist / name).read_bytes()
+    for path in (p for p in repo.rglob("*") if p.is_file()):
+        os.utime(path, (1, 1))
+        path.chmod(0o600)
+    monkeypatch.setattr(time, "time", lambda: 86400.0)
+    make_manifest.collect(str(tmp_path / "again"))
+    assert (tmp_path / "again" / name).read_bytes() == first
+    # each commit has its own time
+    monkeypatch.setattr(make_manifest, "REPO", REPO)
+    assert make_manifest.commit_time() == int(subprocess.run(["git", "-C", REPO, "log", "-1", "--format=%ct"], capture_output=True, check=True).stdout)
+    monkeypatch.setattr(make_manifest, "REPO", str(repo))
+    monkeypatch.setattr(make_manifest, "commit_time", lambda: 1800000000)
+    make_manifest.collect(str(tmp_path / "later"))
+    with tarfile.open(tmp_path / "later" / name) as archive:
+        assert {(m.mtime, m.uid, m.gid, m.uname, m.gname) for m in archive} == {(1800000000, 0, 0, "", "")}
+        assert {m.name for m in archive if m.mode != 0o644} == {"libcinder.so", "cinder-scan"}
 
 
 def test_staged_linux_bundle_is_checked_again(tmp_path, monkeypatch):
