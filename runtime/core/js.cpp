@@ -1855,6 +1855,7 @@ userplugins::Host user_plugin_host() {
     h.now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     h.dev = cinder_dev_mode;
     h.safe = cinder_safe_start();
+    h.offs = [](const std::string& name) { return cinder_plugin_offs(name.c_str()); };
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
     h.ours = [](const std::string& name) { return plugin_sources().named(name); };
     h.helper = [](const std::string& name, const std::string& fn) {
@@ -2478,13 +2479,14 @@ void look_at_memory() {
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------
+unsigned g_synced_gen = 0;   // the settings that the plugins were started with (a switch can change before this thread's first look)
 // Each job, the plugin sync and the tick enter JS on their own (js_run_queued): between them a thread
 // of Phoenix's that waits for the JS lock (a gateway rewrite) goes first, so a burst of jobs does not
 // hold it for its whole length. A pass runs the jobs queued when it began; those queued meanwhile
 // run in the next one, after the plugin sync and the timers.
 void js_thread() {
     cinder_thread_name("cinder-js");
-    unsigned seen_gen = cinder_settings_generation();
+    unsigned seen_gen = g_synced_gen;
     cinder_sync_dev_files();   // the setting could have changed before this worker sampled the generation
     uint32_t wait = 1000;
     for (;;) {
@@ -3165,6 +3167,7 @@ void cinder_js_start() {
            (unsigned long long)(t0 - g_loaded_ms));
     plugins_lack();
     g_startup.begin();
+    g_synced_gen = cinder_settings_generation();
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));

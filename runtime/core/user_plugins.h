@@ -917,6 +917,7 @@ struct Host {
     std::function<double()> now;                                     // seconds, for that note
     std::function<bool()> dev;                                       // development mode: errors with the lines around them
     bool safe = false;                                               // every plugin is off for this start (core/safe_mode.h)
+    std::function<unsigned(const std::string& name)> offs;           // how often it has been switched off. None: not counted
     std::function<bool(const std::string& name)> saved_on;           // ... and what its switch says: on isn't asked then
     std::function<const Ours*(const std::string& name)> ours;        // the files of Cinder's plugin with this name, or null
     std::function<bool(const std::string& name, const std::string& fn)> helper;   // ... whether its C++ has this function here
@@ -959,6 +960,7 @@ public:
     std::vector<size_t> stub_of;                      // ... and whose they are
     std::map<std::string, size_t> by_name;            // the name on the Plugins page -> items
     std::set<std::string> seen_on;                    // the plugins that were on when their switch was last looked at
+    std::map<std::string, unsigned> offs_seen;        // ... and how often they had been switched off
     std::map<std::string, std::string> notes;         // Disk::notes
     std::set<std::string> own;                        // the names of Cinder's own plugins, from before any file here ran
     std::map<std::string, std::string> own_versions;  // ... their versions, where they have one
@@ -1546,11 +1548,18 @@ public:
             if (host.has_switch(name) && !host.saved_on(name)) kept_off(u);
             return;
         }
+        bool on = false;
+        for (const auto& [n, i] : by_name) on = on || (i == it->second && n != name && host.on(n));
+        const unsigned count = host.offs ? host.offs(name) : 0;
+        if (std::exchange(offs_seen[name], count) != count && host.on(name)) {   // off and on again since the last look
+            if (seen_on.erase(name) && !host.blocked(name)) switched_off(u);
+            begun.erase(name);
+            if (!on) u.left_out = u.question.on = false;
+        }
         if (host.on(name)) {
+            on = true;
             if (seen_on.insert(name).second && !u.left_out) switched_on(u, name);
         } else if (seen_on.erase(name) && !host.blocked(name)) switched_off(u);
-        bool on = false;
-        for (const auto& [n, i] : by_name) on = on || (i == it->second && host.on(n));
         if (!on) u.left_out = false;
         if (host.on(name) && !u.left_out && cut_of(entry_of(record, u.files.key), name).is_object()) {   // tried again
             uncut(record.plugins[u.files.key], name);
