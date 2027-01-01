@@ -61,8 +61,8 @@ Where a page isn't possible in your version of Discord, the theme's card names i
 Nitro's colour themes on, `channel`, `direct` and `friends` stay Discord's gradient.
 
 Discord keeps the login picture once it has drawn it, and it draws it before Cinder has read your themes. So the login page shows a
-theme that you turn on, change or turn off from the next start of Discord. The picture is made in the shape of Discord's window as it
-was last, without the title bar. Of it, 5:3 fits best in the window that Discord opens with (1280 x 768), and 16:9 or a little wider
+theme that you turn on, change or turn off from the next start of Discord. The picture is made in the shape that the
+login page had last, or Discord's window since then. Of it, 5:3 fits best in the window that Discord opens with (1280 x 768), and 16:9 or a little wider
 in one that fills the screen. Cards and fields on the login page take the shared colours.
 
 ### A picture behind a page

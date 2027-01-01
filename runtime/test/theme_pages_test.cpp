@@ -7,9 +7,9 @@
 // The picture for the next start has a test of its own (test/login_first_test.cpp).
 static bool g_themes_read = true, g_login_kept = false;
 LoginFrom themes_login_from() { return {{}, "", "", g_themes_read}; }
-static theme_pages::PageSize g_kept_size{0, 0};
+static theme_pages::PageSize g_kept_size{0, 0, 0};
 static std::atomic<int> g_kept_for_next{0};
-void login_first_size(int& w, int& h) { w = g_kept_size.w, h = g_kept_size.h; }
+void login_first_size(int& w, int& h, int& top) { w = g_kept_size.w, h = g_kept_size.h, top = g_kept_size.top; }
 bool login_first_save(const LoginFrom&, const std::string&) { g_kept_for_next++; return std::exchange(g_login_kept, false); }
 static float g_window[2] = {0, 0};
 static uint64_t g_clock = 1000;
@@ -56,7 +56,10 @@ static Style g_styles[2];
 static Node g_root{{1, 1}, {}, &g_styles[0]}, g_page{{1, 1}, {}, &g_styles[1]};
 static uint32_t g_low = 0x202024ff, g_drawn = 0, g_moved = 0;      // g_moved: a Discord with its background elsewhere
 static int g_shown = -1;
-static const void* g_hooked[6];
+static const void *g_hooked[6], *g_hooked_image;
+static void* __fastcall own_image_paint(void* window, const float* area, const float* image, const float*, void* arc, size_t frame, uint8_t grey) {
+    return window == (void*)9 && area == image && arc == (void*)8 && frame == 7 && grey == 1 ? (void*)66 : nullptr;
+}
 int settings_entry_shown() { return g_shown; }
 void native_hsla(uint8_t* p, uint32_t rgba) { const float v[4] = {(rgba >> 24) / 255.f, (rgba >> 16 & 255) / 255.f, (rgba >> 8 & 255) / 255.f, 1}; memcpy(p, v, 16); }
 static uint32_t g_was = 0, g_lower = 0x1a1a1eff, *g_lent = nullptr;
@@ -177,6 +180,7 @@ bool cinder_hook(const char* name, void* detour, void** orig) {
     else if (!strcmp(name, "friends_page")) g_hooked[3] = detour, *orig = (void*)&own_area<1>;
     else if (!strcmp(name, "chat_column_background")) g_hooked[4] = detour, *orig = (void*)&own_div_background;
     else if (!strcmp(name, "paint_quad")) g_hooked[5] = detour, *orig = (void*)&own_quad;
+    else if (!strcmp(name, "paint_image")) g_hooked_image = detour, *orig = (void*)&own_image_paint;
     else *orig = (void*)&own;
     return true;
 }
@@ -326,18 +330,25 @@ int main(int argc, char** argv) {
 
     // It has the shape of the page that it is stretched over, and what is round in a picture stays so.
     PageSize size;
-    CHECK(login_size(1280, 800, size) && size.w == 1280 && size.h == 768 && !login_size(899, 800, size) && !login_size(1280, 449, size) && !login_size(NAN, 800, size) && size.w == 1280);
+    CHECK(login_size(1280, 800, 32, size) && size.w == 1280 && size.h == 768 && !login_size(899, 800, 32, size) && !login_size(1280, 449, 32, size) && !login_size(NAN, 800, 32, size) && size.w == 1280);
+    CHECK(login_size(1280, 752, 80, size) && size.h == 672 && !login_size(1280, 752, -1, size) && !login_size(1280, 752, 201, size));
+    {
+        // Discord's login picture goes from side to side and to the bottom edge; nothing else is taken for it.
+        auto top = [](float x, float y, float w, float h) { const float area[4] = {x, y, w, h}; return login_top(area, 1280, 752); };
+        CHECK(top(0, 32, 1280, 720) == 32 && top(0, 80, 1280, 672) == 80 && top(0, 79.6f, 1280, 672.4f) == 80);
+        CHECK(top(72, 32, 1208, 720) == -1 && top(0, 80, 1280, 600) == -1 && top(0, 300, 1280, 452) == -1 && top(0, 32, NAN, 720) == -1);
+    }
     {
         Paint with{0x102030ff};
         Picture square;
         square.file = std::make_shared<const std::string>("x"), square.w = square.h = 500, square.kind = Picture::PNG;
         with.picture = std::make_shared<const Picture>(square);
-        for (const PageSize page : {PageSize{1280, 768}, PageSize{1920, 1008}, PageSize{940, 468}, PageSize{900, 1400}})
+        for (const PageSize page : {PageSize{1280, 768}, PageSize{1920, 1008}, PageSize{940, 420, 80}, PageSize{900, 1400}})
             for (const Paint& one : {Paint{0x102030ff}, Paint{0xff7a3dff, 0x5a2a7aff, 135}, with}) {
                 const std::string s = login_picture(one, page), wide = std::to_string(page.w), high = std::to_string(page.h);
-                CHECK(s.find(" width=\"" + wide + "\" height=\"" + high + "\" viewBox=\"0 0 " + wide) != std::string::npos);
+                CHECK(s.find(" width=\"" + wide + "\" height=\"" + high + "\" data-top=\"" + std::to_string(page.top) + "\" viewBox=\"0 0 " + wide) != std::string::npos);
                 PageSize was;
-                CHECK(login_size(s, was) && was.w == page.w && was.h == page.h);
+                CHECK(login_size(s, was) && was.w == page.w && was.h == page.h && was.top == page.top);
             }
         CHECK(login_picture(with, {1920, 1008}).find("<image x=\"0\" y=\"-456\" width=\"1920\" height=\"1920\"") != std::string::npos);
         for (const char* odd : {"", "<svg>", "<svg width=\"1280\">", "<svg width=\"1\" height=\"1\">", "<svg width=\"-1280\" height=\"768\">", "<svg width=\"99999999\" height=\"768\">"}) CHECK(!login_size(odd, size));
@@ -591,6 +602,29 @@ int main(int argc, char** argv) {
         look(1920, 1040), look(1920, 1040);
         Sleep(50);
         CHECK(g_kept_for_next == before_look + 1);
+        // A strip over the page takes some of its height. Discord paints its picture below it, and from then on Cinder knows.
+        auto paints = [&](float x, float y, float w, float h) {
+            const float at[4] = {x, y, w, h};
+            CHECK(((void* (__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t))g_hooked_image)((void*)9, at, at, at, (void*)8, 7, 1) == (void*)66);
+        };
+        look(1280, 752), look(1280, 752);
+        CHECK(is({1280, 720}) && g_kept_for_next == before_look + 2);
+        paints(0, 80, 1280, 672), paints(100, 80, 1000, 672), paints(0, 0, 40, 40);
+        CHECK(g_kept_for_next == before_look + 2);
+        look(1280, 752), look(1280, 752), look(1280, 752);
+        CHECK(is({1280, 672, 80}));
+        Sleep(50);
+        CHECK(g_kept_for_next == before_look + 3);
+        paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
+        CHECK(is({1280, 720}));
+        look(1920, 1040), look(1920, 1040);
+        CHECK(is({1920, 1008}));
+        // What else wants to see the pictures gets them all, and calls Discord's own.
+        static void* (__fastcall* own_image)(void*, const float*, const float*, const float*, void*, size_t, uint8_t) = nullptr;
+        static int too = 0;
+        CHECK(also_at_paint_image((void*)+[](void* a, const float* b, const float* c, const float* d, void* e, size_t f, uint8_t g) -> void* { too++; return own_image(a, b, c, d, e, f, g); }, (void**)&own_image));
+        paints(0, 0, 40, 40);
+        CHECK(too == 1);
         g_tell({});
         CHECK(asset(kLoginPicture) == "Discord's");
         look(1280, 800), look(1280, 800);      // without a login picture nobody looks

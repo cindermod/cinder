@@ -16,9 +16,9 @@ struct LoginFrom {
 // Before the first frame, when the asset overrides are in: gives Discord the kept picture if everything still is as it was then.
 // Without a file this is one look for it.
 void login_first_load();
-// The size of the page that the kept picture was made for, also when the picture itself isn't used. 0 and 0 when
-// there was none. Any thread.
-void login_first_size(int& w, int& h);
+// The size of the page that the kept picture was made for and where it began in the window, also when the picture itself isn't used.
+// w is 0 when there was none. Any thread.
+void login_first_size(int& w, int& h, int& top);
 // To be called when the themes have been read (from.read) or one was switched: keeps `svg` for the next start, or nothing when it is empty. Any thread, one call
 // at a time. True: login_first_load gave Discord a picture, and this is the first call since.
 bool login_first_save(const LoginFrom& from, const std::string& svg);

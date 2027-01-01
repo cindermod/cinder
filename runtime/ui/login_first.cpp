@@ -33,7 +33,7 @@ std::string g_mark;          // of what the file has now, as far as this start k
 uint64_t g_sum = 0;          // (g_mu)
 bool g_given = false;        // Discord has the kept picture, and the themes haven't been read since (g_mu)
 bool g_saved = false;        // login_first_save was here (g_mu)
-theme_pages::PageSize g_size{0, 0};     // what the kept picture was made for (g_mu)
+theme_pages::PageSize g_size{0, 0, 0};     // what the kept picture was made for (g_mu)
 
 fs::path folder() { return fs::path(wpath(native_page_cinder_dir())); }
 fs::path kept() { return folder() / "login-picture.bin"; }
@@ -120,9 +120,9 @@ void login_first_load() {
     vp_log("themes: the login picture of the last start is in, %zu KB, %llu ms", svg.size() / 1024, (unsigned long long)(plat::now_ms() - began));
 }
 
-void login_first_size(int& w, int& h) {
+void login_first_size(int& w, int& h, int& top) {
     std::lock_guard<std::mutex> lk(g_mu);
-    w = g_size.w, h = g_size.h;
+    w = g_size.w, h = g_size.h, top = g_size.top;
 }
 
 bool login_first_save(const LoginFrom& from, const std::string& svg) {

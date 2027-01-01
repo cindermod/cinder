@@ -91,17 +91,17 @@ int main() {
     const std::string good = read(file);
     CHECK(used());
     // The page's size that it was made for is known at the next start, also when the themes have changed since.
-    int w = 1, h = 1;
-    login_first_size(w, h);
+    int w = 1, h = 1, top = 1;
+    login_first_size(w, h, top);
     CHECK(w == 0 && h == 0);
-    const std::string sized = theme_pages::login_picture({0x102030ff}, {1920, 1008});
+    const std::string sized = theme_pages::login_picture({0x102030ff}, {1920, 960, 80});
     login_first_save(dusk, sized);
-    start(), login_first_load(), login_first_size(w, h);
-    CHECK(asks() == sized && w == 1920 && h == 1008);
+    start(), login_first_load(), login_first_size(w, h, top);
+    CHECK(asks() == sized && w == 1920 && h == 960 && top == 80);
     const auto was_on = g_enabled;
     g_enabled = nlohmann::json::array();
-    start(), g_size = {0, 0}, login_first_load(), login_first_size(w, h);
-    CHECK(asks() == "Discord's" && w == 1920 && h == 1008);
+    start(), g_size = {0, 0, 0}, login_first_load(), login_first_size(w, h, top);
+    CHECK(asks() == "Discord's" && w == 1920 && h == 960 && top == 80);
     g_enabled = was_on;
     start(), login_first_load(), login_first_save(dusk, svg);
     CHECK(used());

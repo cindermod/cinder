@@ -35,6 +35,7 @@ auto& g_sources = *new std::array<std::shared_ptr<PageSource>, PAGES>{};
 PageSize g_login_page;                    // (g_mu)
 bool g_login_page_seen = false;           // from the last start or from a window (g_mu)
 std::atomic<bool> g_login_shown{false};   // a theme has a background for it
+int g_login_top = -1;                     // where Discord painted its login picture last; -1: not since it started (UI thread)
 std::mutex g_login_mu;                    // one picture is made at a time; taken before g_mu and the themes' own
 
 // again: for a page of another size, with the same themes.
@@ -47,7 +48,7 @@ void make_login(bool again) {
     PageSize size;
     {
         PageSize was;
-        login_first_size(was.w, was.h);
+        login_first_size(was.w, was.h, was.top);
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_login_page_seen && was.w) g_login_page = was;
         g_login_page_seen = true;
@@ -62,7 +63,7 @@ void make_login(bool again) {
 // it has been the same for two looks, so not while somebody drags its edge.
 void look_at_window(void* window) {
     static uint64_t next = 0;
-    static PageSize last{0, 0};
+    static PageSize last{0, 0, 0};
     if (!g_login_shown.load(std::memory_order_relaxed)) return;
     const uint64_t now = plat::now_ms();
     if (now < next) return;
@@ -70,10 +71,16 @@ void look_at_window(void* window) {
     static void* large = nullptr;      // Discord's large window: another one counts only if it is larger (a call's, moved out)
     float w = 0, h = 0;
     PageSize is;
-    if (!native_page_window_size(window, w, h) || !login_size(w, h, is)) return;
+    if (!native_page_window_size(window, w, h)) return;
+    int top = g_login_top;
+    if (top < 0) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        top = g_login_page.top;
+    }
+    if (!login_size(w, h, top, is)) return;
     if (large != window && (long long)is.w * is.h <= (long long)last.w * last.h) return;
     large = window;
-    const bool rests = is.w == last.w && is.h == last.h;
+    const bool rests = is.w == last.w && is.h == last.h && is.top == last.top;
     last = is;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -81,6 +88,20 @@ void look_at_window(void* window) {
         g_login_page = is;
     }
     plat::start_thread(0, [] { cinder_no_throw("themes: the login picture", [] { make_login(true); }); });
+}
+
+// Discord paints a picture, whichever (UI thread). Its arguments as core/inline_icons.cpp has them.
+using PaintImage = void*(__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t);
+PaintImage g_paint_image = nullptr;
+std::atomic<PaintImage> g_paint_image_too{nullptr};
+void* __fastcall paint_image_hook(void* window, const float* area, const float* image, const float* radii, void* arc, size_t frame, uint8_t grey) {
+    if (g_login_shown.load(std::memory_order_relaxed) && asset_login_asked() && area && area[2] >= 900) {
+        float w = 0, h = 0;
+        if (native_page_window_size(window, w, h))
+            if (const int top = login_top(area, w, h); top >= 0) g_login_top = top;
+    }
+    const PaintImage next = g_paint_image_too.load(std::memory_order_acquire);
+    return (next ? next : g_paint_image)(window, area, image, radii, arc, frame, grey);
 }
 
 // Any thread, one call at a time (themes_on_pages).
@@ -302,9 +323,10 @@ void install() {
             if (have("friends_page") && cinder_hook("friends_page", (void*)&friends_hook, (void**)&g_friends)) g_can |= 1 << FRIENDS;
         }
     }
-    // (paint_image: what inline_image_paint_in draws with. Its place is taken later, when Cinder's other parts start.)
+    // (paint_image: also what inline_image_paint_in draws with)
     if (have("paint_quad") && have("paint_image") && inline_images_here() && cinder_hook("paint_quad", (void*)&paint_quad_hook, (void**)&g_paint_quad))
         g_can_pictures = true;
+    if (g_can_pictures && !cinder_hook("paint_image", (void*)&paint_image_hook, (void**)&g_paint_image)) g_paint_image = nullptr;
     themes_on_pages(&changed);
     std::string on;
     for (int p = 0; p < PAGES; p++) on += std::string(p ? ", " : "") + kNames[p] + (g_can >> p & 1 ? " on" : " off");
@@ -312,6 +334,13 @@ void install() {
     if (!(g_can >> LOGIN & 1))
         vp_log("themes: the login page's background is off: %s", cinder_symbol_opt("asset_embedded_get")
                ? "Cinder's hook for Discord's pictures isn't in (the lines above say why)" : "asset_embedded_get isn't in this build's map");
+}
+
+bool also_at_paint_image(void* hook, void** orig) {
+    if (!g_paint_image) return false;
+    *orig = (void*)g_paint_image;
+    g_paint_image_too.store((PaintImage)hook, std::memory_order_release);
+    return true;
 }
 
 }  // namespace theme_pages
