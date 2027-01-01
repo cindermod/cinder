@@ -16,7 +16,7 @@ struct Mine {
     bool required = false, on = false;
     std::string off{}, part{}, note{};
 };
-enum class How : int { Same, Alike, Partly };   // the same plugin, one for the same thing, one for a part of it
+enum class How { Same, Alike, Partly };   // the same plugin, one for the same thing, one for a part of it
 struct Offer {
     std::vector<std::string> lines;
     std::string button;   // "" for none
