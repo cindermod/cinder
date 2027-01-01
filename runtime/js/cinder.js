@@ -1447,7 +1447,7 @@
                 const left = timersOf(name);
                 try { runAs(name, p.stop ?? noop, p); } catch (e) { report(`${name} stop`, e); }
                 clearLeft(left);
-                globalThis.__cinder.dropNotices?.(name);
+                dropShown(name);
             }
             p.cinderStarting = false;
             busy.delete(name);
@@ -1457,6 +1457,8 @@
         p.cinderCut = true;
         noteGuarded();   // (held back meanwhile: down())
     }
+    // What a plugin whose start failed has on screen (@api/Notices, cinder/commonComponents). Their stop hooks do it otherwise.
+    const dropShown = name => { const C = globalThis.__cinder; C.dropNotices?.(name); C.dropAlerts?.(name); };
     function startPlugin(p) {
         if (p.started) return;
         stopping.delete(p.name); unreadHeld.delete(p.name);
@@ -1474,7 +1476,7 @@
             try { runAs(p.name, p.stop ?? noop, p); } catch { }
             busy.delete(p.name);
             clearLeft(left);
-            globalThis.__cinder.dropNotices?.(p.name);   // (@api/Notices)
+            dropShown(p.name);
             console.warn(`plugin ${p.name} failed to start`);
             downNotice(p, "failed to start");
             return;
@@ -3099,7 +3101,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
+        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, isOff, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).

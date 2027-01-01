@@ -527,7 +527,7 @@ export interface AlertOptions {
  */
 export const Alerts: {
     show(options: AlertOptions): void;
-    /** The answer as a promise. Closing the window is a no. */
+    /** The answer as a promise. Closing the window is a no, and so is switching the plugin off. */
     confirm(options: AlertOptions): Promise<boolean>;
     close(): void;
 };

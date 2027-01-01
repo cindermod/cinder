@@ -385,7 +385,7 @@ To show the person, use [@components/UserLook](/docs-interface#components-userlo
 
 ### Also here
 
-- `Alerts` {since: 1.2.0; on: Not on macOS}: a small window with a question. `Alerts.show({ title, body, confirmText, cancelText, onConfirm })` shows it, and the next one waits until this one is closed. `Alerts.confirm` gives you the answer as a promise.
+- `Alerts` {since: 1.2.0; on: Not on macOS}: a small window with a question. `Alerts.show({ title, body, confirmText, cancelText, onConfirm })` shows it, and the next one waits until this one is closed. `Alerts.confirm` gives you the answer as a promise, and it's no when your plugin is switched off.
 - `ConfirmModal` {since: 1.2.0; on: Not on macOS}: the one from [@components/ConfirmModal](/docs-interface#components-confirmmodal).
 - `openModal` {on: Not on macOS; short}: the one from [@utils/modal](/docs-interface#utils-modal).
 - `openModalLazy` {on: Not on macOS; short}: the same for a window that still has to load.

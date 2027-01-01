@@ -42,7 +42,8 @@ export const MaskedLink = ({ href, title, trusted, messageId, channelId, childre
 
 // ---- Alerts ----------------------------------------------------------------------------------------
 // Alerts.show({ title, body, confirmText, cancelText, onConfirm, onCancel, ... }): one window at a time, the next one when
-// this one is closed. Without cancelText there is only one button, as in Discord.
+// this one is closed. Without cancelText there is only one button, as in Discord. When a plugin is switched off its questions
+// go, the open one too: that is a closed window for whoever waits for an answer.
 const waiting = [];
 let current = null;
 const KINDS = [[/red|danger|critical/i, "critical-primary"], [/green|positive/i, "positive"]];
@@ -74,9 +75,19 @@ function next() {
     // Nobody can answer where there are no windows (macOS for now): nothing of it happens.
     if (current === alert && !hasModalOpen(alert.key)) { alert.answered = true; done(); }
 }
-C.removed?.add(name => { for (const a of [...waiting]) if (a.owner === name) waiting.splice(waiting.indexOf(a), 1); });
+const takeOf = name => { const all = waiting.filter(a => a.owner === name); for (const a of all) waiting.splice(waiting.indexOf(a), 1); return all; };
+C.dropAlerts = name => {   // (js/cinder.js calls it too: its start failed)
+    if (current?.owner === name) { current.answered = true; closeModal(current.key); }
+    for (const { options } of takeOf(name)) try { if (typeof options.onCloseCallback === "function") C.runAs(name, options.onCloseCallback); } catch (e) { C.report("a question was taken back", e); }
+    takeOf(name);   // (what these functions asked once more)
+};
+C.pluginHooks.add({ stop(p) { C.dropAlerts(p.name); } });
+const gone = new Set();   // plugins that were taken away
+C.removed.add((name, replacing) => { if (!replacing) gone.add(name); C.dropAlerts(name); });
+// Code of a plugin that is off can still run, for example when an answer comes late. It asks nothing any more.
+const isOff = owner => C.isOff(owner) || gone.has(owner) && C.startOf(owner) < 0;
 export const Alerts = {
-    show(options) { waiting.push({ options: options ?? {}, owner: C.currentOwner() }); next(); },
+    show(options) { const owner = C.currentOwner(); if (!isOff(owner)) { waiting.push({ options: options ?? {}, owner }); next(); } },
     // Yes or no. Closing the window is a no.
     confirm: options => new Promise(resolve => {
         let yes = false;
