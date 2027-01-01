@@ -171,13 +171,13 @@ for (const info of [PHONE, DESKTOP("windows")]) for (const kind of ["message", "
     }
 }
 {
-    // On a desktop core nothing of this is drawn: a label that is an element never was.
+    // A desktop core has no place for an icon, but needs a label's words.
     const { C } = await start(DESKTOP("windows"));
-    let drawn = 0;
-    C.definePlugin({ name: "Demo", description: "", authors: [], start() { }, contextMenus: { message(c) { c.push(C.h("MenuItem", { id: "a", label: { type: () => { drawn++; return "x"; }, props: {} }, icon: () => { drawn++; return C.h("svg", {}); } })); } } });
+    let labels = 0, icons = 0;
+    C.definePlugin({ name: "Demo", description: "", authors: [], start() { }, contextMenus: { message(c) { c.push(C.h("MenuItem", { id: "a", label: { type: () => { labels++; return "x"; }, props: {} }, icon: () => { icons++; return C.h("svg", {}); } })); } } });
     C.sync();
-    C.messageMenu("Demo", JSON.stringify({ id: "1", channel_id: "2", content: "x" }));
-    check("a desktop core draws no icon or label of a menu", drawn, 0);
+    const { add } = JSON.parse(C.messageMenu("Demo", JSON.stringify({ id: "1", channel_id: "2", content: "x" })));
+    check("a desktop core reads a menu's label and draws no icon", [add.map(i => i.label), labels, icons], [["x"], 1, 0]);
 }
 
 {   // ---- hidesMenuItems: the rows a plugin says it hides ----

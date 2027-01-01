@@ -124,7 +124,9 @@ function fieldsOf(s, field, wire, start, end) {
 }
 // status.showCurrentGame (a BoolValue) of a PreloadedUserSettings proto: true or false, undefined when
 // the proto is whole and says nothing about it, null when it can't be read. Never take null for on.
+// A plugin in the user's folder gets it unpacked in USER_SETTINGS_PROTO_UPDATE (cinder/stores fluxForUser).
 export function showCurrentGameOf(base64) {
+    if (base64 && typeof base64 === "object") return base64.status?.showCurrentGame?.value;
     try {
         // A field that is there more than once counts as one, as protobuf merges them.
         const inside = (parts, field, wire) => parts.flatMap(p => fieldsOf(base64, field, wire, p.start, p.end));

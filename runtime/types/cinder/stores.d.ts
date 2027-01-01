@@ -172,6 +172,8 @@ export const RelationshipStore: FluxStore & {
     isBlockedOrIgnored(userId: string): boolean;
     /** The name that you gave a friend. */
     getNickname(userId: string): string | undefined;
+    /** Since when you are friends, or since when the request is there: a time as text, for `new Date(...)`. */
+    getSince(userId: string): string | undefined;
     getFriendIDs(): string[];
     getBlockedIDs(): string[];
     getIgnoredIDs(): string[];
@@ -339,6 +341,9 @@ export const UserGuildSettingsStore: {
     isMuted(guildId: string | null | undefined): boolean;
     /** Also `true` when its category is muted. */
     isChannelMuted(guildId: string | null | undefined, channelId: string): boolean;
+    /** Is the category that the channel is in muted? */
+    isCategoryMuted(guildId: string | null | undefined, channelId: string): boolean;
+    isGuildOrCategoryOrChannelMuted(guildId: string | null | undefined, channelId: string): boolean;
     /** 0 all messages, 1 only mentions, 2 nothing. */
     getMessageNotifications(guildId: string | null | undefined): number;
     /** As for the server; 3 is "like the server". */

@@ -15,14 +15,9 @@
 import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { RestAPI } from "@webpack/common";
+import { findByPropsLazy } from "@webpack";
 
-// Discord's FriendInvites actions, as Vencord calls them.
-const FriendInvites = {
-    createFriendInvite: () => RestAPI.post({ url: "/users/@me/invites", body: {} }).then(r => r.body),
-    getAllFriendInvites: () => RestAPI.get({ url: "/users/@me/invites" }).then(r => (Array.isArray(r.body) ? r.body : []) as any[]),
-    revokeFriendInvites: () => RestAPI.del({ url: "/users/@me/invites" }),
-};
+const FriendInvites = findByPropsLazy("createFriendInvite");
 
 export default definePlugin({
     name: "FriendInvites",
@@ -56,7 +51,7 @@ export default definePlugin({
             description: "View a list of all generated friend invites.",
             inputType: ApplicationCommandInputType.BUILT_IN,
             execute: async (_, ctx) => {
-                const invites = await FriendInvites.getAllFriendInvites();
+                const invites: any[] = await FriendInvites.getAllFriendInvites();
                 if (!ctx.isCurrent?.()) return;
                 const friendInviteList = invites.map(i =>
                     `

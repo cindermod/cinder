@@ -12,7 +12,7 @@ export const filters: {
 export function findStore(name: string): any;
 /** The same as `findStore`. */
 export const findStoreLazy: typeof findStore;
-/** Something of @webpack/common that has these names, else a stand-in that does nothing. */
+/** Something of @webpack/common that has these names, `createFriendInvite` with its neighbours or `selectPrivateChannel`. Else a stand-in that does nothing. */
 export function findByProps(...props: string[]): any;
 /** The same as `findByProps`. */
 export const findByPropsLazy: typeof findByProps;

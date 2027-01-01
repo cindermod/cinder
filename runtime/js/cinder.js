@@ -504,8 +504,26 @@
         helperCache.set(plugin, Object.freeze(obj));
         return obj;
     }
+    // The rest of Vencord's: what Cinder can do, and a clear no for what only Vencord's own main process has.
+    const notHere = (group, names) => Object.fromEntries(names.split(" ").map(name => [name, async () => { throw mistake(`VencordNative.${group}.${name} isn't available in Cinder`); }]));
     globalThis.VencordNative = Object.freeze({
         pluginHelpers: new Proxy({}, { get: (_, plugin) => typeof plugin === "string" ? pluginHelpers(plugin) : undefined }),
+        native: Object.freeze({
+            ...notHere("native", "getRendererCss"),
+            openExternal: async url => { if (!openUrl(url)) throw mistake("This link can't be opened"); },
+            getVersions: () => ({}),   // no Electron, no Chrome
+            supportsWindowsMaterial: () => false,
+            onRendererCssUpdate() { },
+        }),
+        csp: Object.freeze({   // no page, so no list of the addresses that it may use
+            isDomainAllowed: async () => true, requestAddOverride: async () => "ok", removeOverride: async () => false,
+        }),
+        ...Object.fromEntries(Object.entries({
+            quickCss: "get set addChangeListener addThemeChangeListener openFile openEditor getEditorTheme",
+            settings: "get set getSettingsDir openFolder",
+            themes: "uploadTheme deleteTheme getThemesList getThemeData getSystemValues openFolder",
+            updater: "getRepo getUpdates fetchUpdate applyUpdate",
+        }).map(([group, names]) => [group, Object.freeze(notHere(group, names))])),
     });
 
     // ---- owners ----------------------------------------------------------------------------------
@@ -1317,16 +1335,18 @@
         let subs = fluxListeners.get(type);
         if (skip && subs) subs = [...subs].filter(fn => !skip(ownerOf(fn)));
         if (!handlers.length && !(subs?.size ?? subs?.length)) return;
-        const action = makeAction();
+        const action = makeAction(), other = globalThis.__cinder.fluxForUser?.[type];
+        let theirs;   // the event for the user's own plugins, if Vencord's have another one (cinder/stores)
+        const actionFor = name => other && fromUser.has(name) ? theirs ??= other(action) : action;
         for (const [p, fn] of handlers) {
             try {
-                const r = runAs(p.name, fn, p, action);
+                const r = runAs(p.name, fn, p, actionFor(p.name));
                 if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e, p.name));
             } catch (e) { report(`${p.name} flux ${type}`, e); }
             yield;
         }
         for (const fn of subs ?? []) {
-            try { callOwned(fn, undefined, action); } catch (e) { report(`flux listener ${type}`, e); }
+            try { callOwned(fn, undefined, actionFor(ownerOf(fn))); } catch (e) { report(`flux listener ${type}`, e); }
             yield;
         }
     }
@@ -2041,6 +2061,7 @@
     // shown as its aria-label, unless it is aria-hidden.
     function iconOf(node) {
         const p = node.props ?? {};
+        if (wordsOnly) return spokenOf(p);
         // At most 200 characters, cut between code points (a cut surrogate pair would show as U+FFFD).
         const sink = globalThis.__cinder.tipSink;
         const individual = sink?.iconStart !== undefined;
@@ -2065,11 +2086,15 @@
             }
             return marker;
         }
+        return spokenOf(p);
+    }
+    function spokenOf(p) {
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
         return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
     }
     let spoken = "";   // the label that iconOf last gave instead of an icon
+    let wordsOnly = false;   // for a menu's rows, whose text has no place for an icon
 
     // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
     function joinText(nodes) {
@@ -2123,7 +2148,7 @@
             return whole ? String(v) : String(Math.round(v * 100) / 100);
         };
         const step = (max - min) / 10, lo = clamp(value - step), hi = clamp(value + step);
-        const label = prefix + (p.label ?? p.id), id = String(p.id).slice(0, 20);
+        const label = prefix + labelOf(p), id = String(p.id).slice(0, 20);
         const change = v => () => { try { s.onChange?.(v); } catch (e) { report(`${p.id} onChange`, e); } };
         return [
             { id: String(p.id), label: `${label}: ${fmt(value)}`, disabled: true },
@@ -2158,10 +2183,16 @@
         if (c.type === "MenuSeparator" || !p.id) return;
         const off = disabled || !!p.disabled;
         if (p.children) {
-            collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off, [...path, { id: String(p.id), label: ownLabel(p), icon: iconName(p.icon), disabled: off }]);
+            collect(p.children, stock, out, `${prefix}${labelOf(p)}: `, off, [...path, { id: String(p.id), label: ownLabel(p), icon: iconName(p.icon), disabled: off }]);
             if (!p.action) return;
         }
-        out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, ...place(), $label: ownLabel(p), $type: c.type });
+        out.push({ ...p, label: prefix + labelOf(p), disabled: off, ...place(), $label: ownLabel(p), $type: c.type });
+    }
+    // A menu item's text. Its label can be an element, such as a coloured <span>.
+    function labelOf(p) {
+        if (p.label === null || typeof p.label !== "object") return String(p.label ?? p.id);
+        wordsOnly = true;
+        try { return drawStill(() => trimText(textOf(p.label))) || String(p.id); } finally { wordsOnly = false; }
     }
     const iconName = icon => typeof icon === "string" ? icon : (icon?.cinderIcon ?? "");
     // Only for rowOf().
@@ -2298,7 +2329,7 @@
     // Every started plugin's items for a menu Phoenix builds natively without stock ids to hide
     // (user-context, channel-context, gdm-context, guild-context): JSON [{plugin, id, label, icon, danger, disabled}].
     const NAV_ANCHORS = {
-        "user-context": props => props.channel ? ["user-profile", "mention", "call", "close-dm"] : ["user-profile", "mention"],
+        "user-context": props => props.channel && !props.guildId ? ["user-profile", "mention", "call", "close-dm"] : ["user-profile", "mention"],
         "gdm-context": () => ["mark-channel-read", "leave-channel"],
     };
     // ContextMenuApi.openContextMenu: the menu is rendered once, kept under its own navId and opened
