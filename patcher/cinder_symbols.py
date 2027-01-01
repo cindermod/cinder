@@ -59,6 +59,8 @@ GROUPS = [
     ]),
     ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
         ("asset_embedded_get", "wl", ""),
+        ("boost_peek_lottie", "w", ""),                # ui/theme_boost.cpp, as the next one
+        ("boost_row_lottie", "w", ""),
     ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),

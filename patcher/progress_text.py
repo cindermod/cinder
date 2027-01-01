@@ -280,6 +280,8 @@ DESCRIPTIONS = {
     "idle_state_set": "going idle and coming back",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
+    "boost_peek_lottie": "the character on a boost message",
+    "boost_row_lottie": "the animation of the boost row",
     # Navigation menus
     "menu_user_build": "the user right-click menu",
     "menu_user_collect": "the user menu's item list",
@@ -421,7 +423,7 @@ GROUPS = [
     ("navigation", ("deep_link_", "open_url", "kv_store_")),
     ("clipboard", ("clipboard_",)),
     ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows", "app_update_end")),
-    ("themes", ("theme_", "asset_", "chat_column", "friends_page")),
+    ("themes", ("theme_", "asset_", "chat_column", "friends_page", "boost_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "global_banner_", "smolstr_")),
     ("taskbar", ("tray_",)),
     ("lists", ("member_row_", "member_list_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_", "rail_")),

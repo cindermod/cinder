@@ -8604,6 +8604,56 @@ def _voice_sounds(img):
     return cache
 
 
+def _lottie_size_ok(run):
+    """Whether run passes a float in stack slot 5 and nothing after it: a size that is known when Phoenix is built is
+    written as its bytes (0x43440000 is 196.0)."""
+    if _stack_float_ok(run, 0x20, 0x28):
+        return True
+    writes = [x for x in run if x.mnemonic != "cmp" and re.match(r"\w+ ptr \[rsp \+ 0x[2-9a-f]\w+\], ", x.op_str)]
+    m = re.match(r"dword ptr \[rsp \+ 0x20\], (0x[0-9a-f]+)$", writes[0].op_str) if len(writes) == 1 and writes[0].mnemonic == "mov" else None
+    return bool(m) and 1.0 <= struct.unpack("<f", struct.pack("<I", int(m.group(1), 16)))[0] <= 4096.0
+
+
+def _lottie_new(img, path, what):
+    """The function that starts the animation at `path` for the one function that uses that path:
+    new(out, id, path, path_len, size: f32 in stack slot 5) -> out, which copies the path into a string of its own and
+    fills the animation element. A theme's own animation is put in by passing another path (ui/theme_boost.cpp).
+
+    There is more than one copy of it, one for each kind of id: the boost message's character uses 0xe0af1e2 and the
+    boost row 0x7d42e90 on 2.0.102170. Found by what it does: a small function whose only stack argument is that float
+    and whose first call gets the path as it came (rdx from r8, r8 from r9)."""
+    user = _one({b for b, _ in funcs_referencing(img, path)}, f"{what}: the function using {path}")
+    hits = []
+    for f in _callees(img, user):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            continue
+        if b != f or e - b > 0x200:
+            continue
+        ins = list(img.disasm(b, e))
+        if _stack_arg_slots(ins) != {5} or not _reads_float_slot(ins, 5):
+            continue
+        first = next((k for k, x in enumerate(ins) if x.mnemonic == "call"), 0)
+        moves = [x.op_str for x in ins[:first] if x.mnemonic == "mov"]
+        if "rdx, r8" not in moves or "r8, r9" not in moves or moves.index("rdx, r8") > moves.index("r8, r9"):
+            continue
+        sites = [s for s in _call_sites(img, f) if img.func_of(s)[0] == user]
+        if sites and all(_lottie_size_ok(_last_run(img, s)) for s in sites):
+            hits.append(f)
+    return _one(hits, f"{what}: what starts {path}")
+
+
+def sym_boost_peek_lottie(img):
+    """Themes: the start of the character that looks out of a boost message (ui/theme_boost.cpp)."""
+    return _lottie_new(img, "lottie/boost_easter_egg/top_left.json", "boost_peek_lottie")
+
+
+def sym_boost_row_lottie(img):
+    """Themes: the start of the moving highlight behind the channel list's boost row (ui/theme_boost.cpp)."""
+    return _lottie_new(img, "lottie/server_boost_highlight.json", "boost_row_lottie")
+
+
 _REG64 = {**{r: r for r in ("rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15")},
           **{"e" + r: "r" + r for r in ("ax", "bx", "cx", "dx", "si", "di")}, **{f"r{n}d": f"r{n}" for n in range(8, 16)}}
 
@@ -11249,6 +11299,8 @@ SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
 SYMBOLS.append(("sound_send", _sound_send, "discord.exe"))
 SYMBOLS.append(("voice_sound_play", lambda img: _voice_sounds(img)["play"], "discord.exe"))
 SYMBOLS.append(("voice_sound_loop", lambda img: _voice_sounds(img)["loop"], "discord.exe"))
+SYMBOLS.append(("boost_peek_lottie", sym_boost_peek_lottie, "discord.exe"))
+SYMBOLS.append(("boost_row_lottie", sym_boost_row_lottie, "discord.exe"))
 # ImageLink: the check that hides a message's text when it is only a link to an image or gif
 SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
 SYMBOLS.append(("msg_image_link_reply", sym_msg_image_link_reply, "discord.exe"))
