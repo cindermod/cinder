@@ -27,6 +27,7 @@ design. Verify behavior on each client and Discord build you support.
 |---|---|---|---|
 | `core` | Cinder’s basics | Functions | Check host |
 | `settings.backup` | a copy of the settings before an import | Functions | Check host |
+| `welcome` | what the first welcome offers on Linux | Functions | Excluded |
 | `wait` | waiting for an answer before a message is sent | Functions | Excluded |
 | `settings.open` | Cinder’s row in Discord’s settings | Assumed | Check host |
 | `settings.pages` | settings pages | Assumed | Check host |

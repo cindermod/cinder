@@ -17,7 +17,7 @@ _CHECKS = (
 )
 # js/cinder.js FEATURES (tests/test_support_report.py compares): the parts of Discord that Cinder can report by name.
 _FEATURES = (
-    "core", "settings.backup", "wait", "settings.open", "settings.pages", "settings.component", "fetch",
+    "core", "settings.backup", "welcome", "wait", "settings.open", "settings.pages", "settings.component", "fetch",
     "gateway.events", "gateway.rewrite", "gateway.send", "gateway.inject", "rest", "http.request",
     "http.response", "http.block", "http.url", "message.send", "message.cancel", "clipboard", "links",
     "navigate", "links.hook", "toast", "notice", "notify", "menu.message", "menu.user", "menu.channel",

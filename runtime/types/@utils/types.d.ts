@@ -56,7 +56,7 @@ export type PluginTag = "Accessibility" | "Activity" | "Appearance" | "Chat" | "
     | "Fun" | "Media" | "Notifications" | "Organisation" | "Privacy" | "Reactions" | "Roles" | "Servers" | "Shortcuts" | "Utility" | "Voice";
 
 /** Parts of Cinder that a system or a version of Discord can lack. A plugin that names one in `requires` can't be switched on without it. */
-export type HostFeature = "core" | "settings.backup" | "wait" | "settings.open" | "settings.pages" | "settings.component" | "fetch" | "gateway.events"
+export type HostFeature = "core" | "settings.backup" | "welcome" | "wait" | "settings.open" | "settings.pages" | "settings.component" | "fetch" | "gateway.events"
     | "gateway.rewrite" | "gateway.send" | "gateway.inject" | "rest" | "http.request" | "http.response" | "http.block" | "http.url"
     | "message.send" | "message.cancel" | "clipboard" | "links" | "navigate" | "links.hook" | "toast" | "notice" | "notify" | "menu.message"
     | "menu.user" | "menu.channel" | "menu.guild" | "menu.role" | "menu.expression" | "menu.element" | "modal" | "commands" | "composer.text"

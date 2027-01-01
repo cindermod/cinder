@@ -27,11 +27,14 @@
 #include "core/seh.h"
 #include "core/settings_visible.h"
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
+#include <string>
+#include <thread>
 #include "core/context_menu.h"
 #include "core/settings_entry.h"
 #include "ui/native_page.h"
@@ -42,6 +45,10 @@
 #include "core/symbols.h"
 #include "core/wpath.h"
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp
+bool ui_open_deep_link(const std::string& url);   // ui/navigate.cpp
+#ifdef __linux__
+#include "platform/linux/os.h"
+#endif
 #include "core/log.h"
 
 namespace {
@@ -88,6 +95,8 @@ bool g_body = false;                    // the hook that draws the pages is in
 std::atomic<bool> g_active{false};      // all hooks in place; until then every hook passes through
 std::atomic<int> g_mode{0};             // 0 = not known yet, 1 = Cinder pages (decided on first use)
 std::atomic<int> g_shown{-1};           // Cinder page index on screen, -1 = none
+std::atomic<int> g_wanted{-1};          // every page change goes to this one, while settings_entry_open opens it
+std::atomic<int> g_drawn{-1};           // the page of Cinder's that Settings drew last, -1 = one of Discord's, -2 = none yet
 
 int index_of(uint8_t page) {
     for (int i = 0; i < g_npages; i++) if (g_pages[i] == page) return i;
@@ -273,6 +282,7 @@ int take_dev_page() {
 void hook_changed(uint8_t* state, void* cx) {
     if (g_active) {   // before decide() too: Settings may report its first page before the sidebar
         int dev = take_dev_page();
+        if (dev < 0) dev = g_wanted.load(std::memory_order_relaxed);
         if (dev >= 0 && dev < g_npages) state[g_page_off] = g_pages[dev];
     }
     if (ours()) {
@@ -289,6 +299,7 @@ void hook_changed(uint8_t* state, void* cx) {
 void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx) {
     const int i = ours() ? index_of(state[g_page_off]) : -1;
     theme_pages::SettingsColour colour(i);   // the bar that stays at the top of the page has the page's colour
+    if (ours() && native_page_widgets()) g_drawn.store(i, std::memory_order_relaxed);
     if (i >= 0 && native_page_widgets() && native_page_build(i, out, window, cx)) return out;
     return g_dispatch(out, state, data, vt, window, cx);
 }
@@ -296,6 +307,7 @@ void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* windo
 void* hook_dispatch_closure(void* out, uint32_t id, void** caps) {
     const int i = ours() ? index_of(((uint8_t*)caps[0])[g_page_off]) : -1;
     theme_pages::SettingsColour colour(i);   // the bar that stays at the top of the page has the page's colour
+    if (ours() && native_page_widgets()) g_drawn.store(i, std::memory_order_relaxed);
     if (i >= 0 && native_page_widgets() && native_page_build(i, out, caps[3], caps[4])) return out;
     return g_dispatch_closure(out, id, caps);
 }
@@ -519,3 +531,45 @@ void settings_entry_install() {
 }
 int settings_entry_shown() { return g_shown; }
 bool settings_entry_on() { return g_active && g_body && native_page_widgets(); }
+
+// Gives Phoenix a link of its own. It has it when this comes back, which can take seconds: not on Phoenix's threads.
+static bool send_link(const char* link) {
+    if (ui_open_deep_link(link)) return true;
+#ifdef __linux__
+    // Without Phoenix's own function for links: Cinder's launcher, which hands one to the Discord that runs. Not the system's
+    // program for these links, that can be another Discord.
+    if (const char* launcher = getenv("CINDER_LAUNCHER"); launcher && *launcher) {
+        const char* argv[] = {launcher, link, nullptr};
+        const int status = os_run_a_while(argv, 10000);
+        return status == 0 || status == kStillRunning;
+    }
+#endif
+    return false;
+}
+
+// Phoenix opens its settings for discord://-/settings/<page>. It knows no names for Cinder's pages, so the link names one of
+// Discord's, and the page change that follows goes to Cinder's instead. Settings that weren't open report a page before they
+// take the one of the link, and don't report that one: a second link, to another page, brings the change then.
+bool settings_entry_open(int page) {
+    if (!settings_entry_on() || page < 0 || page >= g_npages) return false;
+    static std::mutex one;
+    std::lock_guard<std::mutex> lk(one);
+    g_wanted = page;
+    bool open = false, first = true;   // the first link is given up early: often it only opens Settings
+    for (const char* link : {"discord://-/settings/appearance", "discord://-/settings/voice", "discord://-/settings/appearance"}) {
+        g_drawn = -2;
+        if (!send_link(link)) break;
+        int ours = 0, other = 0;   // for how long Settings show it, or a page of Discord's: in steps of 50 ms
+        for (int i = 0; i < 60 && ours < 8 && !(first && other >= 8); i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const int drawn = g_drawn;
+            ours = drawn == page ? ours + 1 : 0;
+            other = drawn == -1 ? other + 1 : 0;
+        }
+        if ((open = ours >= 8)) break;
+        first = false;
+    }
+    g_wanted = -1;   // (it must not catch a page the user opens later)
+    if (!open) vp_log("settings entry: page %d didn't open by itself", page);
+    return open;
+}

@@ -222,6 +222,19 @@ Start Discord through Cinder and sign in. After Discord connects, look for **Wel
 Open **User Settings → Cinder Settings → Plugins** to choose your plugins. If the build cannot
 show a dialog, look for a banner or a desktop notification instead.
 
+On Linux the welcome also gives you something to begin with (from version 1.3.0 on):
+
+- **You used Vencord, Vesktop or Equibop on this computer**: it offers to bring your settings. Choose **Look at Vesktop's
+  settings**, and you see which plugins and options would change. Nothing changes until you choose **Import these
+  settings**, and your settings from before are kept in a file next to `settings.json`. Until you choose to look, Cinder only
+  checks if the settings file is there (`~/.config/Vencord`, `~/.config/vesktop`, `~/.config/equibop` and the same folders of
+  their Flatpaks). It doesn't open the file. The other app keeps its settings.
+- **Otherwise**: five plugins that work on Linux, each with a switch. All of them are off.
+- **Open Plugins** goes to the Plugins page.
+
+On Windows and macOS you can bring the settings with an export: **Cinder Settings → Backup & Restore → Import Settings**.
+That works on Linux too, at any time.
+
 Cinder remembers the welcome in the local settings file. Reconnecting, switching Discord accounts
 or updating Cinder while keeping those settings won’t show it again. Existing installations see it
 once when they first run a build that includes the welcome.

@@ -68,7 +68,9 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/phoenix_version.h"
 #include "core/platform.h"
 #include "core/symbols.h"
+#include "core/settings_entry.h"
 #ifdef __linux__
+#include "core/other_client.h"
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
@@ -1025,6 +1027,54 @@ JSValue n_settings_import(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
         return std::string(ok ? "1" : "");
     });
 }
+#ifdef __linux__
+static std::vector<other_client::Found> other_clients() {
+    const char *home = getenv("HOME"), *config = getenv("XDG_CONFIG_HOME");
+    return other_client::find(home ? home : "", config ? config : "", kVencordFileMax);
+}
+#endif
+// otherSettings(id): which of Vencord, Vesktop and Equibop have a settings file here, the one changed last first, one name
+// on each line. None of the files is opened. Only Linux looks: elsewhere this is false, and nothing answers.
+JSValue n_other_settings(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+#ifdef __linux__
+    return settings_job(ctx, argc, argv, [] {
+        std::string names;
+        for (const auto& f : other_clients())
+            if (("\n" + names).find("\n" + f.app + "\n") == std::string::npos) names += f.app + "\n";
+        return names;
+    });
+#else
+    return JS_FALSE;
+#endif
+}
+// otherSettingsRead(id, app): the text of that one's settings file. After a click only.
+JSValue n_other_settings_read(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+#ifdef __linux__
+    if (argc < 2) return JS_FALSE;
+    return settings_job(ctx, argc, argv, [app = arg_str(ctx, argv[1])] {
+        std::string text;
+        for (const auto& f : other_clients()) if (f.app == app) {
+            if (!other_client::read(f.path, kVencordFileMax, text)) vp_log("import: the settings of %s could not be read", f.app.c_str());
+            break;
+        }
+        return text;
+    });
+#else
+    return JS_FALSE;
+#endif
+}
+// settingsOpen(id, page): Discord's User Settings on one of Cinder's pages ("0" Cinder, "1" Plugins, "2" Themes). The
+// answer: "1" once that page is on the screen. Linux only, like the two above.
+JSValue n_settings_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+#ifdef __linux__
+    if (argc < 2) return JS_FALSE;
+    const std::string page = arg_str(ctx, argv[1]);
+    if (page.size() != 1 || page[0] < '0' || page[0] > '2') return JS_FALSE;
+    return settings_job(ctx, argc, argv, [page = page[0] - '0'] { return std::string(settings_entry_open(page) ? "1" : ""); });
+#else
+    return JS_FALSE;
+#endif
+}
 // Not written here: this runs under the JS lock, which menus, clicks and the gateway wait for. When the file can't be
 // written, core/file_writer.cpp says so and goes on trying.
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1438,6 +1488,9 @@ void install_native() {
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
         {"settingsImport", n_settings_import, 2},
+        {"settingsOpen", n_settings_open, 2},
+        {"otherSettings", n_other_settings, 1},
+        {"otherSettingsRead", n_other_settings_read, 2},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginPick", n_user_plugin_pick, 1}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginReview", n_user_plugin_review, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
