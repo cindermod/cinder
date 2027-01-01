@@ -24,6 +24,7 @@
 #include "json.hpp"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/node_slots.h"
 #include "ui/pane_list.h"
 #include "ui/ui_inject.h"
 #include "ui/hover_colors.h"
@@ -686,6 +687,8 @@ bool footer_inline_install(uint8_t* exe) {
 // "accountpanel-above" slot to the host as its own card, where Discord puts its voice panel.
 // Nothing is added while the slot is empty. plugins.Cinder.userPanelProbe (settings.json, off by
 // default) adds a fixed 60 px tinted card, to check live whether the channel list makes room for it.
+// On canary 2.0.102318 the host is a node and its call child(node, &card) -> node (user_panels_child_node_call):
+// the slot goes in first there too (ui/node_slots.h). The probe and the right-click layer need a Div, so they are off.
 #ifdef __linux__
 void* cinder_near_slot(void* origin);   // platform/linux/minhook.cpp
 bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n);
@@ -805,7 +808,47 @@ bool redirect_call(uint8_t* at, void* to, const char* what) {
     return true;
 }
 
+// Where a place is made of nodes: child(node, child) -> node, where the child is an element or another node. The slot
+// goes into the node first. What can't be added leaves Phoenix's own child as it is.
+using NodeChildFn = uint64_t(__fastcall*)(uint64_t node, void* child);
+NodeChildFn g_cards_node = nullptr, g_list_node = nullptr;
+NodeSlot g_cards_slot{"accountpanel-above", "account panel", nullptr, nullptr};
+NodeSlot g_list_slot{"memberlist-above", "member list", nullptr, nullptr};
+
+uint64_t with_slot(uint64_t node, NodeSlot& slot) {
+    if (!node || slot.off.load(std::memory_order_relaxed) || g_failed || !native_page_ready()) return node;
+    auto tree = node_slot_for(slot, 0);
+    if (!tree || !tree->is_object()) return node;
+    if (uint64_t with = node_slot_add(node, slot, 0, node_slot_version(tree))) return with;
+    node_slot_fail(slot, "adding the element failed");
+    return node;
+}
+uint64_t __fastcall user_panels_child_node(uint64_t host, void* card) { return g_cards_node(with_slot(host, g_cards_slot), card); }
+uint64_t __fastcall member_list_child_node(uint64_t panel, void* list) { return g_list_node(with_slot(panel, g_list_slot), list); }
+
+// Redirects the call of such a place, when it is a `call rel32` to child. False when the map doesn't have both.
+bool node_place_install(uint8_t* exe, uint8_t* at, uint8_t* child, NodeChildFn* original, NodeChildFn hook, NodeSlot& slot) {
+    if (!at || !child) return false;
+    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+        vp_log("ui: the call at +%#llx is not the one in the map, no slot goes in there", (unsigned long long)(at - exe));
+        return false;
+    }
+    if (!node_slots_ready(slot.what)) return false;
+    *original = (NodeChildFn)child;
+    if (!redirect_call(at, (void*)hook, slot.what)) {
+        vp_log("ui: no slot goes in at +%#llx", (unsigned long long)(at - exe));
+        return false;
+    }
+    vp_log("ui: a slot goes into the nodes at +%#llx", (unsigned long long)(at - exe));
+    return true;
+}
+
 bool user_panels_install(uint8_t* exe) {
+    if (node_place_install(exe, cinder_symbol_opt("user_panels_child_node_call"), cinder_symbol_opt("user_panels_child_node"),
+                           &g_cards_node, &user_panels_child_node, g_cards_slot)) {
+        vp_log("ui: accountpanel-above goes into nodes, the account panel has no right-click layer on this build");
+        return true;
+    }
     uint8_t* at = cinder_symbol_opt("user_panels_child_call");
     uint8_t* child = cinder_symbol_opt("ui_child_any");
     if (!at || !child) {
@@ -846,6 +889,8 @@ void* member_list_child(void* out, void* panel, void* list) {
 }
 
 bool member_list_install(uint8_t* exe) {
+    if (node_place_install(exe, cinder_symbol_opt("member_list_child_node_call"), cinder_symbol_opt("member_list_child_node"),
+                           &g_list_node, &member_list_child_node, g_list_slot)) return true;
     uint8_t* at = cinder_symbol_opt("member_list_child_call");
     uint8_t* child = cinder_symbol_opt("member_list_child");
     if (!at || !child) {

@@ -19,6 +19,7 @@ import { definePluginSettings } from "@api/Settings";
 import { copyWithToast } from "@utils/clipboard";
 import definePlugin, { OptionType } from "@utils/types";
 import { graphemes, splitMessageTokens } from "cinder/graphemes";
+import { hostWorks } from "cinder/host";
 import { currentLogin, accountCertain } from "cinder/stores";
 import { ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore } from "@webpack/common";
 
@@ -224,7 +225,8 @@ const FormatIcon = ({ height = 20, width = 20 }: { height?: number; width?: numb
 );
 
 const FormatButton: ChatBarButtonFactory = ({ isMainChat }) => {
-    if (!isMainChat) return null;
+    // The menu is all it has: where Cinder can't open one (Linux for now), there is no button.
+    if (!isMainChat || !hostWorks("menu.element")) return null;
     return (
         <ChatBarButton tooltip="Format message" onClick={(e: any) => ContextMenuApi.openContextMenu(e, () => <FormatMenu />)}>
             <FormatIcon />

@@ -82,6 +82,7 @@ bool node_slots_ready(const char* what) {
 }
 
 std::shared_ptr<const nlohmann::json> node_slot_for(const NodeSlot& slot, u64 id) {
+    if (!id) return ui_inject_slot(slot.prefix);
     char name[64];
     snprintf(name, sizeof name, "%s%llu", slot.prefix, (unsigned long long)id);
     return ui_inject_slot(name);
