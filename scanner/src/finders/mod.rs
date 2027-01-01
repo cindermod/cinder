@@ -510,7 +510,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_field_cinder_can_do_without_fails_alone() {
-        let img = Elf::open(std::env::current_exe().unwrap().to_str().unwrap(), 1).unwrap();   // (any program does)
+        let img = crate::image::Elf::open(std::env::current_exe().unwrap().to_str().unwrap(), 1).unwrap();   // (any program does)
         let s = Scan::new(&img);
         assert_eq!(extra(&s, "a", |_| Ok(0)).ok().unwrap(), vec![("a".to_string(), 0)]);
         std::panic::set_hook(Box::new(|_| {}));
