@@ -174,6 +174,10 @@ GROUPS = [
         ("ui_site_channel_toolbar", "w", ""),
         ("member_list_child_call", "w", ""),          # a call site: plugin elements above the member list
         ("member_list_child", "w", ""),               # what it calls
+        ("user_panels_child_node_call", "w", ""),     # canary 2.0.102318: the same two places, made of nodes
+        ("user_panels_child_node", "w", ""),
+        ("member_list_child_node_call", "w", ""),
+        ("member_list_child_node", "w", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
         ("ui_site_chatbar_sticker", "wlm", ""),
