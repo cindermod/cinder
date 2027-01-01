@@ -17,6 +17,28 @@ Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it
 works inside: [themes-research.md](themes-research.md).
 
+## A page's own background
+
+`pages` in a theme.json (or a plain .json theme) gives one page a background of its own. It goes before the shared colours and
+counts on every base theme:
+
+```json
+"pages": {
+  "login": { "background": "linear-gradient(135deg, #ff7a3d, #5a2a7a)" }
+}
+```
+
+`background` is a colour (`#1d1426`) or two of them with an angle from 0 to 360, counted as in CSS: 0 goes to the top, 90 to the
+right. Other forms are skipped with a note on the Themes page. If more than one theme sets a page, the one you turned on last wins.
+
+| Page | What gets the background | Works |
+| --- | --- | --- |
+| `login` | the login page and the ones around it, in place of Discord's picture | on Windows |
+| `settings`, `plugins`, `themes`, `channel`, `voice`, `direct`, `friends` | | not yet, the Themes page says so |
+
+Discord keeps the login picture once it has drawn it. So if the login page was already on the screen, a theme that you turn on or
+off shows there after the next start of Discord. Cards and fields on the login page take the shared colours.
+
 ## Large backgrounds a theme forgot
 
 Five colours fill most of the window: `app-frame-background`, `background-base-lowest`, `background-base-lower`,
@@ -44,7 +66,7 @@ the theme as `Dusk/theme.json`. Choose **Reload Themes** and enable **Dusk**.
 To share it, zip `theme.json` at the top level and rename the archive to `Dusk.ctheme`.
 Use either the folder or the archive. Keeping both adds two switches with the same name.
 Cinder reads the shared colours in memory and leaves the files in place.
-Page backgrounds, icons and sounds stay unchanged. A package needs a name, can have up
+Icons and sounds stay unchanged. A package needs a name, can have up
 to 128 entries and must fit in 4 MiB both compressed and uncompressed. Keep `theme.json`
 within 256 KiB. For earlier builds, share the same colours as a plain `Dusk.json` file.
 
