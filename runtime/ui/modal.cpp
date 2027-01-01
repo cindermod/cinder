@@ -59,7 +59,7 @@ constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x69
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
 constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5, kChannelsTimer = 6, kBarTimer = 7, kRowsTimer = 8;
-constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81, kMsgChannels = WM_APP + 82, kMsgBar = WM_APP + 83;
+constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81, kMsgChannels = WM_APP + 82, kMsgBar = WM_APP + 83, kMsgView = WM_APP + 84;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -107,6 +107,7 @@ LookupFn g_lookup_orig = nullptr;
 alignas(8) uint8_t g_ws[0x20];   // under g_mu
 std::atomic<uint64_t> g_ws_id{0};   // its entity id (first 8 bytes), for notify_drawer without g_mu
 std::atomic<bool> g_ws_ok{false};
+bool g_ws_hooked = false;   // Phoenix's lookup is hooked
 
 // Before Phoenix's first workspace action Cinder has no handle from the lookup, so it finds the
 // Workspace entity itself (on the UI thread, between frames). On 2.0.101321 App keeps its entities
@@ -508,6 +509,7 @@ void refresh_open_modal(HWND hwnd);   // below
 void refresh_views(HWND hwnd);
 void refresh_channels(HWND hwnd);
 void refresh_bar(HWND hwnd);
+void refresh_single();
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
     if (m == kMsgRefresh) {
@@ -522,6 +524,7 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgChannels) { refresh_channels(hwnd); return 0; }
     if (m == WM_TIMER && wp == kChannelsTimer) { KillTimer(hwnd, kChannelsTimer); refresh_channels(hwnd); return 0; }
     if (m == kMsgBar) { refresh_bar(hwnd); return 0; }
+    if (m == kMsgView) { refresh_single(); return 0; }
     if (m == WM_TIMER && wp == kBarTimer) { KillTimer(hwnd, kBarTimer); refresh_bar(hwnd); return 0; }
     if (m == kMsgWheel) {
         g_wheel_pending = false;
@@ -635,6 +638,17 @@ void refresh_bar(HWND hwnd) {
     g_bar_gate.begin(now);
     native_page_request_redraw();
 }
+// Single views (modal_redraw_view).
+SingleViews& g_redraw_views = *new SingleViews;
+std::atomic<bool> g_view_asked{false};
+void refresh_single() {
+    g_view_asked = false;
+    const std::vector<uint64_t> ids = g_redraw_views.take();
+    void* app = g_app.load();
+    if (!app || ids.empty()) return;
+    for (uint64_t id : ids) notify_view(app, std::atomic<uint64_t>(id));
+    native_page_request_redraw();
+}
 // Phoenix's own views too, with or without a modal (modal_refresh_views).
 void refresh_views(HWND hwnd) {
     const ULONGLONG now = GetTickCount64();
@@ -692,6 +706,7 @@ std::vector<Pane> g_panes;
 std::atomic<bool> g_pane_known{false};
 std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
 std::atomic<bool> g_rail_due{false};
+SingleViews& g_redraw_views = *new SingleViews;
 constexpr int kMaxFields = 64;
 uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
 int g_nfields = 0;
@@ -846,6 +861,7 @@ void frame_hook(void* self, void* opts) {
             for (const Pane& p : g_panes)
                 if (entity_alive(p.view)) notify_id(app, *(const uint64_t*)p.view);
         if (g_rail_due.exchange(false)) notify_id(app, g_rail.load(std::memory_order_relaxed));
+        if (f.view) for (uint64_t id : g_redraw_views.take()) notify_id(app, id);
         if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
         if (f.window) kind = 3;
         else g_redraw_asked = true;
@@ -975,7 +991,7 @@ bool modal_any_open() {
     std::lock_guard<std::mutex> lk(g_mu);
     return !g_open_modals.empty();
 }
-bool modal_ready() { return handoff_ok() && g_open && (g_ws_ok || g_ws_type_ok); }
+bool modal_ready() { return handoff_ok() && g_open && g_key_new && (g_ws_ok || g_ws_type_ok); }
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
 bool modal_request_close(const std::string& key) { return request(false, key); }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
@@ -984,9 +1000,9 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key)) { g_drawn_list
 void* modal_key_new() { return (void*)g_key_new; }
 
 // Runs fn on the UI thread between frames (like modal open/close: not inside a render), with the
-// window's Workspace handle (borrowed), the App and the Window.
+// window's Workspace handle (borrowed), the App and the Window. False when this build has no way to get them.
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn) {
-    if (!handoff_ok() || !fn) return false;
+    if (!handoff_ok() || !fn || !(g_ws_hooked || g_ws_ok || g_ws_type_ok)) return false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_requests.push_back({false, std::string(), std::move(fn), GetTickCount64() + 2000});
@@ -1056,6 +1072,14 @@ bool modal_refresh_views() {
 // window there is none: the mouse's next move draws the bar.
 void modal_refresh_bar() {
     if (g_msg_hwnd && g_bar_gate.ask(true) && !PostMessageW(g_msg_hwnd, kMsgBar, 0, 0)) g_bar_gate.drop();
+}
+// From any thread: the view has to paint once more, and no other (ui/painting_view.h). False: not possible now.
+bool modal_redraw_view(uint64_t view) {
+    if (!view || !g_msg_hwnd || !g_notify || !g_app.load(std::memory_order_relaxed)) return false;
+    g_redraw_views.want(view);
+    if (g_view_asked.exchange(true) || PostMessageW(g_msg_hwnd, kMsgView, 0, 0)) return true;
+    g_view_asked = false;
+    return false;
 }
 // UI thread: the same in a while (RowsKey held a change of the member list's rows back).
 void modal_refresh_views_in(uint32_t ms) { if (g_msg_hwnd) SetTimer(g_msg_hwnd, kRowsTimer, ms, nullptr); }
@@ -1127,6 +1151,14 @@ bool modal_redraw_pane() {
     g_wake.ask(GetTickCount64());
     return true;
 }
+// The view has to paint once more, and no other (ui/painting_view.h). False: not possible now.
+bool modal_redraw_view(uint64_t view) {
+    if (!view || !g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed)) return false;
+    g_redraw_views.want(view);
+    g_redraw.want_view();
+    g_wake.ask(GetTickCount64());
+    return true;
+}
 // From the chat bar's build (UI thread): cx is the chat pane's Context.
 void modal_redraw_note_pane(void* cx) {
     if (!cx) return;
@@ -1161,16 +1193,23 @@ void modal_redraw_watch_field(const void* entity) {
 }
 #endif
 
-// Hooks Phoenix's workspace lookup to learn the Workspace handle (see g_ws).
+// Hooks Phoenix's workspace lookup to learn the Workspace handle (see g_ws). False: modals stay off. On Linux
+// each part stands on its own: redraws go on without the lookup or the key constructor.
 bool modal_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
-    uint8_t* p = cinder_symbol_opt("workspace_lookup");
-    if (!p) { vp_log("modal: workspace lookup not found on this build, modals off"); return false; }
-    find_ws_type(p);
-    MH_STATUS st = MH_CreateHook(p, (void*)&lookup_hook, (void**)&g_lookup_orig);
-    if (st == MH_OK) st = cinder_enable_hook(p);
-    vp_log("modal: lookup hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
+    if (uint8_t* p = cinder_symbol_opt("workspace_lookup")) {
+        find_ws_type(p);
+        MH_STATUS st = MH_CreateHook(p, (void*)&lookup_hook, (void**)&g_lookup_orig);
+        if (st == MH_OK) st = cinder_enable_hook(p);
+        g_ws_hooked = st == MH_OK;
+        vp_log("modal: lookup hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
+    } else {
+        vp_log("modal: workspace lookup not found on this build, modals off");
+#ifdef _WIN32
+        return false;
+#endif
+    }
     uint8_t* kn = cinder_symbol_opt("smol_str_new");
     g_key_new = (KeyNewFn)kn;
     if (!kn) vp_log("modal: key constructor not found on this build, modals off");
@@ -1178,8 +1217,7 @@ bool modal_install() {
     g_refresh = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
     g_notify = (NotifyFn)cinder_symbol_opt("ui_app_notify");
     if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') g_frame_diag = true;
-    if (st == MH_OK && kn && cinder_hook("window_request_frame", (void*)&frame_hook, (void**)&g_frame_orig))
-        g_frame_hooked = true;
+    if (cinder_hook("window_request_frame", (void*)&frame_hook, (void**)&g_frame_orig)) g_frame_hooked = true;
     else vp_log("modal: frame hook not installed, modals off");
     if (g_frame_hooked) ui_task_install(&on_wake);
     int64_t force = cinder_field("request_frame_force", kNoField);
@@ -1191,5 +1229,5 @@ bool modal_install() {
            g_force_off >= 0 ? "on" : "off (request_frame_force not found)", typing ? "on" : "off (ui_app_notify not hooked)");
     if (!g_frame_hooked) return false;
 #endif
-    return st == MH_OK && kn;
+    return g_ws_hooked && kn;
 }

@@ -21,7 +21,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "MinHook.h"
 #include "core/asset_overrides.h"
 #include "core/log.h"
 #include "core/plugins.h"
@@ -68,6 +67,23 @@ std::vector<Entry> g_js;                    // the JS overrides, as last set
 std::vector<Entry> g_native;                // the native ones whose plugin was on at install
 std::vector<Entry> g_theme;                 // those of the themes that are on
 
+// The file behind the Home button's icon, as Discord was given it (asset_overrides.h). One that changes while Discord runs (a
+// plugin's override) is another one; Discord keeps the first it loaded, so all stay. Never freed.
+constexpr std::string_view kHomeIcon = "icons/Clyde.svg";
+std::atomic<const std::string*> g_home[4];
+
+void keep_home_icon(const uint64_t* out) {
+    const char* p = (const char*)out[1];
+    const size_t n = out[2];
+    if (out[0] == kNotFound || !p || !n || n > kMaxData || asset_is_home_icon(p, n)) return;
+    const std::string* mine = new std::string(p, n);
+    for (auto& place : g_home) {
+        const std::string* none = nullptr;
+        if (place.compare_exchange_strong(none, mine)) return;
+    }
+    delete mine;
+}
+
 const Entry* find(const Table* t, std::string_view path) {
     auto it = std::lower_bound(t->entries.begin(), t->entries.end(), path,
                                [](const Entry& e, std::string_view p) { return std::string_view(e.path) < p; });
@@ -84,7 +100,7 @@ void login_asked(const char* path, size_t len) {
     else vp_log("asset overrides: Discord asks for the login picture and gets its own");
 }
 
-uint64_t* __fastcall hook_get(uint64_t* out, void* bundle, const char* path, size_t len) {
+uint64_t* look_up(uint64_t* out, void* bundle, const char* path, size_t len) {
     login_asked(path, len);
     if (!g_any.load(std::memory_order_relaxed) || !path || !len || len > kMaxPath) return g_orig(out, bundle, path, len);
     // Only the table lookup and the copy out of it hold the reader guard, not Phoenix's own lookup
@@ -113,6 +129,12 @@ uint64_t* __fastcall hook_get(uint64_t* out, void* bundle, const char* path, siz
         if (out[0] != kNotFound) return out;   // owned or borrowed: as Phoenix returned it
     }
     return g_orig(out, bundle, path, len);   // not overridden, or not in this bundle: the asset as it is
+}
+
+uint64_t* __fastcall hook_get(uint64_t* out, void* bundle, const char* path, size_t len) {
+    uint64_t* r = look_up(out, bundle, path, len);
+    if (path && len == kHomeIcon.size() && !memcmp(path, kHomeIcon.data(), len)) keep_home_icon(out);
+    return r;
 }
 
 // Frees the retired tables once no detour can hold one (see g_table). Caller holds g_set_mu.
@@ -230,3 +252,17 @@ bool asset_overridden(const char* path, size_t len) {
 bool asset_login_asked() { return g_login_times.load(std::memory_order_relaxed) > 0; }
 
 bool asset_overrides_active() { return g_on; }
+
+bool asset_is_home_icon(const void* data, size_t len) {
+    for (const auto& place : g_home) {
+        const std::string* s = place.load(std::memory_order_acquire);
+        if (!s) return false;
+        if (s->size() == len && !memcmp(s->data(), data, len)) return true;
+    }
+    return false;
+}
+
+size_t asset_home_icon_size(size_t k) {
+    const std::string* s = k < std::size(g_home) ? g_home[k].load(std::memory_order_acquire) : nullptr;
+    return s ? s->size() : 0;
+}
