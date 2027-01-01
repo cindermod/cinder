@@ -25,7 +25,8 @@
       "2.0.102170": {
         "status": "partial",
         "cinder": "1.0.0",
-        "note": "live-tested in a VM with its patch map (1.0.0 on 2026-12-24: starts, plugins, settings pages, themes, menus, names); some plugins have parts that are off (docs/plugin-status.md). Opening the access gate wasn't tried on it",
+        "gate": true,
+        "note": "live-tested in a VM with its patch map (1.0.0 on 2026-12-24: starts, plugins, settings pages, themes, menus, names; access gate on 2027-01-01); some plugins have parts that are off (docs/plugin-status.md)",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.102170/full.distro",
         "sha256": "c021712ca57c9ada6001a7b99371de1fa2099c6e1126ea0d4b402d4eb947108a",
         "size": 231358939
