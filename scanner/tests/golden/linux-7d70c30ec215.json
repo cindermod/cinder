@@ -572,6 +572,30 @@
     "paint_quad": {
       "rva": 376267472,
       "head": "554157415641554154534881ecd80200"
+    },
+    "voice_sound_play": {
+      "rva": 323653824,
+      "head": "554157415641554154534883ec68f30f"
+    },
+    "voice_sound_loop": {
+      "rva": 323646108,
+      "head": "4157415641554154534881ec80000000"
+    },
+    "boost_peek_lottie": {
+      "rva": 314604261,
+      "head": "4156534883ec48f30f114424044989f6"
+    },
+    "boost_row_lottie": {
+      "rva": 286140492,
+      "head": "534883ec50f30f1144240c4889fb0f10"
+    },
+    "tray_icon_load": {
+      "rva": 323533023,
+      "head": "554157415641554154534881ec480100"
+    },
+    "paint_svg_inner": {
+      "rva": 376334256,
+      "head": "554157415641554154534881ec280200"
     }
   },
   "fields": {
@@ -626,6 +650,7 @@
     "ui_task_location": 40,
     "ui_task_time": 48,
     "app_pending_updates": 1512,
-    "ws_message_tag": 27
+    "ws_message_tag": 27,
+    "voice_sound_bytes": 1
   }
 }
