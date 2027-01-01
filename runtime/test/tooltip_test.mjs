@@ -121,8 +121,8 @@ check("an uncached first read joins the same bounded retry when busy",
     !/if \(it == g_cache\.end\(\)\) return/.test(nativeTime) && /if \(it != g_cache\.end\(\) && it->second\.gen == gen/.test(nativeTime), true);
 check("a busy script cannot reuse the previous toggle or hover mode",
     /if \(!asked\)[^]*?it->second\.gen == gen && it->second\.hover == hover/.test(nativeTime), true);
-check("a busy repaint requests at most one retry per generation and hover state",
-    [/retry_gen == gen && retry_hover == hover/.test(nativeTime), /native_page_request_redraw\(\)/.test(nativeTime)], [true, true]);
+check("a busy repaint asks for a few more, one for all messages of a moment (authorcolor_native_test runs it)",
+    /again = g_decoration_retry\.missed\(now\);[^]*?if \(again\) draw_again\(\);/.test(nativeTime), true);
 check("icon sizing cannot return before the tip is assigned",
     /return\s+marker\b/.test(renderer.slice(renderer.indexOf("function iconOf(node)"), renderer.indexOf("sink.splice(at, 1)"))), false);
 const inject = fs.readFileSync(path.join(R, "ui/ui_inject.cpp"), "utf8");
