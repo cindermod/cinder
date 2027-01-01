@@ -109,15 +109,14 @@ def planned(*files, gone=()):
 
 
 def test_only_independent_github_files_skip_the_workers():
-    for path in (".github/workflows/discord-events.yml", ".github/workflows/discord-push.yml", ".github/dependabot.yml",
-                 ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/new.yaml", ".github/pull_request_template.md"):
+    for path in (".github/dependabot.yml", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/new.yaml", ".github/pull_request_template.md"):
         assert not planned(path) and not planned(gone=[path]), path
-    notify = ".github/workflows/discord-push.yml"
-    for path in (notify + ".old", ".github/actions/run/action.yml", ".github/ISSUE_TEMPLATE/test.py", ".github/workflows/new.yml"):
-        assert set(picked(path, gone=[notify])) == set(checks.tests()), path
-    assert set(picked(notify, gone=["launcher/gone.py"])) == set(checks.tests())
-    assert planned("launcher/cinder.py", notify) == planned("launcher/cinder.py")
-    assert planned("website/app/page.tsx", gone=[notify]) == {"website", "lint"}
+    form = ".github/ISSUE_TEMPLATE/bug.yml"
+    for path in (form + ".old", ".github/actions/run/action.yml", ".github/ISSUE_TEMPLATE/test.py", ".github/workflows/new.yml"):
+        assert set(picked(path, gone=[form])) == set(checks.tests()), path
+    assert set(picked(form, gone=["launcher/gone.py"])) == set(checks.tests())
+    assert planned("launcher/cinder.py", form) == planned("launcher/cinder.py")
+    assert planned("website/app/page.tsx", gone=[form]) == {"website", "lint"}
     assert planned(".github/workflows/website.yml") == {"website"}
 
 
