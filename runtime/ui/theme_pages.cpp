@@ -33,49 +33,95 @@ auto& g_sources = *new std::array<std::shared_ptr<PageSource>, PAGES>{};
 
 // The login page's size, as far as it is known, and the one its picture was made for. Without a login picture nobody looks.
 PageSize g_login_page;                    // (g_mu)
+LoginFrom g_login_from;                   // which theme g_now has it from (g_mu)
 bool g_login_page_seen = false;           // from the last start or from a window (g_mu)
 std::atomic<bool> g_login_shown{false};   // a theme has a background for it
 int g_login_top = -1;                     // where Discord painted its login picture last; -1: not since it started (UI thread)
-std::mutex g_login_mu;                    // one picture is made at a time; taken before g_mu and the themes' own
+std::mutex g_login_mu;                    // one picture is made at a time, never held while one is unpacked; taken before g_mu and the themes' own
 
-// The login page's picture goes to Discord as the file it is, and into the next start. So it is unpacked once here: one that isn't
-// whole is left out, its page keeps the colour, and the theme's card says why (g_login_mu).
-void only_whole(Paint& paint) {
-    static std::shared_ptr<const std::string> looked;
-    static std::string why;
-    if (!paint.picture) return;
-    const Picture& p = *paint.picture;
-    if (!looked || (looked != p.file && *looked != *p.file)) {
-        looked = nullptr;
-        why = "no memory for it";
-        cinder_no_throw("themes: the login page's picture", [&] { why = page_picture_whole(*p.file, p.w, p.h); });
-        looked = p.file;
-    }
-    if (why.empty()) return;
-    themes_page_picture(p.file, why);
-    paint.picture = nullptr;
+// The login page's picture goes to Discord as the file it is, and into the next start. So it is unpacked once before: one that isn't
+// whole is left out, its page keeps the colour, and the theme's card says why. That takes a while, and a theme is switched on Discord's
+// own thread. So a thread of its own does it, and until it is done all stays as it was.
+std::mutex g_look_mu;                                // for these four; taken last
+std::shared_ptr<const std::string> g_looked;         // the last one that was unpacked
+std::string g_looked_why;                            // "": it is whole
+bool g_looking = false, g_look_again = false;        // the thread runs; what it has to look at may be another one by now
+void look_at_login();
+
+// Whether it is known what a picture is like, and then that: "" or why it can't be used.
+bool looked_at(const std::shared_ptr<const std::string>& file, std::string& why) {
+    std::lock_guard<std::mutex> lk(g_look_mu);
+    if (!g_looked || (g_looked != file && *g_looked != *file)) return false;
+    why = g_looked_why;
+    return true;
 }
 
-// again: for a page of another size, with the same themes.
-void make_login(bool again) {
+// What the themes say now goes to Discord and into the next start. again: also when the themes are the same as before, for a page of
+// another size or a picture that was unpacked meanwhile. no_memory: a picture that couldn't be looked at this time.
+void make_login(bool again, const std::shared_ptr<const std::string>& no_memory = nullptr) {
     std::lock_guard<std::mutex> one(g_login_mu);
-    // The next start of Discord has it before the themes are read.
-    const LoginFrom from = themes_login_from();
-    if (!from.read) return;      // (this is called once before the themes are read: a picture kept from the last start stays)
+    LoginFrom from;
     Paint paint;
     PageSize size;
     {
         PageSize was;
         login_first_size(was.w, was.h, was.top);
         std::lock_guard<std::mutex> lk(g_mu);
+        from = g_login_from;
+        if (!from.read) return;      // (this is called once before the themes are read: a picture kept from the last start stays)
         if (!g_login_page_seen && was.w) g_login_page = was;
         g_login_page_seen = true;
         paint = g_now[LOGIN], size = g_login_page;
     }
-    only_whole(paint);
+    if (paint.picture) {
+        std::string why;
+        if (!looked_at(paint.picture->file, why)) {
+            if (paint.picture->file != no_memory) {
+                std::lock_guard<std::mutex> lk(g_look_mu);
+                g_look_again = true;
+                if (!g_looking) g_looking = cinder_no_throw("themes: the login page's picture", [] { plat::start_thread(1 << 20, &look_at_login); });
+                return;
+            }
+            why = "no memory for it";
+        }
+        if (!why.empty()) {
+            themes_page_picture(paint.picture->file, why);
+            paint.picture = nullptr;
+        }
+    }
     const std::string svg = paint.any() ? login_picture(paint, size) : "";
+    // The next start of Discord has it before the themes are read.
     if (login_first_save(from, svg) || again) asset_overrides_theme(kLoginPicture, svg);
     g_login_shown = paint.any();
+}
+
+// The thread: unpacks the newest login picture until there is none that it hasn't seen.
+void look_at_login() {
+    for (;;) {
+        std::shared_ptr<const Picture> p;
+        {
+            std::lock_guard<std::mutex> look(g_look_mu);
+            g_look_again = false;
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            p = g_now[LOGIN].picture;
+        }
+        std::string why;
+        bool known = true;
+        if (p && !looked_at(p->file, why)) {
+            known = cinder_no_throw("themes: the login page's picture", [&] { why = page_picture_whole(*p->file, p->w, p->h); });
+            if (known) {
+                std::lock_guard<std::mutex> look(g_look_mu);
+                g_looked = p->file, g_looked_why = why;
+            }
+        }
+        cinder_no_throw("themes: the login picture", [&] { make_login(true, known ? nullptr : p->file); });
+        std::lock_guard<std::mutex> look(g_look_mu);
+        if (g_look_again) continue;
+        g_looking = false;
+        return;
+    }
 }
 
 // UI thread, while Discord paints: whether its window has another shape now than the login picture. Once a second, and only when
@@ -119,6 +165,7 @@ void* __fastcall paint_image_hook(void* window, const float* area, const float* 
         if (native_page_window_size(window, w, h))
             if (const int top = login_top(area, w, h); top >= 0) g_login_top = top;
     }
+    look_at_window(window);      // (here, too: not every map has paint_quad)
     const PaintImage next = g_paint_image_too.load(std::memory_order_acquire);
     return (next ? next : g_paint_image)(window, area, image, radii, arc, frame, grey);
 }
@@ -129,11 +176,13 @@ void changed(const Pages& now) {
     for (int i = 0; i < PAGES; i++)
         if (now[i].picture && i != LOGIN)
             sources[i] = page_source_still(now[i].picture->file, now[i].picture->w, now[i].picture->h, [file = now[i].picture->file](const std::string& why) { themes_page_picture(file, why); });
+    const LoginFrom from = themes_login_from();
     bool login;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         login = !(now[LOGIN] == g_now[LOGIN]);
         g_now = now;
+        g_login_from = from;
         g_sources.swap(sources);
     }
     make_login(login);
@@ -342,10 +391,11 @@ void install() {
             if (have("friends_page") && cinder_hook("friends_page", (void*)&friends_hook, (void**)&g_friends)) g_can |= 1 << FRIENDS;
         }
     }
+    // The login picture needs only this one, for the place where Discord paints it.
+    if (g_can >> LOGIN & 1 && have("paint_image") && !cinder_hook("paint_image", (void*)&paint_image_hook, (void**)&g_paint_image)) g_paint_image = nullptr;
     // (paint_image: also what inline_image_paint_in draws with)
     if (have("paint_quad") && have("paint_image") && inline_images_here() && cinder_hook("paint_quad", (void*)&paint_quad_hook, (void**)&g_paint_quad))
         g_can_pictures = true;
-    if (g_can_pictures && !cinder_hook("paint_image", (void*)&paint_image_hook, (void**)&g_paint_image)) g_paint_image = nullptr;
     themes_on_pages(&changed);
     std::string on;
     for (int p = 0; p < PAGES; p++) on += std::string(p ? ", " : "") + kNames[p] + (g_can >> p & 1 ? " on" : " off");

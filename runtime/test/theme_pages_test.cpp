@@ -10,7 +10,8 @@ LoginFrom themes_login_from() { return {{}, "", "", g_themes_read}; }
 static theme_pages::PageSize g_kept_size{0, 0, 0};
 static std::atomic<int> g_kept_for_next{0};
 void login_first_size(int& w, int& h, int& top) { w = g_kept_size.w, h = g_kept_size.h, top = g_kept_size.top; }
-bool login_first_save(const LoginFrom&, const std::string&) { g_kept_for_next++; return std::exchange(g_login_kept, false); }
+static std::string g_last_kept;
+bool login_first_save(const LoginFrom&, const std::string& svg) { g_last_kept = svg, g_kept_for_next++; return std::exchange(g_login_kept, false); }
 static float g_window[2] = {0, 0};
 static uint64_t g_clock = 1000;
 namespace plat { uint64_t now_ms() { return g_clock; } }
@@ -115,6 +116,7 @@ static std::string g_said;                       // what the card says about a p
 namespace plat { void start_thread(size_t, std::function<void()> fn) { std::thread(std::move(fn)).detach(); } }
 static int g_done = 0, g_read = 0;
 static std::mutex g_done_mu;
+static int g_no_memory = 0;
 static std::condition_variable g_done_cv;
 static unsigned long long __fastcall own_quad(void* window, uint8_t* quad, unsigned long long c, unsigned long long d) {
     CHECK(window == (void*)9 && c == 5 && d == 6 && !*(uint32_t*)(quad + 0x48) && *(uint32_t*)quad == 7);
@@ -131,9 +133,10 @@ namespace plat {
 bool decode_image(const std::string& file, uint32_t& w, uint32_t& h, std::string& rgba) {
     static std::atomic<int> at_once{0};
     struct One { One() { CHECK(!at_once++); } ~One() { at_once--; } } one;
-    Sleep(2);
+    Sleep(file.find("slow") == std::string::npos ? 2 : 300);
     std::lock_guard<std::mutex> lk(g_done_mu);
     g_read++;
+    if (file.find("no memory") != std::string::npos && g_no_memory-- > 0) throw std::bad_alloc();
     w = 200, h = 100;
     rgba.assign(200 * 100 * 4, 1);
     return file.find("broken") == std::string::npos;
@@ -338,7 +341,7 @@ int main(int argc, char** argv) {
     {
         // Discord's login picture goes from side to side and to the bottom edge; nothing else is taken for it.
         auto top = [](float x, float y, float w, float h) { const float area[4] = {x, y, w, h}; return login_top(area, 1280, 752); };
-        CHECK(top(0, 32, 1280, 720) == 32 && top(0, 80, 1280, 672) == 80 && top(0, 79.6f, 1280, 672.4f) == 80);
+        CHECK(top(0, 32, 1280, 720) == 32 && top(0, 80, 1280, 672) == 80 && top(0, 79.6f, 1280, 672.4f) == 80 && top(0, 0, 1280, 752) == 0);
         CHECK(top(72, 32, 1208, 720) == -1 && top(0, 80, 1280, 600) == -1 && top(0, 300, 1280, 452) == -1 && top(0, 32, NAN, 720) == -1);
     }
     {
@@ -486,6 +489,24 @@ int main(int argc, char** argv) {
 
     // Pictures behind pages. The page's rectangle first, the picture on it, and over that the page's colour again as strong as it says.
     CHECK(!g_can_pictures);
+    // A map without paint_quad: the login picture still gets the shape of its page.
+    {
+        CHECK(g_hooked_image && !g_hooked[5]);
+        Pages l{};
+        l[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
+        g_tell(l);
+        g_window[0] = 1280, g_window[1] = 752;
+        const float at[4] = {0, 80, 1280, 672};
+        for (int i = 0; i < 3; i++) {
+            g_clock += 1001;
+            CHECK(((void* (__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t))g_hooked_image)((void*)9, at, at, at, (void*)8, 7, 1) == (void*)66);
+        }
+        const std::string want_svg = login_picture(l[LOGIN], {1280, 672, 80});
+        for (int i = 0; i < 400 && asset(kLoginPicture) != want_svg; i++) Sleep(5);
+        CHECK(asset(kLoginPicture) == want_svg);
+        g_tell({});
+        g_login_page = {}, g_login_top = -1, g_clock += 60000;
+    }
     g_quad_in_map = g_settings_in_map = true;
     install();
     CHECK(g_can_pictures);
@@ -602,19 +623,72 @@ int main(int argc, char** argv) {
             return asset(kLoginPicture) == login_picture(l[LOGIN], page);
         };
         CHECK(is({}));
-        // A login picture that isn't whole never gets to Discord: its page keeps the colour, and the card says why.
+        // Its picture is unpacked before Discord gets it, on a thread of its own: a switch doesn't wait for that, and until then
+        // all stays as it was. One that isn't whole never gets there: its page keeps the colour, and the card says why.
         {
-            Pages b = l;
-            b[LOGIN].picture = picture("broken login", 0);
-            const int done = g_done, read = g_read;
-            g_tell(b);
-            CHECK(asset(kLoginPicture) == login_picture(l[LOGIN]) && g_done == done + 1 && g_said == "a broken picture" && g_read == read + 1);
-            b[LOGIN].picture = picture("whole login", 0);
-            g_tell(b);
-            CHECK(asset(kLoginPicture) == login_picture(b[LOGIN]) && g_done == done + 1 && g_read == read + 2);
-            b[LOGIN].from = 0x102030ff;
-            g_tell(b);
-            CHECK(asset(kLoginPicture) == login_picture(b[LOGIN]) && g_read == read + 2);      // the same one isn't unpacked again
+            auto with = [&](const char* file, uint32_t colour = 0x112233ff) {
+                Pages b{};
+                b[LOGIN] = {colour};
+                b[LOGIN].picture = picture(file, 0);
+                return b;
+            };
+            auto comes = [&](const std::string& svg) {
+                for (int i = 0; i < 400 && asset(kLoginPicture) != svg; i++) Sleep(5);
+                return asset(kLoginPicture) == svg;
+            };
+            auto rests = [] { for (int i = 0; i < 400; i++) { { std::lock_guard<std::mutex> lk(g_look_mu); if (!g_looking) return true; } Sleep(5); } return false; };
+            auto quick = [&](const Pages& p) {
+                const auto began = std::chrono::steady_clock::now();
+                g_tell(p);
+                return std::chrono::steady_clock::now() - began < std::chrono::milliseconds(150);
+            };
+            const std::string plain = login_picture({0x112233ff}), before = login_picture(l[LOGIN]);
+            int done = g_done;
+            g_tell(with("broken login"));
+            CHECK(comes(plain) && rests() && g_done == done + 1 && g_said == "a broken picture" && g_last_kept == plain);
+            g_tell(l);
+            CHECK(asset(kLoginPicture) == before);                                    // a gradient is there at once
+            const Pages slow = with("slow login");
+            const std::string slow_svg = login_picture(slow[LOGIN]);
+            CHECK(quick(slow) && asset(kLoginPicture) == before && g_last_kept == before);
+            CHECK(comes(slow_svg) && rests() && g_last_kept == slow_svg);
+            int read = g_read;
+            g_tell(with("slow login", 0x445566ff));
+            CHECK(asset(kLoginPicture) == login_picture(with("slow login", 0x445566ff)[LOGIN]) && g_read == read);      // the same one isn't unpacked again
+            // On, off and on before it is done, and on and off: the last one counts.
+            const Pages more = with("slow more");
+            const std::string more_svg = login_picture(more[LOGIN]);
+            CHECK(quick(more) && quick({}) && asset(kLoginPicture) == "Discord's" && g_last_kept.empty() && quick(more));
+            CHECK(comes(more_svg) && rests() && g_last_kept == more_svg);
+            const Pages third = with("slow third");
+            CHECK(quick(third));
+            Sleep(60);
+            CHECK(quick({}) && rests() && asset(kLoginPicture) == "Discord's" && g_last_kept.empty());
+            const Pages fourth = with("slow fourth"), fifth = with("slow fifth");
+            CHECK(quick(fourth));
+            Sleep(60);                                       // (the fourth is being unpacked by now)
+            CHECK(quick(fifth));
+            CHECK(comes(login_picture(fifth[LOGIN])) && rests() && asset(kLoginPicture) == login_picture(fifth[LOGIN]) && g_last_kept == login_picture(fifth[LOGIN]));
+            CHECK(quick(more) && quick(l) && asset(kLoginPicture) == before && rests() && asset(kLoginPicture) == before && g_last_kept == before);
+            // The picture kept from the last start stays until the new one was looked at.
+            g_tell({});
+            CHECK(asset_overrides_theme(kLoginPicture, "<svg kept/>"));
+            g_login_kept = true;
+            CHECK(quick(slow) && asset(kLoginPicture) == "<svg kept/>" && comes(slow_svg) && rests());
+            // Several pages with pictures of their own: one after the other (decode_image above counts them).
+            {
+                Pages many = with("slow login too");
+                many[CHANNEL].picture = picture("slow one", 0), many[DIRECT].picture = picture("slow two", 0), many[FRIENDS].picture = picture("slow three", 0);
+                done = g_done;
+                CHECK(quick(many) && wait_done(done + 3) && comes(login_picture(many[LOGIN])) && rests());
+            }
+            // No memory for it is said, and the next time it is tried again.
+            g_no_memory = 1, done = g_done;
+            const Pages large = with("no memory");
+            g_tell(large);
+            CHECK(comes(plain) && rests() && g_done == done + 1 && g_said == "no memory for it");
+            g_tell(large);
+            CHECK(comes(login_picture(large[LOGIN])) && rests() && g_done == done + 1);
             g_tell(l);
         }
         {
@@ -649,6 +723,10 @@ int main(int argc, char** argv) {
         CHECK(is({1280, 672, 80}));
         Sleep(50);
         CHECK(g_kept_for_next == before_look + 3);
+        paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
+        CHECK(is({1280, 720}));
+        paints(0, 0, 1280, 752), look(1280, 752), look(1280, 752);      // without the strip it can go up to the window's edge
+        CHECK(is({1280, 752, 0}));
         paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
         CHECK(is({1280, 720}));
         look(1920, 1040), look(1920, 1040);
