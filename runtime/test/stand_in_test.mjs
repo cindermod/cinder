@@ -210,6 +210,7 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
         [lacks("startWarp of Discord's web code"), lacks("something of Discord's web code"), lacks("WarpStore of Discord's web code"), lacks("openWarp of Discord's web code"), lacks("lateWarp of Discord's web code")]);
     check("what it finds is Cinder's", at.there === common.UserStore, true);
     check("the log says what was looked for", lines.filter(l => l.includes("lateWarp")), ["[webpack] not available on Phoenix: findByProps(lateWarp)"]);
+    check("an expression that is made of Vencord's own can be made", new RegExp(`name:"x".+?${webpack.DefaultExtractAndLoadChunksRegex.source}`).test('name:"x" function'), false);
     check("Cinder's own plugins get what they always got", [why(() => webpack.findByProps("ownWarp").ownWarp()), why(() => webpack.findComponentByCode("x")())], [["no error", "undefined"], ["no error", "object"]]);
 }
 
