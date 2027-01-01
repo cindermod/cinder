@@ -25,6 +25,7 @@ Themes can now change much more, and making your own plugins is easier. If you h
 
 # Good to know
 - Discord Canary: the version from 1 January (2.0.102350) doesn't work with Cinder on Windows yet.
+- Two accounts: after you switch accounts or connect a second one, CustomRPC and MusicRichPresence show no activity until you restart Discord. This can also happen after a sign-in that was cut off.
 - After you change a theme, some channel names keep the old color until you point at them or open them.
 - With a Nitro color theme on, Discord's gradient covers part of a Cinder theme.
 
