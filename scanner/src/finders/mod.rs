@@ -5,6 +5,7 @@
 pub mod access;
 pub mod clicks;
 pub mod clipboard;
+pub mod emoji;
 pub mod footer;
 pub mod gate;
 pub mod gateway;
@@ -212,6 +213,9 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("msg_image_link_hide", "imagelink", imagelink::symbol),
     ("msg_image_link_reply", "imagelink", imagelink::symbol),
     ("jump_rejection_for_message", "jump", jump::symbol),
+    ("emoji_query", "emoji", emoji::symbol),
+    ("emoji_search", "emoji", emoji::symbol),
+    ("emoji_rows_drop", "emoji", emoji::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -617,11 +621,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_164() {
+    fn symbols_are_unique_and_167() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 164);
+        assert_eq!(n.len(), 167);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 164);
+        assert_eq!(n.len(), 167);
     }
 }

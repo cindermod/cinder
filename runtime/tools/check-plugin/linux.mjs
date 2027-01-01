@@ -64,6 +64,10 @@ export const LINUX_ANSWERS = {
     "links.hook": ["platform/linux/os.cpp", "cinder_link_hook_on"],
 };
 
+// Functions that a plugin's native.cpp uses in place of others on another system, or beside them in another version of Discord:
+// it does without them.
+const INSTEAD = ["emoji_search_scoped"];
+
 // name -> the platforms whose patcher finds it, as patcher/cinder_symbols.py declares them.
 export function symbolPlatforms() {
     return new Map([...read("../patcher/cinder_symbols.py").matchAll(/^\s+\("(\w+)", "([wlm]+)", "[wlm]*"\)/gm)].map(m => [m[1], m[2]]));
@@ -77,7 +81,7 @@ export function nativePatches() {
         if (!existsSync(new URL(`../../plugins/${dir}/native.cpp`, import.meta.url))) continue;
         const text = read(`plugins/${dir}/native.cpp`), all = [...text.matchAll(/^static NativePatch \w+\{"(\w+)", (?:\w+|\[\].*), (?:true|false)(?:, "([\w.]+)")?\};/gm)];
         if (!all.length) continue;
-        const symbols = [...text.matchAll(/cinder_(?:symbol_opt|symbol|hook)\("(\w+)"/g)].map(m => m[1]).filter(s => !s.startsWith("rust_"));
+        const symbols = [...text.matchAll(/cinder_(?:symbol_opt|symbol|hook)\("(\w+)"/g)].map(m => m[1]).filter(s => !s.startsWith("rust_") && !INSTEAD.includes(s));
         if (/experiment_overrides_install\(\)/.test(text)) symbols.push("experiment_eval_bool");   // (core/experiments.cpp)
         out.push({ dir, plugin: all.at(-1)[1], feature: all.find(m => m[2])?.[2], symbols: [...new Set(symbols)],
             none: /cinder_feature_none\(\)|cinder_build_compared\(\)/.test(text) });

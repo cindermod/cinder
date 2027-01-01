@@ -278,6 +278,15 @@ items passed on Windows (2.0.102170).
 6. A profile's "..." menu, for a user with a banner: "View Avatar" and "View Banner". Opened in a server
    where they have a server banner: "View Server Banner" too. No banner looks stretched.
 
+## FavoriteEmojiFirst and NoServerEmojis on Linux
+
+Needs a favourite emoji and a server with emoji of its own. Type in the message box, nothing has to be sent.
+1. Both off: type `:` and two letters that match a favourite that isn't first. Note the order.
+2. FavoriteEmojiFirst on: the favourites come first, the rest keeps its order. The log says how many favourites there are.
+3. NoServerEmojis on: no server emoji in the list, and it still has as many rows as before (when that many match).
+   With "currentServer": only those of the server you are in.
+4. Type fast and delete again a few times: no crash, and the list keeps up.
+
 ## Vencord settings import
 
 Passed on Windows (2.0.102170, f099db8d2) with an export that changes two options: the list of changes, Cancel, the import, the way

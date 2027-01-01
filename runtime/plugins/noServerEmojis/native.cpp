@@ -21,6 +21,9 @@
 // (0, channel id) from emoji_query, or (1, server id) from a caller that is not the autocomplete and is left alone. So the
 // channel is its 4th argument and the limit its 11th.
 //
+// Linux (2.0.101989 to 2.0.102204) has the same search with the same arguments, and the same drop
+// (scanner/src/finders/emoji.rs checks both).
+//
 // "currentServer" keeps the custom emoji of the server of the channel the search runs in: its 3rd
 // argument is that channel's id (Phoenix looks it up in its channel map and works out the
 // channel's emoji / reaction permissions from it). index.ts sends each server's emoji and

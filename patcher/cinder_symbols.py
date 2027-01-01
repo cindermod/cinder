@@ -346,10 +346,10 @@ GROUPS = [
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
         ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
-        ("emoji_query", "w", ""),                      # favoriteEmojiFirst
-        ("emoji_search", "w", ""),                     # noServerEmojis
+        ("emoji_query", "wl", ""),                     # favoriteEmojiFirst
+        ("emoji_search", "wl", ""),                    # noServerEmojis
         ("emoji_search_scoped", "w", ""),              # 2.0.102335: in its place, for a channel or a server
-        ("emoji_rows_drop", "w", ""),
+        ("emoji_rows_drop", "wl", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
         ("reply_quote_b", "w", ""),                    # 2.0.102307: a second copy of it
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
@@ -489,6 +489,9 @@ LINUX_RUST_ONLY = (
     "msg_image_link_hide",
     "msg_image_link_reply",
     "jump_rejection_for_message",
+    "emoji_query",
+    "emoji_search",
+    "emoji_rows_drop",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).

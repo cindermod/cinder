@@ -10,8 +10,8 @@
  * What it does on Phoenix: server emoji are left out of the ":" emoji autocomplete, as Vencord's
  * skips them in the autocomplete search. The autocomplete is native, so the rows are removed in this
  * plugin's native.cpp (Vencord's shouldSkip rule); for "currentServer" it is sent each
- * server's emoji ids and channels and the selected server. Windows only, and not on Discord 2.0.101321 (its row drop is not
- * found there).
+ * server's emoji ids and channels and the selected server.
+ * Not on Discord 2.0.101321 (its row drop is not found there).
  */
 
 import { definePluginSettings } from "@api/Settings";
