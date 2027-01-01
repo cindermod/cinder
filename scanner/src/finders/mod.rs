@@ -10,6 +10,7 @@ pub mod gate;
 pub mod gateway;
 pub mod links;
 pub mod menus;
+pub mod message_top;
 pub mod misc;
 pub mod modal;
 pub mod native;
@@ -198,6 +199,10 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("tray_icon_load", "theme_media", theme_media::symbol),
     ("paint_svg_inner", "text", text::symbol),
     ("app_access_answer", "gate", gate::symbol),
+    ("msg_text_build", "message_top", message_top::symbol),
+    ("ui_node_new_node", "message_top", message_top::symbol),
+    ("ui_node_add_cached", "message_top", message_top::symbol),
+    ("ui_node_keyed_element", "message_top", message_top::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -231,6 +236,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (gateway::fields, Some("gateway")),       // ws_message_tag
     (theme_media::fields, Some("theme_media")),   // voice_sound_bytes
     (misc::view_stack, None),                 // window_view_stack
+    (message_top::fields, Some("message_top")), // content_props_message_id
 ];
 
 pub struct Found {
@@ -603,11 +609,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_154() {
+    fn symbols_are_unique_and_158() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 154);
+        assert_eq!(n.len(), 158);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 154);
+        assert_eq!(n.len(), 158);
     }
 }

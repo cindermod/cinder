@@ -12,8 +12,8 @@
  *
  * Logging happens on Phoenix's gateway task and in its message painting, so it is native
  * (logger.cpp, render.cpp, run by core while the plugin is enabled). The edit history is drawn
- * from that cache as a message accessory (under the message's content: Phoenix offers no place
- * above it yet). It is never written into the message's text, so Phoenix's edit box and whatever
+ * from that cache above the message's text, or as a message accessory under it where that place
+ * isn't found (ui/message_top.cpp). It is never written into the message's text, so Phoenix's edit box and whatever
  * it sends to Discord never contain it; logger.cpp's guard also takes any history text Cinder ever
  * wrote out of an outgoing message. The context menus are Vencord's: the message menu ("Toggle
  * Deleted Highlight", "Clear Message History") and the channel menu's "Clear Message Log". They
