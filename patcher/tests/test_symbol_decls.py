@@ -122,10 +122,11 @@ def test_rust_only_fields_are_found_and_read():
 
 
 def test_the_fields_a_map_may_lack_say_what_is_off():
-    """LINUX_EXTRA_FIELDS: each goes through cinder-scan's extra(), and has the sentence a map without it carries."""
+    """LINUX_EXTRA_FIELDS: cinder-scan reports each under its own name (extra(), or a note), and each has the sentence a map
+    without it carries."""
     import map_notes
     rust = "".join(open(p).read() for p in glob.glob(os.path.join(RUST_FINDERS, "*.rs")))
-    assert set(C.LINUX_EXTRA_FIELDS) == set(map_notes.EXTRAS) == set(re.findall(r'super::extra\(s, "(\w+)"', rust))
+    assert set(C.LINUX_EXTRA_FIELDS) == set(map_notes.EXTRAS) == set(re.findall(r'(?:super::extra\(s, |\bs\.note\()"(\w+)"', rust)) - {"fields"}
     assert set(C.LINUX_EXTRA_FIELDS) <= set(C.LINUX_RUST_ONLY_FIELDS)
     for field, why in map_notes.EXTRAS.items():
         m = {"discord": {"platform": "linux", "arch": "x64"}, "symbols": {}, "fields": {}, "missing": [field]}

@@ -369,6 +369,8 @@ def test_a_field_cinder_can_do_without_costs_only_itself():
     import mapapply
     extra = "render_image_shift"
     fields = {k: v for k, v in found()[1].items() if k != extra}
+    with tempfile.TemporaryDirectory() as d, scanners(d, fields=fields, errors=[(n, "gone") for n in map_notes.EXTRAS]):
+        assert mp.make_map(stock_folder(d), "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")[1]["not_in_this_build"] == map_notes.EXTRAS
     with tempfile.TemporaryDirectory() as d, scanners(d, fields=fields, errors=[(extra, "the constructors' layout: 0 places")]):
         path, m = mp.make_map(stock_folder(d), "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64", os.path.join(d, "scratch"))
         assert extra not in m["fields"] and extra not in m["missing"] and m["not_in_this_build"][extra] == map_notes.EXTRAS[extra]
