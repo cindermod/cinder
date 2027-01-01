@@ -11,7 +11,8 @@ static int g_checks = 0, g_failed = 0;
 
 static std::string g_log;
 void vp_log(const char* f, ...) { char b[600]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); g_log += b; g_log += '\n'; }
-static int g_redraws = 0, g_hooks = 0, g_svgs = 0, g_made_images = 0;
+static std::atomic<int> g_redraws{0};
+static int g_hooks = 0, g_svgs = 0, g_made_images = 0;
 static bool g_makes = true;
 static int g_frames = 0;                        // (of g_redraws) a frame that shows the server list as it was
 static bool g_list_drawn = false;
@@ -123,6 +124,9 @@ static Sprite on_tile(Tile t) { Sprite s("<svg>home</svg>"); memcpy(s.mem + 0x2b
 static Sprite shape(uint8_t line = 0) { Sprite s("", 3); s.mem[0x288 + 7] = line; return s; }
 static bool draw(float x, float y, float side) { return draw(Sprite("<svg>home</svg>"), x, y, side); }
 
+// Long enough that no frame is still to be asked for, and the next one is asked for at once
+static void settle() { Sleep(2 * kRedrawMs + 50); }
+
 static float g_zoom = 100;
 static float spacing(uint8_t) { return g_zoom; }
 
@@ -195,6 +199,7 @@ int main() {
         CHECK(draw(on_tile(t), 16, 40, 40) && g_painted.back().alpha(32, 32) == 255 && g_painted.back().alpha(32, 8) == 255);
 
     // The button's own tile under a picture that fills it isn't drawn, but only there, and only while the icon follows it
+    settle();
     int asked = g_redraws;
     CHECK(draw(16, 40, 40) && g_redraws == asked && left_out(shape(), 16, 40, 40) && draw(16, 40, 40) && g_redraws == asked);
     CHECK(!left_out(shape(), 16, 88, 40) && !left_out(shape(), 300, 40, 40) && !left_out(shape(), 16, 40, 20) && !left_out(shape(1), 16, 40, 40));
@@ -202,9 +207,24 @@ int main() {
     CHECK(g_redraws == asked);
     // The list moved: one more frame, and no more once it stands still
     CHECK(!left_out(shape(), 16, 30, 40) && draw(16, 30, 40) && g_redraws == asked + 1 && left_out(shape(), 16, 30, 40) && draw(16, 30, 40) && g_redraws == asked + 1);
+    settle();
     // Another button is there now (the next tile comes, and no icon did): it is drawn from the next frame on
     CHECK(left_out(shape(), 16, 30, 40) && !left_out(shape(), 16, 78, 40) && g_redraws == asked + 2);
     CHECK(!left_out(shape(), 16, 30, 40) && !left_out(shape(), 16, 78, 40) && g_redraws == asked + 2);
+    // The icon in two places in turns: ten frames a second at most, and the last place still gets one
+    settle();
+    asked = g_redraws;
+    const ULONGLONG from = GetTickCount64();
+    while (GetTickCount64() - from < 450) { draw(16, 40, 40); draw(16, 90, 40); Sleep(1); }
+    CHECK(g_redraws >= asked + 2 && g_redraws <= asked + 6);
+    settle();
+    asked = g_redraws;
+    settle();
+    CHECK(g_redraws == asked);
+    draw(16, 40, 40), draw(16, 50, 40);
+    CHECK(g_redraws == asked + 1);
+    settle();
+    CHECK(g_redraws == asked + 2);
     // A sign on nothing: the button's colour is around it
     auto sign = one(0, 255, 0);
     for (size_t i = 0; i < sign->rgba.size() / 3; i++) if (i % 4 == 3) sign->rgba[i] = 0;
@@ -217,6 +237,7 @@ int main() {
     CHECK(!left_out(shape(), 16, 40, 40));
     theme_home_set(red);
     // It can't be painted any more: the tile is back, with one redraw
+    settle();
     asked = g_redraws, g_paints = false;
     CHECK(!draw(16, 40, 40) && g_redraws == asked + 1 && !left_out(shape(), 16, 40, 40) && !draw(16, 40, 40) && g_redraws == asked + 1);
     g_paints = true;
@@ -231,6 +252,7 @@ int main() {
     CHECK(draw(26, 50, 20) && !*theme_home_note());
 
     // Another theme, off, and on again: at once, and the same picture is made only once
+    settle();
     const int redraws = g_redraws, before = g_made_images;
     theme_home_set(one(0, 0, 255));
     CHECK(g_redraws == redraws + 1 && draw(26, 50, 20) && g_painted.back().bgra[0] == 255 && g_made_images == before + 1);

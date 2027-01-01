@@ -29,6 +29,8 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <system_error>
+#include <thread>
 #include <vector>
 #include "core/asset_overrides.h"
 #include "core/inline_icons.h"
@@ -51,6 +53,21 @@ void redraw_list() {
     if (modal_redraw_rail()) return;
 #endif
     native_page_request_redraw();
+}
+
+// The same from the drawing itself, at most ten times a second: an icon that is drawn in two places in turns would otherwise ask
+// for every frame. One that comes too early is asked for a little later, so the last place always gets its frame.
+constexpr ULONGLONG kRedrawMs = 100;
+std::atomic<ULONGLONG> g_redrawn{0};
+std::atomic<bool> g_redraw_waits{false};
+void redraw_list_soon() {
+    const ULONGLONG since = GetTickCount64() - g_redrawn;
+    if (g_redraw_waits.exchange(true)) return;
+    const auto ask = [] { g_redrawn = GetTickCount64(); g_redraw_waits = false; redraw_list(); };
+    if (since >= kRedrawMs) return ask();
+    try {
+        std::thread([ask, since] { Sleep((DWORD)(kRedrawMs - since)); ask(); }).detach();
+    } catch (const std::system_error&) { g_redraw_waits = false; }
 }
 
 // One sprite: (sprite, its state, -, bounds, -, -, window, app), and from canary 2.0.102335 on without what isn't used.
@@ -176,7 +193,7 @@ bool instead(const uint8_t* sprite, const float* bounds, void* window) {
         if (!near_to(b[0], g_button.x) || !near_to(b[2], g_button.side) || !near_to(b[3], g_button.side)) return false;
         if (!near_to(b[1], g_button.y)) {
             // The next tile, and the icon didn't come after the one that was left out: it was another button.
-            if (g_button.left_out) g_button.known = g_button.left_out = false, redraw_list();
+            if (g_button.left_out) g_button.known = g_button.left_out = false, redraw_list_soon();
             return false;
         }
         // (not a line around the button, as for the keyboard)
@@ -190,7 +207,7 @@ bool instead(const uint8_t* sprite, const float* bounds, void* window) {
     const bool painted = inline_image_paint(window, at, kRound * zoom, gap ? with_gap(*made, gap) : made->image);
     // In a new place the tile is below it for one frame. Another one follows: to draw it again when the picture failed, too.
     const bool same = g_button.known && g_button.x == at[0] && g_button.y == at[1] && g_button.side == side;
-    if (painted ? !same && made->fills : g_button.known) redraw_list();
+    if (painted ? !same && made->fills : g_button.known) redraw_list_soon();
     g_button = {at[0], at[1], side, painted, false};
     if (!g_found.exchange(true) && painted) vp_log("themes: icons: the Home button's icon is drawn from a theme");
     g_missing = false;
