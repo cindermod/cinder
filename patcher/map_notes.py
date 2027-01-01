@@ -181,7 +181,15 @@ INSTEAD = {("win", "x64"): {
     "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built
     "ui_child_switch": [("ui_switch_row",)],
     "ui_flex_col": [("#ui_style_box",)],                                                # native_page.cpp, div_flex_col
-    "ui_site_account_panel": [("user_panels_child_call", "ui_child_any")],              # ui_inject.cpp, user_panels_install
+    "ui_site_account_panel": [("user_panels_child_call", "ui_child_any"),               # ui_inject.cpp, user_panels_install
+                              ("user_panels_child_node_call", "user_panels_child_node")],
+    "user_panels_child_call": [("user_panels_child_node_call", "user_panels_child_node")],
+    "user_panels_child_node_call": [("user_panels_child_call", "ui_child_any")],
+    "user_panels_child_node": [("user_panels_child_call", "ui_child_any")],
+    "member_list_child_call": [("member_list_child_node_call", "member_list_child_node")],
+    "member_list_child": [("member_list_child_node_call", "member_list_child_node")],
+    "member_list_child_node_call": [("member_list_child_call", "member_list_child")],
+    "member_list_child_node": [("member_list_child_call", "member_list_child")],
     "char_counter_state": [("char_counter_props",)],                                    # characterCounter/native.cpp
     "display_name_paint": [("display_name_paint_40",)],                                 # display_name.cpp
     "settings_set_page": [("#settings_page_off", "#settings_prev_off")],                # settings_entry.cpp, decode_offsets

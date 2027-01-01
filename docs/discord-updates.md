@@ -520,6 +520,22 @@ some finders go by have other names or are gone. Not everything is found yet.
   `builders.rs`. It is the function with "Mark As Read" that the list builder calls back; the menu's builder still names the file.
   The short menu of a DM (`dm_menu.rs`) is inside the menu's builder now and hands its list to the same collector.
 
+## What changes on Windows in canary 2.0.102318
+
+Two more places are made of nodes (`f(node, ..) -> node`, docs/ui-inject-research.md) instead of Divs that a function fills in, and some
+names and files that finders go by are gone.
+
+- **Above the account panel and the member list.** The first card and the list go in through `child(node, child) -> node`. These calls are
+  `user_panels_child_node_call` and `member_list_child_node_call`, and what they call has the name without `_call`. The slot goes in as
+  a keyed element before, as above a message. The account panel's right-click layer needs a Div and is off there.
+- **Quick reactions.** The selector is called without a closure. In the hover bar's step the message's id goes through two registers.
+- **Secret ringtone.** The same roll with a third set of bytes, which the runtime has to know (`kRolls`).
+- **Attachment links.** The click checks the link through a small function of its own.
+- **Emoji autocomplete.** The search takes 13 arguments and has a second caller, so `emoji_search` is absent. `emoji_query` takes the same
+  eight arguments and has the same three callers.
+- **GIF picker.** The handler uses the insert flag's register for something else after the callback has the flag, on a path that never
+  gets to the flag's test.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron

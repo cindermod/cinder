@@ -3,6 +3,7 @@
 // together. Phoenix's elements, its hover test and the symbols are stubbed below.
 // Built twice, as both files keep their state in unnamed namespaces: with ACCOUNTPANEL_CLICKS it is
 // click_actions.cpp and its stubs, without it ui_inject.cpp and the checks.
+// Then the two places made of nodes (canary 2.0.102318: this panel's cards and the member list).
 // At the end the chat bar's buttons, from the same file: what counts as working without the gift button's hook.
 //   sh test/accountpanel_native_test.sh   (from runtime/; Linux)
 #include <algorithm>
@@ -65,16 +66,33 @@ extern "C" MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 static std::set<std::string> g_builders;   // the chat bar's buttons that the map has
 static void* button_stub(void* out, void*, void*, void*, uint64_t);
-uint8_t* cinder_symbol_opt(const char* name) { return g_builders.count(name) ? (uint8_t*)&button_stub : nullptr; }
+static std::map<std::string, uint8_t*> g_syms;
+uint8_t* cinder_symbol_opt(const char* name) {
+    if (auto it = g_syms.find(name); it != g_syms.end()) return it->second;
+    return g_builders.count(name) ? (uint8_t*)&button_stub : nullptr;
+}
 int64_t cinder_field(const char*, int64_t v) { return v; }
 int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_exe_base() { return nullptr; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
 unsigned cinder_settings_generation() { return 1; }
-void* cinder_near_slot(void*) { return nullptr; }
+static uint8_t g_thunk[64];
+static bool g_writes = false;
+void* cinder_near_slot(void*) { return g_writes ? g_thunk : nullptr; }
 short cinder_key_state(int) { return 0; }   // no key is held
-bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
+bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n) { if (g_writes) memcpy(p, src, n); return g_writes; }
+// ui/node_slots.cpp: a node is a number here, and one with an element added is 100 more.
+static bool g_nodes_ready = true, g_node_add = true;
+bool node_slots_ready(const char*) { return g_nodes_ready; }
+std::shared_ptr<const nlohmann::json> node_slot_for(const NodeSlot& slot, uint64_t id) { CHECK(id == 0); return ui_inject_slot(slot.prefix); }
+uint64_t node_slot_version(const std::shared_ptr<const nlohmann::json>& node) { return node->size(); }
+void node_slot_fail(NodeSlot& slot, const char*) { slot.off = true; g_order.push_back("off"); }
+uint64_t node_slot_add(uint64_t parent, NodeSlot& slot, uint64_t id, uint64_t version) {
+    CHECK(id == 0 && version == 1);
+    g_order.push_back(slot.prefix);
+    return g_node_add ? parent + 100 : 0;
+}
 void modal_capture(void*, void*) {}
 bool modal_redraw_pane() { return false; }
 bool modal_redraw_rail() { return false; }
@@ -175,6 +193,76 @@ static void chat_bar() {
     CHECK(!ui_inject_site_on("chatbar") && !ui_inject_can_write_draft());
 }
 
+// child(node, child) -> node: what it got, and the node moved on.
+static uint64_t g_node_parent = 0;
+static uint64_t __fastcall node_child_stub(uint64_t node, void* child) {
+    CHECK(child == g_card);
+    g_node_parent = node;
+    g_order.push_back("child");
+    return node + 1;
+}
+static void node_places() {
+    using Order = std::vector<std::string>;
+    struct Place { const char* name; const char* slot; NodeSlot& state; bool (*install)(uint8_t*); };
+    const Place places[] = {{"user_panels_child_node", "accountpanel-above", g_cards_slot, &user_panels_install},
+                            {"member_list_child_node", "memberlist-above", g_list_slot, &member_list_install}};
+    for (const Place& p : places) {
+        // The call in Phoenix, and a child function near enough for it: a jump to the stub.
+        static uint8_t code[64];
+        uint8_t* child = code + 32;
+        const auto reset = [&](int32_t rel) { memset(code, 0x90, sizeof code); code[0] = 0xe8; memcpy(code + 1, &rel, 4); };
+        const std::string call = std::string(p.name) + "_call";
+        const int32_t right = 32 - 5;
+        g_syms.clear();
+        g_writes = true;
+        reset(right);
+        CHECK(!p.install(nullptr) && code[1] == right);                       // not in the map
+        g_syms = {{call, code}};
+        CHECK(!p.install(nullptr) && code[1] == right);                       // only one of the two
+        g_syms = {{call, code}, {p.name, child}};
+        reset(right + 1);
+        CHECK(!p.install(nullptr) && code[1] == right + 1);                   // it calls something else
+        reset(right);
+        code[0] = 0xe9;
+        CHECK(!p.install(nullptr) && code[1] == right);                       // no call
+        reset(right);
+        g_nodes_ready = false;
+        CHECK(!p.install(nullptr) && code[1] == right);                       // the node functions are missing
+        g_nodes_ready = true;
+        CHECK(p.install(nullptr));
+        int32_t rel;
+        memcpy(&rel, code + 1, 4);
+        CHECK(code[0] == 0xe8 && (uintptr_t)code + 5 + rel == (uintptr_t)g_thunk);
+        CHECK(g_thunk[0] == 0x48 && g_thunk[1] == 0xb8 && g_thunk[10] == 0xff && g_thunk[11] == 0xe0);
+        NodeChildFn hook;
+        memcpy(&hook, g_thunk + 2, 8);
+        NodeChildFn& original = &p == places ? g_cards_node : g_list_node;
+        CHECK((uint8_t*)original == child);
+        original = &node_child_stub;
+
+        const auto add = [&](uint64_t node, const Order& order, uint64_t parent) {
+            g_order.clear();
+            CHECK(hook(node, g_card) == parent + 1 && g_node_parent == parent && g_order == order);
+        };
+        add(7, {"child"}, 7);                                                 // an empty slot: Phoenix's child alone
+        ui_inject_set(p.slot, "{\"t\":\"x\"}");
+        add(7, {p.slot, "child"}, 107);                                       // first ours, then Phoenix's, in the node given back
+        add(0, {"child"}, 0);
+        g_ready_stub = false;
+        add(7, {"child"}, 7);
+        g_ready_stub = true;
+        g_node_add = false;
+        add(7, {p.slot, "off", "child"}, 7);                                  // it failed: the node Phoenix gave, and off from then on
+        g_node_add = true;
+        add(7, {"child"}, 7);
+        p.state.off = false;
+        ui_inject_set(p.slot, "");
+        add(7, {"child"}, 7);
+    }
+    g_syms.clear();
+    g_writes = false;
+}
+
 int main() {
     using Order = std::vector<std::string>;
     g_cards_child = &card_stub;
@@ -229,6 +317,7 @@ int main() {
     frame();
     CHECK(g_order == Order{"card"});  // and not tried again
 
+    node_places();
     chat_bar();
 
     printf("accountpanel_native_test: %d checks, %d failed\n", g_checks, g_bad);
