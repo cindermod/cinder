@@ -12,7 +12,9 @@
 #include <string>
 #include <vector>
 #include "json.hpp"
-#include "core/own_instead.h"
+
+// In core/own_instead.h, which isn't included here: the C++ of a user plugin is built with this file and only the headers that go with it.
+namespace own_instead { enum class How : int; }
 
 enum class OptionType { Boolean, String, Number, Select };
 
@@ -92,7 +94,7 @@ struct PluginDef {
     const char* report_key = nullptr;   // ... and for cinder_plugin_report (core/plugin_report.h)
     const char* report_hash = nullptr;
     std::vector<const char*> ours;   // ... that doesn't run, because Cinder has these plugins itself
-    own_instead::How ours_how = own_instead::How::Same;
+    own_instead::How ours_how{};   // (How::Same)
     const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
     const char* cpp_button = nullptr;
     bool cpp_bad = false, cpp_ask = false;   // cpp_ask: cpp is the question before a build
