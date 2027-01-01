@@ -396,9 +396,8 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 // ------------------------------------------------------------------ backup & restore
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
-// ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
-// Of a Vencord backup the page first shows what it would change (slot "import:vencord",
-// js/cinder/vencordImport.js). The file dialogs run on their own thread.
+// ({"settings": {...}}) plus "cinder": 1. Of a backup, Cinder's or Vencord's, the page first shows what
+// it would change (slot "import:vencord", js/cinder/vencordImport.js). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
 std::string g_backup_status;
@@ -494,12 +493,8 @@ DWORD WINAPI backup_thread(LPVOID param) {
             else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
-            else if (d.contains("cinder")) {
-                if (cinder_settings_import(d)) set_backup_status("Settings imported.");
-                else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
-            } else {
-                set_backup_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
-            }
+            else set_backup_status(cinder_js_preview_vencord(text, false, "", d.contains("cinder") ? kBackupFileMax : kVencordFileMax)
+                ? "" : "Could not show what the file would change: Cinder's plugins are off. Nothing was changed.");
         }
     }
 #ifdef _WIN32
@@ -2042,7 +2037,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
     else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
-    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what it would change first.",
+    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what a file would change first.",
               14, 0, g_look.muted);
     space(sec, 4);
     add_label(sec, "Settings Export contains:", 14, 600, g_look.text);
@@ -2054,6 +2049,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
         add_label(l, "\xE2\x80\x94 Notification Style", 14, 0, g_look.text);
         add_div(sec, l);
     }
+    add_label(sec, "The file also has the keys that you saved for Translate and Last.fm in it, so don't share it.", 14, 0, g_look.text);
     space(sec, 4);
     DivBuf b;
     hrow(b, 8);
