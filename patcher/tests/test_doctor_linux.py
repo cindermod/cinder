@@ -196,6 +196,7 @@ def ready(home, tmp_path, monkeypatch):
     (home / "linux.json").write_text(json.dumps(conf))
     (home / "runtime").mkdir()
     (home / "runtime" / "libcinder.so").write_text("private")
+    (home / "runtime" / "vp-symbols.json").write_text("private")
     key = linux.stamp(conf["phoenix"], conf["runtime"])
     (home / "runtime" / "stamp").write_text(key)
     return home, conf, key
