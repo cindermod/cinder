@@ -199,7 +199,7 @@ def notify(title, body):
     if shutil.which("notify-send"):
         # (many desktops read the text as markup. A start waits for this, and nothing may show notifications yet at a login.)
         with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-            subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL, timeout=NOTIFY_SECS)
+            subprocess.call(["notify-send", "-a", "Cinder", "-i", linux_desktop.NAME, title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL, timeout=NOTIFY_SECS)
 
 
 @contextlib.contextmanager
@@ -1448,8 +1448,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         log(f"could not note that Discord starts without Cinder ({e})")
     retry = cinder_command(load_conf(root)) + " --retry"
     log(f"{why}: it starts without Cinder until Discord or Cinder updates ({retry} to try again)")
-    tell("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates. To try now: right-click its "
-         f"icon in the app menu, or run {retry}")
+    tell("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates. To try now: run {retry} "
+         "(or right-click its icon in the app menu, if your desktop has it there)")
     return EXIT_STOCK
 
 
@@ -1535,7 +1535,7 @@ rt="$data/runtime"
 [ ! -e "$data" ] || [ -O "$data" ] || [ "$(id -u)" != 0 ] || {{ echo "cinder: run this as yourself, without sudo. Nothing was changed." >&2; exit 1; }}
 export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
 # tell TITLE TEXT: a notification (many desktops read its text as markup).
-tell() {{ notify-send -a Cinder "$1" "$(printf '%s' "$2" | sed 's/&/\\&amp;/g; s/</\\&lt;/g; s/>/\\&gt;/g')" 2>/dev/null; }}
+tell() {{ notify-send -a Cinder -i {icon} "$1" "$(printf '%s' "$2" | sed 's/&/\\&amp;/g; s/</\\&lt;/g; s/>/\\&gt;/g')" 2>/dev/null; }}
 # What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
 # send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
 note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
@@ -1633,6 +1633,18 @@ if [ -n "$without" ]; then
    fi
    stock "$@"
 fi
+# A GNOME session starts this script in the systemd service of its shell, or at a login in that of gnome-session, and moves it
+# into a scope of its own a moment later. What this script started before that stays in the service, and when the system ends
+# it for lack of memory, systemd ends the service too, and with it the session. So Discord, and what may scan it (that takes
+# as much memory), wait for the move: half a second at most in one start.
+in_gnomes() {{
+   while read -r group; do
+      case "$group" in */org.gnome.Shell@*.service | */gnome-session-manager@*.service) return 0 ;; esac
+   done 2>/dev/null </proc/self/cgroup
+   return 1
+}}
+naps=0
+wait_for_gnome() {{ while [ $naps -lt 10 ] && in_gnomes; do naps=$((naps + 1)); sleep 0.05; done; }}
 # Cinder's own updates (linux_update.py): a release downloaded and asked for goes in now, before
 # Discord starts (then this script, rewritten, starts again); every 6 hours, or when the Updater page
 # asks, a check runs in the background. (9>&-: this script may be here again with the lock below, which is not for them.)
@@ -1647,6 +1659,7 @@ if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-
       grep -Eq '"state": *"(applying|rollback-pending)"' "$data/update.json" 2>/dev/null; then
       apply_cli="$data/app.prev/patcher/linux.py"
    fi
+   wait_for_gnome
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$apply_cli" --apply-staged </dev/null >"$said" 2>&1 9>&-
    rc=$?
@@ -1661,11 +1674,13 @@ check_due() {{
 }}
 check() {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >"$said" 2>&1; say "$said"; }}
 if check_due || [ "$(date +%s)" -ge "$(cat "$rt/discord-end" 2>/dev/null || echo 9999999999)" ] 2>/dev/null; then
+   wait_for_gnome
    ( check >/dev/null 2>&1 9>&- & )
 fi
 # A new Discord is downloaded and scanned: it goes in now, unless one runs. Or a swap, or the way back, was cut short: that is
 # finished. (Without Discord's program it was cut between two renames.)
 if grep -Eq '"state": *"(ready|swapping)"' "$data/discord.json" 2>/dev/null || {{ [ ! -x "$bin" ] && [ -f "$data/install.conf" ]; }}; then
+   wait_for_gnome
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --discord-start </dev/null >"$said" 2>&1 9>&-
    rc=$?
@@ -1715,6 +1730,7 @@ fi
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
 if [ -z "$ready" ] && [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
+   wait_for_gnome
    said=$(note)
    CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$said" 2>&1 9>&-
    say "$said"
@@ -1731,12 +1747,13 @@ fi
 # the scan failed in itself, too often for this Phoenix and runtime. Said at most once in 18 hours.
 if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
-      tell "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: right-click its icon in the app menu, or run $cinder --retry"
+      tell "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: run $cinder --retry (or right-click its icon in the app menu, if your desktop has it there)"
       : >"$rt/told"
    fi
    stock "$@"
 fi
 if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }}; then
+   wait_for_gnome
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
    rc=$?
@@ -1768,10 +1785,11 @@ case "$lib" in *" "* | *:*)
    lib=$(CINDER_DATA_DIR="$data" "$py" "$cli" --preload-path 2>"$said")
    say "$said"
    if [ -z "$lib" ]; then
-      notify-send -a Cinder "Cinder could not start" "Starting Discord without it. The path of Cinder's folder has a space or a colon in it: $data" 2>/dev/null
+      notify-send -a Cinder -i {icon} "Cinder could not start" "Starting Discord without it. The path of Cinder's folder has a space or a colon in it: $data" 2>/dev/null
       stock "$@"
    fi ;;
 esac
+wait_for_gnome
 # Discord runs as this script's child (not exec'd) so that a crash right after the start is seen
 # (docs/updater.md "Crash loop"); signals to this script reach it, and its exit status comes back.
 # (A child started with & ignores SIGINT, as sh does for background jobs: Ctrl+C becomes a SIGTERM.)
@@ -2058,6 +2076,7 @@ def write_launcher(conf, root):
     # be cut or run).
     q = shlex.quote
     body = LAUNCHER.format(start_wait=START_WAIT, version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
+                           icon=linux_desktop.NAME,
                            custom="yes" if root != default_data_dir() else "no",
                            new_folder=q(folder_advice(root, False)), repair=q(folder_advice(root, True)),
                            linked=q(folder_advice(root, True, True)), gone=q(link_gone_advice(root)),

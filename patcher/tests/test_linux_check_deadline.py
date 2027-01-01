@@ -55,7 +55,7 @@ class World:
         os.symlink(data, os.path.join(tmp, "data"))
         for name, text in {"phoenix/discord": DISCORD, "python": SCAN, "libcinder.so": "", "result": "ok",
                            "phoenix/discord-packaging.json": "{}", "bin/curl": NET, "bin/wget": NET,
-                           "bin/notify-send": '#!/bin/sh\necho "notify $4" >>"$T/log"\n'}.items():
+                           "bin/notify-send": '#!/bin/sh\necho "notify $6" >>"$T/log"\n'}.items():
             self.write(name, text)
         with open(os.path.join(os.path.dirname(PATCHER), "install", "install.sh"), encoding="utf-8") as f:
             sh = f.read()

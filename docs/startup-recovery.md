@@ -11,10 +11,11 @@ damaged settings with defaults.
 
 ## On Linux: Discord with Cinder's plugins off, this once
 
-A plugin or a theme that makes Discord crash or hang can be turned off again from Discord itself. Quit Discord, right-click its
-icon in the app menu and choose **Start with Cinder's plugins off**, or run `cinder --safe`. Cinder and its settings pages are there, and your
-plugins and themes are off for this start. What you turned on stays saved. Turn off what you added or changed last, on Cinder's own pages in
-Discord's settings, then restart Discord. After two crashes in a row Cinder does this by itself.
+A plugin or a theme that makes Discord crash or hang can be turned off again from Discord itself. Quit Discord and run
+`cinder --safe`, or right-click its icon in the app menu and choose **Start with Cinder's plugins off** (not every desktop has that
+there). Cinder and its settings pages are there, and your plugins and themes are off for this start. What you turned on stays saved.
+Turn off what you added or changed last, on Cinder's own pages in Discord's settings, then restart Discord. After two crashes in a
+row Cinder does this by itself.
 
 Only what Cinder itself needs stays as it was, and NoTrack. Other plugins that protect something of yours, for example by not sending
 that you are typing, are off too: a notice in Discord names the ones you had turned on.
@@ -94,7 +95,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **The check for a new version gets no answer** | Yes | After 2 seconds "Getting Discord ready. It opens in a moment.", after 10 seconds at most it goes on without the check. `cinder --status` says so |
 | **You start Cinder twice** while it gets ready | Yes, both | The second waits for the first, 30 seconds at most (60 while a Cinder update is installed), and then opens Discord with its own link. If that isn't enough: "Cinder is still getting ready", and Discord opens without it this time |
 | **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, with plugins and themes off for this start | "Cinder's plugins and themes are off this time". Turn off what you added or changed last, then restart Discord. Ending Discord yourself doesn't count, nor does the system ending it (logout, too little memory) |
-| **It crashes with plugins off as well** | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates. To try sooner: right-click its icon in the app menu and choose **Try again with Cinder**, or run `cinder --retry` |
+| **It crashes with plugins off as well** | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates. To try sooner: run `cinder --retry`, or right-click its icon in the app menu and choose **Try again with Cinder** (not every desktop has that there: XFCE doesn't) |
 | **It crashes twice in a row right after Cinder updated itself** (only with the one-line installer) | Yes, with the Cinder from before | "Cinder ... was taken back". That version isn't installed again; the next one is. Only until the new version once ran for 90 seconds. `cinder --status` and the Updater page say it too |
 | **It crashes twice in a row with a new patch map** | Yes, with Cinder | "Cinder is getting ready". Cinder scans Discord itself, which can take a minute, and doesn't use that map again |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
