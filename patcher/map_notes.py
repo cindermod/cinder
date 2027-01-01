@@ -117,6 +117,7 @@ FIELDS = {
     "app_propagate": "gpui App: offset of the propagate-event byte",
     "window_modifiers": "gpui Window: offset of the keyboard modifiers (Shift is bit 0x10)",
     "window_content_masks": "gpui Window: offset of the content mask stack's pointer (its length is 8 after it)",
+    "window_view_stack": "gpui Window: offset of the pointer of the stack of views being drawn (its length is 8 after it)",
     "spotify_poll_state": "Spotify auto-pause poll future: offset of its state byte",
     "text_run_size": "sizeof(ShapedRun) in a LineLayout",
     "text_paint_app": "text_paint: 0 when it has no App argument (Cinder passes the App it captured)",

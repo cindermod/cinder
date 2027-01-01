@@ -466,6 +466,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "window_view_stack",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
