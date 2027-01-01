@@ -80,7 +80,7 @@ A theme in a folder or a `.ctheme` can put a picture over the page's background:
 | Field | What it does | Without it |
 | --- | --- | --- |
 | `image` | a PNG, JPEG or GIF in the theme's folder `assets` | no picture |
-| `fit` | `cover`: fills the page and is cut at the edges; `contain`: all of it is seen, and the background beside it | `cover` |
+| `fit` | `cover`: fills the page and is cut at the edges; `contain`: all of it is seen, and the background beside it. In the settings, Plugins and Themes the bar with the page's title covers the top of a picture that is as high as the page | `cover` |
 | `focus` | the point that stays in view, in whole percents from the left and the top | `50% 50%` |
 | `dim` | how strongly the background lies over the picture, from 0 to 1, so that text stays readable | 0 |
 | `background` | the colour or gradient for all of that | Discord's own colour, on the login page black |
@@ -112,6 +112,8 @@ Discord's colour, set it to that colour. Which page uses which one: [the list](t
 With one of Nitro's colour themes on, Discord's gradient goes before the large areas: the server list, the channel list, the chat,
 Friends and Discover keep it. The theme still changes the settings, menus, cards and text. To see all of a theme, choose one of
 Discord's plain themes under Appearance.
+
+Known: with a picture behind a channel, a small piece in the channel's plain colour can stay left of the buttons at the top.
 
 ## Sharing the colours of a theme
 
