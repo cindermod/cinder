@@ -733,7 +733,7 @@ def test_native_plugin_numbers_reach_the_job_summary(monkeypatch, capsys):
     for name, result in (("translate_test", "738/738 passed, 136/136 plugins match, 172 files, 26544 lines, 83.0 ms/1k lines, first file 20 ms"),
                          ("user_native_test", "83/83 checks passed, 18/18 selected native plugins built, 33 native.cpp folders in total"),
                          ("native_plugins_test", "7/7 checks passed, exit marker on every normal start"),
-                         ("user_await_test", "9/9 checks passed, user plugin await")):
+                         ("user_await_test", "11/11 checks passed, user plugin await")):
         path = "runtime/test/" + name + ".cmd"
         log = f"green      {name:<28}   20.0 s  {result}\n1 green\n"
         assert checks.plugin_counts(path, log) == result
