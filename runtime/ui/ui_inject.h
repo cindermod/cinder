@@ -38,5 +38,6 @@ bool ui_inject_replace_draft(const std::string& expected, const std::string& tex
 void ui_inject_set_draft_listener(void (*fn)(bool empty));
 // Called (UI thread) when the channel of the open chat pane changes, as the chat bar is built; never
 // with 0. Phoenix opens a channel from its cache without any request Cinder could see, so this is
-// how SelectedChannelStore knows it.
-void ui_inject_set_channel_listener(void (*fn)(uint64_t channel));
+// how SelectedChannelStore knows it. With a thread beside its channel: when the pane in use changes
+// (ui/chat_panes.h). pointed: somebody only points at something of Cinder's in that pane.
+void ui_inject_set_channel_listener(void (*fn)(uint64_t channel, bool pointed));

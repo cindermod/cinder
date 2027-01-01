@@ -27,10 +27,11 @@ export async function copyWithToast(text, toastMessage = "Copied to clipboard!")
 export const openPrivateChannel = userId => open(`https://discord.com/users/${userId}`);
 export const openUserProfile = async id => open(`https://discord.com/users/${id}`);
 export const openInviteModal = async code => open(`https://discord.gg/${code}`);
+// channelId: whose message box, the one in use when not given (a thread beside its channel has its own).
 // Vencord inserts at the cursor; Cinder adds the text at the end of the open message box (the
 // clipboard where this Phoenix build can't be written).
-export const insertTextIntoChatInputBox = text => {
-    const result = globalThis.__native.appendDraftText?.(String(text), shownChannelId() ?? "");
+export const insertTextIntoChatInputBox = (text, channelId = shownChannelId()) => {
+    const result = globalThis.__native.appendDraftText?.(String(text), channelId ?? "");
     if (result === null || result) return; // null means the chat changed
     copyThenToast(text, "Copied to clipboard (paste it into the message box)");
 };

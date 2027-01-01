@@ -97,9 +97,10 @@ void other(std::string_view path) {
 }
 
 // The theme's picture in place of the Home button's icon. false: not that icon, or it can't be, and Discord draws its own.
-bool instead(void* window, const float* bounds, const void* path, const uint8_t* svg) {
+// Discord may give the SVG's bytes along with the path or only the path: which icon it is, the path and the place say.
+bool instead(void* window, const float* bounds, const void* path) {
     void* image = g_image.load(std::memory_order_acquire);
-    if (!image || svg || !bounds) return false;
+    if (!image || !bounds) return false;
     const float zoom = ui_scale();
     if (!in_column(bounds, zoom)) return false;
     bool shared;
@@ -116,13 +117,13 @@ bool instead(void* window, const float* bounds, const void* path, const uint8_t*
 
 void* svg_hook(void* window, const float* bounds, void* path, const uint8_t* svg, size_t len, const float* transform,
                const float* hsla, void* app) {
-    if (instead(window, bounds, path, svg)) return nullptr;
+    if (instead(window, bounds, path)) return nullptr;
     return g_orig(window, bounds, path, svg, len, transform, hsla, app);
 }
 
 void* inner_hook(void* window, const float* bounds, void* path, const uint8_t* svg, size_t len, const float* transform,
                  void* option, const float* hsla, void* app) {
-    if (instead(window, bounds, path, svg)) return nullptr;
+    if (instead(window, bounds, path)) return nullptr;
     return g_inner(window, bounds, path, svg, len, transform, option, hsla, app);
 }
 
