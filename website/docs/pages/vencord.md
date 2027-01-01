@@ -10,7 +10,7 @@ This page is for people who make plugins. If you only use them, read [Vencord pl
 - **It uses CSS or document:** it will only work without them, because there's no web page.
 - **It works with messages, events, commands, menus or settings:** very likely.
 
-### See what's missing {since: 1.1.0}
+### See what's missing {since: 1.2.0}
 
 The [plugin check](https://github.com/cindermod/cinder/blob/main/docs/portable-plugin/checking.md) starts the plugin in a simulated Cinder on your computer. Run it only for code you trust. Below the result it lists what the plugin needs that isn't here. That list comes from reading the files, so a plugin with nothing missing can still fail.
 
