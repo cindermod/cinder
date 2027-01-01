@@ -95,7 +95,7 @@ std::atomic<uint32_t> g_gen{0};             // grows with every change of g_medi
 DWORD g_thread = 0;
 struct Badge { Icon own; std::wstring text; bool hidden = false; };
 std::map<HWND, Badge> g_badges;             // Discord's own, by window
-struct Tray { HWND hwnd = nullptr; UINT id = 0; bool by_guid = false; GUID guid{}; Icon own; bool known = false; };
+struct Tray { HWND hwnd = nullptr; UINT id = 0; bool by_guid = false; GUID guid{}; Icon own; bool known = false, shown = false; };
 Tray g_tray;
 std::atomic<bool> g_tray_ok{false};         // both hooks for the tray could be made
 int g_state = -1;
@@ -134,7 +134,7 @@ BOOL WINAPI notify_hook(DWORD message, PNOTIFYICONDATAW d) {
     if (!d || d->cbSize < kLeast || d->cbSize > sizeof(NOTIFYICONDATAW) || ours(d->hWnd)) return g_notify_orig(message, d);
     if (message == NIM_DELETE) {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (same_tray(d)) g_tray = Tray{};
+        if (same_tray(d)) g_tray.shown = false;   // still known: after a restart of Explorer it comes back with no picture loaded
     }
     if ((message != NIM_ADD && message != NIM_MODIFY) || !(d->uFlags & NIF_ICON) || !d->hIcon) return g_notify_orig(message, d);
     Pic pic;
@@ -143,7 +143,7 @@ BOOL WINAPI notify_hook(DWORD message, PNOTIFYICONDATAW d) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_loaded || same_tray(d)) {     // (not somebody else's icon in this process)
             g_loaded = false;
-            g_tray.hwnd = d->hWnd, g_tray.id = d->uID, g_tray.known = true;
+            g_tray.hwnd = d->hWnd, g_tray.id = d->uID, g_tray.known = g_tray.shown = true;
             g_tray.by_guid = (d->uFlags & NIF_GUID) && d->cbSize >= offsetof(NOTIFYICONDATAW, guidItem) + sizeof(GUID);
             if (g_tray.by_guid) g_tray.guid = d->guidItem;
             g_tray.own = Icon(CopyIcon(d->hIcon));
@@ -168,7 +168,7 @@ void apply_tray() {
     Pic pic;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_tray.known || !g_notify_orig) return;
+        if (!g_tray.shown || !g_notify_orig) return;
         d.hWnd = g_tray.hwnd, d.uID = g_tray.id, d.uFlags = NIF_ICON;
         if (g_tray.by_guid) d.uFlags |= NIF_GUID, d.guidItem = g_tray.guid;
         own = Icon(CopyIcon(g_tray.own.h));

@@ -141,6 +141,13 @@ int main() {
     CHECK(tray_now() == kOwn);                              // Cinder's own notification
     discord_tray(NIM_MODIFY, 7, 0);
     CHECK(tray_now() == kTheme);
+    discord_tray(NIM_DELETE, 7, -1);                        // Explorer was restarted: the same icon again, no picture loaded
+    discord_tray(NIM_ADD, 7, -1);
+    CHECK(tray_now() == kTheme);
+    discord_tray(NIM_ADD, 99, -1);
+    CHECK(tray_now() == kOwn);                              // still not another icon of this process
+    discord_tray(NIM_MODIFY, 7, -1);
+    CHECK(tray_now() == kTheme);
 
     // NoSystemBadge hides the badge: the theme's doesn't come either, and a change of theme doesn't bring one.
     theme_icons_overlay(nullptr, first, own_small.h, L"4", true, &fake_overlay);
