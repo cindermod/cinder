@@ -56,6 +56,7 @@ std::wstring themes_dir() { return {}; }
 std::string themes_defaults_json() { return {}; }
 int themes_set_plugin_colors(const std::string&, const std::vector<std::pair<std::string, uint32_t>>&, const std::vector<std::pair<std::string, uint32_t>>&) { return -1; }
 void theme_icons_install() {}   // ui/theme_icons.cpp
+void theme_sounds_install() {}
 // ui/spoilers.cpp
 bool spoilers_reveal(const std::vector<uint64_t>&) { return false; }
 // ui/click_actions.cpp

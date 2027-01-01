@@ -73,9 +73,9 @@ the theme as `Dusk/theme.json`. Choose **Reload Themes** and enable **Dusk**.
 To share it, zip `theme.json` at the top level and rename the archive to `Dusk.ctheme`.
 Use either the folder or the archive. Keeping both adds two switches with the same name.
 Cinder reads the shared colours in memory and leaves the files in place.
-Sounds stay unchanged. A package needs a name, can have up
-to 128 entries and must fit in 4 MiB both compressed and uncompressed. Keep `theme.json`
-within 256 KiB. For earlier builds, share the same colours as a plain `Dusk.json` file.
+A package needs a name, can have up to 128 entries and must fit in 4 MiB both compressed
+and uncompressed. Keep `theme.json` within 256 KiB. For earlier builds, share the same
+colours as a plain `Dusk.json` file.
 
 ## Icons in a theme
 
@@ -114,7 +114,48 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
   one was turned on changes with the next unread message.
 - With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
 
-Cinder reads nothing outside the theme, follows no links and loads nothing from the internet.
+## Sounds in a theme
+
+In the same way a theme can have sounds, alone or with colours and icons. They work on Windows, for now.
+
+```json
+{
+  "format": 1,
+  "name": "Bells",
+  "sounds": { "message": "sounds/message.wav", "ring": "sounds/ring.wav" }
+}
+```
+
+| Name | When |
+| --- | --- |
+| `message` | a new message or a mention, whichever sound pack is chosen in Discord |
+| `ring` | somebody calls you |
+| `join`, `leave` | somebody joins or leaves your call, or you leave it |
+| `mute`, `unmute`, `deafen`, `undeafen` | you do that |
+| `ptt`, `ptt-release` | push to talk begins, and ends |
+
+- The files are `.wav` (PCM with 8, 16, 24 or 32 bits or 32 bit float, one or two channels, 8,000 to 96,000 Hz), in the folder
+  `sounds` of the theme, at most 2 MiB each. A sound can have up to 10 seconds, `ring` up to 30.
+- Discord decides when a sound plays and how loud. What is turned off there stays silent, and a theme's sound is never louder
+  than the one of Discord's that it replaces: a louder file is turned down. NotificationVolume counts too.
+- A `ring` shorter than Discord's own (5.3 seconds) gets silence behind it, so that it doesn't ring without a pause.
+- **Use this theme's sounds** on the theme's card turns only its sounds off. Turning the theme off brings all of Discord's
+  sounds back. A sound that is playing at that moment ends first.
+- The halloween and winter sounds of Discord are replaced too. The ring tones of SecretRingToneEnabler are not.
+
+## Limits for icons and sounds
+
+Cinder reads nothing outside the theme, follows no links and loads nothing from the internet. What it can't use it leaves out,
+and the card says what and why.
+
+Programs that make or check themes can be stricter than Cinder. A theme within the right column works everywhere:
+
+| | Cinder reads | To be safe |
+| --- | --- | --- |
+| One picture | 2 MiB, 16 to 1024 pixels a side | 256 KiB, a square with 16 to 512 pixels a side |
+| One sound | 2 MiB, 10 seconds (`ring` 30), the kinds of WAV above | 2 seconds, WAV with 16 bits and up to 48,000 Hz |
+| All together | 4 MiB for the whole theme | 448 KiB for the pictures |
+| Names | all of the above | without `tray-speaking`, `tray-deafened` and `ptt-release` |
 
 ## Phoenix theme files (.json)
 

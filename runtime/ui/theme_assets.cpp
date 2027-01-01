@@ -67,62 +67,8 @@ size_t png_rows(uint32_t w, uint32_t h, int bits, bool interlaced) {
     return all;
 }
 
-struct Mp3Frame { size_t size; int rate, channels, samples; };
-// The frame of an MPEG layer 3 sound that starts at `at`.
-bool mp3_frame(std::string_view s, size_t at, Mp3Frame& f) {
-    if (s.size() - at < 4) return false;
-    const uint32_t v = be32(s, at);
-    const int version = v >> 19 & 3, layer = v >> 17 & 3, kbit = v >> 12 & 15, rate = v >> 10 & 3;
-    if ((v >> 21) != 0x7ff || version == 1 || layer != 1 || kbit == 0 || kbit == 15 || rate == 3) return false;
-    static const int k1[] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320};
-    static const int k2[] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
-    static const int hz[] = {44100, 48000, 32000};
-    const bool one = version == 3;
-    f.rate = hz[rate] >> (one ? 0 : version == 2 ? 1 : 2);
-    f.channels = (v >> 6 & 3) == 3 ? 1 : 2;
-    f.samples = one ? 1152 : 576;
-    f.size = (size_t)(f.samples / 8 * (one ? k1 : k2)[kbit] * 1000 / f.rate) + (v >> 9 & 1);
-    return true;
-}
-
-std::string read_mp3(std::string_view s, double max_seconds, Audio& out) {
-    // Tags in front of and behind the sound (names, cover pictures) are left out: nothing has to read them.
-    for (int i = 0; i < 4 && s.size() >= 10 && s.substr(0, 3) == "ID3"; i++) {
-        size_t n = 0;
-        for (int k = 6; k < 10; k++) {
-            if ((uint8_t)s[k] & 0x80) return kBadSound;
-            n = n << 7 | (uint8_t)s[k];
-        }
-        n += (uint8_t)s[5] & 0x10 ? 20 : 10;
-        if (n > s.size()) return kBadSound;
-        s.remove_prefix(n);
-        while (!s.empty() && s[0] == 0) s.remove_prefix(1);
-    }
-    if (s.size() >= 128 && s.substr(s.size() - 128, 3) == "TAG") s.remove_suffix(128);
-    size_t at = 0;
-    Mp3Frame first{}, f{};
-    double seconds = 0;
-    while (at < s.size()) {
-        if (!mp3_frame(s, at, f)) {
-            // (what some programs leave behind the last frame: nothing, or an APE tag)
-            const std::string_view rest = s.substr(at);
-            if (at && (rest.find_first_not_of('\0') == std::string_view::npos || rest.substr(0, 8) == "APETAGEX")) break;
-            return kBadSound;
-        }
-        if (!at) first = f;
-        else if (f.rate != first.rate || f.channels != first.channels) return kBadSound;
-        if (s.size() - at < f.size) break;     // the last one is cut off
-        at += f.size;
-        seconds += (double)f.samples / f.rate;
-        if (seconds > max_seconds) return "longer than " + std::to_string((int)max_seconds) + " seconds";
-    }
-    if (!at) return kBadSound;
-    out = {std::string(s.substr(0, at)), true, seconds};
-    return "";
-}
-
 std::string read_wav(std::string_view s, double max_seconds, Audio& out) {
-    if (s.size() < 12 || s.substr(8, 4) != "WAVE") return kBadSound;
+    if (s.size() < 12 || s.substr(0, 4) != "RIFF" || s.substr(8, 4) != "WAVE") return "not a WAV sound";
     uint32_t kind = 0, channels = 0, rate = 0, align = 0, bits = 0;
     std::string_view samples;
     bool format = false, data = false;
@@ -172,7 +118,7 @@ std::string read_wav(std::string_view s, double max_seconds, Audio& out) {
         else v = (int16_t)le(samples, at + step - 2, 2);       // the two upper bytes
         put(w, (uint16_t)v, 2);
     }
-    out = {std::move(w), false, seconds};
+    out = {std::move(w), seconds};
     return "";
 }
 
@@ -221,7 +167,7 @@ bool good_path(const std::string& path, bool icon) {
         if (e == i || p[i] == '.' || p[e - 1] == '.' || p[e - 1] == ' ') return false;
         i = e + 1;
     }
-    return icon ? p.ends_with(".png") : p.ends_with(".wav") || p.ends_with(".mp3");
+    return icon ? p.ends_with(".png") : p.ends_with(".wav");
 }
 
 std::string read_png(const std::string& file, Picture& out) {
@@ -280,9 +226,78 @@ std::string read_png(const std::string& file, Picture& out) {
     return "";
 }
 
-std::string read_sound(const std::string& file, double max_seconds, Audio& out) {
-    return file.compare(0, 4, "RIFF") == 0 ? read_wav(file, max_seconds, out) : read_mp3(file, max_seconds, out);
+// The filter of ITU-R BS.1770: how loud a tone seems depends on its pitch. Two biquads, made for this rate.
+struct Heard {
+    double b[2][3], a[2][2], z[2][2] = {};
+    explicit Heard(double rate) {
+        const double pi = 3.14159265358979323846;
+        double k = std::tan(pi * 1681.974450955533 / rate), q = 0.7071752369554196;
+        const double high = std::pow(10, 3.999843853973347 / 20), mid = std::pow(high, 0.4996667741545416);
+        double n = 1 + k / q + k * k;
+        b[0][0] = (high + mid * k / q + k * k) / n, b[0][1] = 2 * (k * k - high) / n, b[0][2] = (high - mid * k / q + k * k) / n;
+        a[0][0] = 2 * (k * k - 1) / n, a[0][1] = (1 - k / q + k * k) / n;
+        k = std::tan(pi * 38.13547087602444 / rate), q = 0.5003270373238773, n = 1 + k / q + k * k;
+        b[1][0] = 1, b[1][1] = -2, b[1][2] = 1;
+        a[1][0] = 2 * (k * k - 1) / n, a[1][1] = (1 - k / q + k * k) / n;
+    }
+    double operator()(double x) {
+        for (int i = 0; i < 2; i++) {
+            const double y = b[i][0] * x + z[i][0];
+            z[i][0] = b[i][1] * x - a[i][0] * y + z[i][1];
+            z[i][1] = b[i][2] * x - a[i][1] * y;
+            x = y;
+        }
+        return x;
+    }
+};
+
+Level level(const std::string& wav) {
+    Level out;
+    const int channels = (int)le(wav, 22, 2);
+    const double rate = le(wav, 24, 4);
+    const size_t frames = (wav.size() - 44) / 2 / channels, step = std::max<size_t>(1, (size_t)(rate / 40));    // 25 ms
+    std::vector<double> sums(frames / step + 1);
+    for (int c = 0; c < channels; c++) {
+        Heard heard(rate);
+        for (size_t i = 0; i < frames; i++) {
+            const double x = (int16_t)le(wav, 44 + (i * channels + c) * 2, 2) / 32768.0, y = heard(x);
+            out.peak = std::max(out.peak, std::abs(x));
+            sums[i / step] += y * y * (channels == 1 ? 2 : 1);          // one channel comes out of both speakers
+        }
+    }
+    auto most = [&](size_t n) {
+        double now = 0, top = 0;
+        for (size_t i = 0; i < sums.size(); i++) {
+            now += sums[i] - (i >= n ? sums[i - n] : 0);
+            top = std::max(top, now);
+        }
+        return std::sqrt(top / (double)(n * step));
+    };
+    out.moment = most(4), out.longer = most(16);
+    return out;
 }
+
+void no_louder(std::string& wav, const Level& than) {
+    const Level now = level(wav);
+    double by = 1;
+    for (auto [have, may] : {std::pair{now.peak, than.peak}, std::pair{now.moment, than.moment}, std::pair{now.longer, than.longer}})
+        if (have > may) by = std::min(by, may / have);
+    if (by >= 1) return;
+    for (size_t at = 44; at + 1 < wav.size(); at += 2) {
+        const int v = (int)((int16_t)le(wav, at, 2) * by);      // (towards silence, so never above)
+        wav[at] = (char)v, wav[at + 1] = (char)(v >> 8);
+    }
+}
+
+void at_least(std::string& wav, double seconds) {
+    const size_t frame = le(wav, 32, 2), size = (size_t)(seconds * le(wav, 24, 4)) * frame;
+    if (wav.size() - 44 >= size) return;
+    wav.resize(44 + size);
+    for (auto [at, v] : {std::pair<size_t, size_t>{4, size + 36}, {40, size}})
+        for (int i = 0; i < 4; i++) wav[at + i] = (char)(v >> (8 * i));
+}
+
+std::string read_sound(const std::string& file, double max_seconds, Audio& out) { return read_wav(file, max_seconds, out); }
 
 std::vector<uint8_t> fitted(const Picture& p, int w, int h, bool bgra) {
     std::vector<uint8_t> out(w > 0 && h > 0 ? (size_t)w * h * 4 : 0);
@@ -370,7 +385,7 @@ Media load(const nlohmann::json& theme, const Read& read, std::vector<std::strin
     }, notes);
     std::map<std::string, std::pair<std::string, std::string>> sounds;
     each(theme, "sounds", "sound", kSoundNames, SOUNDS, [&](int i, const std::string& path) -> std::string {
-        if (!good_path(path, false)) return "it has to be a .wav or .mp3 in the folder \"sounds\"";
+        if (!good_path(path, false)) return "it has to be a .wav in the folder \"sounds\"";
         auto [it, fresh] = sounds.try_emplace(lower(path));
         if (fresh) it->second.first = bytes(path, it->second.second);
         if (!it->second.first.empty()) return it->second.first;
