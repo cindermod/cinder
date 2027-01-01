@@ -17,6 +17,7 @@ const channels = new Map();      // id -> Channel
 const guildChannels = new Map(), privateChannels = new Map();
 const members = new Map();       // guildId -> Map(userId -> Member)
 const relationships = new Map(); // userId -> type (1 friend, 2 blocked, 3 incoming, 4 outgoing, 5 implicit)
+const relatedSince = new Map();  // userId -> since when, as Discord says it
 const ignored = new Set();       // userIds with user_ignored
 const nicknames = new Map();     // userId -> friend nickname
 const presences = new Map();     // userId -> { status, activities, clientStatus }
@@ -633,12 +634,14 @@ function setRelationship(d) {
     const id = relationshipId(d);
     if (!id) return;
     if (d.type != null) relationships.set(id, d.type);
+    if (d.since !== undefined) d.since ? relatedSince.set(id, d.since) : relatedSince.delete(id);
     if (d.user_ignored !== undefined) d.user_ignored ? ignored.add(id) : ignored.delete(id);
     if (d.nickname !== undefined) d.nickname ? nicknames.set(id, d.nickname) : nicknames.delete(id);
 }
 
 function forgetRelationship(id) {
     relationships.delete(id);
+    relatedSince.delete(id);
     ignored.delete(id);
     nicknames.delete(id);
 }
@@ -851,6 +854,12 @@ export const UserGuildSettingsStore = {
     addChangeListener() { }, removeChangeListener() { },
     isMuted: guildId => activeMute(guildSettings.get(guildId ?? "")),
     isChannelMuted: (guildId, channelId) => activeMute(channelOverride(guildSettings.get(guildId ?? ""), channelId)),
+    isCategoryMuted: (guildId, channelId) => {
+        const category = channels.get(channelId)?.parent_id;
+        return !!category && activeMute(guildSettings.get(guildId ?? "")?.channels.get(category));
+    },
+    isGuildOrCategoryOrChannelMuted: (guildId, channelId) =>
+        UserGuildSettingsStore.isMuted(guildId) || UserGuildSettingsStore.isCategoryMuted(guildId, channelId) || UserGuildSettingsStore.isChannelMuted(guildId, channelId),
     // The server's level, its default when not set.
     getMessageNotifications: guildId => {
         const level = guildSettings.get(guildId ?? "")?.level ?? 3;
@@ -886,7 +895,8 @@ function fromBase64(str) {
     }
     return out.subarray(0, n);
 }
-// Length-delimited fields of one protobuf message: [{ field, start, end }]. Other wire types are skipped.
+// Length-delimited fields of one protobuf message: [{ field, start, end }]. Other wire types are skipped. One that says it is
+// longer than its message is the end: it is broken, and nothing is read that isn't there.
 function protoFields(b, start = 0, end = b.length) {
     const out = [];
     let i = start;
@@ -896,7 +906,7 @@ function protoFields(b, start = 0, end = b.length) {
         if (wt === 0) varint();
         else if (wt === 1) i += 8;
         else if (wt === 5) i += 4;
-        else if (wt === 2) { const len = varint(); out.push({ field, start: i, end: i + len }); i += len; }
+        else if (wt === 2) { const len = varint(); if (!(len <= end - i)) break; out.push({ field, start: i, end: i + len }); i += len; }
         else break;
     }
     return out;
@@ -908,6 +918,22 @@ function favoritesFromProto(base64) {
     const dec = new TextDecoder();
     return protoFields(b, fav.start, fav.end).filter(f => f.field === 1).map(f => dec.decode(b.subarray(f.start, f.end)));
 }
+// Discord's own client has the settings in USER_SETTINGS_PROTO_UPDATE unpacked. For the user's own plugins only (cinder.js runFluxSteps): a copy of
+// the event with what Vencord's plugins read of them. What Cinder reads, and its plugins, stays the packed text.
+C.fluxForUser = { USER_SETTINGS_PROTO_UPDATE(action) {
+    const { settings } = action;
+    if (settings?.type !== 1 || typeof settings.proto !== "string") return action;   // (the other type has nothing of it, a plugin's own event is unpacked)
+    const b = fromBase64(settings.proto), proto = {};
+    for (const group of protoFields(b)) if (group.field === 11) {
+        proto.status ??= {};
+        for (const { field, start, end } of protoFields(b, group.start, group.end)) {
+            const value = protoFields(b, start, end).find(f => f.field === 1);
+            if (field === 1) proto.status.status = { value: value ? new TextDecoder().decode(b.subarray(value.start, value.end)) : "" };
+            else if (field === 3) proto.status.showCurrentGame = { value: end - start === 2 && b[start] === 8 && b[start + 1] === 1 };   // (off: nothing in it)
+        }
+    }
+    return { ...action, settings: { ...settings, proto } };
+} };
 function setFavorites(list) {
     favoritesSeq++;
     favoriteEmojis = list;
@@ -1650,6 +1676,7 @@ export const RelationshipStore = {
     isBlocked: uid => relationships.get(uid) === 2,
     isIgnored: uid => ignored.has(uid),
     getNickname: uid => nicknames.get(uid),
+    getSince: uid => relatedSince.get(uid),
     isBlockedOrIgnored: uid => relationships.get(uid) === 2 || ignored.has(uid),
     getFriendIDs: () => [...relationships].filter(([, t]) => t === 1).map(([id]) => id),
     getBlockedIDs: () => [...relationships].filter(([, t]) => t === 2).map(([id]) => id),
@@ -1886,8 +1913,10 @@ C.navMenuProps = (navId, a, b) => {
         {
             // Phoenix builds one user menu for every place; with a DM open with them, it is the
             // menu of that DM row as well, so `channel` is the DM (as on Vencord's DM rows).
-            const dm = b ? undefined : ChannelStore.getDMFromUserId?.(a);
-            return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined, channel: dm ? channels.get(dm) : undefined };
+            // In a server it is the channel on screen: the menu doesn't say where in the server it was opened.
+            const shown = b ? channels.get(shownChannelId()) : undefined;
+            const channel = b ? shown?.guild_id === b ? shown : undefined : channels.get(ChannelStore.getDMFromUserId?.(a));
+            return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined, channel };
         }
         case "user-profile-actions":   // a profile's "..." menu: the user, and the server it was opened in
             return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined };

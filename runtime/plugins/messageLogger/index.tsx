@@ -442,7 +442,7 @@ export default definePlugin({
         "message": patchMessageContextMenu,
         "channel-context": patchChannelContextMenu,
         "thread-context": patchChannelContextMenu,
-        "user-context": patchChannelContextMenu,
+        "user-context": (children, props) => { if (!props.guildId) patchChannelContextMenu(children, props); },   // (a person in a server isn't the channel)
         "gdm-context": patchChannelContextMenu
     },
 

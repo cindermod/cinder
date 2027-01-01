@@ -31,6 +31,7 @@ First, check whether someone has already done it. The [list of plugins](/library
 - **document.addEventListener for keys:** the field [keybinds](/docs-fields#keybinds).
 - **CSS and managedStyle:** the `style` of an [element](/docs-interface#which-styles-work).
 - **native.ts:** works with [a small set of functions](/docs-native#native-ts). For requests to a website, [fetch](/docs-data#ask-a-website) is enough, because Cinder doesn't have a browser's limits.
+- **VencordNative:** from version 1.3.0, `native.openExternal` opens a link, and `csp` always says yes, because Cinder doesn't limit which websites a plugin can ask. `quickCss`, `settings`, `themes` and `updater` fail with a message, because only Vencord has them.
 - **Intl for dates and numbers:** a few lines of your own.
 - **UserStore and other stores:** the same names, from `@webpack/common`.
 

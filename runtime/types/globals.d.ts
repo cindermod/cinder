@@ -223,6 +223,31 @@ declare const window: typeof globalThis & { [name: string]: any };
 /** The functions of a plugin's `native.ts`. Each answers with a promise. */
 declare const VencordNative: {
     readonly pluginHelpers: { readonly [plugin: string]: { readonly [name: string]: (...args: any[]) => any } };
+    readonly native: {
+        /** Opens a link, as `openUrl` of @utils/misc does. Fails if it isn't one that can be opened. */
+        openExternal(url: string): Promise<void>;
+        /** Always empty: there is no Electron and no Chrome here. */
+        getVersions(): { [name: string]: string | undefined };
+        supportsWindowsMaterial(): false;
+        /** @deprecated Not on Cinder: it always fails. */
+        getRendererCss(): Promise<never>;
+        /** @deprecated Not on Cinder: it never calls you. */
+        onRendererCssUpdate(callback: (css: string) => void): void;
+    };
+    /** Vencord's list of the addresses that a plugin may ask. Cinder has none, so every address is allowed. */
+    readonly csp: {
+        isDomainAllowed(url: string, directives?: string[]): Promise<true>;
+        requestAddOverride(url: string | string[], directives?: string[], callerName?: string): Promise<"ok">;
+        removeOverride(url: string): Promise<false>;
+    };
+    /** @deprecated Not on Cinder: each function of it fails and says so. */
+    readonly quickCss: { readonly [name: string]: (...args: any[]) => Promise<never> };
+    /** @deprecated Not on Cinder: each function of it fails and says so. For your settings, take @api/Settings. */
+    readonly settings: { readonly [name: string]: (...args: any[]) => Promise<never> };
+    /** @deprecated Not on Cinder: each function of it fails and says so. */
+    readonly themes: { readonly [name: string]: (...args: any[]) => Promise<never> };
+    /** @deprecated Not on Cinder: each function of it fails and says so. */
+    readonly updater: { readonly [name: string]: (...args: any[]) => Promise<never> };
 };
 
 // ---- the constants of Vencord's build ---------------------------------------------------------------

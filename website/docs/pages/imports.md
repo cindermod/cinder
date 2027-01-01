@@ -353,7 +353,7 @@ In Vencord, these search Discord's web code. Discord's native app has none, so t
 ### Two that find something
 
 - `findStore(name)`: gives you one of [Cinder's stores](#webpack-common-stores) by name. Importing it is easier.
-- `findByProps`: finds one of Cinder's own objects that has all these names.
+- `findByProps`: finds one of Cinder's own objects that has all these names. From version 1.3.0, two of Discord's work as well: `createFriendInvite`, with `getAllFriendInvites` and `revokeFriendInvites`, and `selectPrivateChannel`.
 
 ### The same for lazy plugins
 

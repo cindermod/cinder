@@ -94,7 +94,7 @@ Remove it from `children` and list it in [hidesMenuItems](/docs-fields#hidesmenu
 - `message`: a message. You get `{ message, channel }`.
 - `message-actions` {stub}: Vencord’s name for the row of buttons on a message. It’s never opened here.
 - `search-result`: a message in the search results. You get `{ message, channel }`. It needs the FullSearchContext plugin.
-- `user-context`: a user in the member list, on an avatar or in private chats. You get `{ user, guildId }`.
+- `user-context`: a user in the member list, on an avatar or in private chats. You get `{ user, guildId, channel }`. The `channel` is your private chat with them or, in a server and from version 1.3.0, the channel you're looking at.
 - `user-profile-actions`: the "..." menu in a profile. You get `{ user, guildId }`.
 - `channel-context`: a channel in a server. You get `{ channel, guild }`.
 - `gdm-context`: a group chat. You get `{ channel }`.

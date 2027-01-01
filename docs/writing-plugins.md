@@ -820,8 +820,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"`, `"user-profile-actions"`
   and `"search-result"` (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server
   channel's menu, a group DM's menu, the server icon's menu, the emoji picker's menu, and a
-  profile's "..." menu (Share Profile, Copy User Info; `{ user, guildId }`). Props as Vencord's: `{ user, guildId }` (no
-  guild outside servers), `{ channel, guild }`, `{ channel }`, `{ guild }`, from Cinder's stores
+  profile's "..." menu (Share Profile, Copy User Info; `{ user, guildId }`). Props as Vencord's: `{ user, guildId, channel }` (in a
+  server `channel` is the one on screen; outside there is no `guildId`, and it is the DM with them if there is one), `{ channel, guild }`, `{ channel }`, `{ guild }`, from Cinder's stores
   (`{ id }` alone when it has not seen them). For the emoji picker there is no DOM element:
   `{ target: { dataset: { type: "emoji", id, name, animated }, firstChild: { src } } }`, where `src`
   is the emoji's CDN URL; a standard emoji has an empty `id` and `name` (Phoenix does not say which).

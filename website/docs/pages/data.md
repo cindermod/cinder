@@ -34,6 +34,7 @@ FluxDispatcher.unsubscribe("MESSAGE_CREATE", onMessage);
 
 - Your own message arrives twice as `MESSAGE_CREATE`: first with `optimistic: true`, before Discord has it, then as the real one.
 - An event only arrives when Discord's server sends it. Things that only happen on your screen don't have an event.
+- From version 1.3.0, `USER_SETTINGS_PROTO_UPDATE` has your settings unpacked in your own plugins, as in Vencord, but only `settings.proto.status` with your `status` and `showCurrentGame`. In `gateway` they are still packed.
 - A handler in `gateway` can't wait. If you need to load something first, use `flux`.
 
 ## Ask Discord
