@@ -391,6 +391,41 @@ function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
     );
 }
 
+// Cinder's rows don't wrap: as many reactions in each as fit into the card's 412 px, at 9 px a digit and 38 px for the rest.
+export function reactionRows(message: any): any[][] {
+    const rows: any[][] = [];
+    let left = 0;
+    for (const r of message.reactions ?? []) {
+        if (!r?.emoji || !(r.count > 0)) continue;
+        const width = 38 + 9 * String(r.count).length;
+        if (width > left) { rows.push([]); left = 412; }
+        rows.at(-1)!.push(r);
+        left -= width;
+    }
+    return rows;
+}
+
+// The reactions as they are, without clicks (Vencord's card shows Discord's own, which can be clicked).
+function Reactions({ message }: { message: any; }) {
+    const rows = reactionRows(message);
+    if (!rows.length) return null;
+    return <>{rows.map(row => (
+        <div style={{ display: "flex", gap: 4 }}>
+            {row.map(({ emoji, count, me }: any) => (
+                <div style={{
+                    display: "flex", alignItems: "center", gap: 6, padding: 4, borderRadius: 8, fontSize: 14,
+                    background: me ? "var(--background-modifier-selected)" : "var(--background-modifier-accent)",
+                }}>
+                    {emoji.id
+                        ? <img src={`${CDN}/emojis/${emoji.id}.webp?size=32`} alt={`:${emoji.name ?? "emoji"}:`} width={16} height={16} />
+                        : <span>{emoji.name ?? "?"}</span>}
+                    <span>{String(count)}</span>
+                </div>
+            ))}
+        </div>
+    ))}</>;
+}
+
 function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
     const [label, icon] = where(channel);
     const author = UserStore.getUser(message.author?.id) ?? message.author;
@@ -425,6 +460,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
                 </div>
             ))}
             {!text && !pics.length && !files.length && !more.length && <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Open the message to see what it has.</span>}
+            <Reactions message={message} />
         </div>
     );
 }
