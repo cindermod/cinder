@@ -30,13 +30,14 @@ await build({
 const names = ["background-base-low", "background-base-lower", "background-base-lowest", "brand-500", "overlay", "text-default", "text-strong", "black"];
 const dark = [0x36373eff, 0x323339ff, 0x2c2d32ff, 0x5865f2ff, 0x00000000, 0xdbdee1ff, 0xffffffff, 0x000000ff];
 const light = [0xf2f3f5ff, 0xffffffff, 0xe3e5e8ff, 0x5865f2ff, 0x00000000, 0x313338ff, 0x060607ff, 0x000000ff];
+const darker = [0x202024ff, 0x1a1a1eff, 0x121214ff, 0x5865f2ff, 0x00000000, 0xdbdee1ff, 0xffffffff, 0x000000ff];
 const stored = new Map(), sets = [], slots = new Map();
 let tokensReady = true, lightReady = true, now = 1000;
 globalThis.__native = new Proxy({
     uiSet: (name, value) => slots.set(name, value),
     now: () => now, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-    themeTokens: () => tokensReady ? JSON.stringify({ names, dark, ...(lightReady ? { light, current: "dark" } : {}) }) : "",
+    themeTokens: () => tokensReady ? JSON.stringify({ names, dark, ...(lightReady ? { light, darker, current: "dark" } : {}) }) : "",
     themePluginColors: (plugin, json) => { const j = JSON.parse(json); sets.push([plugin, j]); return Object.keys(j.dark ?? {}).length + Object.keys(j.light ?? {}).length; },
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
@@ -83,6 +84,12 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", userna
 Plugin.start();
 check("start: the default colour applied", [sets.at(-1)?.[0], hex(sets.at(-1)?.[1].dark["background-base-lower"] ?? 0)], ["ClientTheme", "#313338ff"]);
 check("start: the light theme too", hex(sets.at(-1)?.[1].light["background-base-lower"] ?? 0), "#313338ff");
+{   // Vencord has one base for all dark themes: the darker theme's surfaces are darker than the colour, by what they are darker than the dark theme's.
+    const { dark: d = {}, darker: dd = {} } = sets.at(-1)[1];
+    const below = (k, from, own) => Math.round(lightness(own[names.indexOf(k)]) - lightness(from[1]));
+    const greys = ["background-base-low", "background-base-lower", "background-base-lowest", "text-default"];
+    check("start: the darker theme has its own shades", greys.map(k => Math.round(lightness(dd[k] ?? 0) - lightness(d["background-base-lower"]))), greys.map(k => below(k, dark, darker)));
+}
 settings.store.color = "1c1c28";
 check("a new colour applies again", hex(sets.at(-1)[1].dark["background-base-lower"]), "#1c1c28ff");
 Plugin.stop();
