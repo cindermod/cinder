@@ -2447,8 +2447,11 @@
                 ? new Set(added.map(it => String(it.id))) : null;
             for (let it of added) {
                 const fresh = recent && (all || it.freshNavAction === true);
-                let id = String(it.id);
+                // The click comes back with this id. Phoenix gets the item's own (shown) in the menus where each item has a click
+                // of its own: an open menu is built again and again, and with other ids in it Phoenix places it anew.
+                let id = String(it.id), shown;
                 if (fresh) {
+                    shown = id;
                     do { id = "nav-" + (++nextNavAction).toString(36); } while (reserved?.has(id));
                 }
                 const key = `${plugin}\0${navId}|${id}`;
@@ -2459,7 +2462,7 @@
                 setAction(key, it, owner, fresh ? login : undefined);
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(owner, rowOf, undefined, it) });
+                out.push({ plugin, id, shown, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(owner, rowOf, undefined, it) });
             }
         }
         if (navId.startsWith("cinder-open:")) {

@@ -498,7 +498,7 @@ const prefixOf = (name, s) => name + "@" + (s.epoch ?? 0) + ":";
 function renderSlot(name, s) {
     const clicks = [];
     const prefix = prefixOf(name, s);
-    const d = C.withHooks(prefix, () => {
+    const make = () => C.withHooks(prefix, () => {
         const trees = [];
         for (const fn of s.renderers) {
             try { trees.push(owned(C.callOwned(fn), C.ownerOf(fn))); } catch (e) { C.report?.("ui " + name, e); }
@@ -506,6 +506,7 @@ function renderSlot(name, s) {
         forgetInputs(s);
         return describe(trees, clicks, prefix);
     });
+    const d = s.chat === undefined ? make() : C.inChat(s.chat, make);
     // Discord's window layer has no text colour of its own: a text without one is black there, in the dark theme too.
     const text = d && IN_A_WINDOW.test(name) ? C.themeColor?.("--text-default") : null;
     if (text) d.st.color ??= text;
@@ -555,6 +556,7 @@ function renderProvider(fn, had) {
         if (!had.has(name)) had.set(name, { renderers: new Set(), last: "", clicks: [] });
         const s = had.get(name);
         s.renderers = new Set([render]);
+        s.chat = render.chat;   // the channel of the chat it is drawn in, for a slot that two chats have at once
         renderSlot(name, s);
     }
 }

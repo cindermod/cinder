@@ -234,6 +234,7 @@ run() {   # $1: ready, older, flood or alone, $2: a name for the run, $3: broken
         holder=$!
         while flock -n "$at/data/core.lock" true; do kill -0 "$holder" 2>/dev/null || { ok 1 "something holds the lock"; break; }; sleep 0.1; done
     fi
+    echo damaged >"$at/data/login-picture.bin"
     [ "$1" != alone ] || echo '{"plugins":{}}' >"$at/data/settings.json"   # (its backup is made on a thread)
     log=$at/data/cindercore.log
     r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
@@ -255,6 +256,7 @@ says "first frame: 1 1" "so is what Discord needs for its first frame, and it ge
 before "hooks: batch session: " "hooks: batch first frame: 2 of 2 in" "that comes after the session's hooks"
 [ "$(grep -c "hook asset_embedded_get @ " "$log")" = 1 ] && [ "$(grep -c "asset overrides: on, " "$log")" = 1 ] && r=0 || r=1
 ok $r "and once, also when the start goes on on Cinder's thread"
+before "the login picture of the last start isn't used: its size is wrong" "hooks: batch first frame: " "the login picture of the last start is looked for before the first frame, in Cinder's folder"
 says "asked for everything: 1" "the first sign-in asks for everything"
 says "INITIAL_GUILD waited for the plugins to start: 1" "the first event waits for the plugins"
 says "READY as a plugin changed it: 1" "a plugin can change READY"

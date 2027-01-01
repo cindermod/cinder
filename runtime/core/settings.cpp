@@ -847,14 +847,25 @@ bool cinder_settings_export_to(const fs::path& file) {
     return read_complete(file, saved) && saved == text;
 }
 
+// Development mode and "Native code (C++)" are only switched on Cinder's page: an import leaves them as they are now.
+static void keep_switches(json& settings, const json& now) {
+    for (const char* key : {"developmentMode", "nativeCode"}) {
+        const json::json_pointer at = json::json_pointer("/plugins/Cinder") / key;
+        if (now.contains(at)) settings[at] = now[at];
+        else if (settings.contains(at)) settings[at.parent_pointer()].erase(key);
+    }
+}
+
 bool cinder_settings_import(const json& backup) {
     if (!valid_backup(backup)) return false;
-    auto text = text_of(backup["settings"], 4);
+    json settings = backup["settings"];
     std::unique_lock<std::mutex> lk(g_mu);
     if (g_path.empty() || !g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) return false;
     Busy busy;
     reload_locked(lk, true);
     if (g_blocked) return false;
+    keep_switches(settings, g_settings);
+    auto text = text_of(settings, 4);
     // An explicit restore supersedes earlier edits only if the write succeeds.
     // Edits arriving during it still belong on top of the restored settings.
     auto earlier = std::move(g_pending);
@@ -867,7 +878,7 @@ bool cinder_settings_import(const json& backup) {
         ok = write_file(g_path, text, mtime);
     }
     if (ok) {
-        g_settings = backup["settings"];
+        g_settings = std::move(settings);
         overlay_pending();
         g_dirty = !g_pending.empty() || !g_drops.empty();
         g_disk = std::move(text);
