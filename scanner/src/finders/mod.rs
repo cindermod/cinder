@@ -15,6 +15,8 @@ pub mod native;
 pub mod navigation;
 pub mod navmenus;
 pub mod net;
+pub mod pages;
+pub mod quads;
 pub mod panics;
 pub mod pictures;
 pub mod rail;
@@ -177,6 +179,16 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("deep_link_open", "clipboard", links::symbol),
+    ("gateway_ws_next", "gateway", gateway::symbol),
+    ("context_menu_open", "navmenus", modal::symbol),      // the role menu's opener names the slot
+    ("settings_body", "pages", pages::symbol),
+    ("settings_body_background", "pages", pages::symbol),
+    ("chat_column", "pages", pages::symbol),
+    ("chat_column_background", "pages", pages::symbol),
+    ("friends_page", "pages", pages::symbol),
+    ("asset_embedded_get", "pages", pages::symbol),
+    ("paint_quad", "pages", quads::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -202,10 +214,12 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (pictures::fields, Some("native")),       // render_image_shift
     (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
     (rail::fields, Some("rail")),             // rail_list
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
+    (gateway::fields, Some("gateway")),       // ws_message_tag
     (misc::view_stack, None),                 // window_view_stack
 ];
 
@@ -228,6 +242,15 @@ pub enum Progress<'a> {
     Look(usize, usize, &'a str),
     /// Found a symbol (when its finder ends, so not in Look's order).
     Hit(&'a str, u64),
+}
+
+/// A field that Cinder can do without (cinder_symbols.LINUX_EXTRA_FIELDS): when its finder fails, the scan says so under
+/// the field's own name and goes on, and the map is made without it. Any other field finder that fails stops the map.
+pub fn extra(s: &Scan, field: &str, f: impl FnOnce(&Scan) -> R<i64>) -> R<Fields> {
+    Ok(match guarded(field, || f(s)) {
+        Ok(v) => vec![(field.into(), v)],
+        Err(Miss::Absent(m) | Miss::Error(m)) => { s.note(field, &m); vec![] }
+    })
 }
 
 /// Runs one finder. A panic (a bug in a finder, or a build shaped in a way it never expected)
@@ -486,6 +509,22 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn a_field_cinder_can_do_without_fails_alone() {
+        let img = crate::image::Elf::open(std::env::current_exe().unwrap().to_str().unwrap(), 1).unwrap();   // (any program does)
+        let s = Scan::new(&img);
+        assert_eq!(extra(&s, "a", |_| Ok(0)).ok().unwrap(), vec![("a".to_string(), 0)]);
+        std::panic::set_hook(Box::new(|_| {}));
+        for f in [(|_| Err(Miss::Error("two places".into()))) as fn(&Scan) -> R<i64>, |_| Err(Miss::Absent("gone".into())), |_| panic!("bug")] {
+            assert!(extra(&s, "b", f).ok().unwrap().is_empty());
+        }
+        let _ = std::panic::take_hook();
+        let notes = s.notes();
+        assert!(notes.len() == 3 && notes.iter().all(|(n, _)| n == "b"), "{notes:?}");
+        assert!(["two places", "gone", "internal error in cinder-scan: bug"].iter().all(|w| notes.iter().any(|(_, m)| m.contains(w))), "{notes:?}");
+    }
+
+    #[test]
     fn a_panicking_finder_becomes_its_error() {
         std::panic::set_hook(Box::new(|_| {}));
         let r: R<u64> = guarded("ui_div", || { let v: Vec<u64> = Vec::new(); Ok(v[3]) });
@@ -554,11 +593,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_147() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 147);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 147);
     }
 }

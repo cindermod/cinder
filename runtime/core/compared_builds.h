@@ -19,9 +19,10 @@ inline constexpr const char* kComparedBuilds[] = {
     // front of the friend counts, an experiment that lets some media channels start as a list, the sound commands' tags (the
     // map's sound_ring_tag), and a ring that is not started again while it plays.
     "phoenix-2.0.102335",
+    "phoenix-2.0.102344",   // the same code as 2.0.102335 in all that matters: a check more before the cached friend counts
 };
 
-// Not 2.0.102335: its name producer gets the name and the colour in other structs (argument 4 is no colour there).
+// Not 2.0.102335 and 2.0.102344: their name producers get the name and the colour in other structs (argument 4 is no colour there).
 inline constexpr const char* kComparedNameColor[] = {
     "phoenix-2.0.101989",
     "phoenix-2.0.102170",

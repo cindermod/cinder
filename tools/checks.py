@@ -36,7 +36,7 @@ import time
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KINDS = ("js", "py", "sh", "native", "ps1", "cargo", "website")
 # No application or site inputs. Keep the title, commit and privacy checks even when only these change.
-METADATA = re.compile(r"\.github/(ISSUE_TEMPLATE/[^/]+\.ya?ml|dependabot\.yml|pull_request_template\.md|workflows/discord-(events|push)\.yml)")
+METADATA = re.compile(r"\.github/(ISSUE_TEMPLATE/[^/]+\.ya?ml|dependabot\.yml|pull_request_template\.md)")
 SITE_WORKFLOW = ".github/workflows/website.yml"
 ALL = re.compile(r"""^\.github/|conftest\.py$|pytest\.ini$|\.gitmodules$|runtime/third_party/|tools/(checks|testguard)\.
     |runtime/test/(harness|quickjs_env|test_folder|run_all|keep_in_folder)\.|runtime/tools/(package(-lock)?\.json|core_facts|plugin_syntax)

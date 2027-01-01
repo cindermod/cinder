@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes an example theme with icons and sounds ("Embers"): a folder, and the same as a .ctheme. Everything in it is made here.
+"""Makes an example theme with icons, sounds and a boost character ("Embers"): a folder, and the same as a .ctheme. Everything in it is made here.
 
     python runtime/tools/example-theme.py OUT-FOLDER
 """
@@ -95,9 +95,64 @@ def sounds():
     }
 
 
+def still(value):
+    return {"a": 0, "k": value}
+
+
+def moving(times, values):
+    """A value that goes smoothly from one to the next: times in frames."""
+    smooth = {"o": {"x": [0.4], "y": [0]}, "i": {"x": [0.6], "y": [1]}}
+    return {"a": 1, "k": [{"t": t, "s": v, **(smooth if t != times[-1] else {})} for t, v in zip(times, values)]}
+
+
+def rgb(color):
+    return still([round(c / 255, 3) for c in color] + [1])
+
+
+def group(shapes, color):
+    return {"ty": "gr", "it": [*shapes, {"ty": "fl", "c": rgb(color), "o": still(100), "r": 1}, {"ty": "tr", "p": still([0, 0])}]}
+
+
+def oval(x, y, w, h):
+    return {"ty": "el", "p": still([x, y]), "s": still([w, h])}
+
+
+def layer(number, shapes, frames, **where):
+    return {"ty": 4, "ind": number, "ip": 0, "op": frames, "st": 0, "ks": where, "shapes": shapes}
+
+
+def lottie(side, frames, layers, high=None):
+    return json.dumps({"v": "5.7.4", "fr": 60, "ip": 0, "op": frames, "w": side, "h": high or side, "assets": [], "layers": layers},
+                      separators=(",", ":")).encode()
+
+
+def flame_path(lean):
+    """A flame of 200 x 200 with its foot in the middle of the lower edge; lean moves its tip."""
+    points = [((100 + lean, 12), (-6, 30), (12, 26)), ((160, 120), (-4, -34), (4, 42)), ((100, 192), (40, 0), (-40, 0)), ((40, 120), (-4, 42), (4, -34))]
+    return {"c": True, "v": [list(p) for p, _, _ in points], "i": [list(i) for _, i, _ in points], "o": [list(o) for _, _, o in points]}
+
+
+def boost():
+    """A small flame with a face, sparks around it, and sparks that drift along the boost row."""
+    frames, warm, gold, dark = 120, (255, 196, 64), (226, 62, 24), (70, 20, 20)
+    flicker = {"ty": "sh", "ks": moving([0, 30, 60, 90, 120], [[flame_path(x)] for x in (0, 14, 0, -12, 0)])}
+    blink = moving([0, 54, 58, 62, 120], [[100, 100, 100], [100, 100, 100], [100, 8, 100], [100, 100, 100], [100, 100, 100]])
+    character = lottie(200, frames, [
+        layer(1, [group([oval(-22, 0, 14, 20), oval(22, 0, 14, 20)], dark)], frames, p=still([100, 124, 0]), s=blink),
+        layer(2, [group([oval(0, 0, 18, 10)], dark)], frames, p=still([100, 150, 0])),
+        layer(3, [group([flicker], warm)], frames, p=still([100, 192, 0]), a=still([100, 192, 0]), s=still([66, 66, 100])),
+        layer(4, [group([flicker], gold)], frames)])
+    spark = lottie(32, 30, [layer(1, [group([oval(0, 0, 20, 20)], warm)], 30, p=still([16, 16, 0]),
+                                  s=moving([0, 15, 30], [[60, 60, 100], [110, 110, 100], [60, 60, 100]]))])
+    row = lottie(224, 300, [layer(k + 1, [group([oval(0, 0, size, size)], color)], 300, o=still(60),
+                                  p=moving([0, 150, 300], [[x, y, 0], [x + 40, 32 - y, 0], [x, y, 0]]))
+                            for k, (x, y, size, color) in enumerate([(20, 8, 7, warm), (64, 24, 5, gold), (104, 10, 6, warm), (146, 22, 8, gold), (176, 8, 5, warm)])], 32)
+    return {"character": character, "particles": spark, "row": row}
+
+
 def files():
     warm, gold = (255, 196, 64), (226, 62, 24)
-    made = sounds()
+    made, animations = sounds(), boost()
     icons = {
         "home": tile((92, 40, 30), (34, 16, 24), warm, gold),
         "taskbar": ember(warm, gold), "badge": dot((255, 138, 30)),
@@ -105,10 +160,11 @@ def files():
         "tray-call": ember((180, 255, 150), (20, 150, 70)), "tray-speaking": ember((235, 255, 170), (110, 220, 60)),
         "tray-muted": ember((205, 205, 210), (105, 105, 115)), "tray-deafened": ember((255, 130, 130), (150, 20, 40)),
     }
-    theme = {"format": 1, "name": "Embers", "author": "Cinder", "description": "An example: icons for the Home button, the taskbar and the tray, and sounds.",
-             "icons": {name: f"icons/{name}.png" for name in icons}, "sounds": {name: f"sounds/{name}.wav" for name in made}}
+    theme = {"format": 1, "name": "Embers", "author": "Cinder", "description": "An example: icons for the Home button, the taskbar and the tray, sounds, and a flame on boost messages.",
+             "icons": {name: f"icons/{name}.png" for name in icons}, "sounds": {name: f"sounds/{name}.wav" for name in made},
+             "boost": {name: f"art/{name}.json" for name in animations}}
     return {"theme.json": json.dumps(theme, indent=2).encode() + b"\n", **{f"icons/{n}.png": data for n, data in icons.items()},
-            **{f"sounds/{n}.wav": data for n, data in made.items()}}
+            **{f"sounds/{n}.wav": data for n, data in made.items()}, **{f"art/{n}.json": data for n, data in animations.items()}}
 
 
 def main():
@@ -123,7 +179,7 @@ def main():
     with zipfile.ZipFile(out / "Embers.ctheme", "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in made.items():
             z.writestr(name, data)
-    print(f"{out / 'Embers'} and {out / 'Embers.ctheme'}: {len(made) - 1} pictures and sounds, {sum(map(len, made.values()))} bytes")
+    print(f"{out / 'Embers'} and {out / 'Embers.ctheme'}: {len(made) - 1} pictures, sounds and animations, {sum(map(len, made.values()))} bytes")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,30 @@ test('old default button labels follow the release, custom button text stays', (
   assert.equal(publishedSettings({ homeButton: 'Read the guide' }).homeButton, 'Read the guide');
 });
 
+test('many sign-ins that nobody finishes keep nobody out', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cinder-admin-'));
+  const owner = '123456789012345678';
+  const request = async (url) => Response.json(url.endsWith('token') ? { access_token: 'x' } : { id: owner, username: 'test' });
+  const api = server({ owner, file: join(dir, 'history.json'), request, logins: 3 });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    api.close();
+    rmSync(dir, { recursive: true });
+  });
+  const get = (path, cookie = '') =>
+    fetch('http://127.0.0.1:' + api.address().port + path, { redirect: 'manual', headers: { cookie } });
+  const begun = [];
+  for (let i = 0; i < 5; i++) {
+    const init = await get('/api/auth/login');
+    assert.equal(init.status, 303);
+    begun.push([new URL(init.headers.get('location')).searchParams.get('state'), init.headers.get('set-cookie').split(';')[0]]);
+  }
+  const ends = [];
+  for (const [state, cookie] of begun)
+    ends.push((await get('/api/auth/callback?code=example&state=' + state, cookie)).headers.get('location'));
+  assert.deepEqual(ends, ['/admin?error=state', '/admin?error=state', '/admin', '/admin', '/admin']);
+});
+
 test('Discord PKCE, owner check, session, write protection, persistence and history', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cinder-admin-'));
   const owner = '123456789012345678',

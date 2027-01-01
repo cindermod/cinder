@@ -78,6 +78,7 @@ extern char** environ;
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/theme_boost.h"
 #include "ui/theme_home.h"
 #include "ui/theme_icons.h"
 #include "ui/theme_sounds.h"
@@ -3279,10 +3280,13 @@ void build_themes(DivBuf& root) {
                 info += (first ? "" : ", ") + std::to_string(n) + (n == 1 ? one : more);
                 first = false;
             };
-            if (t.colours || (!t.icons && !t.sounds)) has(t.colours, " colour", " colours");
+            if (t.colours || (!t.icons && !t.sounds && !t.peek && !t.boost_row)) has(t.colours, " colour", " colours");
             if (t.icons) has(t.icons, " icon", " icons");
             if (t.sounds) has(t.sounds, " sound", " sounds");
+            for (const auto& [there, what] : {std::pair{t.peek, "a boost character"}, {t.boost_row, "a boost row"}})
+                if (there) info += (first ? "" : ", ") + std::string(what), first = false;
             for (const std::string& n : t.notes) info += ", " + n;
+            if (const char* n = t.enabled ? theme_boost_note(t.peek, t.boost_row) : ""; *n) info += std::string(", ") + n;
             if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
             if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
             const char* no_sounds = t.sounds ? theme_sounds_note() : "";

@@ -147,6 +147,49 @@ In the same way a theme can have sounds, alone or with colours and icons. They w
   sounds back. A sound that is playing at that moment ends first.
 - The halloween and winter sounds of Discord are replaced too. The ring tones of SecretRingToneEnabler are not.
 
+## A boost character in a theme
+
+A theme can replace the character that looks out of a boost message while the mouse is on its boost icon, what flies around it,
+and the animation behind the boost row of the channel list. They work on Windows with an Intel or AMD processor, for now.
+
+```json
+{
+  "format": 1,
+  "name": "Embers",
+  "boost": "art/character.json"
+}
+```
+
+One animation is enough: Cinder lets it come out of each corner of the message and go back. With more files:
+
+```json
+"boost": {
+  "character": "art/character.json",
+  "particles": "art/spark.json",
+  "row": "art/row.json",
+  "top-left": "art/upside-down.json"
+}
+```
+
+| Name | What |
+| --- | --- |
+| `character` | the character, up to 160 pixels wide or high. Draw it for the corner at the bottom right; on the left it is mirrored, and at the top it hangs upside down, as Discord's does |
+| `top-left`, `top-right`, `bottom-left`, `bottom-right` | another file for this corner. It is shown as it is drawn |
+| `particles` | something small (30 pixels). Eight of them fly out from behind the character |
+| `row` | the boost row, 224 x 32. Discord repeats it every 10 seconds, so a length such as 2, 5 or 10 seconds has no jump |
+
+- The files are Lottie animations (`.json`), in the folder `art` of the theme, at most 1 MiB each and 3 MiB together. They have 16
+  to 1024 pixels a side, up to 60 frames a second and last half a second to 10 seconds. Shorter ones start again until the
+  character leaves, after about 3 seconds.
+- An animation can have paths, rectangles, ellipses, polygons, fills, lines, gradients, trimmed paths, rounded corners, groups and
+  compositions, up to 200 layers (`particles` 12). It can't have pictures, text, masks, effects, expressions, merged paths,
+  repeaters, stars or dashed lines. Turn text and stars into paths before you export.
+- Pictures (`.png`) can't be used for this yet.
+- What can't be used is left out, the card on the Themes page says why, and Discord's own stays. If a plugin replaces the same
+  animation, the plugin's is shown.
+- Turning the theme on or off counts from the next time the animation starts. Where the card says so, it takes a restart of Discord.
+- Only the looks change: what a click does stays Discord's.
+
 ## Limits for icons and sounds
 
 Cinder reads nothing outside the theme, follows no links and loads nothing from the internet. What it can't use it leaves out,

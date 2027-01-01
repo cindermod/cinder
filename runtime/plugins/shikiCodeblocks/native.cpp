@@ -3,6 +3,9 @@
 
 // ShikiCodeblocks: a Shiki (VS Code) theme's colours for Phoenix's code blocks.
 //
+// Only for builds without Phoenix's text-code-* theme tokens, or until Cinder's themes are ready: index.ts sets those
+// tokens, which works in every theme. This knows the plain dark theme's colours only.
+//
 // Phoenix highlights code blocks itself, with Discord's highlight.js classes, and draws each token
 // as a text run in the class's fixed colour (dark theme, read live from the runs, Phoenix
 // 2.0.101321). The paint-time recolour (plugins/messageLogger/render.cpp) asks shiki_code_color()

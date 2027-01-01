@@ -1633,7 +1633,10 @@ def test_every_build_notices_a_missing_package():
             with open(os.path.join(runtime, "tools", name), encoding="utf-8") as f:
                 needed |= set(re.findall(r'^import .* from "(?!node:)([a-z][^"/]*)"', f.read(), re.M))
     assert {"esbuild", "sucrase"} <= needed
-    for script in ("build.sh", "build.cmd", "platform/mac/build.sh", "tools/build_linux_release.sh"):
+    with open(os.path.join(runtime, "tools", "build_linux_release.sh"), encoding="utf-8") as f:   # a release: always as in the lock file
+        code = f.read()
+    assert "npm install" not in code and code.index("npm ci") < code.index("build_plugins.mjs")
+    for script in ("build.sh", "build.cmd", "platform/mac/build.sh"):
         with open(os.path.join(runtime, *script.split("/")), encoding="utf-8") as f:
             looks = "".join(x for x in f if "node_modules" in x and "exist" in x or "[ -d tools/node_modules/" in x)
         assert not [p for p in sorted(needed) if not re.search(rf"\b{re.escape(p)}\b", looks)], script

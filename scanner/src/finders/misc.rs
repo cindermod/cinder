@@ -282,7 +282,9 @@ pub fn listener_fields(s: &Scan) -> R<Fields> {
 /// its length is 8 after it, an id is two u32), as phxpatch's _window_view_stack finds it on Windows. The last one
 /// is the view that paints right now. Every place that reads the last one has to name the same Vec, and
 /// Window::current_view, which returns it, has to be among them. 0x2e38 on 2.0.102204.
-pub fn view_stack(s: &Scan) -> R<Fields> {
+pub fn view_stack(s: &Scan) -> R<Fields> { super::extra(s, "window_view_stack", window_view_stack) }
+
+fn window_view_stack(s: &Scan) -> R<i64> {
     let (mut found, mut getter) = (BTreeSet::new(), false);
     for (st, _) in find_bytes(s.img.pool(), VIEW_STACK, s.img.text_bytes()) {
         let at = s.img.text.0 + st as u64;
@@ -293,7 +295,7 @@ pub fn view_stack(s: &Scan) -> R<Fields> {
     }
     let at = one(found, "stack of views being drawn")?;
     if !getter { miss!("stack of views being drawn: no function returns the last one at {at:#x}"); }
-    Ok(vec![("window_view_stack".into(), at)])
+    Ok(at)
 }
 
 /// mov L, [W + S + 8]; test L, L; je (short); mov P, [W + S]; mov r32, [P + L*8 - 8]

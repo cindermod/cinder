@@ -15,6 +15,7 @@
 #include "ui/name_contrast.h"
 
 bool member_row_install();
+void member_rows_changed();
 bool member_row_colors_on();
 
 static int g_fail = 0, g_checks = 0;
@@ -32,13 +33,25 @@ void vp_log(const char* f, ...) { char b[400]; va_list a; va_start(a, f); vsnpri
 uint8_t* cinder_exe_base() { return g_fn[0]; }
 uint8_t* cinder_symbol_opt(const char* n) {
     std::string s = n;
-    return s == "member_row_a" ? g_fn[0] : s == "member_row_b" ? g_fn[1] : s == "member_row_c" ? g_fn[2] : nullptr;
+    return s == "member_row_a" ? g_fn[0] : s == "member_row_b" ? g_fn[1] : s == "member_row_c" ? g_fn[2] : s.starts_with("member_list_") ? g_fn[0] : nullptr;
 }
-bool cinder_hook(const char*, void*, void**) { return false; }
+static std::string g_key;
+static void* __fastcall rows(void* out, const char* key, size_t n, u64 count, void* heights) {
+    CHECK(out == g_fn && count == 7 && heights == &g_key);
+    g_key.assign(key, n);
+    return out;
+}
+static decltype(&rows) g_rows_hook;
+bool cinder_hook(const char* name, void* hook, void** orig) {
+    if (!strcmp(name, "member_list_rows")) { g_rows_hook = (decltype(&rows))hook; *orig = (void*)&rows; }
+    return true;
+}
+static std::string key_of(const char* key) { CHECK(g_rows_hook(g_fn, key, strlen(key), 7, &g_key) == g_fn); return g_key; }
 bool cinder_plugin_enabled(const char*, bool) { return false; }
 uint32_t cinder_deco_gen() { return g_gen; }
 void cinder_deco_missed(uint32_t) {}
 void modal_note_member_list(uint64_t) {}
+void modal_refresh_views_in(uint32_t) {}
 void* modal_app() { return nullptr; }
 uint32_t themes_token(void*, const char*, uint32_t) { return 0x323339ff; }
 bool cinder_js_guild_owner(unsigned long long, unsigned long long&) { return false; }
@@ -98,6 +111,14 @@ int main(int argc, char**) {
     const uint8_t copy[] = {0x8b, 0x82, 0x90, 0x02, 0x00, 0x00, 0x89, 0x85, 0x80, 0x01, 0x00, 0x00, 0x0f, 0x10, 0x82, 0x80, 0x02, 0x00, 0x00};
     memcpy(g_fn[1] + 0xe3, copy, sizeof copy);   // as on 2.0.102170
     CHECK(member_row_install() && member_row_colors_on());
+
+    // The list keeps its rows while its key is the same: another one only after a change.
+    CHECK(key_of("member-list-rows") == "member-list-rows");
+    member_rows_changed();
+    const std::string key = key_of("member-list-rows");
+    CHECK(key.starts_with("member-list-rows") && key != "member-list-rows" && key_of("member-list-rows") == key);
+    member_rows_changed();
+    CHECK(key_of("another-list") == "another-list" && key_of("member-list-rows") != key);
 
     g_user++, g_rgb = -1;
     CHECK(same(draw(pink), pink) && g_asked == 1 && g_colored);

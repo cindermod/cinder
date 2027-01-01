@@ -23,11 +23,8 @@ def _packaging(folder, exe):
     _touch(os.path.join(folder, "discord-packaging.json"), json.dumps({"runtime_executable": exe}).encode())
 
 
-def test_channel_of_install_folders():
-    for name, ch in (("Discord", "stable"), ("DiscordPTB", "ptb"), ("DiscordCanary", "canary"),
-                     ("discordptb", "ptb"), ("phoenix", "stable")):
-        assert buildinfo.channel_of(os.path.join("C:\\", "x", name)) == ch
-    assert buildinfo.channel_source("ptb").endswith("DiscordPTB")
+def test_channel_source():
+    assert [os.path.basename(buildinfo.channel_source(ch)) for ch in ("stable", "ptb", "canary")] == ["Discord", "DiscordPTB", "DiscordCanary"]
 
 
 def test_exe_from_the_folder_name():

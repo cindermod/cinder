@@ -9,9 +9,11 @@
  * in a table of theme tokens (Cinder's themes), so the same is done to every grey token of the dark
  * theme (backgrounds, borders, text; see-through ones left out, and in the dark themes white and
  * black too), relative to its chat background (background-base-lower), as Vencord does relative to
- * --neutral-69. The dark colours go to the dark, midnight and darker themes; the light theme gets the
- * same done to its own colours (Phoenix's built-in light table, read at runtime), relative to its
- * chat background, as Vencord's --neutral-2. Theme files win over these. Settings: a hex field and
+ * --neutral-69. The dark colours go to the dark and midnight themes (midnight's own backgrounds are
+ * black, which stays). The darker theme's own colours are measured from the dark theme's background
+ * too, as Vencord's one --neutral-69: its surfaces come out darker than your colour. The light theme
+ * gets the same done to its own colours, relative to its chat background, as Vencord's --neutral-2.
+ * (Both are Phoenix's built-in tables, read at runtime.) Theme files win over these. Settings: a hex field and
  * Vencord's presets instead of Discord's colour picker, and Vencord's contrast warning for the theme
  * on screen, without its "Switch to Light/Dark mode" button (Cinder can't switch Phoenix's theme).
  */
@@ -78,13 +80,14 @@ export const validHex = (s: string) => /^[0-9a-f]{6}$/i.test(s);
 
 // Vencord's generateNewColorVars over Phoenix's tokens: {token: 0xRRGGBBAA} for every grey one of a
 // theme's defaults. Dark themes keep white and black (text stays readable); the light theme's
-// backgrounds are white, so there they are tinted too.
-export function tint(color: string, names: string[], dark: number[], light = false) {
+// backgrounds are white, so there they are tinted too. `from`: the theme whose chat background is the
+// colour itself, if it's another one.
+export function tint(color: string, names: string[], dark: number[], light = false, from = dark) {
     const theme = hexToHSL(validHex(color) ? color : DEFAULT);
     const parts = (rgba: number) => [rgba >>> 24 & 255, rgba >>> 16 & 255, rgba >>> 8 & 255, rgba & 255];
     const lightnessOf = (rgba: number) => { const [r, g, b] = parts(rgba); return rgbToHSL(r / 255, g / 255, b / 255).lightness; };
     const baseIdx = names.indexOf(BASE_TOKEN);
-    const base = baseIdx >= 0 ? lightnessOf(dark[baseIdx]) : 20;
+    const base = baseIdx >= 0 ? lightnessOf(from[baseIdx]) : 20;
     const out: Record<string, number> = {};
     names.forEach((name, i) => {
         const [r, g, b, a] = parts(dark[i] ?? 0);
@@ -109,8 +112,12 @@ function apply(color: string, tries = 0) {
         else logger.warn("Cinder's themes are off on this Discord build: no client theme");
         return;
     }
-    const { names, dark, light } = JSON.parse(raw);
-    const colours = { dark: tint(color, names, dark), light: light ? tint(color, names, light, true) : {} };
+    const { names, dark, light, darker } = JSON.parse(raw);
+    const colours = {
+        dark: tint(color, names, dark),
+        light: light ? tint(color, names, light, true) : {},
+        ...(darker && { darker: tint(color, names, darker, false, dark) }),
+    };
     const n = N.themePluginColors("ClientTheme", JSON.stringify(colours));
     logger.info(`#${color}: ${n} theme colours${light ? "" : " (dark themes only: light not read yet)"}`);
     // Phoenix's light table is read once it has made its themes: catch up then.
@@ -131,7 +138,7 @@ export function contrastWarning(color: string, theme: string) {
 function clear() {
     running = false;
     clearTimeout(retry);
-    N.themePluginColors?.("ClientTheme", "{}");   // clears both
+    N.themePluginColors?.("ClientTheme", "{}");   // clears all
 }
 
 function pick(hex: string) {

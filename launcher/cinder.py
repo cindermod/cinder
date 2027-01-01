@@ -2278,8 +2278,13 @@ def refresh_map(a, name, now=None):
         if isinstance(last, (int, float)) and 0 <= now - last < mapapply.REFRESH_EVERY:
             return
         update_state(lambda st: st.__setitem__("map_checked", int(now)))
+        try:
+            expect = buildinfo.win_discord(a.source, name)
+        except buildinfo.UnknownChannel as e:     # (a build from a map knows it anyway)
+            expect = None
+            log.info("looking for a newer patch map: %s", e)
         gained, why = mapapply.refresh_build(
-            dst, os.path.join(a.out, "maps"), expect=buildinfo.win_discord(a.source, name),
+            dst, os.path.join(a.out, "maps"), expect=expect,
             lock=lambda: single_instance(os.path.join(CINDER_HOME, "launcher.lock"), timeout=30))
         if why:
             log.info("%s keeps its patch map: %s", name, why)

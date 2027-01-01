@@ -563,10 +563,12 @@ function Plan-Row([int]$K, [string[]]$Parts = @()) {
 # launcher's patcher (patcher/progress_text.py, ScanReport) writes one tab-separated record per
 # line to progress-detail.txt: scan, look, found, missing, done ("-" for an empty field).
 $script:ScanRows = 8
+# Said while Cinder looks through a Discord that no patch map fits. The same words are in CinderInstaller.exe (installer/wait.h kScanNote).
+$ScanNote = "Cinder doesn't know this Discord version yet, so it has to look through it first. That takes a few minutes and needs a few GB of free memory."
 
 function Scan-Begin([string]$Path) {
     $script:Scan = @{ file = $Path; offset = [long]0; total = 0; groups = ''; reused = $false; look = ''; done = $false
-        found = 0; opt = ''; req = ''; list = (New-Object System.Collections.ArrayList); shown = $false; status = $false; last = '' }
+        found = 0; opt = ''; req = ''; list = (New-Object System.Collections.ArrayList); note = @(); shown = $false; status = $false; last = '' }
     if (-not $DryRun) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
 }
 
@@ -622,6 +624,8 @@ function Scan-Record([string[]]$F) {
         'scan' {
             $sc.total = [int](Scan-Field $F 1); $sc.groups = Scan-Field $F 2; $sc.reused = ((Scan-Field $F 3) -eq '1')
             $sc.list.Clear(); $sc.shown = $true
+            $sc.note = @(if (-not $sc.reused) { Wrap-Text $ScanNote ((Get-Width) - 5) })
+            if (-not $script:Fancy) { foreach ($line in $sc.note) { W "    $line" } }
             if ($live) { W ('    ' + (Scan-Headline)) }
         }
         'look' { $sc.look = 'Locating {0} ({1} of {2})' -f (Scan-Field $F 4), (Scan-Field $F 1), (Scan-Field $F 2) }
@@ -652,7 +656,8 @@ function Scan-Push([string]$Glyph, [string]$GlyphFg, [string]$Text, [string]$Tex
 function Scan-Draw {
     $sc = $script:Scan
     if (-not $script:Fancy -or $script:PlanTop -lt 0 -or -not $sc.shown) { return }
-    if ($script:PlanExtra -ne $script:ScanRows + 1) { Plan-Rows ($script:ScanRows + 1) }
+    $rows = $sc.note.Count + 1 + $script:ScanRows
+    if ($script:PlanExtra -ne $rows) { Plan-Rows $rows }
     if ($script:Pace -gt 100) { $script:ListWaits = $true; return }   # (Tick draws it, in one go with the spinner)
     In-Frame { Scan-List }
 }
@@ -662,10 +667,12 @@ function Scan-List {
     $sc = $script:Scan
     $script:ListWaits = $false
     if ($sc) {
-        Plan-Row 1 @('    ', '', (Scan-Headline), 'White')
+        $top = $sc.note.Count + 1
+        for ($i = 0; $i -lt $sc.note.Count; $i++) { Plan-Row ($i + 1) @('    ', '', $sc.note[$i], '') }
+        Plan-Row $top @('    ', '', (Scan-Headline), 'White')
         for ($i = 0; $i -lt $script:ScanRows; $i++) {
-            if ($i -lt $sc.list.Count) { $e = $sc.list[$i]; Plan-Row ($i + 2) @('      ', '', ($e[0] + ' '), $e[1], $e[2], $e[3]) }
-            else { Plan-Row ($i + 2) }
+            if ($i -lt $sc.list.Count) { $e = $sc.list[$i]; Plan-Row ($top + 1 + $i) @('      ', '', ($e[0] + ' '), $e[1], $e[2], $e[3]) }
+            else { Plan-Row ($top + 1 + $i) }
         }
         if ($sc.look -and $sc.status) { Status-Line $sc.look }   # a real build: progress.txt's line (with %) owns it
     }
@@ -1806,6 +1813,7 @@ function Pwsh-Starts([string]$Exe, [int]$Wait = 30000) {
     return $false
 }
 
+# Runs a program that unpacks something (a decoder, tar).
 # Keep the original process handle as in Pwsh-Starts. A quick decoder can exit before
 # Windows PowerShell looks up the process again, leaving the installer with no exit code.
 function Invoke-Decoder([string]$Exe, [string[]]$Parts, [string]$Text, [string]$Out, [string]$Source = '') {
@@ -1970,7 +1978,8 @@ function Install-Phoenix([string]$Package) {
     New-Item -ItemType Directory -Force -Path $un | Out-Null
     $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (-not (Test-Path -LiteralPath $tarExe)) { $tarExe = 'tar' }
-    Wait-Process-Ticking (Start-Process $tarExe -ArgumentList '-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files' -NoNewWindow -PassThru) 'unpacking (tar)'
+    # (not Start-Process: a small package is unpacked before Windows PowerShell has looked up the process again)
+    Invoke-Decoder $tarExe @('-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files') 'unpacking (tar)' ''
     if (-not (Test-Path -LiteralPath (Join-Path $un (App-Exe $un)))) { throw "The Discord download is missing $(App-Exe $un). Run the installer again." }
     $target = if ($script:OwnDir) { $script:OwnDir } elseif ($script:PhxOwned) { $script:PhxOwned } else { $script:OwnedDefault }
     if (-not $DryRun) { (Get-Place $target).Dispose() }   # (what is deleted below has to be in this very folder)
@@ -2139,12 +2148,13 @@ function Do-Install {
     $regular = @(Discord-Shortcuts).Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Update.exe')) -or
         (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
     if ($fresh) {
-        Gate-Note $mode $takes $regular $gateWorks
+        Gate-Note $mode $takes $regular $gateWorks (-not $named -and -not $Yes)
+        $older = Older-Copy
+        if ($older) { Say-Para $older }
         $script:SignIn = SignIn-Note ([bool]$script:InstalledVersion) (Copy-Used) (@('Update.exe', $script:AppExe | Where-Object { Test-Path -LiteralPath (Join-Path $script:DiscordDir $_) }).Count -gt 0)
         if ($script:SignIn) { Say-Para $script:SignIn }
         # not asked where the answer changes nothing on this version of Discord
         if ($gateWorks -ne $false -and -not $named -and -not $Yes) {
-            if ($null -eq $gateWorks) { Say-Para "Cinder can't tell yet if it can change that on this version of Discord. It says so when it's done." }
             $c = Menu 'If Discord shows "No Access", should Cinder let you in?' $(if ($gate -eq 'Leave') { 2 } else { 1 }) @(
                 'Yes', 'No, leave that page as it is')
             $gate = @('Open', 'Leave')[$c - 1]
@@ -2274,13 +2284,23 @@ function Copy-Used {
     $name = @{ stable = 'DiscordPhoenix'; ptb = 'DiscordPhoenixPTB'; canary = 'DiscordPhoenixCanary' }[$script:Side]
     return (Is-There (Join-Path $script:LocalAppData $name)) -or (Is-There (Join-Path $script:RoamingAppData $name))
 }
-function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
+# Discord's own app is newer than the copy of Cinder's that is used: that copy stays (Do-Install), but nobody would know why Cinder
+# is on an older Discord. Empty when there is nothing to say.
+function Older-Copy {
+    if ($Phoenix -or -not $script:PhxOwned -or $script:WantPhoenix) { return '' }
+    $own = Current-Build $script:DiscordDir
+    if (-not $own -or [version]$own -le [version]$script:PhxVersion) { return '' }
+    return "Discord has a newer version, $own. Cinder keeps using its own copy, $($script:PhxVersion). To use Discord's, run this installer with -Phoenix `"$($script:DiscordDir)`"."
+}
+
+function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks, [bool]$Asks) {
     Section 'Good to know'
     # "can't change that" only where it is true: on a build where the launcher's app-access patch
     # works (compat gate: true) the note says nothing about it: Do-Install asks.
     $t = "Cinder needs Discord's new desktop app. Only some accounts have access. " +
         "If yours isn't one of them yet, Discord shows `"No Access`" after you log in." +
-        $(if ($GateWorks -eq $false) { " On this version of Discord, Cinder can't change that." } else { '' })
+        $(if ($GateWorks -eq $false) { " On this version of Discord, Cinder can't change that." }
+            elseif ($null -eq $GateWorks -and $Asks) { " Cinder can't tell yet if it can change `"No Access`" on this version of Discord. It says so when it's done." } else { '' })
     # The regular Discord, only when there is one. Replace points its shortcuts (when there are
     # any) and discord:// links at Cinder until Cinder is uninstalled.
     if ($Regular) {
@@ -2321,13 +2341,14 @@ function Save-NotesOff {
 }
 
 # TEXT as lines of at most 92 characters, indented by two spaces.
-function Say-Para([string]$Text) {
+function Say-Para([string]$Text) { foreach ($line in (Wrap-Text $Text 90)) { Say "  $line" } }
+function Wrap-Text([string]$Text, [int]$Width) {
     $line = ''
     foreach ($w in ($Text -split ' ')) {
-        if ($line -and ($line.Length + 1 + $w.Length) -gt 90) { Say "  $line"; $line = $w }
+        if ($line -and ($line.Length + 1 + $w.Length) -gt $Width) { $line; $line = $w }
         elseif ($line) { $line += ' ' + $w } else { $line = $w }
     }
-    if ($line) { Say "  $line" }
+    if ($line) { $line }
 }
 
 # What a dry run downloads (these files of Cinder's, and Discord's app when this run needs it), said

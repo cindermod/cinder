@@ -212,7 +212,9 @@ Merge the site changes into main, then start the Website workflow by hand
 It runs the site tests, checks the JavaScript and builds from the latest main.
 It compares the result with the separate site-dist branch, publishes only
 changed files and removes obsolete files in the same commit. Starting it again
-retries a failed deployment. Do not merge site-dist into main.
+retries a failed deployment. Building and publishing are two jobs, and only the
+second may write. It stops when main has changed since the build: start the
+workflow again then. Do not merge site-dist into main.
 
 The server checks for a new build ten minutes after the last check finishes.
 The workflow waits up to 15 minutes for the public content digest at
