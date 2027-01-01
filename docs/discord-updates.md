@@ -403,8 +403,8 @@ newer Canary builds up to 2.0.102335. This list is about Linux only.
     2.0.102237 the function that ends this menu ends other menus too. The server menu reaches it through a jump, which is
     `menu_guild_finish`. Nothing that the builder calls gets there, so a list that arrives while it runs is the server menu's.
   - The emoji picker's menu is a list of those same items, with the icon at +0x4de and a second one at +0x4e2. Cinder adds
-    to it with `menu_emoji_open` and `menu_emoji_click`, as on Windows. 2.0.102204's picker shows such a list too, but only
-    maps since 2.0.102221 have the two: before, Cinder adds to an older kind of this menu that the picker doesn't show.
+    to it with `menu_emoji_open` and `menu_emoji_click`, as on Windows. 2.0.102204's picker shows such a list too, with the
+    records of 0x4b0 bytes. A map of it that lacks the two was made by an older Cinder: plugins' entries don't show there.
   - An item of that older kind of emoji menu is 0x130 bytes (0xe8 before) and the place for its element is at +0xd8
     (+0x38 before).
   - The arguments of the builders of all other menus and what a click hands on are as on 2.0.102220, and so are the
