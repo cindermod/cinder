@@ -24,10 +24,11 @@ def is_trial(t):
 
 def decide(kind, count, *, safe=False, trial=False):
     """(what to do, the new count) after a start that ended as kind: "good" (it lasted), "exit" (ended by
-    itself without crashing), "killed" (from outside: a logout, a kill, no memory left) or "crash".
+    itself without crashing), "handed" (only gave its link to the Discord that is open), "killed" (from
+    outside: a logout, a kill, no memory left) or "crash".
     count: the crashes in a row before it. safe: plugins and themes were off. trial: it is one of the
     first starts of a release (or patch map) that Cinder installed by itself and can take back."""
-    if kind == "killed":
+    if kind in ("killed", "handed"):
         return KEEP, count
     if kind != "crash":
         # Plugins off proves only that Cinder itself starts: with them on again, one crash is enough.
