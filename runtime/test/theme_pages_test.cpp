@@ -459,6 +459,7 @@ int main(int argc, char** argv) {
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");
     // One that no theme needs any more is given back, one that is still needed isn't.
+    for (int i = 0; i < 400 && g_freed < 1; i++) Sleep(5);       // (as below: the thread that read it may still have it)
     CHECK(g_freed == 1);                    // ("one", when the theme went off)
     for (int i = 0; i < 20; i++) {
         q[CHANNEL].picture = picture("more" + std::to_string(i), 0);
