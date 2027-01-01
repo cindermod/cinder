@@ -51,6 +51,15 @@ static void check_numbers() {
     expect("2", {}, {}, 1);
     expect("1", 1, 1, 1);
     expect("0", {}, 1, 0);
+    auto hint = [&](const std::string& want, std::optional<double> lower, std::optional<double> upper) {
+        ++checks;
+        if (const std::string got = option_number_hint(lower, upper); got != want) { ++fails; printf("FAIL hint: %s, not %s\n", got.c_str(), want.c_str()); }
+    };
+    hint("Enter a number", {}, {});
+    hint("Enter a number of 0 or more", 0, {});
+    hint("Enter a number of 2.5 or less", {}, 2.5);
+    hint("Enter a number between 0.1 and 100", .1, 100);
+    hint("Enter a number between -20 and 1000000", -20, 1000000);
     printf("%d number checks\n", checks);
 }
 

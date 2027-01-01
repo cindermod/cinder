@@ -268,8 +268,10 @@ int main(int argc, char** argv) {
         const auto size = cinder_plugins().size();
         for (int i = 0; i < 32; ++i) {
             std::weak_ptr<const PluginDef> old = cinder_plugins().pin(at);
+            const uint64_t before = cinder_plugins_generation();
             def.gone = i % 2 == 0;
             cinder_plugin_put(def);
+            CHECK(cinder_plugins_generation() != before);   // (the open settings window draws the list again)
             CHECK(old.expired() && cinder_plugins().size() == size && cinder_plugins().pin(at)->gone == def.gone);
         }
     }

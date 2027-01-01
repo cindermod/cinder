@@ -1296,11 +1296,16 @@ int main() {
         check("question: a yes needs a moment, a no doesn't", q.answer(shown[0].id, true, 2499, s) == Click::Soon && q.answer(shown[0].id, false, 1001, s) == Click::Ok && q.answer(shown[0].id, true, 2500, s) == Click::Ok);
         check("question: the answer is about these files", s.key == "foo.js" && s.hash == "11" && q.answer(77, true, 9999, s) == Click::None);
         check("question: the notice, once", q.news() == "2 items in your plugins folder need review. Decide under Plugins in Cinder's settings. The new code stays off until you allow it." && q.news().empty());
+        check("question: the notice stays while one of its questions is open", !q.settled());
         q.set(json::array({bar}), protects);
+        check("question: ... and the other one has its answer", !q.settled());
         q.drawn(9000);
         check("question: the next one moved up under the click: no yes to it yet", q.answer(shown[1].id, true, 9100, s) == Click::Soon && q.answer(shown[0].id, true, 99999, s) == Click::None);
+        q.set(json::array(), protects);
+        check("question: no question left, no notice", q.settled());
         bar["sha256"] = "23";
         q.set(json::array({bar}), protects);
+        check("question: nor for another question, which has its own", q.settled());
         check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar has changed. Decide under Plugins in Cinder's settings. The new code stays off until you allow it.");
         json pair = bar;
         pair["name"] = "One, Two", pair["multiple"] = true;
@@ -1316,6 +1321,8 @@ int main() {
         check("question: a crash disables the whole file", shown_question(pair, protects).title.rfind("bar (One, Two) is switched off", 0) == 0);
         q.set(json::array({soon}), protects);
         check("question: a crash is said and not asked", q.drawn(1).empty() && q.news().rfind("Crash is switched off: Discord crashed soon after it started", 0) == 0 && q.news().empty());
+        q.set(json::array(), protects);
+        check("question: a problem that was said stays until it is closed", !q.settled());
     }
 
     printf("%d/%d passed\n", all - bad, all);

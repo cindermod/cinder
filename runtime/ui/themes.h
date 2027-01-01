@@ -14,6 +14,8 @@ struct ThemeInfo {
     std::string name, author, description;
     bool enabled = false;
     int colours = 0;           // overrides this theme sets
+    int icons = 0;             // pictures in it that can be used (ui/theme_assets.h)
+    bool tray = false;         // one of them is for the tray
     std::vector<std::string> notes;   // what could not be used (unknown variables, rules, ...)
     uint64_t revision = 0;    // shared by a folder load, unchanged when a switch is clicked
 };
@@ -32,6 +34,8 @@ void themes_on_pages(void (*fn)(const theme_pages::Pages&));
 // The active theme's colour for a token ("text-muted", ...) as 0xRRGGBBAA, or fallback. UI thread,
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);
+// One of Nitro's colour themes is on: Discord paints its gradient in place of the large backgrounds. UI thread, as above.
+bool themes_under_gradient(void* app);
 
 // The colours of the theme on screen for plugins: `var(--text-muted)` in an element's style, an icon's color.
 // themes_look: UI thread, before a frame or in one. Reads the theme's colours when Discord made a theme or Cinder wrote to
@@ -59,6 +63,11 @@ void themes_first_frame(void* app);
 std::vector<ThemeInfo> themes_list();
 void themes_set_enabled(const std::string& file, bool on);
 std::wstring themes_dir();
+
+// The pictures and sounds of the themes that are on, for each name the one turned on last. fn is called with them now and after
+// every change, on any thread and with no lock of this file held. One listener.
+namespace theme_assets { struct Media; }
+void themes_on_media(void (*fn)(const theme_assets::Media&));
 
 // Plugin colours (ClientTheme): token names and the default colours as JSON {names, dark, light?,
 // current?} ("" before themes are ready; light once Phoenix has made its themes; current is the base

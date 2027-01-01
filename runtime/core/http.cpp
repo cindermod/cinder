@@ -24,6 +24,8 @@
 #include <vector>
 #include "core/guarded.h"
 #include "core/js.h"
+#include "core/http_guard.h"
+#include "core/http_refuse.h"
 #include "core/http_url.h"
 #include "core/platform.h"
 #include "core/request_opts.h"
@@ -51,6 +53,7 @@ using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 Poll g_poll = nullptr;
 Drop g_drop = nullptr;
 Encode g_encode = nullptr;
+bool g_can_fail = false;   // encode_body()'s error is where core/http_refuse.h says
 uint32_t g_state_off = 0;   // generator state byte of the request future (0 = not yet polled)
 
 // `path` is Phoenix's path; `url` adds its query (?k=v&...) for the plugins (see read_query).
@@ -478,13 +481,23 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     std::string text;
     if (!copy_bytes(body, &text)) return r;
     std::string res = js ? cinder_js_http(key, req->url, 0, text, {}, req->request_id) : std::string();
+    // Refused: no request at all, where encode_body() can be made to fail. Else "{}" goes, which Discord turns down.
+    if (res == "{}" && g_can_fail && http_guard_user_sent(key)) {
+        if (BytesDrop drop = bytes_drop(body)) {
+            drop((void*)body[3], (const uint8_t*)body[1], (size_t)body[2]);
+            http_refuse::make_error(out);
+            static std::atomic<int> refused{0};
+            if (refused++ < 5) vp_log("http: %s refused, no request was made", cinder_log_route(req->route).c_str());
+            return r;
+        }
+    }
     // Last word: no history text Cinder wrote into a message may reach Discord (logger.cpp).
     if (message) {
         std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);
         if (!clean.empty()) res = std::move(clean);
     }
     // (not replaced: the request goes as Phoenix built it. Rare (set_bytes logs why); an error in
-    // the log, never silent. Failing the request instead needs the layout of encode's error.)
+    // the log, never silent.)
     if (!res.empty() && !set_bytes(body, res)) {
         static std::atomic<int> failed{0};
         if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", cinder_log_route(req->route).c_str());
@@ -594,6 +607,13 @@ void http_install() {
     }
 #ifdef __linux__
     vp_log("http: a changed body is %s", owned_body::learn(g_static_vtable) ? "freed when Discord is done with it" : "never freed (the static Bytes' code is new)");
+#endif
+#ifndef __linux__
+    // (read before the hook below changes its first bytes)
+    if (const uint8_t* encode = cinder_symbol("rest_encode_body")) {
+        g_can_fail = http_refuse::has_text_error(encode, http_refuse::kCodeSize);
+        vp_log("http: a refused message %s", g_can_fail ? "makes no request" : "goes out as an empty one (encode's error is new)");
+    }
 #endif
     cinder_hook("rest_future_poll", (void*)&hook_poll, (void**)&g_poll);
     cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop);
