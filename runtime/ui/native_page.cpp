@@ -2436,7 +2436,7 @@ void build_core_settings(DivBuf& root) {
                     "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
                     action(K_PRIVACY_NOTES)});
     rows.push_back({"cinder-play-gifs", cinder_setting_bool("Cinder", kPlayGifs, kPlayGifsDefault), "Play GIFs in themes",
-                    "A theme's GIF behind a page moves while you use Discord, which takes some of your processor. It stands still when this is off, when Discord is in the background, or when your system asks for less movement.",
+                    "A theme's GIF behind a page moves while you use Discord. That takes noticeably more of your processor, and a lot on a computer without a graphics card. It stands still when this is off, when Discord is in the background, or when your system asks for less movement.",
                     action(K_PLAY_GIFS)});
     rows.push_back({"cinder-dev-mode", cinder_dev_mode(), "Development mode",
                     "For people who make plugins. Turning this on sets up your editor. New Plugin creates a starter plugin. Errors show the lines around them. When you turn this off, live reload stops. Loaded C++ stays active until Discord closes. Only the C++ part stays off at the next start.",

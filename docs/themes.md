@@ -90,6 +90,7 @@ A theme in a folder or a `.ctheme` can put a picture over the page's background:
 - A GIF stands still until you turn on "Play GIFs in themes" in Cinder's settings. Then it moves while its page is on the screen and
   Discord is the window you work in, with at most twelve pictures a second; a large one can be slower. When your system asks for less
   movement, it stays still.
+- Playing takes noticeably more of the processor, and a lot on a computer without a graphics card.
 - On the login page a GIF stands still.
 - A moving GIF can have 1280 x 720 pixels, 600 frames, and 256 MB for all frames together when they are unpacked: about 72 frames at
   1280 x 720 and 291 at 640 x 360. Of a larger one the first frame is shown, and the theme's card says why.
