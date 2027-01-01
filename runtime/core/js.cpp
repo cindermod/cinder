@@ -143,6 +143,7 @@ void native_page_plugin_gone(const std::string& name);   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
 std::string native_page_credit_ids();   // ui/native_page.cpp
+void native_page_set_credits_listener(void (*fn)());   // ui/native_page.cpp
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled);   // ui/native_page.cpp
 
@@ -2070,6 +2071,8 @@ void register_plugins() {
     });
     // Prepare all the cards on the JS queue, before a click can open a modal.
     post([] { call_cinder("prepareCredits", {native_page_credit_ids()}); });
+    // Somebody sees the credits: only now is Discord asked for those who aren't known yet.
+    native_page_set_credits_listener([] { post([] { call_cinder("creditsShown", {}); }); });
     // A plugin option changed on the settings page: its onChange and hidden() run in JS.
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });

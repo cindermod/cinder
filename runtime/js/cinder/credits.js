@@ -8,6 +8,7 @@ import { addSlotProvider, removeSlotProvider } from "cinder/ui";
 
 const C = globalThis.__cinder;
 let people = "", generation = -1;
+let shownTo = -1;   // the sign-in that saw the credits: nobody is looked up for a page that wasn't opened
 let answers = new Map();
 const seen = new Map();
 const picturesById = new Map();
@@ -63,7 +64,7 @@ function creditUser(id) {
     // One basic user lookup per missing card, never /profile. A timeout or service
     // outage gets one more chance after the shared backoff. Never repeat a refusal.
     const previous = answers.get(id);
-    if (!previous || previous.retryAt <= globalThis.__native.now()) {
+    if (shownTo === C.accountGeneration() && (!previous || previous.retryAt <= globalThis.__native.now())) {
         const pending = answers;
         const entry = { user: null, retryAt: Infinity };
         pending.set(id, entry);
@@ -85,7 +86,7 @@ function creditUser(id) {
             if (!previous && temporary) entry.retryAt = globalThis.__native.now() + 60_000;
         });
     }
-    const user = answers.get(id).user;
+    const user = answers.get(id)?.user;
     if (!user || !local) return user ?? local;
     return { ...user, ...local };
 }
@@ -116,6 +117,14 @@ const cards = C.unowned(() => {
 let unsubscribe;
 const refresh = C.unowned(() => C.uiSchedule(true, "CREDIT_READY"));
 
+// The page with the credits is drawn (ui/native_page.cpp, at most once a second).
+C.creditsShown = () => {
+    if (shownTo === C.accountGeneration()) return;
+    shownTo = C.accountGeneration();
+    refresh();
+};
+
+// At the start: the cards of those who are known already. Discord is only asked for the others after creditsShown.
 C.prepareCredits = ids => {
     if (people === ids) return;
     if (people) {
