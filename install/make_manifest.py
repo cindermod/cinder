@@ -12,7 +12,8 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
   OUT/<version>/manifest.json            the same manifest, kept for the page's older versions
   OUT/SHA256SUMS                         sha256 of every file in OUT, for people checking by hand
   OUT/cinder-setup_<version>_all.deb     the no-terminal installer for Debian/Ubuntu (linux-pkg/make_deb.py):
-                                         a "Cinder" menu entry that runs install.sh --window
+                                         a "Cinder" menu entry that runs install.sh --window. It is in the manifest
+                                         (role "setup") for the people who check it: no installer or update reads it
   OUT/<version>/<asset>                  the release's files
 
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
@@ -379,6 +380,13 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         write_script(os.path.join(HERE, name), dst)
         files.append({"name": name, "os": "any", "arch": "any", "role": "script", "size": os.path.getsize(dst),
                       "sha256": sha256_file(dst), "url": name})
+    bundles = [f["arch"] for f in files if f["role"] == "bundle"]
+    if bundles:     # one package, at the top of out: its name has the version. It is listed with x86_64 when there is one
+        sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
+        import make_deb
+        deb = make_deb.build(version, out)
+        files.append({"name": os.path.basename(deb), "os": "linux", "arch": max(bundles), "role": "setup", "size": os.path.getsize(deb),
+                      "sha256": sha256_file(deb), "url": os.path.basename(deb)})
     have = {f"{f['os']}-{f['arch']}" for f in files if f["os"] != "any"}
     manifest = {
         "schema": 1,
@@ -404,10 +412,6 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         f.write("\n")
     with open(os.path.join(out, "manifest.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(manifest_text(manifest))
-    if "linux-x86_64" in have or "linux-aarch64" in have:
-        sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
-        import make_deb
-        make_deb.build(version, out)
     if flat:
         dl_page.write_sums(out)
     else:
