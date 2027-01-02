@@ -34,7 +34,7 @@ export async function client() {
         now: () => now, pluginEnabled: () => enabled,
         log: (level, msg) => logs.push(`${level} ${msg}`),
         dataLoad: () => data, dataSave: v => { data = v; },
-        nativeHelpers: plugin => plugin === "VolumeBooster" ? '["sets"]' : "[]", nativeCall: () => JSON.stringify(sets),
+        nativeHelpers: plugin => plugin === "VolumeBooster" ? '["sets"]' : "[]", nativeCall: () => { const s = JSON.stringify(sets); sets = []; return s; },
     });
     const [{ default: Plugin }, S] = await bundle(["plugins/volumeBooster/index.ts", "plugins/volumeBooster/sync.ts"]);
     C.sync();
@@ -43,7 +43,8 @@ export async function client() {
     await flush();
     const c = {
         C, Plugin, S, logs, flush,
-        // What was set with the menu's sliders: [id, stream, volume, ms ago], newest first (native.cpp).
+        // What was set with the menu's sliders: [id, stream, volume, ms ago], newest first (native.cpp; each is
+        // answered once).
         sets(...d) { sets = d; },
         menu: id => C.navMenu("user-context", id, ""),
         // Turned on or off (in settings), then let it settle.

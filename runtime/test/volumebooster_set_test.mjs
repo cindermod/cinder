@@ -88,13 +88,37 @@ const looked = async c => { for (let i = 0; i < 8; i++) await c.flush(); };   //
     check("(kept for the first)", kept(c), first);
     clock += 1000; c.sets([U1, false, 380, 10]); clock += 10;   // set just before the switch, not looked at any more
     login(c, OTHER, people(200, T1, 100, T1));
-    clock += 1000; c.sets([U1, false, 380, 1020]);
+    clock += 1000;
     c.menu(U2); await looked(c);
     c.patch(1, people(200, T1, 50, clock)); await c.flush();
     check("the other account: nothing of the first's", kept(c, OTHER), {});
     check("nor put back there", c.answer("PATCH", 1, people(200, T1, 50, clock)), people(200, T1, 50, clock));
     check("also when the same person is at 200 there by a later change", [c.patch(1, people(200, clock, 50, clock)), (await c.flush(), kept(c, OTHER))], [people(200, clock, 50, clock), {}]);
     check("the first's stays as it was", kept(c), first);
+}
+
+// The clock put forward after the switch: what the first account set still isn't the other's.
+for (const jump of [0, 3600_000, -3600_000]) {
+    const c = await started();
+    c.menu(U1); clock += 500; c.sets([U1, false, 360, 100]);
+    login(c, OTHER, people(200, T1, 100, T1));
+    clock += 5000 + jump;
+    c.menu(U2); await looked(c);
+    c.patch(1, people(200, T1, 50, clock)); await c.flush();
+    check(`clock changed by ${jump / 3600_000} h after the switch: nothing for the other account`, kept(c, OTHER), {});
+    c.menu(U1); clock += 1000; c.sets([U1, false, 300, 100]); c.menu(U2); await c.flush();
+    check("what is set there from then on is", kept(c, OTHER)[U]?.volume, 300);
+}
+
+// Set while another login begins (IDENTIFY sent, READY not in yet): it isn't sure whose it is.
+{
+    const c = await started();
+    c.menu(U1); clock += 500;
+    c.C.intercept("send:2", JSON.stringify({ op: 2, d: {} }));
+    c.sets([U1, false, 360, 100]); c.menu(U2); await c.flush();
+    login(c, OTHER, people(200, T1, 100, T1));
+    c.menu(U2); await looked(c);
+    check("set while another login begins: nothing kept, for neither", [kept(c, OTHER), kept(c)], [{}, {}]);
 }
 
 // A user who streams: two sliders in one menu.

@@ -76,11 +76,14 @@ A volume kept for the wrong person, slider or account would make somebody sudden
 - The handler is only read when its code is one of two known ones, byte by byte (2.0.102170 and PTB
   2.0.102154, Canary 2.0.102348). On another build nothing new is kept over a restart; the log says so when
   the way back isn't found.
-- What was set before the login that is there now doesn't count.
+- What was set before the login that is there now doesn't count. The native list is emptied when it is
+  read, so this doesn't depend on the computer's clock.
 - The volume is kept with the time it was set. The entry at 200 that isn't newer than that is the one; a
   newer one was changed on another device and wins.
 - Turning the plugin off forgets every kept volume: one turned down to exactly 200 meanwhile isn't sent by
   Discord, and would come back louder than chosen.
+  One case stays: the plugin was turned off while Discord was closed, or Discord ran without Cinder for a
+  while, and somebody was set to exactly 200 then. The plugin can't see that, so the kept volume comes back.
 - Answers to requests have no account in them, so a volume without its entry's own `modified_at` isn't put
   back from those.
 

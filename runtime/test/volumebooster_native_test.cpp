@@ -25,7 +25,8 @@ NativeHelper::NativeHelper(const char* p, const char* n, NativeHelperFn f, bool 
 
 // Phoenix's curve: above 100% by loudness, stopped at 200.
 static float __fastcall phoenix_curve(float v) { return v <= 100 ? 100 * powf(v / 100, 1 / 2.8f) : fminf((1 + 20 * log10f(v / 100) / 6) * 100, 200); }
-static nlohmann::json now() { return helper()(nlohmann::json::array()); }
+// Looks without emptying the list, as the helper does.
+static nlohmann::json now() { auto keep = g_sets; auto d = helper()(nlohmann::json::array()); g_sets = keep; return d; }
 
 // The menu item's handler around its call, from 17 bytes before it returns: 2.0.102170 and Canary 2.0.102348.
 static uint8_t g_stable[] = {
@@ -95,6 +96,8 @@ int main() {
     check("no person's id, or neither voice nor stream: nothing", now().size() == 3 && now()[0][2] == 250.0);
     for (uint64_t i = 0; i < 50; i++) { person(ann + 1 + i, 0); volume_set(*stable, item.b, (float)position_of(300), 300); }
     check("only the last few", now().size() == kSets);
+    helper()(nlohmann::json::array());
+    check("each is answered once", now().empty());
     g_on = false, g_gen++;
     check("plugin off: Phoenix's curve", curve_hook(600) == 200);
     printf("volumebooster_native: %s\n", g_bad ? "FAILED" : "all pass");

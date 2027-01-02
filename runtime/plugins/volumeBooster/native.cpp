@@ -14,9 +14,6 @@
 // by return address), and lifts the curve's cap of 200 to the same max, so a stored volume above
 // 200% shows at its true position. The new volume goes to the same setter (0x530112e on
 // 2.0.101321), which does not clamp.
-// Not yet handled: after a restart a boosted volume comes back as 200%. The MediaEngineStore
-// localVolumes loader (0x7ff3710) clamps to [0, 200], but lifting that clamp did not change it, so
-// the saved value is capped on another path (save, or another loader) still to be found.
 //
 // Phoenix syncs a volume above 200% as 200 and takes that back at the next start, so the volume that
 // was set is remembered here and index.ts keeps it. The slider's change goes through the curve's way
@@ -25,6 +22,7 @@
 // its code is one of kHandlers, byte by byte; else nothing is remembered.
 #include <windows.h>
 #include <intrin.h>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -112,11 +110,13 @@ void volume_set(const Handler& h, const uint8_t* rdi, float position, float volu
     if (g_sets.size() > kSets) g_sets.pop_back();
 }
 
+// Each is answered once: the next reader can be another account's.
 nlohmann::json sets(const nlohmann::json&) {
     nlohmann::json out = nlohmann::json::array();
     const auto now = Clock::now();
     std::lock_guard<std::mutex> lk(g_mu);
     for (const Set& s : g_sets) out.push_back({std::to_string(s.id), s.stream, s.volume, std::chrono::duration<double, std::milli>(now - s.at).count()});
+    g_sets.clear();
     return out;
 }
 
@@ -148,9 +148,15 @@ const uint8_t* caller_rdi(void* ret) {
 float __fastcall back_hook(float position) {
     void* ret = _ReturnAddress();
     const float volume = g_back(position);
-    if (multiplier() > 1)
-        if (const Handler* h = handler_at((const uint8_t*)ret))
-            if (const uint8_t* rdi = caller_rdi(ret)) volume_set(*h, rdi, position, volume);
+    if (multiplier() > 1) {
+        static std::atomic<bool> told{false};
+        const Handler* h = handler_at((const uint8_t*)ret);
+        const uint8_t* rdi = h ? caller_rdi(ret) : nullptr;
+        if (rdi) volume_set(*h, rdi, position, volume);
+        else if (position > 200 && !told.exchange(true))   // (only the menu's sliders go that far)
+            vp_log("VolumeBooster: the slider's handler isn't known on this build (+0x%llx, %d): a volume over 200%% isn't kept over a restart",
+                   (unsigned long long)((uint8_t*)ret - cinder_exe_base()), !!h);
+    }
     return volume;
 }
 

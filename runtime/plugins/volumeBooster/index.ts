@@ -85,41 +85,43 @@ function answered(method: string) {
     return ok;
 }
 
-// The login the volumes are set under, and since when it is there: what was set before belongs to another.
-let login: { key: string; since: number; } | null = null;
-function newLogin() { login = null; }
+// The login the volumes are set under. What was set before it was seen may be another's, and is thrown
+// away: by order, not by time, as the computer's clock can be changed meanwhile.
+let login: string | null = null;
+function newLogin() {
+    login = null;
+    Native?.sets?.();   // (reading empties the list)
+}
 function loginNow() {
     const account = confirmedAccount();
     if (!account) { login = null; return; }
-    const key = `${accountGeneration()}:${account}`;
-    if (login?.key !== key) login = { key, since: Date.now() };
+    login = `${accountGeneration()}:${account}`;
     return account;
 }
 
 // What was set with the sliders since the last look: over 200 it is kept, for that person's voice or
 // stream; anything else ends what was kept (Phoenix syncs that itself).
-let lookedAt = 0;
+// Says whether anything was set.
 const SAME_MS = 250;   // (Phoenix stamps the entry just after the slider's change)
-function look() {
-    const now = Date.now(), account = loginNow(), from = Math.max(lookedAt, login?.since ?? now);
-    lookedAt = now;
-    if (!account || !records) return;
+function look(): boolean {
+    const sets = Native?.sets?.() ?? [], now = Date.now(), before = login, account = loginNow();
+    if (!account || login !== before || !records) return sets.length > 0;
     const rec = records[account] ??= {}, kept: number[] = [];
     let changed = false;
-    for (const [id, stream, volume, ago] of Native?.sets?.() ?? []) {
-        const at = Math.round(now - ago), key = (stream ? "s:" : "u:") + id;
-        if (at < from) continue;
+    for (const [id, stream, volume, ago] of sets) {
+        const key = (stream ? "s:" : "u:") + id;
         if (volume > MAX_SYNCED) {
-            rec[key] = { volume, modifiedAt: String(at + SAME_MS), upTo: true };
+            rec[key] = { volume, modifiedAt: String(Math.round(now - ago) + SAME_MS), upTo: true };
             kept.push(volume);
         } else if (Object.hasOwn(rec, key)) delete rec[key];
         else continue;
         changed = true;
     }
-    if (!changed) return;
+    if (!changed) return sets.length > 0;
     save();
     watchReady();
     if (kept.length) logger.info(`kept here as set: ${kept.map(v => `${Math.round(v)}%`).join(", ")}`);
+    return true;
 }
 // While a menu with a slider may be open.
 const LOOK_MS = 2000, LOOK_FOR_MS = 60_000;
@@ -130,9 +132,7 @@ function onMenu() {
     timer ??= setTimeout(lookAgain, LOOK_MS);
 }
 function lookAgain() {
-    const before = lookedAt;
-    look();
-    if ((Native?.sets?.()[0]?.[3] ?? Infinity) < Date.now() - before) until = Date.now() + LOOK_FOR_MS;   // (still in use)
+    if (look()) until = Date.now() + LOOK_FOR_MS;   // (still in use)
     timer = Date.now() < until ? setTimeout(lookAgain, LOOK_MS) : null;
 }
 
