@@ -53,10 +53,15 @@ Check 'chosen with -Phoenix'           (Older-Copy) ''
 # a scan says what it takes
 function New-Scan { return @{ total = 0; groups = ''; reused = $false; look = ''; status = $false; shown = $false; note = @(); list = (New-Object System.Collections.ArrayList) } }
 $Verbose = $false; $script:Fancy = $false
+$step = 'Get Cinder ready for your Discord'
+$script:Steps = @(@{ title = 'Install Cinder' }, @{ title = "$step (about 2 minutes)" })   # (the real ones come from Step)
 $script:Scan = New-Scan
 Check 'a scan'                         (Said { Scan-Record @('scan', '212', 'Menus', '0') }) $ScanNote
+Check 'its step names no time'         (@($script:Steps | ForEach-Object { $_.title }) -join '|') "Install Cinder|$step"
+$script:Steps[1].title = "$step (about 2 minutes)"
 $script:Scan = New-Scan
 Check 'found before: nothing to wait for' (Said { Scan-Record @('scan', '212', 'Menus', '1') }) ''
+Check 'and its step still says how long' $script:Steps[1].title "$step (about 2 minutes)"
 $script:Fancy = $true; $script:PlanTop = 0; $script:PlanExtra = 0; $script:ScanRows = 8; $script:Pace = 100
 $script:Scan = New-Scan
 Scan-Record @('scan', '212', 'Menus', '0'); [void]$script:Scan.list.Add(@('+', '', 'one', '')); Scan-Draw

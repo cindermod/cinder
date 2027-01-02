@@ -42,6 +42,8 @@ $runs = [ordered]@{
     'win-detailed'     = @('-Yes', '-Detailed', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     # a required function missing: one plain line that says so
     'win-required'     = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
+    # what a scan found before is used again: no scan, so the step still says how long it takes
+    'win-reused'       = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     # the scan replayed slowly, the screen saved mid-scan: the live list and the "Locating" line
     'win-live'         = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     # the code a real run takes: downloads through the web path (CINDER_TEST_WEB), shortcuts
@@ -120,6 +122,7 @@ Set-Content -LiteralPath (Join-Path $badPwsh 'pwsh.exe') -Value 'not a program'
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
     'win-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }; 'win-cu-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }
     'win-required' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-required.txt') }
+    'win-reused' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-reused.txt') }
     'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
     'win-swap-cut' = @{ CINDER_TEST_LNK = '1' }
     'win-check-canary' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
@@ -405,10 +408,14 @@ Has 'win-uninstall' @('Settings, plugins and themes stay in %LOCALAPPDATA%\Cinde
 # ('-Up': in a window of 100 columns the box is too wide, and the command goes on in the next line)
 Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
     'Cinder will', 'open whenever you open Discord or a Discord link',
-    'Make Discord open with Cinder', 'Get Cinder ready for your Discord (about 2 minutes)', $works, 'verified)',
+    'Make Discord open with Cinder', 'Get Cinder ready for your Discord', $works, 'verified)',
     'Open Discord from the Start Menu or the desktop, as always.', 'install.ps1" -Up', 'To remove: Settings > Apps > Installed apps > Cinder',
     '(Windows 10: Settings > Apps > Apps & features > Cinder)')
 Lacks 'win-replace' @('can get past', "can't change that")   # not known on this build: it tells you afterwards
+# (a scan takes longer than 2 minutes, and its note says so)
+Lacks 'win-replace' @('about 2 minutes')
+Has 'win-reused' @('Get Cinder ready for your Discord (about 2 minutes)', "(found $total of $total functions)")
+Lacks 'win-reused' @("doesn't know this Discord version")
 # no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes
 Has 'win-no-phoenix' @($noAccess, "download Discord's new desktop app from Discord (", "Discord will ask you to sign in once.",
     "Download Discord's new app from Discord", "Set up Discord's new app", "Sign in once in Discord to finish setup.",
