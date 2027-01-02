@@ -1137,6 +1137,26 @@ def prune(out, keep, protect, source=None):
         shutil.rmtree(path, ignore_errors=True)
 
 
+def system_folder():
+    """Windows' System32, as Windows itself says it. OSError when it doesn't: no other place is tried instead."""
+    import ctypes
+    path = ctypes.create_unicode_buffer(32768)
+    try:
+        n = ctypes.windll.kernel32.GetSystemDirectoryW(path, len(path))  # pyright: ignore[reportAttributeAccessIssue]
+    except AttributeError:      # (not Windows)
+        n = 0
+    if not 0 < n < len(path):
+        raise OSError("Windows doesn't say where its system folder is")
+    return path.value
+
+
+def powershell(env):
+    """Windows PowerShell: its full path, and env without PSModulePath. When PowerShell 7 started this
+    program its modules are in there, which Windows PowerShell can't use; without it, it looks in its own places."""
+    return ntpath.join(system_folder(), "WindowsPowerShell", "v1.0", "powershell.exe"), \
+        {k: v for k, v in env.items() if k.upper() != "PSMODULEPATH"}
+
+
 def install_shortcut(source, out):
     name = buildinfo.pick_version(source)
     icon_src = next((p for p in ([os.path.join(source, name, "app.ico")] if name else []) + [os.path.join(source, "app.ico")]
@@ -1152,9 +1172,9 @@ def install_shortcut(source, out):
           "$s.TargetPath = $env:CINDER_TARGET; $s.Arguments = $env:CINDER_ARGS;"
           "$s.WorkingDirectory = $env:CINDER_WORKDIR; $s.Description = 'Discord Phoenix with Cinder';"
           "if ($env:CINDER_ICON) { $s.IconLocation = $env:CINDER_ICON + ',0' }; $s.Save()")
-    env = dict(os.environ, CINDER_LNK=lnk, CINDER_TARGET=target, CINDER_ARGS=args,
-               CINDER_WORKDIR=workdir, CINDER_ICON=icon if os.path.isfile(icon) else "")
-    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
+    exe, env = powershell(dict(os.environ, CINDER_LNK=lnk, CINDER_TARGET=target, CINDER_ARGS=args,
+                               CINDER_WORKDIR=workdir, CINDER_ICON=icon if os.path.isfile(icon) else ""))
+    subprocess.run([exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
                    env=env, check=True, creationflags=0x08000000)  # CREATE_NO_WINDOW
     log.info("shortcut %s -> %s %s", lnk, target, args)
     return lnk
@@ -1188,9 +1208,9 @@ def retry_shortcut(on):
         ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
               "$s.TargetPath = $env:CINDER_TARGET; $s.Arguments = '--retry'; $s.WorkingDirectory = $env:CINDER_WORKDIR;"
               "$s.Description = 'Start Discord with Cinder again'; $s.IconLocation = $env:CINDER_TARGET + ',0'; $s.Save()")
-        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
-                       env=dict(os.environ, CINDER_LNK=RETRY_LNK, CINDER_TARGET=sys.executable,
-                                CINDER_WORKDIR=os.path.dirname(sys.executable)),
+        exe, env = powershell(dict(os.environ, CINDER_LNK=RETRY_LNK, CINDER_TARGET=sys.executable,
+                                   CINDER_WORKDIR=os.path.dirname(sys.executable)))
+        subprocess.run([exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps], env=env,
                        check=True, timeout=60, creationflags=0x08000000)
         log.info("created %s", RETRY_LNK)
     except (OSError, subprocess.SubprocessError) as e:
@@ -3779,17 +3799,17 @@ def check_update(script, opens=False, look=None):
     if not os.path.isfile(script):
         log.info("watch: %s is gone; not checking Discord updates", script)
         return
-    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-CheckUpdate", "-Gui",
-           *(["-Channel", CHANNEL] if CHANNEL != "stable" else [])]
-    log.info("watch: %s", " ".join(cmd))
     try:
+        exe, env = powershell({**os.environ, **({"CINDER_OPENS_DISCORD": "1"} if opens else {})})
+        cmd = [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-CheckUpdate", "-Gui",
+               *(["-Channel", CHANNEL] if CHANNEL != "stable" else [])]
+        log.info("watch: %s", " ".join(cmd))
         if look:
-            rc = patient_call(cmd, {**os.environ, "CINDER_NEWER_DISCORD": look, **({"CINDER_OPENS_DISCORD": "1"} if opens else {})})
+            rc = patient_call(cmd, {**env, "CINDER_NEWER_DISCORD": look})
             log.info("watch: update check exited %d", rc)
             return rc
         rc = subprocess.call(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT,
-                             env={**os.environ, "CINDER_OPENS_DISCORD": "1"} if opens else None)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT, env=env)
         log.info("watch: update check exited %d", rc)
         return rc
     except subprocess.TimeoutExpired as e:      # (it was stopped, perhaps in the middle of a slow download)
