@@ -1354,6 +1354,13 @@ function channelOfTitle(title) {
     }
     return found.length === 1 ? found[0] : undefined;
 }
+// Another channel or page is open: the thread that was open beside the one before is gone with it.
+function leaveBeside(open) {
+    const was = besideChannelId;
+    if (was === undefined || (open !== undefined && channels.get(was)?.parent_id === open)) return;
+    besideChannelId = undefined;
+    openedChannel(was);
+}
 C.pageTitle = full => {
     const title = /^(?:\(\d+\+?\) |[•●*] ?)?(?:(.*) - )?Discord$/s.exec(full);
     if (!title || openKnown || (title[1] ?? "") === pageTitle) return;
@@ -1374,13 +1381,16 @@ C.pageTitle = full => {
     if (Date.now() - paneAt < PANE_FIRST_MS || titleNames(pageTitle, selectedChannelId)) return;
     if (!channel && !titleNames(pageTitle, paneChannelId)) {
         pageOnly = true;
+        leaveBeside(undefined);
         selectOpen(undefined, false);
         return;
     }
     pageOnly = false;
     // (a channel not found by its name is told by its pane, and a thread in full view always)
     const id = channelOfTitle(pageTitle) ?? (titleNames(pageTitle, paneChannelId) ? paneChannelId : undefined);
-    if (id !== undefined) selectOpen(id, false);
+    if (id === undefined) return;
+    leaveBeside(id);
+    selectOpen(id, false);
 };
 // Once the pane has said which channel is open, traffic no longer moves the selection, but it can
 // still name the guild: the pane reports its cached channel before READY, when the channel's guild
