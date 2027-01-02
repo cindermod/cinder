@@ -16,6 +16,8 @@ unset CINDER_TARGET
 mkdir "$dir/dev"
 # On a very busy computer the JS lock isn't free in time, and the sign-in goes on without the plugins: so up to three times.
 for how in early unused never failed; do
+    # failed measures the process's memory, and AddressSanitizer keeps up to 256 MB of what was freed to find a later use of it
+    [ "$how" != failed ] || ASAN_OPTIONS="$ASAN_OPTIONS:quarantine_size_mb=0:thread_local_quarantine_size_kb=0:allocator_release_to_os_interval_ms=0"
     for try in 1 2 3; do
         rm -rf "$dir/data"
         mkdir "$dir/data"
