@@ -66,7 +66,7 @@ PROGRAMS = {
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.
 ELSEWHERE = {T + n for n in """
     accountpanel_native_test authorcolor_native_test autostart_test channelclick_native_test composer_native_test
-    composersticker_native_test disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test
+    composersticker_native_test customidle_native_test disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test
     linux_early_hooks_test
     linux_no_thread_test menu_click_test nav_menu_open_test seh_rust_test toast_test url_handler_test
     fetch_mac_test fetch_test flux_slices_test gateway_main_test grey_rules_test guarded_test held_keys_test

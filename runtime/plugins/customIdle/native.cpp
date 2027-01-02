@@ -23,19 +23,27 @@
 // update, and Discord limits how many a client may send.
 //
 // "Remain in idle" (index.ts): when you come back, Phoenix sends one presence with "online", which index.ts changes to
-// idle; Phoenix itself is active from then on and sends no other until something in it changes. So to go online when you
-// click the notice's button, Phoenix has to send one more: goOnline() makes the next input count as "gone idle"
-// (idle_state_set with state 1 in place of 0), which sends idle, and the input after that as coming back, which sends
-// online. Phoenix looks at input at most every 5 seconds while it is active, so that is how long it can take.
+// idle; Phoenix itself is active from then on. So to go online when you click the notice's button, Phoenix has to send its
+// status once more, and nothing else makes it: while it is active, input calls neither idle_state_set nor sends anything
+// (seen live on 2.0.102170). goOnline() asks for it with presence_send, as Phoenix does itself after a RESUMED: the status
+// as Phoenix has it at that moment, over the connection of the same account. What is sent is Phoenix's own, so a status you
+// picked stays what you picked, and nothing is left waiting that could change a later one.
 #include <windows.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <mutex>
+#include <thread>
+#include <vector>
 #include "MinHook.h"
+#include "core/js.h"
 #include "core/plugins.h"
+#include "core/seh.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/thread_name.h"
 
 #include "core/log.h"
 #include "core/hook_batch.h"
@@ -114,17 +122,136 @@ uint64_t __fastcall poll_hook(uint8_t* self, void* cx) {
     return g_poll(self, cx);
 }
 
-// presence.rs's set_idle(out, &client, state, reason): state 1 idle, 0 active again, 2 as it was; input comes with reason 1.
-using set_idle_t = void*(__fastcall*)(void* out, void* client, uint8_t state, uint8_t reason);
-set_idle_t g_set_idle = nullptr;
-std::atomic<bool> g_go_online{false};
+// The account you came back to idle in, for goOnline(): Phoenix's Arc<Client>, held weakly, so signing out ends it as
+// always. Each one's weak count goes up once and never down: the last one would have to free the memory, which then stays.
+// An address in the list is never another client's for the same reason.
+struct Client {
+    void* arc = nullptr;
+    uint64_t accounts = 0;   // cinder_js_accounts_epoch() when it was seen
+};
+std::mutex g_client_mu;   // for these two
+Client g_client;
+std::vector<void*>& g_known = *new std::vector<void*>;
 
-void* __fastcall set_idle_hook(void* out, void* client, uint8_t state, uint8_t reason) {
-    if (state == 0 && reason == 1 && g_go_online.exchange(false)) {
-        vp_log("CustomIdle: going online");
-        state = 1;
+// ArcInner {strong, weak, the client}, as Phoenix's own code counts.
+volatile LONG64* counts(void* arc) { return (volatile LONG64*)arc; }
+
+// Arc::downgrade, of a client its caller holds. -1: locked for a moment.
+bool hold_weak(void* arc) {
+    SEH_TRY {
+        volatile LONG64* weak = counts(arc) + 1;
+        for (int i = 0; i < 1'000'000; i++) {
+            LONG64 n = *weak;
+            if (n == -1) { std::this_thread::yield(); continue; }
+            if (n <= 0) return false;
+            if (InterlockedCompareExchange64(weak, n + 1, n) == n) return true;
+        }
+        return false;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Weak::upgrade: false when the client is gone.
+bool take(void* arc) {
+    SEH_TRY {
+        for (;;) {
+            LONG64 n = *counts(arc);
+            if (n <= 0) return false;
+            if (InterlockedCompareExchange64(counts(arc), n + 1, n) == n) return true;
+        }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// False: Phoenix let go of it meanwhile and ours is the last. Ending a client is Phoenix's own code, so it stays then.
+bool give_back(void* arc) {
+    SEH_TRY {
+        for (;;) {
+            LONG64 n = *counts(arc);
+            if (n <= 1) return false;
+            if (InterlockedCompareExchange64(counts(arc), n - 1, n) == n) return true;
+        }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool gone(void* arc) {
+    SEH_TRY { return *counts(arc) <= 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return true; }
+}
+void* read_arc(void* const* client) {
+    SEH_TRY { return *client; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+// changes: it goes idle or comes back. Else (Phoenix looks at it again) only when none is known for who is signed in now.
+void remember(void* const* client, bool changes) {
+    void* arc = client ? read_arc(client) : nullptr;
+    if (!arc || ((uintptr_t)arc & 7)) return;
+    const uint64_t accounts = cinder_js_accounts_epoch();
+    std::lock_guard<std::mutex> lk(g_client_mu);
+    if (!changes && g_client.arc && g_client.accounts == accounts && !gone(g_client.arc)) return;
+    if (std::find(g_known.begin(), g_known.end(), arc) == g_known.end()) {
+        if (!hold_weak(arc)) return;
+        g_known.push_back(arc);
     }
+    g_client = {arc, accounts};
+}
+
+// presence.rs's set_idle(out, &client, state, reason): state 1 idle, 0 active again, 2 as it was.
+using set_idle_t = void*(__fastcall*)(void* out, void* const* client, uint8_t state, uint8_t reason);
+set_idle_t g_set_idle = nullptr;
+
+void* __fastcall set_idle_hook(void* out, void* const* client, uint8_t state, uint8_t reason) {
+    remember(client, state != 2);
     return g_set_idle(out, client, state, reason);
+}
+
+// presence.rs's send(out, &client, always, late): sends the presence as it is now, or a moment later when there were five in
+// 20 seconds (Discord's limit, kept by Phoenix). always: also when it is the one sent last. out: a Result of 0x80 bytes that
+// starts with -1 when it went well.
+using send_t = void*(__fastcall*)(void* out, void* const* client, uint8_t always, uint8_t late);
+
+uint8_t* presence_send() {
+    static uint8_t* const fn = cinder_symbol_opt("presence_send");
+    return fn;
+}
+
+// Phoenix's answer: -1 fine, -2 it faulted. (An error's memory isn't freed: a small leak, and only without a connection.)
+int send_presence(void* const* client) {
+    SEH_TRY {
+        alignas(16) int32_t out[0x100 / 4] = {};
+        ((send_t)presence_send())(out, client, 1, 0);
+        return out[0];
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -2; }
+}
+std::atomic<bool> g_faulted{false};
+
+// A thread of its own: index.ts asks with the plugins' lock held, and the presence passes the plugins on its way out.
+DWORD WINAPI go_online(LPVOID p) {
+    cinder_thread_name("cinder-idle");
+    std::unique_ptr<Client> c((Client*)p);
+    if (c->accounts != cinder_js_accounts_epoch() || !take(c->arc)) {
+        vp_log("CustomIdle: not going online, the account changed");
+        return 0;
+    }
+    int r = send_presence(&c->arc);
+    if (r == -2) g_faulted = true;
+    // Without a connection there is an error: signing in again sends the status.
+    vp_log("CustomIdle: going online: %s", r == -1 ? "asked Discord to send its status" : r == -2 ? "faulted, off from now on" : "Discord can't send it now");
+    if (!give_back(c->arc)) vp_log("CustomIdle: the account was signed out meanwhile");
+    return 0;
+}
+
+bool ask_online() {
+    if (!presence_send() || g_faulted) return false;
+    Client c;
+    {
+        std::lock_guard<std::mutex> lk(g_client_mu);
+        c = g_client;
+    }
+    if (!c.arc || c.accounts != cinder_js_accounts_epoch() || gone(c.arc)) {
+        vp_log("CustomIdle: not going online, no account known to do it for");
+        return false;
+    }
+    auto p = std::make_unique<Client>(c);
+    HANDLE t = CreateThread(nullptr, 0, go_online, p.get(), 0, nullptr);
+    if (!t) return false;
+    p.release();
+    CloseHandle(t);
+    return true;
 }
 
 // Looked up once, like the timer below.
@@ -160,6 +287,10 @@ void start() {
         cinder_symbol_unchecked("idle_state_set");
         vp_log("CustomIdle: the idle state's function not found on this build, no \"remain in idle\"");
     }
+    if (!presence_send()) {
+        cinder_symbol_unchecked("presence_send");
+        vp_log("CustomIdle: the function that sends the status not found on this build, no \"remain in idle\"");
+    }
     auto [fn, off] = idle_timer();
     if (!fn) {
         cinder_symbol_unchecked("idle_timer_poll");   // (looked up once, maybe before: said again for core/features.h)
@@ -182,6 +313,6 @@ void start() {
 static NativePatch reg{"CustomIdle", start, true};
 // index.ts offers other timeouts than 0 only where this is true.
 static NativeHelper found{"CustomIdle", "timerFound", [](const nlohmann::json&) -> nlohmann::json { return idle_timer().poll != nullptr; }, true};
-// ... and "remain in idle" only where this is.
-static NativeHelper remain{"CustomIdle", "canRemain", [](const nlohmann::json&) -> nlohmann::json { return idle_state_set() != nullptr; }, true};
-static NativeHelper online{"CustomIdle", "goOnline", [](const nlohmann::json&) -> nlohmann::json { g_go_online = g_set_idle != nullptr; return g_set_idle != nullptr; }, true};
+// ... and "remain in idle" only where this is: without presence_send there would be no way back online.
+static NativeHelper remain{"CustomIdle", "canRemain", [](const nlohmann::json&) -> nlohmann::json { return idle_state_set() && presence_send(); }, true};
+static NativeHelper online{"CustomIdle", "goOnline", [](const nlohmann::json&) -> nlohmann::json { return ask_online(); }, true};

@@ -284,6 +284,7 @@ DESCRIPTIONS = {
     "experiment_eval_bool": "the experiment check",
     "idle_timer_poll": "the idle timer",
     "idle_state_set": "going idle and coming back",
+    "presence_send": "sending your status",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     "boost_peek_lottie": "the character on a boost message",

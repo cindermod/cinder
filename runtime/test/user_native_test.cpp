@@ -71,7 +71,7 @@ struct Coverage { size_t built = 0, selected = 0, available = 0; };
 static Coverage built_in(const fs::path& runtime, const fs::path& dir, const std::vector<Header>& headers, bool every) {
     Coverage result;
     // These use more of Cinder than plugins are offered. One that is gone from here can't come back unnoticed.
-    const std::set<std::string> more = {"callTimer", "characterCounter", "favoriteEmojiFirst", "messageLogger", "noSystemBadge", "pictureInPicture", "showAllMessageButtons", "typingTweaks"
+    const std::set<std::string> more = {"callTimer", "characterCounter", "customIdle", "favoriteEmojiFirst", "messageLogger", "noSystemBadge", "pictureInPicture", "showAllMessageButtons", "typingTweaks"
 #ifndef _WIN32
         // These use Windows' own headers. Cinder's build has small ones of its own for them on Linux (platform/linux/include), plugins don't get those.
         , "alwaysTrust", "betterGifPicker", "betterUploadButton", "disableCallIdle", "noUnblockToJump", "replyTimestamp", "secretRingTone", "vcNarrator", "volumeBooster"
