@@ -4439,6 +4439,15 @@ ours() {
    [ -f "$1" ] && [ ! -L "$1" ] && grep -qF -- "$2" "$1" 2>/dev/null
 }
 
+# for_another PATH: this `discord` or menu entry starts the `cinder` of a Cinder in another folder that is still there
+# (linux.py's installers_for_another).
+for_another() {
+   fa=$(sed -n -e "s/^exec '\(.*\)' \"\\\$@\"\$/\1/p" -e 's/^Exec="\([^"]*\)".*/\1/p' "$1" 2>/dev/null | head -n 1 | sed "s/'\\\\''/'/g")
+   [ -n "$fa" ] || return 1
+   fa_dir=$(launcher_value "$fa" data)
+   [ -n "$fa_dir" ] && ! same_folder "$fa_dir" "$state_dir" && [ -f "$(launcher_value "$fa" cli)" ]
+}
+
 # there PATH: something is at PATH, a link too (dangling or not).
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 
@@ -4495,13 +4504,15 @@ undo_extras() {
          what=skip
       fi
       case $what in
-         remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
+         remove) if ours "$a" "$b" && ! for_another "$a"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
          restore)
             if grep -qxF -- "$b" "$not_removed"; then ue_rc=1
             elif there "$a" && keep_same "$a" "$b"; then   # (it was saved, but nothing took its place)
                act rm -f "$a" || { ue_rc=1; undo_why "could not remove $a: check that its folder is writable"; }
             elif there "$a" && ! there "$b"; then
                { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || { ue_rc=1; undo_why "could not put $b back from $a: check that its folder is writable"; }
+            elif [ -n "${undo_all:-}" ] && there "$a" && [ ! -L "$b" ] && for_another "$b"; then
+               ue_rc=1; undo_why "another Cinder uses $b now, so that stays, and your own is kept as $a. Uninstall that Cinder first, or move yours back later yourself"
             elif [ -n "${undo_all:-}" ] && there "$a"; then
                ue_rc=1; undo_why "something else is at $b now: move it away to get your own back, or delete $a to keep it"
             elif [ -n "${undo_all:-}" ] && ! there "$b"; then
