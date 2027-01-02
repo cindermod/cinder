@@ -469,7 +469,7 @@ def test_a_test_that_copies_functions_of_the_script_notices_a_missing_one():
         # The scan report tests copy their own pure helpers from check_defender.ps1, and one test those of run_windows.ps1.
         if f.name != "test_run_windows.ps1" and "install.ps1" in text.lower() and re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
             took[f.name] = text
-    assert len(took) == 17 and "test_discord_startup.ps1" in took
+    assert len(took) == 18 and "test_discord_startup.ps1" in took
     for name, text in took.items():
         at = text.find("copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))")
         assert 0 < at < text.index("FunctionDefinitionAst]"), name

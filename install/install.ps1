@@ -1535,7 +1535,8 @@ function Compat([string]$Build) {
     if (-not $d) { return $r }
     if ($d.Value.PSObject.Properties['unlisted']) { $r.unlisted = $d.Value.unlisted }
     $b = $d.Value.builds.PSObject.Properties[$Build]
-    if ($b) { $r.status = $b.Value.status; $r.cinder = $b.Value.cinder
+    if ($b) { $r.status = $b.Value.status
+        if ($b.Value.PSObject.Properties['cinder']) { $r.cinder = $b.Value.cinder }   # ("bad" has none: no Cinder works with it)
         if ($b.Value.PSObject.Properties['gate']) { $r.gate = [bool]$b.Value.gate } }
     return $r
 }
