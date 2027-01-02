@@ -32,7 +32,7 @@ bool gateway_can_inject() { return false; }
 void gateway_inject(std::string) {}
 std::string msglog_on_event(const std::string&, const uint8_t*, size_t) { return {}; }
 void cinder_js_gateway_wait_stats(unsigned*, double*, double*, unsigned*) {}
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* p, size_t n, std::string* shown) {
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* p, size_t n, std::string* shown, EventAccounts*) {
     std::string came((const char*)p, n), text = came, secret;
     shown->clear();
     if (!g_rewrites) return {};
@@ -41,7 +41,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* p,
     text.insert(text.rfind('}'), g_put);
     return token_guard::restore_event(came, &text, shown) ? text : std::string();
 }
-void cinder_js_gateway_event(const std::string& type, const uint8_t* p, size_t n) {
+void cinder_js_gateway_event(const std::string& type, const uint8_t* p, size_t n, const EventAccounts&) {
     std::string text((const char*)p, n), secret;
     if (type == "READY" && !token_guard::hide_ready(&text, &secret)) return;
     g_type = type;
