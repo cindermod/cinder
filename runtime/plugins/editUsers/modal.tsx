@@ -14,11 +14,14 @@ import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
-import { hostPlatform } from "cinder/host";
+import { hostPlatform, hostWorks } from "cinder/host";
 import { requestRedraw } from "@utils/misc";
 import { Modal, openModal, TextInput, useState } from "@webpack/common";
 
 import { emptyOverride, getUserOverride, hasFlag, OverrideFlags, parseColor, saveUserOverride, UserOverride } from "./data";
+
+// The places that show another name (not on Linux yet: a name saved there would change nothing).
+const namesWork = () => ["text.authorName", "text.replyName", "text.memberRow", "text.dmRow"].some(hostWorks);
 
 function EditModal({ user, modalProps }: { user: any; modalProps: any; }) {
     const [override, setOverride] = useState<UserOverride>(() => ({ ...emptyOverride, ...getUserOverride(user.id) }));
@@ -33,6 +36,7 @@ function EditModal({ user, modalProps }: { user: any; modalProps: any; }) {
         }));
     }
 
+    const names = namesWork();
     const color = parseColor(override.usernameColor), wrongColor = !!override.usernameColor.trim() && !color;
 
     function save() {
@@ -60,14 +64,16 @@ function EditModal({ user, modalProps }: { user: any; modalProps: any; }) {
             ]}
         >
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div style={{ display: "flex", flexDirection: "column" }}>
-                    <Heading className={Margins.bottom8}>Display Name</Heading>
-                    <TextInput
-                        placeholder={user.globalName || user.global_name || user.username}
-                        value={override.username}
-                        onChange={(value: string) => setField("username", value)}
-                    />
-                </div>
+                {names && (
+                    <div style={{ display: "flex", flexDirection: "column" }}>
+                        <Heading className={Margins.bottom8}>Display Name</Heading>
+                        <TextInput
+                            placeholder={user.globalName || user.global_name || user.username}
+                            value={override.username}
+                            onChange={(value: string) => setField("username", value)}
+                        />
+                    </div>
+                )}
                 {hostPlatform() === "windows" && <>
                     <div style={{ display: "flex", flexDirection: "column" }}>
                         <Heading className={Margins.bottom8}>Username Color</Heading>
@@ -91,20 +97,22 @@ function EditModal({ user, modalProps }: { user: any; modalProps: any; }) {
                         hideBorder
                     />
                 </>}
-                <FormSwitch
-                    title="Hide server nicknames"
-                    value={hasFlag(override.flags, OverrideFlags.DisableNicks)}
-                    onChange={(value: boolean) => toggleFlag(OverrideFlags.DisableNicks, value)}
-                    hideBorder
-                />
-                <FormSwitch
-                    title="Prefer server nicknames over the override"
-                    disabled={hasFlag(override.flags, OverrideFlags.DisableNicks)}
-                    value={hasFlag(override.flags, OverrideFlags.PreferServerNicks)}
-                    onChange={(value: boolean) => toggleFlag(OverrideFlags.PreferServerNicks, value)}
-                    hideBorder
-                />
-                <Divider />
+                {names ? <>
+                    <FormSwitch
+                        title="Hide server nicknames"
+                        value={hasFlag(override.flags, OverrideFlags.DisableNicks)}
+                        onChange={(value: boolean) => toggleFlag(OverrideFlags.DisableNicks, value)}
+                        hideBorder
+                    />
+                    <FormSwitch
+                        title="Prefer server nicknames over the override"
+                        disabled={hasFlag(override.flags, OverrideFlags.DisableNicks)}
+                        value={hasFlag(override.flags, OverrideFlags.PreferServerNicks)}
+                        onChange={(value: boolean) => toggleFlag(OverrideFlags.PreferServerNicks, value)}
+                        hideBorder
+                    />
+                    <Divider />
+                </> : <Paragraph>Cinder can't change names on this system yet.</Paragraph>}
                 <div style={{ display: "flex", flexDirection: "column" }}>
                     <Heading className={Margins.bottom8}>Pronouns</Heading>
                     <TextInput

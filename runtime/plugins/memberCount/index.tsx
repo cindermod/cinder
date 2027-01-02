@@ -84,12 +84,12 @@ function voiceActivityCount(guildId: string) {
 }
 
 /** The counts of a server, or nothing while its size is not known. */
-function countsOf(guildId: string) {
+function countsOf(guildId: string, channel: any) {
     if (owner !== currentLogin()) {
         owner = currentLogin();
         approx.clear();
     }
-    let online = GuildMemberCountStore.getOnlineCount(guildId);
+    let online = GuildMemberCountStore.getOnlineCount(guildId, channel);
     if (online == null) {
         ensureCount(guildId);
         online = approx.get(guildId)?.online;
@@ -126,8 +126,8 @@ const ONLINE = "var(--status-positive, #23a55a)", OTHER = "var(--status-offline,
 const MemberCount = ErrorBoundary.wrap(() => {
     if (!settings.store.memberList || !accountCertain()) return null;
     const channelId = shownChannelId();
-    const guildId = channelId && ChannelStore.getChannel(channelId)?.guild_id;
-    const counts = guildId ? countsOf(guildId) : undefined;
+    const channel: any = channelId && ChannelStore.getChannel(channelId), guildId = channel?.guild_id;
+    const counts = guildId ? countsOf(guildId, channel) : undefined;
     if (!counts) return null;
     return (
         <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 14, width: "100%", padding: "16px 16px 0", flexShrink: 0 }}>
@@ -163,10 +163,10 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             if (aboveList() || !settings.store.showInMenu || !accountCertain()) return;
-            const guildId = message?.channel_id && ChannelStore.getChannel(message.channel_id)?.guild_id;
+            const channel: any = message?.channel_id && ChannelStore.getChannel(message.channel_id), guildId = channel?.guild_id;
             if (!guildId) return;
 
-            const counts = countsOf(guildId);
+            const counts = countsOf(guildId, channel);
             if (!counts) return;
 
             const parts = [`${counts.online} online`, `${counts.total} members`];

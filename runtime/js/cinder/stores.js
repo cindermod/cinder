@@ -27,7 +27,7 @@ const lastMessageIds = new Map(); // channelId -> newest message id seen
 const sessions = new Map();      // sessionId -> Session (this account's logged-in clients)
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
 const voiceGuild = new Map();    // userId -> whose lists in voiceStates have them, the latest last: one, or several for a bot
-const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
+const onlineCounts = new Map();  // guildId -> { everyone, other, last }: online members, from the member lists Phoenix subscribes to
 let me = undefined;       // stays through a logout and the next login, until READY: currentLogin() says whether it holds
 let login = null;         // the login that is confirmed (currentLogin)
 let resuming = null;      // a resume was sent: the login it will be, as far as it is known
@@ -1145,9 +1145,11 @@ const handlers = {
     GUILD_MEMBER_LIST_UPDATE(d) {
         const g = guilds.get(d.guild_id);
         if (g && typeof d.member_count === "number") g.member_count = d.member_count;
-        if (Array.isArray(d.groups) && d.groups.length && d.groups[0].id !== "unknown")
-            onlineCounts.set(d.guild_id, d.groups.reduce((n, gr) => n + (gr.id === "offline" ? 0 : gr.count ?? 0), 0));
-        else if (typeof d.online_count === "number") onlineCounts.set(d.guild_id, d.online_count);
+        const online = Array.isArray(d.groups) && d.groups.length && d.groups[0].id !== "unknown"
+            ? d.groups.reduce((n, gr) => n + (gr.id === "offline" ? 0 : gr.count ?? 0), 0) : d.online_count;
+        // The channels that everyone sees share the list "everyone"; the others have lists of their own.
+        if (typeof online === "number")
+            onlineCounts.set(d.guild_id, { ...onlineCounts.get(d.guild_id), [d.id === "everyone" ? "everyone" : "other"]: online, last: online });
         for (const op of d.ops ?? []) for (const it of op.items ?? (op.item ? [op.item] : [])) {
             if (!it?.member?.user) continue;
             const { presence, ...member } = it.member;   // (kept in one place only: the member would have the one of this moment for good)
@@ -1499,8 +1501,21 @@ export const GuildMemberCountStore = {
     ...listeners(),
     getMemberCount: gid => guilds.get(gid)?.member_count ?? guilds.get(gid)?.approximate_member_count,
     getMemberCounts: () => Object.fromEntries([...guilds.values()].map(g => [g.id, g.member_count])),
-    getOnlineCount: gid => onlineCounts.get(gid),
+    // With a channel: as its member list shows. (Of the lists that not everyone sees only the one that came last is known.)
+    getOnlineCount(gid, channel) {
+        const n = onlineCounts.get(gid);
+        return n && ((channel ? n[everyoneSees(gid, channel) ? "everyone" : "other"] : undefined) ?? n.last);
+    },
 };
+
+// Whether the @everyone role may see a channel, a thread's parent for a thread.
+function everyoneSees(gid, channel) {
+    const c = channelMethods.isThread.call(channel) ? channels.get(channel.parent_id) ?? channel : channel;
+    const big = v => { try { return BigInt(v ?? 0); } catch { return 0n; } };
+    const ow = (c.permission_overwrites ?? []).find(o => o.id === gid), bit = PermissionsBits.VIEW_CHANNEL;
+    if (big(ow?.allow) & bit) return true;
+    return !(big(ow?.deny) & bit) && !!(big(guilds.get(gid)?.roles?.[gid]?.permissions) & (bit | PermissionsBits.ADMINISTRATOR));
+}
 
 // Roles, highest position first (the @everyone role, whose id is the guild's, last).
 const sortedRoles = gid => Object.values(guilds.get(gid)?.roles ?? {})

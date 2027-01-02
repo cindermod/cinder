@@ -3338,6 +3338,8 @@ function First-Build {
     }
     $p.WaitForExit()
     Scan-End
+    # (launcher/updater.py EXIT_REPORTED: the patcher can't do this Discord, and trying again gives the same answer)
+    if ($p.ExitCode -eq 2) { throw "Cinder can't work with Discord $($script:PhxVersion) yet. Install a newer Cinder once there is one. See $($script:CinderHome)\launcher.log" }
     if ($p.ExitCode -notin 0, 3, 8) { throw "setup for this version of Discord failed. See $($script:CinderHome)\launcher.log" }
     # (it saves in there which Discord it may build for, and a pause)
     if (-not (Reload-Settings)) { throw "Cinder's settings can't be read: $($script:LauncherCfg)" }

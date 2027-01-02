@@ -339,7 +339,8 @@ bool open_now(const std::string& key) {
     void* w = g_window.load();
     void* app = g_app.load();
     if (!g_open || !g_key_new || !w || !app || !g_ws_ok) { vp_log("modal: cannot open %s (not ready)", key.c_str()); return false; }
-    if (!native_page_ready() || g_broken.count(key)) { vp_log("modal: %s is not opened, a fault was caught before", key.c_str()); return false; }
+    if (!native_page_ready()) { vp_log("modal: %s is not opened, the native pages are off", key.c_str()); return false; }
+    if (g_broken.count(key)) { vp_log("modal: %s is not opened, it could not be drawn before", key.c_str()); return false; }
     ModalHandle h{};
     if (!native_page_new_entity(h.entity, app, w)) { vp_log("modal: no backing entity"); return false; }
     h.render = (void*)&render_modal;

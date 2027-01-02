@@ -210,8 +210,9 @@ const clock = (ms: number) => {
 const muted = { color: "var(--text-muted, #949ba4)", fontSize: 12 };
 
 function ActivityPreview({ profile }: { profile: RpcProfile; }) {
-    // Keyed on the profile's contents: the store may hand out a new object on every render.
-    const key = JSON.stringify(profile);
+    // Keyed on the contents: the store may hand out a new object on every render. A link's picture
+    // is there once Discord has answered.
+    const key = JSON.stringify([profile, settings.store.externalAssets]);
     const [activity] = useAwaiter(() => previewActivity(profile), { fallbackValue: undefined, deps: [key] });
     if (!activity) return null;
 
