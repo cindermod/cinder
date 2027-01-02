@@ -2,6 +2,7 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 let now = 1000;
+Date.now = () => now;
 const slots = new Map(), prefs = new Map(), drafts = new Map([["100", "one"], ["1001", ""]]);
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true,

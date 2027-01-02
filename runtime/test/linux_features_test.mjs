@@ -60,7 +60,7 @@ check("a plugin whose native.cpp isn't there on Linux says so",
 check("one with every feature it uses says nothing", ["NoTrack", "Settings", "ServerListIndicators"].filter(n => lacks.has(n) || !all.some(p => p.name === n)), []);
 // By what they need, so that these stay true while Linux gains features.
 for (const [name, f] of [["QuickReply", "keys"], ["VoiceChatDoubleClick", "channel.click"], ["OpenInApp", "links.hook"], ["LoadingQuotes", "loading.quotes"], ["TypingIndicator", "text.channelRow"],
-    ["SpotifyControls", "slot.account"], ["MessageLatency", "text.messageHeader"], ["ForceOwnerCrown", "text.memberRow"], ["CustomCommands", "commands"]])
+    ["SpotifyControls", "slot.account"], ["AccountPanelServerProfile", "profile.open"], ["MessageLatency", "text.messageHeader"], ["ForceOwnerCrown", "text.memberRow"], ["CustomCommands", "commands"]])
     ok(`${name}: can't be switched on without ${f}, and names it`, states[f] === "yes" || lacks.get(name)?.off.includes(C.host.words(f)), lacks.get(name)?.off);
 for (const name of ["CharacterCounter", "PinDMs", "GifPaste", "DisableCallIdle", "NoSystemBadge", "SecretRingToneEnabler", "NoServerEmojis", "PictureInPicture", "AlwaysExpandRoles", "BetterUploadButton", "oneko"])
     ok(`${name}: can do nothing without its native.cpp`, states[`hook.${name}`] === "yes" || /^Does nothing on Linux yet[:.] /.test(lacks.get(name)?.off ?? ""), lacks.get(name)?.off);

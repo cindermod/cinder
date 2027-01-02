@@ -1427,7 +1427,7 @@ std::wstring setup_said(DWORD code, bool watcher, bool awake, bool asks, const I
                 : icons.how == Icons::kReplace ? L"Close Discord completely, then open it again."
                         : L"Close Discord completely, then open \"" + lnk_name() + L"\" from the Start Menu.") + icons_said(icons);
     if (code != 0)
-        return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
+        return setup::failed_says(code, S.phoenix_version, cinder_home() + L"\\launcher.log");
     std::wstring scan = scan_result();
     // The patcher's own word on this version of Discord (nothing is said where it left no record)
     if (S.access && says_false(builds_dir() + L"\\phoenix-" + S.phoenix_version + L"\\build.json", "gate_open"))

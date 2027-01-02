@@ -107,6 +107,32 @@ is("a click there does", "17", "1");
 title("Friends - Discord"); pane("16"); now += 50; C.pageTitle("#general | forge - Discord");
 is("its pane before the title that says it is beside", "10", "1");
 
+// The title comes before the new pane when the last one is a while ago.
+const shown = () => JSON.stringify(SC.getShownChannelIds());
+title("#general | forge - Discord"); pane("10"); pane("16"); title("#other | forge - Discord");
+ok("another channel: the thread beside the one before is gone", shown() === '["17"]', shown());
+pane("17");
+ok("... and its pane changes nothing", shown() === '["17"]', shown());
+title("#general | forge - Discord"); pane("10"); pane("16"); title("Friends - Discord");
+ok("a page without a channel: gone as well", shown() === "[]", shown());
+
+// A chat beside it that is no thread of it stays while the title still means the open channel.
+title("#general | forge - Discord"); pane("10"); C.paneChannel("17", true); C.paneChannel("10", true);
+const both = () => JSON.stringify(SC.getShownChannelIds().toSorted());
+ok("two channels side by side", both() === '["10","17"]', both());
+title("(3) #general | forge - Discord");
+ok("... a count in the title changes nothing", both() === '["10","17"]', both());
+title("#lounge | forge - Discord");
+C.storeFeed("CHANNEL_UPDATE", { id: "10", type: 0, name: "lounge", guild_id: "1" });
+ok("... nor a new name, the title first", both() === '["10","17"]', both());
+C.storeFeed("CHANNEL_UPDATE", { id: "10", type: 0, name: "general", guild_id: "1" });
+title("#general | forge - Discord");
+ok("... nor the title last", both() === '["10","17"]', both());
+title("#gate | forge - Discord"); pane("12");
+ok("another channel opens: it is off the list", both() === '["12"]', both());
+C.paneChannel("17", true);
+ok("... and back as soon as its pane is pointed at", both() === '["12","17"]', both());
+
 title("#gate | forge - Discord"); pane("12");
 selects.length = 0;
 title("#general | forge - Discord"); pane("10"); title("Friends - Discord"); title("Servers - Discord"); title("#general | forge - Discord"); pane("10");

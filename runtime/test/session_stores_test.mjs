@@ -68,4 +68,21 @@ await settle();
 answer(emoji, settings);
 await settle();
 check("the fresh answer is visible", favourites(), ["9"]);
+
+// They can be changed on another device while this one isn't connected, and READY doesn't say so.
+const emojiAsked = () => requests.filter(one => one.url === emoji).length;
+event("RESUMED", {});
+favourites();
+await settle();
+check("a resumed session missed nothing: nobody is asked", [favourites(), emojiAsked()], [["9"], 0]);
+ready();
+await settle();
+check("a new session: nobody is asked before somebody needs them", emojiAsked(), 0);
+check("... the known ones are shown until Discord has answered", favourites(), ["9"]);
+favourites();
+await settle();
+check("... which is asked once", [favourites(), emojiAsked()], [["9"], 1]);
+answer(emoji, { settings: Buffer.from([42, 3, 10, 1, 56]).toString("base64") });
+await settle();
+check("... then the new ones, and nobody is asked again", [favourites(), favourites(), (await settle(), emojiAsked())], [["8"], ["8"], 0]);
 done();

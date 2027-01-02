@@ -106,6 +106,9 @@ export const Entries = definePlugin({
     },
     stop() { removeMessageClickListener(this.click); removeSlotRenderer("timers-slot", this.render); },
 });
+// What somebody else draws: redraw() changes it.
+export let redraw;
+addSlotRenderer("shared-slot", () => C.h(function Count() { const [n, set] = C.useState(0); redraw = () => set(n + 1); return C.h("div", {}, "drawn " + n); }));
 // start() throws after setting an interval.
 export const Broken = definePlugin({ name: "Broken", start() { setInterval(() => tick("broken"), 100); throw new Error("no"); } });
 `;
@@ -238,5 +241,21 @@ await after(200);
 stop("RawAwait");
 check("known limit: after a native await (not lowered) a timer is no plugin's, and outlives the stop",
     [Raw.started, M.owners.raw, await runs("raw") > 0], [false, null, true]);
+
+// ---- a user plugin's newer file: everything of the old one goes, but not the modules' timers ------
+const load = version => {
+    C.beginUser("{}", JSON.stringify(version > 1 ? ["Mine"] : []), "[]");
+    C.definePlugin({ name: "Mine", description: "d", authors: [], start() { setInterval(() => { M.ticks["mine" + version] = ticks("mine" + version) + 1; }, 100); }, stop() { M.redraw(); } });
+    C.endUser("1");
+    C.syncOne("Mine");
+};
+enabled.add("Mine");
+load(1); await after(1500);
+load(2); await after(100);
+check("its stop() changed something on the screen: drawn", uiSets.get("shared-slot").includes("drawn 1"), true);
+M.redraw(); await after(100);
+check("... and the next change too, at once", uiSets.get("shared-slot").includes("drawn 2"), true);
+check("its own timer is gone, the new one's runs", [await runs("mine1"), await runs("mine2")], [0, 3]);
+stop("Mine");
 
 done();
