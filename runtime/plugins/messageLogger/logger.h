@@ -67,6 +67,9 @@ std::vector<std::string> msglog_history_ids(const std::string& channel_id);
 // stays in its place and the gateway's MESSAGE_DELETE becomes a MESSAGE_UPDATE like anyone's. Elsewhere
 // it becomes a MESSAGE_CREATE that adds the message back, marked deleted, but as the newest one.
 void msglog_mark_own_delete(const std::string& id);
+// The request succeeded and Phoenix has dropped its copy. Did the gateway's MESSAGE_DELETE come before that, then the
+// message it added back is gone again: the MESSAGE_CREATE that adds it once more, else "".
+std::string msglog_own_answered(const std::string& id);
 void msglog_set_keeps_own(bool on);
 // Phoenix is about to drop its copy of a message the user deleted: whether it must keep it, because it is
 // logged. The gateway's MESSAGE_DELETE can come before or after this.

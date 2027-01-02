@@ -25,8 +25,8 @@
  *
  * The settings show Vencord's warnings (Enable Presence, Activity Sharing: no "Enable" button, as
  * that would write your synced Discord settings) and a preview of the activity drawn by Cinder
- * (Discord's activity card is not a component Cinder can draw; its images come from the link or
- * the application's CDN, so the preview sends nothing). Not ported: the Vencord toolbox menu and
+ * (Discord's activity card is not a component Cinder can draw; its images come from Discord's copy
+ * of a link or the application's CDN, and the preview itself asks for none). Not ported: the Vencord toolbox menu and
  * Vencord's patch that shows your own buttons.
  * Profiles are kept in Cinder's settings; a Vencord settings import does not carry them over.
  */
@@ -304,9 +304,13 @@ export const activitySharingEnabled = () => sharing.allowed() || !sharing.isKnow
 
 // ---- Preview -------------------------------------------------------------------------------------
 // The activity as createActivity builds it, with images resolved without the network: a link as
-// itself, an asset name from the application's assets if already fetched.
+// Discord's copy of it once Discord has one (Cinder loads pictures only from Discord), an asset name
+// from the application's assets if already fetched.
 function previewAsset(appID: string, key: string) {
-    if (isLink(key)) return key;
+    if (isLink(key)) {
+        const path = settings.store.externalAssets?.[`${appID} ${key}`];
+        return path ? `https://media.discordapp.net/${path}` : null;
+    }
     const id = assets.known(appID, key);
     return id ? `https://cdn.discordapp.com/app-assets/${appID}/${id}.png` : null;
 }
@@ -364,7 +368,7 @@ export default definePlugin({
     authors: [Devs.captain, Devs.AutumnVN, Devs.nin0dev, Devs.c0nnorgg],
     privacy: [
         { text: "Shows others the activity you write in its settings." },
-        { text: "Loads the pictures you link from their address to show a preview." },
+        { text: "Gives Discord the addresses of the pictures you link, so that it can show them." },
     ],
     security: [],
     requires: ["gateway.send"],

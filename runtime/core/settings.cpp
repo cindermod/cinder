@@ -732,6 +732,13 @@ bool cinder_plugin_enabled(const char* name, bool def) {
     return k != g_known.end() ? k->second.enabled : def;
 }
 
+static std::map<std::string, unsigned, std::less<>> g_offs;
+unsigned cinder_plugin_offs(const char* name) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto n = g_offs.find(std::string_view(name));
+    return n != g_offs.end() ? n->second : 0;
+}
+
 // The cache is newer than the file from here on; lk: g_mu is held.
 static void changed_locked() {
     g_generation++;
@@ -761,6 +768,7 @@ bool cinder_setting_set(const char* name, const char* key, const json& value) {
     if (plugins.contains(name) && !plugins[name].is_object()) return false;
     plugins[name][key] = value;   // readers see the change from here on
     g_pending[name][key] = value;
+    if (value == false && std::string_view(key) == "enabled") g_offs[name]++;
     changed_locked();
     return !g_blocked && !g_write_failed;
 }

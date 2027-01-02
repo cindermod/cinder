@@ -116,7 +116,7 @@ int main() {
         ss << in.rdbuf();
         return tsx_default(ss.str(), "logDeletedAttachments") == "true";
     }(), "index.tsx: Vencord's logDeletedAttachments, on by default");
-    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "remember", "ownDelete", "entriesVersion"}) {
+    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "remember", "ownDelete", "ownDeleted", "entriesVersion"}) {
         const NativeHelper* n = cinder_native_helper("MessageLogger", h);
         if (!n || !n->portable) { check(false, h); }
     }
@@ -186,6 +186,14 @@ int main() {
     msglog_mark_own_delete("114");
     json od = parse(del("114"));
     check(od["t"] == "MESSAGE_CREATE" && od["d"]["content"] == "mine3", "own delete: added back, content exactly Discord's");
+    json again = parse(msglog_own_answered("114"));
+    check(again["t"] == "MESSAGE_CREATE" && again["d"] == od["d"], "the answer came after the gateway: added back once more, the same");
+    check(msglog_own_answered("114").empty(), "but only once");
+    create("176", "41", "first"); cinder_defer_drain();
+    msglog_mark_own_delete("176");
+    check(msglog_own_answered("176").empty() && parse(del("176"))["t"] == "MESSAGE_CREATE", "the answer first: the gateway's frame adds it back");
+    msglog_clear_history("176");
+    check(msglog_own_answered("176").empty(), "a cleared one doesn't come back");
     // Where Phoenix can be kept from dropping its copy (native.cpp), the message is marked in its place
     msglog_set_keeps_own(true);
     create("170", "41", "old"); create("171", "41", "older"); create("172", "41", "bot", true); create("173", "42", "other's");
@@ -483,8 +491,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 49 && s.deletes_logged == 31 && s.deletes_uncached == 6 && s.edits_logged == 12 && s.parse_errors == 1 &&
-          s.frames_rewritten == 35 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 50 && s.deletes_logged == 32 && s.deletes_uncached == 6 && s.edits_logged == 12 && s.parse_errors == 1 &&
+          s.frames_rewritten == 36 && s.outgoing_stripped == 5, "stats");
     // One id per line, as the settings' boxes take them, with any line ending; only whole ids count.
     for (const char* ids : {R"("99\n46")", R"("46\n99")", R"("99\r\n46\r\n")", R"("99\r46")", R"("99,\n 46 ,\n7")"}) {
         settings((std::string(R"("ignoreUsers":)") + ids).c_str());
@@ -801,6 +809,55 @@ int main() {
         msglog_clear_history("1000001", false);
         check(msglog_menu_state("1000001").cached && !msglog_menu_state("1000001").edited && !msglog_menu_state("1000003").cached,
               "one whose history is cleared doesn't go at once, however old it is");
+    }
+
+    // ---- An edit nobody told of (the plugin was off, or the computer asleep): the channel's messages are loaded again with it
+    {
+        settings("");
+        const auto& D = word_mark::mark(word_mark::Deleted);   // (the paint hook is on here)
+        const char* const first = "2026-12-14T02:00:00+00:00", * const second = "2026-12-14T02:00:00.500000+00:00";
+        auto loaded = [](const char* id, const char* content, const json& edited, json more = json::object()) {
+            json m = {{"id", id}, {"channel_id", "900"}, {"content", content}, {"timestamp", "2026-12-14T01:00:00+00:00"}, {"edited_timestamp", edited},
+                      {"author", {{"id", "45"}, {"username", "u"}}}};
+            m.update(more);
+            return m;
+        };
+        auto load = [&](const json& m) { msglog_remember(json::array({m})); };
+        auto texts = [](const char* id) {
+            std::string all;
+            const json now = entry("900", id);   // (null: nothing is kept about it)
+            if (now.is_object()) for (const json& e : now.value("edits", json::array())) all += e.value("content", "?") + "|";
+            return all;
+        };
+        load(loaded("1210001", "old", nullptr));
+        load(loaded("1210001", "new", first));
+        const json e = entry("900", "1210001");
+        check(texts("1210001") == "old|" && e["content"] == "new" && e["edits"][0]["timestamp"] == first && e["firstEditTimestamp"] == "2026-12-14T01:00:00+00:00",
+              "an edit that was missed: the text before it is in the history");
+        load(loaded("1210001", "newer", second));
+        check(texts("1210001") == "old|new|", "... and another one half a second later");
+        load(loaded("1210001", "newer", second));
+        load(loaded("1210001", "old", nullptr));
+        load(loaded("1210001", "new", first));
+        load(loaded("1210001", "who knows", "soon"));
+        load(loaded("1210001", "who knows", "2026-12-14T09:00:00+05:00"));
+        check(texts("1210001") == "old|new|" && entry("900", "1210001")["content"] == "newer", "messages that aren't newer, or don't say so, change nothing");
+        check(content_of(del("1210001")) == "newer" + D, "deleted: it keeps the text it had last");
+        load(loaded("1210001", "after it was deleted", "2026-12-14T03:00:00+00:00"));
+        check(entry("900", "1210001")["content"] == "newer" && msglog_menu_state("1210001").deleted, "one that is marked deleted is left as it is");
+
+        load(loaded("1210003", "old", nullptr));
+        load(loaded("1210003", "new", first, {{"_cinder_deleted", true}}));
+        check(!msglog_menu_state("1210003").deleted, "and Discord's messages can't say that one is");
+
+        settings(R"("editsInContent":true)");
+        load(loaded("1210004", "old", nullptr));
+        load(loaded("1210004", "new", first));
+        check(texts("1210004") == "old|", "editsInContent: Phoenix has Discord's text from the load, so the history is drawn");
+        settings(R"("logEdits":false)");
+        load(loaded("1210005", "old", nullptr));
+        load(loaded("1210005", "new", first));
+        check(texts("1210005").empty() && content_of(del("1210005")) == "new" + D, "edits aren't logged: no history, but the right text once it is deleted");
     }
 
     // ---- What goes when there is too much: a server's message that is neither deleted nor edited nor on screen goes first

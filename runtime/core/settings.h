@@ -20,6 +20,8 @@ void cinder_plugin_block(const std::string& plugin);
 // The same for every plugin that keep says no to, also for one that is only known later (core/safe_mode.h).
 void cinder_plugin_block_rest(bool (*keep)(const std::string& plugin));
 bool cinder_plugin_blocked(const char* plugin);
+// How often the plugin has been switched off since Discord started. The switch alone hides an off and on between two looks at it.
+unsigned cinder_plugin_offs(const char* plugin);
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
 // The "Development mode" switch in Cinder's settings.
 inline bool cinder_dev_mode() { return cinder_setting_bool("Cinder", "developmentMode", false); }
