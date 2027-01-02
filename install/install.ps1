@@ -1968,6 +1968,13 @@ function Check-Dir {
     $script:Dir = $script:OwnDir = $script:OwnedDefault = $full
 }
 
+# Another tar on the PATH, for a Windows that came without one: its full path, as in Find-Decoder.
+function Find-Tar {
+    $c = Get-Command tar -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $c) { throw 'This Windows has no tar program, which unpacks the Discord download. Install the latest Windows updates, then run the installer again.' }
+    return $c.Source
+}
+
 # Discord's .distro: a brotli-compressed tar; the app is under files/. Unpacked beside its target
 # as phoenix-<version>, then moved in. Only into a folder Cinder made (.cinder-phoenix).
 function Install-Phoenix([string]$Package) {
@@ -1977,7 +1984,7 @@ function Install-Phoenix([string]$Package) {
     $un = Join-Path $script:Work 'phoenix-unpacked'
     New-Item -ItemType Directory -Force -Path $un | Out-Null
     $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
-    if (-not (Test-Path -LiteralPath $tarExe)) { $tarExe = 'tar' }
+    if (-not (Test-Path -LiteralPath $tarExe)) { $tarExe = Find-Tar }
     # (not Start-Process: a small package is unpacked before Windows PowerShell has looked up the process again)
     Invoke-Decoder $tarExe @('-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files') 'unpacking (tar)' ''
     if (-not (Test-Path -LiteralPath (Join-Path $un (App-Exe $un)))) { throw "The Discord download is missing $(App-Exe $un). Run the installer again." }
