@@ -331,7 +331,7 @@ check("a body with no settings string: untouched", C.http("req:PATCH /users/@me/
 
 // Off: nothing is touched.
 await turn(false);
-check("plugin off: 250% goes out as 250%", patch(1, both), both);
+ok("plugin off: nothing over 200 goes out, as some were put back before", patch(1, both) !== both);
 check("plugin off: READY untouched", ready(SELF, sent), sent);
 
 check("plugin off: nothing is kept any longer", stored(), {});

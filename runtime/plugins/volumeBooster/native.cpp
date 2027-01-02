@@ -164,7 +164,7 @@ void start_remembering(uint8_t* curve) {
     uint8_t* back = way_back(curve);
     if (!back) { vp_log("VolumeBooster: a volume over 200%% isn't kept over a restart on this build"); return; }
     MH_STATUS s = MH_CreateHook(back, (void*)&back_hook, (void**)&g_back);
-    if (s == MH_OK) s = cinder_enable_hook(back);
+    if (s == MH_OK) s = cinder_enable_hook(back, "volume_from_slider_position");
     vp_log("VolumeBooster: way back hook %s", MH_StatusToString(s));
 }
 #else

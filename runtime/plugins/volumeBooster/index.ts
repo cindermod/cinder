@@ -27,6 +27,7 @@
 
 import * as DataStore from "@api/DataStore";
 import { addGatewayInterceptor, onlyChanged } from "@api/Gateway";
+import { addHttpInterceptor } from "@api/Http";
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -180,6 +181,16 @@ function cap(body: any, req: { path: string; }) {
     return { ...body, settings: r.proto };
 }
 
+// Phoenix doesn't limit a volume that was put back for it: with the plugin turned off it would sync it
+// as it is. So until Discord restarts (or the plugin is on again) those are still sent as 200.
+let handed = false, stopCapping: (() => void) | null = null;
+// (unowned: a plugin's own interceptor isn't asked while the plugin is off)
+const capWhileOff = (globalThis as any).__cinder.unowned((body: any, req: { path: string; }) => {
+    if (!/\/settings-proto\/1$/.test(req.path) || typeof body?.settings !== "string") return;
+    const r = capOutgoing(body.settings);
+    if (r.proto !== null) return { ...body, settings: r.proto };
+});
+
 // The entries Phoenix sent as 200 that a volume was kept for get their own modified_at.
 function settle(rec: { [key: string]: Kept; }, at200: { key: string; modifiedAt: string | null; }[]) {
     let changed = false;
@@ -214,6 +225,7 @@ function restore<T>(proto: unknown, account: string | undefined, drop: Drop, wha
     if (drop === "all") for (const k of Object.keys(rec)) if (!r.seen!.has(k) && !rec[k].upTo) { delete rec[k]; changed = true; }
     if (changed) { save(); watchReady(); }
     logger.info(`${what}: put back ${back}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.length}` : ""}`);
+    if (r.restored.length) handed = true;
     return r.proto ? replace(r.proto) : undefined;
 }
 
@@ -273,6 +285,8 @@ export default definePlugin({
 
     async start() {
         const run = ++runs;
+        stopCapping?.();
+        stopCapping = null;
         if (UserStore.getCurrentUser() && !(lost.GET && lost.PATCH)) {   // Discord's requests so far were not seen
             lost.GET = lost.PATCH = true;
             logger.info("turned on during a session: settings answers are left as they are until Discord restarts (READY and live updates still put volumes back)");
@@ -284,6 +298,7 @@ export default definePlugin({
     },
     stop() {
         runs++;
+        if (handed) stopCapping ??= addHttpInterceptor("request", "PATCH /users/@me/settings-proto/:id", capWhileOff);
         inflight.GET = [];
         inflight.PATCH = [];
         mixed.GET = mixed.PATCH = false;   // (`lost` stays: answers to requests from before can still come)

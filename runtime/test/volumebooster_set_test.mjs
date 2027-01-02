@@ -110,6 +110,28 @@ for (const jump of [0, 3600_000, -3600_000]) {
     check("what is set there from then on is", kept(c, OTHER)[U]?.volume, 300);
 }
 
+// Phoenix has more than 200 itself once it was put back: it syncs that with the plugin off as well.
+{
+    const c = await started(), at = clock + 1000, over = people(360, at, 57, at + 5);
+    await c.turn(false);
+    check("off, nothing put back before: what is sent isn't touched", c.patch(1, over), over);
+    await c.turn(true);
+    c.menu(U1); clock += 2000; c.sets([U1, false, 360, 1000]);
+    c.patch(1, people(200, at, 200, T1)); await c.flush();
+    check("(after a restart put back)", login(c, SELF, people(200, at, 200, T1)), people(360, at, 200, T1));
+    await c.turn(false);
+    check("turned off, then another person's volume changed: nothing over 200 goes out", c.patch(1, over), people(200, at, 57, at + 5));
+    check("another settings proto isn't touched", c.patch(2, over), over);
+    check("nor what comes in", c.update(people(200, at, 57, at + 5)), people(200, at, 57, at + 5));
+    await c.flush();
+    check("and nothing is kept while off", kept(c), {});
+    await c.turn(true); await c.turn(false);
+    check("on and off once more: the same", c.patch(1, over), people(200, at, 57, at + 5));
+    await c.turn(true);
+    c.patch(1, over); await c.flush();
+    check("on again: kept as usual", kept(c)[U]?.volume, 360);
+}
+
 // Set while another login begins (IDENTIFY sent, READY not in yet): it isn't sure whose it is.
 {
     const c = await started();
