@@ -87,7 +87,8 @@ int main() {
         check("a scan has begun", scans("scan\t212\tMessages, Menus\t0\nlook\t1\t212\tx\ty\n") && scans("scan\t212\t-\t0\r\n"));
         check("no scan: what was found before, a line half written, nothing", !scans("scan\t212\tMenus\t1\n") && !scans("scan\t21") && !scans("scan\t210") && !scans("") && !scans("done\t1\t1\t-\t0\n"));
         const setup::Wait w(0);
-        check("only a scan says what it takes", w.says(L"Looking", 40, true) == w.says(L"Looking", 40) + L"\n" + setup::kScanNote && w.says(L"Looking", 40).find(L"GB") == std::wstring::npos);
+        check("a scan isn't promised in 2 minutes", w.says(L"Looking", 40, true) == L"Setting up Cinder for Discord. Looking (40%)\n" + std::wstring(setup::kScanNote) && std::wstring(setup::kScanNote).find(L"10 minutes or more") != std::wstring::npos);
+        check("only a scan says what it takes", w.says(L"Looking", 40).find(L"about 2 minutes") != std::wstring::npos && w.says(L"Looking", 40).find(L"GB") == std::wstring::npos);
     }
     check("before the first step", setup::Wait(0).says(L"", 0) == L"Setting up Cinder for Discord (about 2 minutes)...");
     {

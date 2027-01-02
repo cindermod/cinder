@@ -841,7 +841,7 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False, maps_o
                 return False, f"patcher dependencies missing ({e}); run: pip install -r patcher/requirements-scan.txt"
             rc = update.build(source=source, out=out, version=name, force=True, no_runtime=no_runtime,
                               app_access=app_access, runtime=runtime, progress=report_progress,
-                              detail=DETAIL_PATH, **({"maps_only": True} if maps_only else {}))
+                              detail=DETAIL_PATH, stop_early=True, **({"maps_only": True} if maps_only else {}))
     except Exception as e:
         log.error("patcher crashed:\n%s", traceback.format_exc())
         return False, f"{type(e).__name__}: {e}"

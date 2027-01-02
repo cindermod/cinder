@@ -14276,9 +14276,12 @@ def failed(err):
     return f"its finder failed: {type(err).__name__}: {err} ({tb.tb_frame.f_code.co_name}, line {tb.tb_lineno})"
 
 
-def symbols(img, progress=None, found=None):
+def symbols(img, progress=None, found=None, needs=()):
     """progress(done, total, name), if given, is called before each symbol is looked up;
-    found(name, rva) after each one that is found (also those found late, through callers)."""
+    found(name, rva) after each one that is found (also those found late, through callers).
+
+    needs (a Windows app): names a build can't do without. When one of them isn't found, and can't be found late
+    either, the rest isn't looked for: that one is the last of the errors then."""
     if img.is_elf:
         out, errors = {}, []
         for i, (name, fn) in enumerate(LINUX_SYMBOLS):
@@ -14299,7 +14302,10 @@ def symbols(img, progress=None, found=None):
     here = file_key(img)
     out, errors, refused = {}, [], set()
     todo = [s for s in SYMBOLS if s[2] == here]
+    last = {n for n in needs if n not in VIA}
     for i, (name, fn, file) in enumerate(todo):
+        if errors and errors[-1][0] in last:
+            break
         if progress:
             progress(i, len(todo), name)
         try:
@@ -14329,6 +14335,8 @@ def symbols(img, progress=None, found=None):
         out[name] = {"rva": rva, "head": bytes(img.data[off:off + 16]).hex()}
         if found:
             found(name, rva)
+    if errors and errors[-1][0] in last:
+        return out, errors
     # Helpers with no strings of their own: through the call windows of callers found above (or
     # found by their own reference rules), until nothing more turns up.
     todo = {n for n, _ in errors if n in VIA and n not in refused}

@@ -2169,6 +2169,14 @@ def test_discord_in_the_way_never_pauses_cinder(tmp_path):
     assert e.run("--build-only") == cinder.updater.EXIT_IN_USE and "paused" not in _json(e.config)
 
 
+def test_a_scan_of_the_launcher_ends_at_the_first_function_it_needs():
+    """patcher/tests/test_scan_stops_early.py has what that means. The map tools don't ask for it."""
+    got = {}
+    with mock.patch.dict(sys.modules, {"update": mock.Mock(build=lambda **k: got.update(k) or 0)}), mock.patch.object(cinder, "report_progress", lambda *a: None):
+        assert cinder.run_patcher("s", "o", "phoenix-2.0.7", "r", False) == (True, "")
+    assert got["stop_early"] is True
+
+
 def test_the_reason_of_a_failed_build_is_the_real_one():
     no_map = "no signed patch map applies to phoenix-2.0.7: scanning Discord locally (experimental)"
     held = "[swap] FAILED: the previous build X could not be moved aside, Discord.exe runs from it: close Discord first"

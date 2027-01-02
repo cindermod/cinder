@@ -331,11 +331,14 @@ def scan_records(out):
     import cinder_symbols, progress_text
     names = [n for n, _, _ in cinder_symbols.DECLS]
     for path, missing in (("scan-detail.txt", {"spotify_auto_pause_poll": True, "rtc_status_label": True}),
-                          ("scan-detail-required.txt", {"settings_sidebar": False})):
+                          ("scan-detail-required.txt", {"settings_sidebar": False}),
+                          ("scan-detail-reused.txt", {})):   # found before: nothing is looked for
         r = progress_text.ScanReport(os.path.join(out, path))
-        r.start(names)
+        reused = path == "scan-detail-reused.txt"
+        r.start(names, reused=reused)
         for i, n in enumerate(names):
-            r.look(i, len(names), n)
+            if not reused:
+                r.look(i, len(names), n)
             if n not in missing:
                 r.hit(n, 0x140001000 + 0x1a37 * i * 7)
         for n, optional in missing.items():

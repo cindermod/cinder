@@ -25,7 +25,7 @@ enum class Now {
 
 // Said while Cinder looks through a Discord that no patch map fits. The same words are in install.ps1 ($ScanNote).
 constexpr wchar_t kScanNote[] =
-    L"Cinder doesn't know this Discord version yet, so it has to look through it first. That takes a few minutes and needs a few GB of free memory.";
+    L"Cinder doesn't know this Discord version yet, so it has to look through it first. That can take 10 minutes or more and needs a few GB of free memory.";
 
 // detail: the start of progress-detail.txt (patcher/progress_text.py ScanReport). Its first record is "scan", with a 0 at the end when
 // Cinder really looks, and a 1 when it takes what it found before. With a patch map there is none.
@@ -57,7 +57,7 @@ public:
     // step: the launcher's own words for what it does (empty: none yet)
     std::wstring says(const std::wstring& step, int percent, bool scan = false) const {
         std::wstring s = L"Setting up Cinder for Discord";
-        if (all_ < kSlow) s += L" (about 2 minutes)";
+        if (all_ < kSlow) s += scan ? L"" : L" (about 2 minutes)";   // (kScanNote says how long a scan takes)
         else if (silent_ < kSlow) s += L". This PC takes longer than most, but nothing is stuck";
         else s += L". This step takes long on this PC";
         s = step.empty() ? s + L"..." : s + L". " + step + L" (" + std::to_wstring(percent) + L"%)";

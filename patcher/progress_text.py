@@ -513,7 +513,7 @@ class ScanReport:
 
     def __init__(self, path=None, log=None):
         self.path, self.log = path, log or (lambda line: None)
-        self.total, self.reused = 0, False
+        self.total, self.reused, self.looked = 0, False, 0
         self.found, self.missing = {}, []
         if path:
             try:
@@ -541,7 +541,7 @@ class ScanReport:
 
     def look(self, done, total, name):
         """The progress callback's record (done counts from 0, as phxpatch.symbols reports it)."""
-        self.total = max(self.total, total)
+        self.total, self.looked = max(self.total, total), done + 1
         self._write("look", done + 1, max(total, done + 1), name, describe(name))
 
     def hit(self, name, rva):
