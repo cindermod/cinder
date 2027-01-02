@@ -2314,14 +2314,16 @@ def autostart_entries():
     return glob.glob(os.path.join(glob.escape(linux_desktop.config_dir()), "autostart", "*.desktop"))
 
 
-def remove_desktop(root, names, conf_lost=False, folders=None, uninstalling=False, anothers=()):
+def remove_desktop(root, names, conf_lost=False, folders=None, uninstalling=False, anothers=None):
     """Cinder's entries with these names go; the ones they replaced come back. conf_lost: linux.json,
     which knows the names, is gone or broken; then every one of Cinder's entries counts. uninstalling: the `cinder`
     command goes too, and with it what another Cinder's entries start (other_install stopped when it is that one's).
-    anothers: files that stay, another Cinder's (anothers_entries).
+    anothers: files that stay, another Cinder's (None: those it has now, anothers_entries).
     Returns the entries that could not be put back (their backup stays)."""
-    apps, *others = folders or apps_dirs(root, load_conf(root))
+    apps, *others = folders = folders or apps_dirs(root, load_conf(root))
     names, left = list(names), []
+    if anothers is None:
+        anothers = () if uninstalling else anothers_entries(root, names, folders)
     for folder in others:
         for name in {*names, *(our_entries(folder) if conf_lost else [])}.difference(() if uninstalling else entries_of_another(root, folder)):
             path = os.path.join(folder, name)
@@ -2389,8 +2391,6 @@ def hand_over(root, conf, gone, folders=None, anothers=None):
     """The entries called gone are not Cinder's any more: they go, and who has discord:// links now is settled. While
     Cinder keeps the links under another name, who had them before stays noted. Returns what remove_desktop does.
     anothers: what another Cinder had before this install (None: has now); that stays."""
-    if anothers is None:
-        anothers = anothers_entries(root, gone, folders or apps_dirs(root, conf))
     if links_handler(conf):
         linux_desktop.note_default(conf, lambda name: is_cinders_handler(conf, name))   # (before: a file that is gone is nobody's)
     left = remove_desktop(root, gone, folders=folders, anothers=anothers)
