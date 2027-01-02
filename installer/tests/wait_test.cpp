@@ -91,6 +91,15 @@ int main() {
         check("only a scan says what it takes", w.says(L"Looking", 40).find(L"about 2 minutes") != std::wstring::npos && w.says(L"Looking", 40).find(L"GB") == std::wstring::npos);
     }
     check("before the first step", setup::Wait(0).says(L"", 0) == L"Setting up Cinder for Discord (about 2 minutes)...");
+    {
+        const auto cant = setup::failed_says(2, L"2.0.102350", L"C:\\x\\launcher.log"), other = setup::failed_says(1, L"2.0.102350", L"C:\\x\\launcher.log");
+        const auto has = [](const std::wstring& s, const wchar_t* what) { return s.find(what) != std::wstring::npos; };
+        check("this Discord can't be set up: which one, and nobody is sent to try again",
+              has(cant, L"can't work with Discord 2.0.102350 yet") && !has(cant, L"to retry") && has(cant, L"newer Cinder"));
+        check("any other failure: try again", has(other, L"Select Repair / Update to retry") && !has(other, L"yet"));
+        check("without a version", has(setup::failed_says(2, L"", L"x"), L"can't work with this version of Discord yet"));
+        check("both are red, and name the log", cant[0] == L'!' && other[0] == L'!' && has(cant, L"launcher.log") && has(other, L"launcher.log"));
+    }
     printf("%d failed\n", fails);
     return fails;
 }

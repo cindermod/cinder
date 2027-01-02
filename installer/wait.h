@@ -65,4 +65,12 @@ public:
     }
 };
 
+// What a setup that failed means. code: launcher/cinder.py main(); version: of Discord, empty when it isn't known.
+inline std::wstring failed_says(unsigned long code, const std::wstring& version, const std::wstring& log) {
+    if (code == 2)   // launcher/updater.py EXIT_REPORTED: the patcher can't do this Discord, and gives the same answer every time
+        return L"!Cinder is installed, but it can't work with " + (version.empty() ? std::wstring(L"this version of Discord") : L"Discord " + version) +
+               L" yet. Discord itself still opens without Cinder. Install a newer Cinder once there is one. Details: " + log;
+    return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + log;
+}
+
 }  // namespace setup
