@@ -1033,14 +1033,14 @@ def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
     for _ in range(2):
         e.run()
         e.confirm([0xC0000409] + [None, 0xC0000409] * 3)    # (the first three of each are only opened again; None: open after SETTLE_SECS)
-    assert len(e.boxes) == 1 and "closed 2 times" in e.boxes[0]
+    assert len(e.boxes) == 2 and e.boxes[0].startswith(cinder.STAYS_CLOSED) and "closed 2 times" in e.boxes[1]     # (the first only says so)
     assert e.started[-1] == stock                                 # started right away
     assert e.state_now().get("stock_started")
     e.run()
     e.run()
     assert e.started[-1] == stock and e.last.started is None      # no question again
-    assert len(e.boxes) == 2 and "without Cinder" in e.boxes[1]   # a note, once this session
-    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
+    assert len(e.boxes) == 3 and "without Cinder" in e.boxes[2]   # a note, once this session
+    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes[1:])
     e.run("--retry")
     assert e.started[-1] == os.path.join(e.build, "Discord.exe") and e.state_now()["crashes"] == {}
 
