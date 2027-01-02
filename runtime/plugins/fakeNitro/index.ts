@@ -9,8 +9,8 @@
  * Devs.Nuckyz, Devs.AutumnVN, Devs.sadan).
  *
  * Vencord patches Discord's client checks. On Phoenix:
- * - READY reports your account as Nitro to Phoenix (not to Discord), so its emoji and sticker
- *   pickers let you choose anything;
+ * - READY reports your account as Nitro to Phoenix (not to Discord), with the perks its picker asks for,
+ *   so other servers' emojis and stickers can be chosen there;
  * - on the way out (send and edit), emojis and stickers your real account cannot use here become
  *   links to the image, with Vencord's checks (Nitro tier, external emoji/sticker permissions,
  *   subscription and Twitch emojis) and Vencord's links;
