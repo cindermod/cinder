@@ -18,6 +18,7 @@
 // these sliders were drawn with are remembered here, and index.ts keeps the one that was set.
 #include <windows.h>
 #include <intrin.h>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -65,15 +66,33 @@ constexpr size_t kDrawn = 8;
 std::mutex g_mu;
 std::deque<Drawn> g_drawn;
 thread_local float t_volume = 0, t_position = -1;   // the curve's last question and answer
+thread_local void* t_asker = nullptr;   // who asked (return address)
+// Phoenix makes a slider once and keeps it, also while its menu is closed. But each time the menu is
+// drawn it asks the curve where the current volume is, always from this one place.
+std::atomic<void*> g_menu{nullptr};
 
-void remember(float position) {
-    // The curve is asked just before the slider is made; else the way back from its upper branch.
-    const float volume = position == t_position ? t_volume
-        : position > 100 ? (float)(100 * pow(10, (position / 100.0 - 1) * 6 / 20)) : position;
+void remember(float volume) {
     std::lock_guard<std::mutex> lk(g_mu);
     std::erase_if(g_drawn, [&](const Drawn& d) { return d.volume == volume; });
     g_drawn.push_front({volume, Clock::now()});
     if (g_drawn.size() > kDrawn) g_drawn.pop_back();
+}
+
+// The menu's slider is made, at the position the curve just gave: whoever asked is the menu.
+void slider_made(float position) {
+    if (position != t_position || !t_asker || g_menu.exchange(t_asker) == t_asker) return;
+    remember(t_volume);
+}
+
+float curve(float volume, void* asker) {
+    double m = multiplier();
+    if (m <= 1) return g_curve(volume);
+    t_volume = volume;
+    t_asker = asker;
+    if (asker && asker == g_menu) remember(volume);
+    if (!(volume > 200)) return t_position = g_curve(volume);
+    double pos = (1 + 20 * log10(volume / 100.0) / 6) * 100;   // the curve's upper branch, uncapped
+    return t_position = (float)fmin(pos, 200 * m);
 }
 
 nlohmann::json drawn(const nlohmann::json&) {
@@ -87,19 +106,12 @@ nlohmann::json drawn(const nlohmann::json&) {
 void* __fastcall slider_hook(void* out, float min, float max, float value) {
     if ((uint8_t*)_ReturnAddress() == g_volume_slider_ret) {
         double m = multiplier();
-        if (m > 1) { max = (float)(max * m); remember(value); }
+        if (m > 1) { max = (float)(max * m); slider_made(value); }
     }
     return g_slider(out, min, max, value);
 }
 
-float __fastcall curve_hook(float volume) {
-    double m = multiplier();
-    if (m <= 1) return g_curve(volume);
-    t_volume = volume;
-    if (!(volume > 200)) return t_position = g_curve(volume);
-    double pos = (1 + 20 * log10(volume / 100.0) / 6) * 100;   // the curve's upper branch, uncapped
-    return t_position = (float)fmin(pos, 200 * m);
-}
+float __fastcall curve_hook(float volume) { return curve(volume, _ReturnAddress()); }
 
 void start() {
     uint8_t* exe = cinder_exe_base();

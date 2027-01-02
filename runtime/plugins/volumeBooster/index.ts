@@ -17,7 +17,8 @@
  * Volumes over 200% across restarts (Vencord's AudioContextSettings and MediaEngineStore patches):
  * the volume of a user or stream is synced to Discord in settings proto 1 (field 16). Phoenix sends
  * anything over 200 as 200 itself, so the real value is what the menu's slider showed last
- * (native.cpp remembers it, onMenu says whose menu it was). It is kept here (DataStore, per account, with the
+ * (native.cpp remembers it, onMenu says whose menu it was). From one volume over 200 to another
+ * nothing is sent, so a menu is also looked at while it is in use (note). It is kept here (DataStore, per account, with the
  * modified_at that was sent). When that entry comes back as 200 with the same modified_at (READY,
  * the settings requests, USER_SETTINGS_PROTO_UPDATE), the kept value is put back before Phoenix
  * reads it. Changed on another device since (another modified_at): theirs wins and the record goes.
@@ -33,7 +34,7 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { accountCertain, accountGeneration, currentLogin, UserStore } from "cinder/stores";
 
-import { boostedIn, capOutgoing, compareAt, Drawn, Kept, MAX_SYNCED, restoreIncoming } from "./sync";
+import { boostedIn, capOutgoing, compareAt, Drawn, Kept, latestIn, MAX_SYNCED, restoreIncoming } from "./sync";
 
 const logger = new Logger("VolumeBooster");
 const STORE_KEY = "VolumeBooster_syncedVolumes";
@@ -88,7 +89,8 @@ function answered(method: string) {
 // when it is needed: it may still be open. Its first frame can be drawn just before onMenu runs.
 const shown = new Map<string, Drawn>();
 const EARLY_MS = 50, MENUS = 20;
-let menu: { id: string; since: number; } | null = null;
+let menu: { id: string; since: number; stream: boolean; } | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
 function readMenu(closed = false) {
     if (!menu) return;
     const age = Date.now() - menu.since + EARLY_MS;
@@ -98,14 +100,40 @@ function readMenu(closed = false) {
 function onMenu(_children: unknown, props: any) {
     const id = props?.user?.id;
     if (!id) return;
-    readMenu(true);
-    menu = { id, since: Date.now() };
+    note(true);
+    menu = { id, since: Date.now(), stream: props.navId === "stream-context" };
     shown.delete(id);
+    timer ??= setTimeout(follow, FOLLOW_MS);
     for (const old of shown.keys()) if (shown.size > MENUS) shown.delete(old);
 }
 function forgetShown(id: string) {
     shown.delete(id);
     if (menu?.id === id) menu.since = Date.now() + EARLY_MS;   // (only what is drawn from now on)
+}
+
+// A volume over 200 that Phoenix has nothing to send for: it was over 200 (or at 200) before.
+function note(closed = false) {
+    readMenu(closed);
+    const drawn = menu && shown.get(menu.id), account = confirmedAccount();
+    const volume = drawn ? latestIn(drawn) : undefined;
+    if (!menu || volume === undefined || volume < MAX_SYNCED || !account || !records) return;
+    const rec = records[account] ??= {}, key = (menu.stream ? "s:" : "u:") + menu.id;
+    const old = Object.hasOwn(rec, key) ? rec[key] : null;
+    if (volume === (old?.volume ?? MAX_SYNCED)) return;
+    if (volume === MAX_SYNCED) delete rec[key];
+    else rec[key] = old && !old.upTo ? { ...old, volume } : { volume, modifiedAt: String(Date.now()), upTo: true };
+    save();
+    watchReady();
+    logger.info(`kept here what the slider shows: ${Math.round(volume)}%`);
+}
+// While the last menu is drawn now and then (and a little longer).
+const FOLLOW_MS = 2000, FOLLOW_FOR_MS = 60_000;
+function follow() {
+    timer = null;
+    if (!menu) return;
+    note();
+    const last = Math.max(menu.since, Date.now() - (shown.get(menu.id)?.[0]?.[1] ?? Infinity));
+    if (Date.now() - last < FOLLOW_FOR_MS) timer = setTimeout(follow, FOLLOW_MS);
 }
 
 const mine = (account: string | undefined) => (account && records?.[account]) || null;
@@ -153,12 +181,19 @@ function cap(body: any, req: { path: string; }) {
 
 // Of the volumes Phoenix sent as 200, those whose slider showed more.
 function keepShown(rec: { [key: string]: Kept; }, at200: { key: string; modifiedAt: string | null; }[]) {
-    readMenu();
+    note();
     const kept: number[] = [], used = new Set<string>();
     for (const { key, modifiedAt } of at200) {
         const id = key.slice(2), drawn = shown.get(id);
         const old = Object.hasOwn(rec, key) ? rec[key] : null;
-        if (!drawn || modifiedAt === null || (old && compareAt(modifiedAt, old.modifiedAt) <= 0)) continue;
+        if (modifiedAt === null) continue;
+        if (old?.upTo && compareAt(modifiedAt, old.modifiedAt) <= 0) {   // this is the one it was kept for
+            rec[key] = { volume: old.volume, modifiedAt };
+            kept.push(old.volume);
+            used.add(id);
+            continue;
+        }
+        if (!drawn || (old && compareAt(modifiedAt, old.modifiedAt) <= 0)) continue;
         const volume = boostedIn(drawn, rec[(key[0] === "u" ? "s:" : "u:") + id]?.volume);
         used.add(id);
         if (volume === undefined) continue;
@@ -181,13 +216,15 @@ type Drop = "all" | "stale" | "none";
 function restore<T>(proto: unknown, account: string | undefined, drop: Drop, what: string, replace: (v: string) => T): T | undefined {
     const rec = mine(account);
     if (!rec || typeof proto !== "string") return;
-    const r = restoreIncoming(proto, rec);
+    // (An answer could be another account's: only an exact match there.)
+    const r = restoreIncoming(proto, drop === "none" ? Object.fromEntries(Object.entries(rec).filter(([, k]) => !k.upTo)) : rec);
     if (!r.ok) {
         if (!warned) { warned = true; logger.warn(`${what}: settings proto 1 did not parse; left as it is (logged once)`); }
         return;
     }
     const back = r.restored.map(k => `${rec[k].volume}%`).join(", ") || "none";   // (before anything is dropped)
     let changed = false;
+    for (const [k, modifiedAt] of Object.entries(r.settled)) { rec[k] = { volume: rec[k].volume, modifiedAt }; changed = true; }
     if (drop !== "none") for (const k of r.stale) { delete rec[k]; forgetShown(k.slice(2)); changed = true; }
     if (drop === "all") for (const k of Object.keys(rec)) if (!r.seen!.has(k)) { delete rec[k]; changed = true; }
     if (changed) { save(); watchReady(); }
@@ -263,5 +300,7 @@ export default definePlugin({
         records = null;
         shown.clear();
         menu = null;
+        if (timer) clearTimeout(timer);
+        timer = null;
     },
 });

@@ -63,10 +63,17 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   never a real value to keep.
 - It takes a volume over 200 from READY as it is: the slider shows it.
 
-So the value comes from the slider: `native.cpp` remembers the volumes the menu's sliders were drawn
-with last, `index.ts` knows whose menu it was. When the PATCH has that user at 200 with a new
-`modified_at`, the volume of the menu's last frame is kept with it. Two sliders over 200 in one menu
-(a user who streams) that can't be told apart: nothing is kept.
+- It makes a menu's slider once and keeps it, so the constructor is not asked again after a change.
+  Each time the menu is drawn it asks the curve for the current volume, always from the same place.
+- It sends nothing when a volume goes from one value over 200 to another, or from 200 to more: both are
+  200 to it.
+
+So the value comes from the menu: `native.cpp` remembers the volumes that place asked for last (the
+place is learned when the slider is made), `index.ts` knows whose menu it was. When the PATCH has that
+user at 200 with a new `modified_at`, the volume of the menu's last frame is kept with it. With no PATCH
+it is kept with the time it was seen, and the next settings that have that user at 200, changed no later
+than that, are taken as the same. Two sliders over 200 in one menu (a user who streams) that can't be
+told apart: nothing is kept.
 
 The steps below were written before that and are only needed if this isn't enough.
 

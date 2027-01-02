@@ -71,6 +71,34 @@ const kept = c => c.stored()?.[SELF] ?? {};
     await c.flush();
     check("set to 200 on another device meanwhile: theirs stays", kept(c), {});
 }
+{
+    const c = await started();
+    c.menu(U1); clock += 2000; c.draws([360, 100], [200, 1900]);
+    for (let i = 0; i < 8; i++) await c.flush();   // (the menu is looked at every 2 s)
+    const seen = clock;
+    check("at 200 before, nothing sent: kept up to now", kept(c)[`u:${U1}`], { volume: 360, modifiedAt: String(seen), upTo: true });
+    check("after a restart put back, as that entry's", c.ready(SELF, people(200, T2, 200, T1)), people(360, T2, 200, T1));
+    await c.flush();
+    check("from then on with its modified_at", kept(c)[`u:${U1}`], { volume: 360, modifiedAt: String(T2) });
+    c.draws(); clock += 1000; c.menu(U2); clock += 1000; c.menu(U1); clock += 1000; c.draws([283, 100], [360, 900]);
+    c.menu(U2); c.draws();
+    await c.flush();
+    check("from 360 to 283: seen at the next menu", kept(c)[`u:${U1}`], { volume: 283, modifiedAt: String(T2) });
+    c.menu(U1); clock += 2000; c.draws([200, 100], [283, 1900]);
+    c.menu(U2); c.draws();
+    await c.flush();
+    check("back to 200: not kept any longer", kept(c), {});
+}
+{
+    const c = await started();
+    c.menu(U1); clock += 2000; c.draws([360, 100], [200, 1900]);
+    c.menu(U2); c.draws();
+    await c.flush();
+    c.patch(1, people(200, T3, 200, T1));
+    await c.flush();
+    check("the sync for it comes later: its modified_at", kept(c)[`u:${U1}`], { volume: 360, modifiedAt: String(T3) });
+    check("changed on another device since: theirs", [c.update(people(200, clock + 9000, 200, T1)), (await c.flush(), kept(c))], [people(200, clock + 9000, 200, T1), {}]);
+}
 const { boostedIn } = (await client()).S;
 check("a user who streams has two sliders in one frame", [
     boostedIn([[100, 5], [360, 5.5]]), boostedIn([[360, 5], [300, 5.5]]), boostedIn([[360, 5], [300, 5.5]], 300), boostedIn([[300, 5]], 300), boostedIn([]),

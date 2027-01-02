@@ -25,29 +25,31 @@ NativeHelper::NativeHelper(const char* p, const char* n, NativeHelperFn f, bool 
 
 // Phoenix's curve: above 100% by loudness, stopped at 200.
 static float __fastcall phoenix_curve(float v) { return v <= 100 ? 100 * powf(v / 100, 1 / 2.8f) : fminf((1 + 20 * log10f(v / 100) / 6) * 100, 200); }
-static bool near(double a, double b) { return fabs(a - b) < 0.01; }
 static nlohmann::json now() { return helper()(nlohmann::json::array()); }
 
 int main() {
     g_curve = phoenix_curve;
+    static char menu, other;
     check("nothing drawn yet", now().empty());
-    const float p = curve_hook(600);
+    const float p = curve(600, &menu);
     check("600% has its own place on the slider", p > 355 && p < 365);
-    remember(p);
-    check("drawn: the volume itself, not its place", now().size() == 1 && now()[0][0] == 600.0);
+    check("who asks is only known once the slider is made", now().empty());
+    slider_made(p + 1);
+    check("made at another place than the curve's answer: not that one", now().empty());
+    slider_made(p);
+    check("the volume itself, not its place", now().size() == 1 && now()[0][0] == 600.0);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    remember(curve_hook(150));
+    curve(150, &menu);   // (the slider is made once: from here on only the curve is asked)
     nlohmann::json d = now();
-    check("newest first, with how long ago", d.size() == 2 && d[0][0] == 150.0 && d[1][0] == 600.0 && d[1][1].get<double>() >= 20 && d[0][1].get<double>() < d[1][1].get<double>());
-    remember(curve_hook(600));
+    check("drawn again: newest first, with how long ago", d.size() == 2 && d[0][0] == 150.0 && d[1][0] == 600.0 && d[1][1].get<double>() >= 20 && d[0][1].get<double>() < d[1][1].get<double>());
+    curve(600, &menu);
     check("each volume once", now().size() == 2 && now()[0][0] == 600.0);
-    curve_hook(100);
-    remember(p);
-    check("a place the curve wasn't just asked about: worked back", near(now()[0][0].get<double>(), 600));
-    for (int v = 201; v < 260; v++) remember(curve_hook((float)v));
+    curve(333, &other);
+    check("somebody else's question doesn't count", now().size() == 2 && now()[0][0] == 600.0);
+    for (int v = 201; v < 260; v++) curve((float)v, &menu);
     check("only the last few", now().size() == kDrawn && now()[0][0] == 259.0);
     g_on = false, g_gen++;
-    check("plugin off: Phoenix's curve", curve_hook(600) == 200);
+    check("plugin off: Phoenix's curve", curve(600, &menu) == 200 && now()[0][0] == 259.0);
     printf("volumebooster_native: %s\n", g_bad ? "FAILED" : "all pass");
     return g_bad != 0;
 }

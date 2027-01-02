@@ -176,7 +176,10 @@ export function capOutgoing(b64: unknown): { proto: string | null; capped: Cappe
     return { proto: changed ? encodeB64(p.bytes) : null, capped, at200, ok: true };
 }
 
-export interface Kept { volume: number; modifiedAt: string; }
+// upTo: kept without having seen what was synced (Phoenix doesn't send a change from one volume over
+// 200 to another, both are 200 to it); modifiedAt is then the time it was seen, and the entry is ours
+// when it isn't newer than that.
+export interface Kept { volume: number; modifiedAt: string; upTo?: boolean; }
 
 export type Drawn = [volume: number, ms: number][];   // newest first; ms: how long ago
 
@@ -190,14 +193,23 @@ export function boostedIn(drawn: Drawn, other?: number): number | undefined {
     return left.length === 1 ? left[0] : undefined;
 }
 
+// The volume a single slider shows now, if it was over 200 at some point of `drawn`; undefined: two
+// sliders in the newest frame, or never over 200.
+export function latestIn(drawn: Drawn): number | undefined {
+    if (!drawn.some(d => d[0] > MAX_SYNCED)) return;
+    return drawn.filter(d => d[1] - drawn[0][1] <= FRAME_MS).length === 1 ? drawn[0][0] : undefined;
+}
+
 // What Phoenix receives: an entry synced as 200 whose modified_at is the one sent with a capped
 // volume gets that volume back. Only a key's last entry counts. stale: records whose entry is
 // newer (changed elsewhere since: theirs wins); an older one (a late echo) changes nothing. seen:
-// every key in the proto (for dropping records of ids gone).
+// every key in the proto (for dropping records of ids gone). settled: the modified_at of the entries
+// whose record was only known up to a time.
 export function restoreIncoming(b64: unknown, records: { [key: string]: Kept; }) {
     const p = parse(b64);
-    if (!p) return { proto: null as string | null, restored: [] as string[], stale: [] as string[], seen: null as Set<string> | null, ok: false };
+    if (!p) return { proto: null as string | null, restored: [] as string[], stale: [] as string[], settled: {} as { [key: string]: string; }, seen: null as Set<string> | null, ok: false };
     const restored: string[] = [], stale: string[] = [];
+    const settled: { [key: string]: string; } = {};
     const seen = new Set<string>();
     for (const e of p.entries) {
         seen.add(e.key);
@@ -206,10 +218,11 @@ export function restoreIncoming(b64: unknown, records: { [key: string]: Kept; })
         if (!r || e.modifiedAt === null) continue;
         const order = compareAt(e.modifiedAt, r.modifiedAt);
         if (order > 0) stale.push(e.key);
-        else if (order === 0 && e.volume === MAX_SYNCED && r.volume > MAX_SYNCED) {
+        else if ((order === 0 || r.upTo) && e.volume === MAX_SYNCED && r.volume > MAX_SYNCED) {
             setF32(p.bytes, e.volumeAt, r.volume);
             restored.push(e.key);
+            if (r.upTo) settled[e.key] = e.modifiedAt;
         }
     }
-    return { proto: restored.length ? encodeB64(p.bytes) : null, restored, stale, seen, ok: true };
+    return { proto: restored.length ? encodeB64(p.bytes) : null, restored, stale, settled, seen, ok: true };
 }
