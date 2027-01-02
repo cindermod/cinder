@@ -1044,6 +1044,7 @@ const handlers = {
         guildListComplete = wholeReady;
         friendListComplete = allFriends === true;
         if (hadJoins || pendingJoins.size) UserGuildJoinRequestStore.emitChange();
+        askPaneAgain();
         N.log("info", `stores: READY: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
     },
     // Soon after READY, which doesn't say who is in voice: each server's list, the members in it, and presences.
@@ -1100,6 +1101,7 @@ const handlers = {
         }
         if (listsOf && wholeReady) { oldPeopleGo = true; lookAtPeople(); }
         if (changed) presencesChanged();   // lists that are drawn already show it too
+        askPaneAgain();
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
     GUILD_CREATE(g) { noteAvailability(g); return putGuildSteps(g); }, GUILD_UPDATE: putGuildSteps,
@@ -1284,11 +1286,18 @@ let paneChannelId = undefined;
 let openKnown = false;
 let besideChannelId = undefined;   // that thread or post
 let pointedChannelId = undefined;   // the channel of a pane that is only pointed at
+// After an account switch: the new account's pane can be drawn before its READY, which forgets what is open, and it says its
+// channel once only. So it is asked again when the servers are in, and when the DMs are. What it said last can also be the
+// old account's: that counts only when the new one has the channel.
+let paneLost = false, paneBefore = undefined;
+const askPaneAgain = () => { if (paneLost) N.channelAgain?.(); };
 // A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel. So is
 // the first report of a channel: Phoenix's own fetches can have moved the selection there already,
 // and nothing dispatched for that.
 // pointed: somebody only points at something in that pane. Its buttons and menus are meant then, and the open channel stays.
 C.paneChannel = (id, pointed = "") => {
+    if (paneLost && id === paneBefore && !channels.has(id)) return;
+    paneLost = false;
     const first = !paneKnown, before = [paneChannelId, besideChannelId];
     paneKnown = true;
     pageOnly = false;
@@ -2243,6 +2252,8 @@ function switchAccount(id) {
     selectedChannelId = selectedGuildId = undefined;
     currentGuildId();
     paneKnown = openKnown = false;
+    paneBefore = paneChannelId ?? paneBefore;
+    paneLost = true;
     paneChannelId = besideChannelId = pointedChannelId = undefined;
     spotifyActivity = null;
     spotifyToken = null;
