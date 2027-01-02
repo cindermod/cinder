@@ -2298,7 +2298,11 @@ def starts_another(path, root):
     """Does this entry, of the menu or for the login, start the `cinder` command of an install in another folder than root
     that is still there?"""
     m = re.search(r"""(?m)^Exec=(?:/bin/sh -c "\[ -x '([^'\n]*)'|"([^"\n]*)"|(\S+))""", content(os.path.realpath(path)))
-    launcher = (m[1] or m[2] or m[3] or "") if m else ""
+    return is_anothers((m[1] or m[2] or m[3] or "") if m else "", root)
+
+
+def is_anothers(launcher, root):
+    """Is it the `cinder` command of an install in another folder than root that is still there?"""
     folder, cli = launcher_value(launcher, "data"), launcher_value(launcher, "cli")
     return bool(folder and cli and not same_folder(folder, root) and os.path.isfile(cli) and os.path.isdir(folder))
 
@@ -2726,9 +2730,11 @@ def say_without_cinder(root):
 def undo_installer_extras(root):
     """Works through <root>/installer-undo (written by install/install.sh), last line first:
       remove<TAB>path<TAB>marker     delete path if it is still ours: a file that contains marker (a link is
-                                     not the installer's, which writes files: it stays)
+                                     not the installer's, which writes files: it stays, and so does one
+                                     that starts a Cinder in another folder)
       restore<TAB>backup<TAB>path    move the saved original back. Something else there now (a link
-                                     counts, dangling or not), or no backup any more: that fails
+                                     counts, dangling or not), also another Cinder's, or no backup any
+                                     more: that fails
     install.sh undo_extras follows the same rules when it uninstalls.
     A remove that fails fails the restores of its path too (linux_mode writes the restore of the
     user's own file before the remove of Cinder's): Cinder's file is still there, and the user's
@@ -2748,7 +2754,8 @@ def undo_installer_extras(root):
                 raise OSError("not a line the installer writes: look at it yourself, then delete it")
             if parts[0] == "remove" and len(parts) == 3:
                 target, marker = parts[1], parts[2]
-                if not os.path.islink(target) and os.path.isfile(target) and marker in open(target, errors="replace").read():
+                if not os.path.islink(target) and os.path.isfile(target) and marker in open(target, errors="replace").read() \
+                        and not installers_for_another(target, root):
                     os.remove(target)
                     log(f"removed {target}")
             elif parts[0] == "restore" and len(parts) == 3:
@@ -2759,6 +2766,9 @@ def undo_installer_extras(root):
                     raise OSError(f"the backup of {target} is gone ({backup}): put it back yourself")
                 if os.path.lexists(backup):
                     own_backup(root, "bin")
+                    if not os.path.islink(target) and installers_for_another(target, root):
+                        raise OSError(f"another Cinder uses {target} now, so that stays, and your own is kept as {backup}. "
+                                      "Uninstall that Cinder first, or move yours back later yourself")
                     give_back(backup, target, f"at {target}")
         except OSError as e:
             log(f"could not undo {line!r}: {e}")
@@ -2781,6 +2791,15 @@ def remove_undo_list(path):
         log(f"everything in {path} is undone, but the list could not be removed: {e}")
         return [path]
     return []
+
+
+def installers_for_another(path, root):
+    """Does this `discord` or menu entry of install.sh start another Cinder that is still there? (install.sh for_another)"""
+    line = re.search(r"(?m)^exec ('.*') \"\$@\"$", content(path))
+    with contextlib.suppress(ValueError):
+        if line and is_anothers(next(iter(shlex.split(line[1])), ""), root):
+            return True
+    return starts_another(path, root)
 
 
 def undo_line_ok(root, parts):
