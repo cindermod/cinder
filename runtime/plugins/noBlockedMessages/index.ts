@@ -6,8 +6,8 @@
 
 /*
  * Cinder port of Vencord's NoBlockedMessages (Devs.rushii, Devs.Samu, Devs.jamesbt365).
- * Phoenix has no "N blocked messages" collapse row to hide, so blocked/ignored users' messages are
- * taken out instead: from history loaded over HTTP (Vencord always hides them in chat), and as they
+ * Blocked/ignored users' messages are taken out (Phoenix's own "N blocked messages" row, which it
+ * shows for those loaded before the block, isn't hidden yet): from history loaded over HTTP (Vencord always hides them in chat), and as they
  * arrive with "ignoreMessages" (which in Vencord keeps them from the message and unread stores;
  * dropping them here does both). Taking messages out of a full history page would make it shorter
  * than asked for, which Discord's client takes for the start of the channel (or, for a page of newer
