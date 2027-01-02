@@ -8,7 +8,7 @@ const dialogs = [];   // open dialogs' ids, answered with answer()
 let names = null;   // what the core was told (__native.commandNames)
 let held = false;
 const C = bootCinder({ changesHeld: () => held, now: () => 1000, commandNames: t => { names = JSON.parse(t); }, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
-    { allowErrors: /executing command "hold" \(a text\)$/ });
+    { allowErrors: /executing command "(hold" \(a text\)$|broken")/ });
 const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
 const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "me" }, guilds: [] } }));
@@ -200,6 +200,21 @@ check("an optional file reader also protects the shared store", [dialogs, files(
 gates.shift()();
 await settle();
 check("no file from the new account reaches an optional reader", read, [null, null]);
+
+// A command that fails says why. QuickJS's stacks are only lines, Node's begin with the error.
+const fails = async thrown => {
+    bot.length = 0;
+    registerCommand({ name: "broken", description: "x", execute() { throw thrown; } });
+    C.runCommand("/broken", "10");
+    await settle();
+    unregisterCommand("broken");
+    return bot.map(t => t.split("\n").slice(2, -1));
+};
+const failed = stack => Object.assign(new TypeError("no dialog"), { stack });
+check("the error, then where", await fails(failed("    at pick (Mine)\n    at execute (Mine)")), [["TypeError: no dialog", "    at pick (Mine)", "    at execute (Mine)"]]);
+check("... not twice", await fails(failed("TypeError: no dialog\n    at pick (Mine)")), [["TypeError: no dialog", "    at pick (Mine)"]]);
+check("... also without a stack", await fails(failed("")), [["TypeError: no dialog"]]);
+check("... and a text as it is", await fails("Pick a picture"), [["Pick a picture"]]);
 
 // The core keeps the names, so that a command isn't posted as a message when JavaScript can't run it.
 check("the core knows every command", names, [...C.commands.keys()]);

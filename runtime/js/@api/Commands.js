@@ -289,7 +289,9 @@ C.runCommand = (text, channelId) => {
     }).catch(err => {
         if (!current()) return;
         const msg = `An Error occurred while executing command "${command.name}"`;
-        const reason = err instanceof Error ? err.stack || err.message : String(err);
+        // (QuickJS's stack is only the lines, without what went wrong)
+        const reason = err instanceof Error && err.stack && !err.stack.includes(err.message) ? `${err}\n${err.stack}`
+            : err instanceof Error ? err.stack || String(err) : String(err);
         console.error(msg, err);
         sendBotMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` });
     }));
