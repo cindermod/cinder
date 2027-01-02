@@ -109,6 +109,9 @@ bool patch_rel32(int32_t* at, int32_t v) {
     return true;
 }
 
+// The staff page that the setting Cinder.keepStaffPage is about.
+int kept_page() { return g_keep_page >= 0 ? g_keep_page : g_pages[0]; }
+
 // First time a borrowed page's visibility is asked. Cinder takes all three pages (Cinder, Plugins,
 // Themes). An account that sees the staff pages can keep Experiments (setting Cinder.keepStaffPage);
 // Cinder then uses the other two and themes are part of the Cinder page.
@@ -117,9 +120,8 @@ void decide(bool real_visible) {
     // An account that already sees the borrowed pages (staff, or a build/experiment that shows
     // them) still gets the Cinder category: otherwise Cinder has no settings UI at all there.
     if (!g_mode.compare_exchange_strong(expect, 1)) return;
-    native_page_set_staff_visible(real_visible);
     if (real_visible && cinder_setting_bool("Cinder", "keepStaffPage", false)) {
-        int keep = g_keep_page >= 0 ? g_keep_page : g_pages[0];
+        int keep = g_keep_page = kept_page();
         int n = 0;
         for (int i = 0; i < g_npages; i++) if (g_pages[i] != keep) g_pages[n++] = g_pages[i];
         g_npages = n;
@@ -215,6 +217,8 @@ bool asked_for_sidebar(void* ret) {
 // else (macOS and Linux: everywhere, as before). decide() gets Discord's answer whoever asks first.
 bool hook_visible(uint8_t page, uint64_t gates) {
     bool r = g_visible(page, gates);
+    // Asked each time: another account can see what the first one didn't.
+    if (g_active && page == kept_page()) native_page_set_staff_visible(r);
     if (!g_active || index_of(page) < 0) return r;
     decide(r);
     const bool on = g_mode == 1;

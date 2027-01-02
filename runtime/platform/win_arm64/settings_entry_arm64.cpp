@@ -143,7 +143,6 @@ void decide(bool real_visible) {
         if (g_icons && icon >= 0 && !patch_data(g_icons + g_pages[i], &v, 2))
             vp_log("settings entry: icon of page %d not set", g_pages[i]);
     }
-    native_page_set_staff_visible(real_visible);
     if (real_visible) vp_log("settings entry: this account sees the staff pages; Cinder takes their place");
     g_mode = 1;
     vp_log("settings entry: Cinder category on (%d pages)", g_npages);
@@ -162,6 +161,7 @@ bool hook_visible(uint32_t page, uint64_t gates) {
     bool r = g_visible(page, gates);
     count(g_n_visible, "visible");
     if (!g_active || index_of(page & 0xff) < 0) return r;
+    if (!index_of(page & 0xff)) native_page_set_staff_visible(r);   // each time: another account can see what the first one didn't
     decide(r);
     return g_mode == 1 ? true : r;
 }
