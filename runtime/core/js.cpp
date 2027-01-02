@@ -2984,7 +2984,8 @@ void cinder_user_answer(uint64_t id, bool yes) {
         if (c != Click::Ok) return;
         const bool saved = g_user_plugins.answer(q.key, q.hash, yes);
         user_questions_changed();
-        if (!saved) tell_user("Your answer could not be saved, so the plugin stays off. Check if your disk is full.");
+        if (!saved) tell_user(g_user_plugins.old_runs(q.key) ? "Your answer could not be saved, so the version from before goes on. Check if your disk is full, then answer again."
+                                                             : "Your answer could not be saved, so the plugin stays off. Check if your disk is full.");
         else if (yes && toast_available()) toast_show("Allowed.", 1);
     });
 }

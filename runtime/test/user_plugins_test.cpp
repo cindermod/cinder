@@ -1040,8 +1040,11 @@ int main() {
 
         t.change({{"/u/a.js", "5"}}); t.cut = {"a.js"}; t.say("a.js", true); s = t.l.step();
         check("the new files have an error: the old ones keep running, and the page says it", s.any && !s.ok && s.kept && s.name == "A" && t.logged() == "run a.js" && t.l.page_note("A").find("have an error. The ones from before keep running. index.tsx, line 12") != std::string::npos);
-        t.cut.clear(); t.change({{"/u/a.js", "6"}}); t.say("a.js", true); s = t.l.step();
-        check("... repaired", s.ok && t.l.page_note("A").empty());
+        t.cut.clear(); t.change({{"/u/a.js", "6"}});
+        t.record_full = true;
+        check("allowed, but that can't be saved: the old ones keep running, and the question stays", !t.say("a.js", true) && !t.l.waits() && t.logged().empty() && t.asks("a.js") && t.l.old_runs("a.js"));
+        t.record_full = false; t.say("a.js", true); s = t.l.step();
+        check("... answered again: repaired", s.ok && t.l.page_note("A").empty() && !t.asks("a.js") && !t.l.old_runs("a.js"));
 
         check("a new file: asked", t.change({{"/u/a.js", "6"}, {"/u/b.js", "b"}}) && t.asks("b.js") && !t.stub("b.js").is_null() && t.logged().empty());
         t.say("b.js", true); t.l.step();

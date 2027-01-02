@@ -1651,8 +1651,11 @@ public:
             }
             if (yes && !u.files.replaces.empty()) record.plugins[key]["base"] = base_of(u.files);
             bool saved = save();
-            if (!saved) record = std::move(before);
-            else {
+            if (!saved) {
+                record = std::move(before);
+                // The version from before goes on running, so the new files still wait for an answer.
+                u.question.open = yes && u.old != kNone;
+            } else {
                 u.allowed_now = u.go = yes;
                 u.what = Load::Waiting;
             }
@@ -1677,10 +1680,16 @@ public:
             }
             if (!u.files.replaces.empty()) refreshed = true;   // (the page of Cinder's says what is used)
             if (u.go || refreshed) wake();
-            vp_log("js: user plugin %d: %s%s", number(u), yes ? "allowed" : "kept off", saved ? "" : " (not saved, so it is off)");
+            vp_log("js: user plugin %d: %s%s", number(u), yes ? "allowed" : "kept off",
+                   saved ? "" : u.question.open ? " (not saved, so the version from before goes on)" : " (not saved, so it is off)");
             return saved;
         }
         return false;
+    }
+
+    // Whether these files wait for an answer while the version from before runs.
+    bool old_runs(const std::string& key) const {
+        return std::any_of(items.begin(), items.end(), [&](const Item& u) { return u.question.open && !u.gone && u.old != kNone && u.files.key == key; });
     }
 
     // [{ key, sha256, file, name, multiple, changed, count, problem, replaces: [name] }]. With a problem it is no question. "big": this one never runs.
