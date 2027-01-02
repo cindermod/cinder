@@ -170,14 +170,15 @@ const std::string* on_frame_once(const uint8_t* ptr, size_t len, bool* ready) {
     // What Phoenix gets and what JavaScript gets are two texts where Phoenix's has something in it that
     // isn't for plugins: shown is that event as they may see it, "" where the two are one.
     std::string js, shown;
-    if (clear) js = cinder_js_gateway_rewrite(name, ptr, len, &shown);
+    EventAccounts arrived;
+    if (clear) js = cinder_js_gateway_rewrite(name, ptr, len, &shown, &arrived);
     if (!js.empty()) {
         ptr = (const uint8_t*)js.data(); len = js.size();
         name = event_name(ptr, len);
     }
     auto t1 = std::chrono::steady_clock::now();
-    if (!shown.empty()) cinder_js_gateway_event(name, (const uint8_t*)shown.data(), shown.size());
-    else if (clear) cinder_js_gateway_event(name, ptr, len);
+    if (!shown.empty()) cinder_js_gateway_event(name, (const uint8_t*)shown.data(), shown.size(), arrived);
+    else if (clear) cinder_js_gateway_event(name, ptr, len, arrived);
     auto t2 = std::chrono::steady_clock::now();
     std::string repl = msglog_on_event(name, ptr, len);
     if (g_diag) {

@@ -16,8 +16,9 @@ let enabled = true;
 const posts = [];     // what Discord was asked about pictures
 let heldAssets = null;
 let held = null;        // when set, the GET's answer waits until release()
+let later = 0, twoConnected = false, sole = [1, 0], arrived, meId = null;   // (null: who signed in)
 const C = bootCinder({
-    now: () => Date.now(), pluginEnabled: () => enabled,
+    now: () => Date.now() + later, changesHeld: () => twoConnected, soleAccount: () => twoConnected ? null : sole, eventAccounts: () => arrived === undefined ? (twoConnected ? null : sole) : arrived, pluginEnabled: () => enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, tree) => slots.set(slot, tree),
     rest: (id, method, url, body) => {
@@ -25,6 +26,9 @@ const C = bootCinder({
         if (method === "GET" && url === "/users/@me/settings-proto/1") {
             gets.push(url);
             if (held) held.push(answer); else setImmediate(answer);
+        } else if (url === "/users/@me") {
+            const who = () => globalThis.__cinderRestDone(id, "200", JSON.stringify({ id: meId ?? C.currentLogin()?.id }), "");
+            if (held) held.push(who); else setImmediate(who);
         } else {
             posts.push(`${method} ${url}`);
             const out = url.endsWith("/external-assets") ? JSON.parse(body).urls.map(u => ({ url: u, external_asset_path: "external/" + u.length })) : {};
@@ -225,6 +229,10 @@ for (const partial of [false, true]) for (const proto of [SHARING_OFF.slice(0, 3
 
 // ---- Every event in every state ----
 await sharingTable({
+    two: on => { twoConnected = on; },
+    arrive: numbers => { arrived = numbers; },
+    sole: (numbers, me = null) => { sole = numbers; meId = me; },
+    wait: ms => { later += ms; C.tick(); },
     C, check, flush, added,
     answers: { get value() { return remote; }, set value(v) { remote = v; }, get held() { return held; }, set held(v) { held = v; } },
     toggle: () => { enabled = false; C.sync(); enabled = true; C.sync(); },

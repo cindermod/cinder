@@ -1124,6 +1124,31 @@ Connections& g_connections = *new Connections;
 // __cinder.accountsChanged() when that or the accounts change.
 JSValue n_changes_held(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, !g_connections.may_ask(plat::now_ms())); }
 
+// soleAccount(): null unless one account is connected and was the only one since the start, else [accounts, client]
+// (Connections::sole).
+EventAccounts sole_now() {
+    const Connections::Sole s = g_connections.sole(plat::now_ms());
+    return {s.accounts, s.client};
+}
+JSValue sole_js(JSContext* ctx, const EventAccounts& s) {
+    if (!s.accounts) return JS_NULL;
+    JSValue out = JS_NewArray(ctx);
+    JS_SetPropertyUint32(ctx, out, 0, JS_NewInt64(ctx, (int64_t)s.accounts));
+    JS_SetPropertyUint32(ctx, out, 1, JS_NewInt64(ctx, (int64_t)s.client));
+    return out;
+}
+
+JSValue n_sole_account(JSContext* ctx, JSValueConst, int, JSValueConst*) { return sole_js(ctx, sole_now()); }
+
+// eventAccounts(): what soleAccount() was when the gateway event arrived that JS gets in this call (it may have waited
+// since, and the accounts may be others now). null outside of one.
+EventAccounts g_event_sole;   // (under the JS lock)
+struct EventSole {
+    explicit EventSole(const EventAccounts& s) { g_event_sole = s; }
+    ~EventSole() { g_event_sole = {}; }
+};
+JSValue n_event_accounts(JSContext* ctx, JSValueConst, int, JSValueConst*) { return sole_js(ctx, g_event_sole); }
+
 // accountConnected(id): whether that account is; true as well when a connection's account isn't known.
 JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_NewBool(ctx, argc > 0 && g_connections.maybe(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)));
@@ -1446,7 +1471,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0}, {"utf8Text", n_utf8_text, 1},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2}, {"pluginOffs", n_plugin_offs, 1}, {"pluginState", n_plugin_state, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"channelNamesChanged", n_channel_names_changed, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"channelAgain", n_channel_again, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"soleAccount", n_sole_account, 0}, {"eventAccounts", n_event_accounts, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"drawnMessages", n_drawn_messages, 0},
@@ -3659,7 +3684,7 @@ static bool flux_wanted(const std::string& type) {
     return wanted_locked(type, false);
 }
 
-void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
+void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len, const EventAccounts& arrived) {
     if (type.empty() || type == "(no t)") return;   // (HELLO, heartbeat answers: no event)
     // starting: the plugins haven't all started, and one may ask for this type in its start(), so whether it is wanted is
     // asked when its job runs (they have started by then), not now.
@@ -3676,14 +3701,18 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
         // job, which then hands the event to the plugins without feeding the stores again.
         static std::atomic<uint64_t> ids{0};
         std::string id = std::to_string(++ids);
-        js_post(jsq(), [type, text, id, starting] { if (!starting || flux_wanted(type)) call_cinder("flux", {type, *text, id}); }, true,
+        js_post(jsq(), [type, text, id, starting, arrived] {
+                    if (starting && !flux_wanted(type)) return;
+                    EventSole event(arrived);
+                    call_cinder("flux", {type, *text, id});
+                }, true,
                 [type, text, id, starting] { if (!starting || flux_wanted(type)) call_cinder("feedEarly", {id, type, *text}); });
         return;
     }
     // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
     // waits for the JS lock (a gateway rewrite, a click) goes first between two (core/flux_slices.h).
     // Each call has the budget the whole job had: a handler that ran before runs now.
-    js_post(jsq(), [type, text, starting] {
+    js_post(jsq(), [type, text, starting, arrived] {
         if (starting && !flux_wanted(type)) return;
         static std::atomic<unsigned> n_sliced{0};
         uint64_t t0 = plat::now_ms();
@@ -3691,10 +3720,11 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
         auto call = [&](const char* fn, std::initializer_list<std::string> args) {
             calls++;
             JsScope js(5000);
+            EventSole event(arrived);   // (not between two: other calls run there)
             return call_cinder(fn, args);
         };
         auto between = [&] { yields += js_yield_between(); };
-        if (!flux_in_slices(type, *text, call, between)) call_cinder("flux", {type, *text});
+        if (!flux_in_slices(type, *text, call, between)) call("flux", {type, *text});
         unsigned n = ++n_sliced;
         if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
             vp_log("js: %s (%zu bytes) handed over in %u calls in %llu ms, %u time(s) let a waiting thread in first",
@@ -3812,6 +3842,11 @@ static void accounts_changed() {
     using Held = Connections::Held;
     std::lock_guard<std::mutex> lk(mu);   // asked and said in one: another thread's older answer must not come last
     const Held held = g_connections.held(plat::now_ms());
+    static bool told = false;
+    if (!told && g_connections.mixed()) {
+        told = true;
+        vp_log("gateway: there may have been more than one account, plugins add no activity until Discord is started again");
+    }
     const int n = g_connections.accounts();
     if (n == last_n && held == last) return;
     if (held == Held::signs_in) vp_log("gateway: an account signs in, plugins' changes wait until Discord says which");
@@ -4018,13 +4053,14 @@ static bool wanted_now(const std::string& type) {
 
 constexpr char kPartsAnswer[] = "PARTS";   // cinder.js interceptParts: a list for json_parts::put follows
 
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown, EventAccounts* arrived) {
     shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
     if (type == "READY") {   // (before anything that waits: changes wait for it)
         if (!g_connections.ready({(const char*)frame, len})) cinder_js_presence_unchecked(2, "its login wasn't seen");
         accounts_changed();
     }
+    if (arrived) *arrived = sole_now();   // (before anything that waits, and once READY counts)
     if (!g_ctx && !held) return {};   // (held: JS is still being set up, READY waits for it below)
     bool rewrites = false;
     if (!held) {

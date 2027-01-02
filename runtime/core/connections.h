@@ -3,7 +3,7 @@
 // whether a login passed Cinder before its READY, and how many accounts are connected at once.
 // Whose connection it is says Discord: a login (IDENTIFY) gets a READY with the account's id, and a RESUME names the
 // session that an earlier READY began. Until its READY a login is somebody's, nobody knows whose. The login token isn't
-// looked at. The sessions' ids stay in here, as long as the connection counts, and nothing here is logged.
+// looked at. The sessions' ids stay in here, and nothing here is logged.
 // The parsers don't say which connection a READY came over. With one login waiting it is that one's. With more, all of
 // them wait until each had its READY: all for the same account, then they are that account's, else nobody knows whose.
 // A login that ended without its READY still counts there for a moment, as that READY may be on its way.
@@ -54,7 +54,10 @@ public:
             if (s.find("\"token\"") == s.npos) return;   // (a voice websocket's)
             One c(ws, unknown(), clock_, now_ms, ++seq_, op == 2);
             c.awake = awake_;
-            if (op == 6) resumes(s, &c);
+            if (op == 6) {
+                resumes(s, &c);
+                c.proven = was_proven(s);
+            }
             else {
                 turn_++;
                 if (at != all_.end() && !at->closed && !at->waits) c.over = at->account;
@@ -94,6 +97,15 @@ public:
         read_ready(frame, &is);
         std::lock_guard<std::mutex> lk(mu_);
         prune();
+        const auto login = std::find_if(all_.begin(), all_.end(), [](const One& c) { return !c.proven && (c.waits || c.owed); });
+        const bool same = is.account && (!first_ || first_ == is.account);
+        if (is.account && !same) mixed_ = true;
+        if (same) {
+            first_ = is.account;
+            if (login != all_.end()) login->proven = true;
+            if (!is.id.empty()) proven_.push_back(is.id);
+            if (proven_.size() > 50) proven_.erase(proven_.begin());
+        }
         if (!owed()) {
             const bool there = is.account && std::any_of(all_.begin(), all_.end(), [&](const One& c) { return c.account == is.account; });
             nobody_knows();   // one READY too many: one of them may have a wrong name
@@ -101,6 +113,7 @@ public:
             else if (!there) {
                 // Somebody's whose login wasn't seen: a connection of its own, until it sends something.
                 all_.push_back(One(nullptr, unknown(), clock_, now_, ++seq_, false));
+                all_.back().proven = same;
                 all_.back().sessions.push_back(std::move(is));
             }
             prune();
@@ -133,6 +146,26 @@ public:
     uint64_t may_change(uint64_t now_ms) {
         std::lock_guard<std::mutex> lk(mu_);
         return held_at(now_ms) == Held::no ? epoch_ : 0;
+    }
+    // Whether there was only one account since the start, and it is connected: every connection's READY named the same one, or
+    // it resumed a session of such a READY. One that waits for its READY, or whose READY wasn't seen, isn't proven: no as long
+    // as it is there, and for good once it ends like that beside another one (mixed), as for a READY that names another account.
+    bool alone(uint64_t now_ms) {
+        std::lock_guard<std::mutex> lk(mu_);
+        return alone_at(now_ms);
+    }
+    // For what may only count for that one account: two numbers while alone(), zeros otherwise. accounts is another one once the
+    // accounts changed (may_change). client too once Phoenix's REST client is another one: what was asked with both the same
+    // went out with one client.
+    struct Sole { uint64_t accounts = 0, client = 0; };
+    Sole sole(uint64_t now_ms) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!alone_at(now_ms)) return {};
+        return {epoch_, turn_};
+    }
+    bool mixed() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return mixed_;
     }
     // For a change that can wait: the number as well while an account signs in, which is soon over. When its turn comes,
     // turn() says what to do with it: only for the same number may it go out.
@@ -234,6 +267,7 @@ private:
         bool waits;   // for its READY; not in ids_ until then
         bool owed = false;   // it waited for too long and counts as nobody's, but its READY may still come
         bool closed = false;
+        bool proven = false;   // (alone)
         int beats = 0;
         uint64_t over = 0;               // a login over an open connection: whose that was
         std::vector<Session> sessions;   // of the READYs that may have been this one's
@@ -254,6 +288,9 @@ private:
         const bool first = waiting == 1 && ids_.empty() && late_.empty() && heard_.empty();
         return ids_.size() > 1 ? Held::two : left_ ? Held::left : waiting && !first ? Held::signs_in
              : other_ ? Held::client : Held::no;
+    }
+    bool alone_at(uint64_t now) {
+        return held_at(now) == Held::no && !mixed_ && !all_.empty() && std::all_of(all_.begin(), all_.end(), [](const One& c) { return c.proven; });
     }
     void trust(const void* client) {
         if (client != client_ || other_) turn_++;
@@ -298,6 +335,8 @@ private:
     At take_out(At at) {
         const One c = std::move(*at);
         at = all_.erase(at);
+        // Nobody knows whose it was. (A sign-in that is cut off while nothing else is open doesn't count: whoever signs in next is named.)
+        if (!c.proven && (!c.waits || std::any_of(all_.begin(), all_.end(), [](const One& o) { return !o.closed; }))) mixed_ = true;
         if (c.waits || c.owed) late_.push_back(clock_ + kLateReadyMs);
         if (c.waits) {
             turn_++;
@@ -319,6 +358,13 @@ private:
             c->sessions.push_back(is);
             return;
         }
+    }
+    // Whether a RESUME goes on with a session of the only account (alone), also long after its connection ended.
+    bool was_proven(std::string_view s) const {
+        std::vector<token_guard::Member> v;
+        if (!token_guard::in_d(s, "session_id", &v) || v.size() != 1 || s[v[0].at] != '"') return false;
+        const std::string id = token_guard::detail::key_name(s.substr(v[0].at, v[0].end - v[0].at));
+        return !id.empty() && std::find(proven_.begin(), proven_.end(), id) != proven_.end();
     }
     // The account and the session of a READY. account: 0 when they can't be read.
     static void read_ready(std::string_view s, Session* is) {
@@ -399,6 +445,9 @@ private:
     std::vector<uint64_t> ids_;   // the accounts in all_, each once, in order; with nobody connected, the ones before
     bool none_ = true;            // nobody is connected
     bool several_ = false;        // two accounts with different ids were connected since the start, at once or one after the other
+    uint64_t first_ = 0;          // (alone) the account that the first READY named
+    bool mixed_ = false;          // (alone) another one, or a connection that may have been another one's
+    std::vector<std::string> proven_;   // (alone) the sessions of its READYs
     uint64_t last_named_ = 0;    // (for that) the last account whose id was known
     bool left_ = false;           // one is gone, and no request of Phoenix's was seen since
     uint64_t epoch_ = 1;          // goes up when what a change was meant for may be another account

@@ -58,8 +58,12 @@ void cinder_js_start();
 // In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted
 // inside JS, turns JS off for the session and lets its lock go. True: it did.
 bool cinder_js_after_fault();
-// Every inbound gateway dispatch (raw frame JSON); queued to plugins' flux handlers if any wants it.
-void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len);
+// The one account that was connected when a gateway event arrived, as Connections::sole says it. Zeros: there was none, or
+// more, or somebody signed in.
+struct EventAccounts { uint64_t accounts = 0, client = 0; };
+// Every inbound gateway dispatch (raw frame JSON); queued to plugins' flux handlers if any wants it. arrived: from
+// cinder_js_gateway_rewrite, which saw it first.
+void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len, const EventAccounts& arrived = {});
 // Whether a JS plugin registered this interceptor key ("send:3", "req:POST /channels/:id/messages", ...).
 bool cinder_js_wants(const std::string& key);
 // Opens a link with no plugins in between (core/links.cpp).
@@ -108,7 +112,7 @@ std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
 // Returns the replacement frame, or "" to leave it unchanged. *shown: the replacement as plugins may
 // see it, "" where that is the same text (core/token_guard.h).
-std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown);
+std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown, EventAccounts* arrived = nullptr);
 // CINDER_DIAG: rewrites that waited for the JS lock and the longest wait (other events, READY) since
 // the last call, and how many gave up (the frame went on unchanged) since start.
 void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready_max_ms, unsigned* skipped);
