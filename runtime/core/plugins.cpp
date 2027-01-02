@@ -186,6 +186,13 @@ void cinder_plugin_lacks(const std::string& name, const char* off, const char* p
         return cinder_plugin_put(d);
     }
 }
+void cinder_plugin_state(const std::string& name, const char* text) {
+    if (const auto current = named_definition(name)) {
+        PluginDef d = *current;
+        d.state = text;
+        return cinder_plugin_put(d);
+    }
+}
 
 json cinder_default_settings() {
     json plugins = json::object();

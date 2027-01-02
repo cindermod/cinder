@@ -181,7 +181,7 @@ check("... an edit (its listener is a field) refused too, the upload slot neutra
         guarded["req:PATCH /channels/:id/messages/:id"]], ["{}", "file.png", "refuse"]);
 run(); now += 2500; C.tick();
 check("a protecting plugin's start cut off: started again from the next turn, and on; the first start's timer cleared",
-    [co.starts, logs.some(([l, t]) => l === "warn" && /Starter: its start was cut off by the time budget; started again/.test(t)), !!T.Starter.started, co.ticks[1], co.ticks[2] > 0],
+    [co.starts, logs.some(([l, t]) => l === "warn" && /Starter: started again/.test(t)), !!T.Starter.started, co.ticks[1], co.ticks[2] > 0],
     [2, true, true, 0, true]);
 reset();
 off.add("Starter"); C.syncOne("Starter"); off.delete("Starter");
@@ -205,7 +205,7 @@ co.stopFails = 1; logCut = 1;
 run();   // (its stop fails; the cut: the log line of that failure throws, out of the clean-up)
 C.afterInterrupt(); run();
 check("... a cut in the clean-up is noticed: not left starting for good, but off as failed, with the notice",
-    [!!T.Starter.started, co.starts, T.Starter.cinderStarting, T.Starter.cinderFailed, [...notices.values()].some(t => t.startsWith("Starter "))], [false, 1, false, true, true]);
+    [!!T.Starter.started, co.starts, C.lifeOf(T.Starter).state, [...notices.values()].some(t => t.startsWith("Starter "))], [false, 1, "failed", true]);
 off.add("Starter"); C.syncOne("Starter");
 reset(); co.starts = 0; co.ticks = {};
 off.delete("Starter"); armed = 1; try { C.syncOne("Starter"); } catch { }

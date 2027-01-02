@@ -106,9 +106,75 @@ def test_history(tmp_path):
             os.environ["CINDER_VERSION"] = saved[2]
 
 
+def test_the_newest_release_as_counts(tmp_path):
+    """main goes back into develop after a release, and with it every Release-As since the last time."""
+    repo, clock = str(tmp_path), [1_700_000_000]
+
+    def git(*a):
+        clock[0] += 60
+        env = dict(os.environ, GIT_COMMITTER_DATE=f"{clock[0]} +0000", GIT_AUTHOR_DATE="1600000000 +0000")
+        return subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    def commit(*message):
+        git("commit", "-q", "--allow-empty", "--no-verify", *(x for m in message for x in ("-m", m)))
+
+    def merge(branch, *message):
+        git("merge", "-q", "--no-ff", "--no-verify", branch, *(x for m in message for x in ("-m", m)))
+    git("init", "-q", "-b", "main")
+    for k, x in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")):
+        git("config", k, x)
+    commit("ci: the base")
+    saved = v.REPO, v.BASE_COMMIT
+    v.REPO, v.BASE_COMMIT = repo, git("rev-parse", "HEAD")
+    try:
+        git("checkout", "-q", "-b", "develop")
+        commit("feat: one")
+        commit("feat: two")
+        git("checkout", "-q", "main")
+        merge("develop", "chore: merge the release", "Release-As: 1.1.0")
+        commit("fix: late", "Release-As: 1.1.0")
+        git("checkout", "-q", "develop")
+        commit("feat: three")
+        assert (v.compute("main"), v.compute("develop")) == ("1.1.0", "0.4.0")
+        git("checkout", "-q", "main")
+        merge("develop", "chore: merge the next release", "Release-As: 1.2.0")
+        assert v.compute("main") == "1.2.0"
+        # several at once: the newest, not the first
+        git("checkout", "-q", "develop")
+        commit("feat: four")
+        merge("main", "chore: merge main back")
+        assert v.compute("develop") == "1.2.0"
+        commit("fix: five")
+        assert v.compute("develop") == "1.2.1"
+        # the merge's own one is above all it brings in
+        git("checkout", "-q", "-b", "other", "main")
+        commit("fix: six", "Release-As: 1.2.5")
+        git("checkout", "-q", "main")
+        merge("other", "chore: merge six", "Release-As: 1.2.3")
+        assert v.compute("main") == "1.2.3"
+        # both sides have one: an older one that comes in later doesn't set the number back
+        git("checkout", "-q", "-b", "old", "develop")
+        commit("fix: seven", "Release-As: 1.1.9")
+        git("checkout", "-q", "develop")
+        commit("chore: a number of its own", "Release-As: 2.0.0")
+        merge("old", "chore: merge seven")
+        assert v.compute("develop") == "2.0.1"                       # (its fix still counts)
+        git("checkout", "-q", "-b", "new", "develop")
+        commit("docs: eight", "Release-As: 2.3.0")
+        git("checkout", "-q", "develop")
+        merge("new", "chore: merge eight")                           # a newer one does
+        assert v.compute("develop") == "2.3.0"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            v.main(["--explain"])
+        assert out.getvalue().splitlines()[-1].startswith("2.3.0  ") and "Release-As 2.3.0" in out.getvalue()
+    finally:
+        v.REPO, v.BASE_COMMIT = saved
+
+
 if __name__ == "__main__":   # without pytest
     import pathlib, tempfile
     test_bump_of()
     test_apply()
     test_history(pathlib.Path(tempfile.mkdtemp()))
-    print("3 passed")
+    test_the_newest_release_as_counts(pathlib.Path(tempfile.mkdtemp()))
+    print("4 passed")
