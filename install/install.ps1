@@ -564,7 +564,7 @@ function Plan-Row([int]$K, [string[]]$Parts = @()) {
 # line to progress-detail.txt: scan, look, found, missing, done ("-" for an empty field).
 $script:ScanRows = 8
 # Said while Cinder looks through a Discord that no patch map fits. The same words are in CinderInstaller.exe (installer/wait.h kScanNote).
-$ScanNote = "Cinder doesn't know this Discord version yet, so it has to look through it first. That takes a few minutes and needs a few GB of free memory."
+$ScanNote = "Cinder doesn't know this Discord version yet, so it has to look through it first. That can take 10 minutes or more and needs a few GB of free memory."
 
 function Scan-Begin([string]$Path) {
     $script:Scan = @{ file = $Path; offset = [long]0; total = 0; groups = ''; reused = $false; look = ''; done = $false
@@ -624,6 +624,7 @@ function Scan-Record([string[]]$F) {
         'scan' {
             $sc.total = [int](Scan-Field $F 1); $sc.groups = Scan-Field $F 2; $sc.reused = ((Scan-Field $F 3) -eq '1')
             $sc.list.Clear(); $sc.shown = $true
+            if (-not $sc.reused) { foreach ($s in $script:Steps) { $s.title = $s.title.Replace(' (about 2 minutes)', '') } }   # ($ScanNote says it)
             $sc.note = @(if (-not $sc.reused) { Wrap-Text $ScanNote ((Get-Width) - 5) })
             if (-not $script:Fancy) { foreach ($line in $sc.note) { W "    $line" } }
             if ($live) { W ('    ' + (Scan-Headline)) }
@@ -4441,7 +4442,7 @@ function Do-CheckUpdate {
             if ($here) { $cfg.Remove('paused'); $cfg.Remove('pin'); Allow $target 'try'; Save-Json $script:LauncherCfg $cfg }
             $script:Record['tried'] = $target; $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
             if (-not $here) { Get-NewDiscord $target }
-            Say "Cinder tries Discord ${target}: it looks for what it needs in it by itself, which takes a few minutes. If that fails, Discord can start without Cinder."
+            Say "Cinder tries Discord ${target}: it looks for what it needs in it by itself, which can take 10 minutes or more. If that fails, Discord can start without Cinder."
         }
     }
 }

@@ -330,7 +330,7 @@ def map_fits(source, out, name):
 
 def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
           no_runtime=False, app_access=False, runtime=DEFAULT_RUNTIME, progress=None, detail=None,
-          use_maps=True, maps_only=False):
+          use_maps=True, maps_only=False, stop_early=False):
     """Build <out>/phoenix-<ver>. Returns 0 on success (or already built ok), 1 on failure, buildinfo.IN_USE
     when a program (Discord) runs from the old build: the same build works once that is closed.
 
@@ -349,7 +349,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     looked for on its own (access_edits). A build without the runtime always scans.
 
     maps_only: Cinder may run on this Discord only because a signed map fits it. Without one nothing is
-    scanned or changed, and the answer is NO_MAP."""
+    scanned or changed, and the answer is NO_MAP.
+
+    stop_early (setup and the launcher): a scan ends at the first function Cinder can't do without that isn't there: the
+    build fails whatever the rest says. Without it the scan looks for all of them, as the map tools need."""
     step = progress or (lambda pct, text: None)
     if buildinfo.overlap(source, out):   # (old builds are deleted in out: never where Discord's own are)
         # (the launcher shows a line with FAILED in its window)
@@ -463,9 +466,12 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     hit = cache.get(exe_sha)
     report = progress_text.ScanReport(detail, log=lambda line: print(f"[scan] {line}"))
     names = phxpatch.symbol_names(images[exe][0])
-    if hit and hit.get("patcher") == buildinfo.patcher_hash():
+    needed = [n for n in names if n not in phxpatch.OPTIONAL_SYMBOLS] if stop_early else []
+    stopped = False
+    reused = hit if hit and hit.get("patcher") == buildinfo.patcher_hash() else None
+    if reused:
         step(80, report.start(names, reused=True))
-        syms, sym_errors = hit["symbols"], [tuple(e) for e in hit["errors"]]
+        syms, sym_errors = reused["symbols"], [tuple(e) for e in reused["errors"]]
         for n in names:
             if n in syms:
                 report.hit(n, syms[n]["rva"])
@@ -475,7 +481,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
             images[exe][0],
             lambda i, n, sym: (report.look(i, n, sym),
                                step(10 + 70 * i // max(n, 1), progress_text.locating(sym, i, n))),
-            found=report.hit)
+            found=report.hit, needs=needed)
+        looked = report.looked
+        stopped = bool(sym_errors) and sym_errors[-1][0] in needed and looked < len(names)
+    if not reused and not stopped:   # (half a scan is no answer for later)
         cache = {k: v for k, v in cache.items() if k != exe_sha}
         cache = dict(list(cache.items())[-2:])   # this build and the two before it
         cache[exe_sha] = {"patcher": buildinfo.patcher_hash(), "symbols": syms, "errors": [list(e) for e in sym_errors]}
@@ -487,15 +496,19 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     # Struct offsets for this build (fields.py); a field not found turns its feature off.
     import fields as fieldmod
     step(80, "Working out how Discord stores its data")
-    flds, fld_errors = fieldmod.fields(images[exe][0], syms)
+    flds, fld_errors = ({}, []) if stopped else fieldmod.fields(images[exe][0], syms)
     for n, e in fld_errors:
         print(f"[field {n}] not found, feature off: {e}")
     for n, e in sym_errors:
         report.miss(n, e, optional=n in phxpatch.OPTIONAL_SYMBOLS)
-    for n in names:
+    for n in names[:looked] if stopped else names:
         if n not in syms:
             report.miss(n, "not found", optional=n in phxpatch.OPTIONAL_SYMBOLS)
+    if stopped:
+        print(f"[scan] stopped after {looked} of {len(names)} functions: Cinder can't do without {sym_errors[-1][0]}")
     scan = report.done()
+    if stopped:
+        scan["stopped_after"] = looked
     errors += [(f"symbol:{n}", e) for n, e in sym_errors if n not in phxpatch.OPTIONAL_SYMBOLS]
     warnings = [(f"symbol:{n}", e) for n, e in sym_errors if n in phxpatch.OPTIONAL_SYMBOLS] + soft
     for n, e in soft:
