@@ -12,6 +12,11 @@
 // Phoenix's colour.
 // Since canary 2.0.102307 the leaf and text_color change the Div in its place and hand it back: leaf(Div*, Env*) and
 // text_color(Div*, rgba), in the map as voice_name_leaf_in_place and role_text_color_in_place.
+// The channel list of 2.0.102154 and 2.0.102170 draws its voice users with another row (voice_row: element keys "vu-row", "vu-name"),
+// which has no leaf: it calls text_color itself, in two places. voice_row_text_color is used by every element, so its hook
+// only changes the colour while such a row is built and when the call comes from one of those two places (fields
+// voice_row_name_1/_2). The row has the channel's id, not the server's. All of it is optional in the map: without it these
+// names stay grey and the rest works.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -29,6 +34,7 @@
 #include "core/log.h"
 #include "core/hook_batch.h"
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
+bool cinder_js_voice_color(uint64_t channel, uint64_t user, int32_t* rgb);              // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
 uint64_t cinder_js_open_guild();   // core/js.cpp
 bool cinder_js_user_color_texts(std::string& out);                                     // core/js.cpp
@@ -54,7 +60,8 @@ text_color_in_place_t g_text_color_in_place = nullptr;
 
 thread_local u64 t_guild = 0, t_user = 0;
 
-// Answers per (kind, guild, user), kept 3 s: the voice list is rebuilt often.
+// Answers per (kind, guild or channel, user), kept 3 s: the voice list is rebuilt often.
+constexpr const char* kVoiceChannel = "voice-channel";   // the id is the voice channel's: JS knows its server
 struct Entry { int32_t rgb; ULONGLONG at; };
 std::mutex g_mu;
 std::unordered_map<std::string, Entry> g_cache;
@@ -68,7 +75,8 @@ int32_t color_for(const char* kind, u64 guild, u64 user) {
         if (it != g_cache.end() && now - it->second.at < 3000) return it->second.rgb;
     }
     int32_t rgb = -1;
-    if (!cinder_js_user_color(kind, guild, user, &rgb)) return -1;   // JS busy: plain colour this time
+    const bool by_channel = !strcmp(kind, kVoiceChannel);
+    if (!(by_channel ? cinder_js_voice_color(guild, user, &rgb) : cinder_js_user_color(kind, guild, user, &rgb))) return -1;   // JS busy: plain colour this time
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_cache.size() > 2000) g_cache.clear();
     g_cache[key] = {rgb, now};
@@ -120,6 +128,42 @@ void* __fastcall leaf_in_place_hook(void* div, void** env) {
     void* r = g_leaf_in_place(div, env);
     const uint32_t rgba = r ? name_rgba(env) : 0;
     return rgba ? g_text_color_in_place(r, rgba) : r;
+}
+
+// --- the row without a leaf (voice_row)
+using voice_row_t = void* (__fastcall*)(const uint8_t* props, void* theme, float scale, void* style, void* a5);
+voice_row_t g_voice_row = nullptr;
+text_color_in_place_t g_voice_text_color = nullptr;
+int64_t g_row_user = 0, g_row_channel = 0, g_row_speaking = 0;
+uint8_t *g_name_ret_1 = nullptr, *g_name_ret_2 = nullptr;   // where the row's two calls for the name return to
+thread_local const uint8_t* t_row_props = nullptr;
+
+void* __fastcall voice_row_hook(const uint8_t* props, void* theme, float scale, void* style, void* a5) {
+    const uint8_t* before = t_row_props;
+    t_row_props = props;
+    void* r = g_voice_row(props, theme, scale, style, a5);
+    t_row_props = before;
+    return r;
+}
+
+// Every element with a text colour comes through here.
+void* __fastcall voice_text_color_hook(void* div, uint32_t rgba) {
+    if (!t_row_props) return g_voice_text_color(div, rgba);
+    uint8_t* from = (uint8_t*)_ReturnAddress();
+    if (from != g_name_ret_1 && from != g_name_ret_2) return g_voice_text_color(div, rgba);
+    const u64 props = (u64)t_row_props;
+    u64 user = 0, channel = 0;
+    uint8_t speaking = 0;
+    if (props > 0x10000 && read_u8(props + g_row_speaking, &speaking) && !speaking && read_u64(props + g_row_user, &user)
+        && read_u64(props + g_row_channel, &channel) && user && channel) {
+        const int32_t rgb = color_for(kVoiceChannel, channel, user);
+        if (rgb > 0) {
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 3) vp_log("colors: voice list name coloured (%06x)", rgb);
+            rgba = ((uint32_t)rgb << 8) | 0xff;
+        }
+    }
+    return g_voice_text_color(div, rgba);
 }
 
 bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
@@ -212,9 +256,7 @@ bool role_colors_names() {
     return g_wanted_any.load(std::memory_order_acquire);
 }
 
-bool role_colors_install() {
-    uint8_t* exe = cinder_exe_base();
-    if (!exe) return false;
+static bool voice_leaf_install(uint8_t* exe) {
     // Div::text_color(u32) has two identical copies; it is only called, so either will do.
     uint8_t* tc = cinder_symbol_opt("role_text_color");
     uint8_t* in_place = tc ? nullptr : cinder_symbol_opt("role_text_color_in_place");
@@ -225,4 +267,28 @@ bool role_colors_install() {
     if (!(in_place ? hook_at(exe, "voice_name_leaf_in_place", (void*)&leaf_in_place_hook, (void**)&g_leaf_in_place)
                    : hook_at(exe, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf))) return false;
     return hook_at(exe, "voice_user_row", (void*)&row_hook, (void**)&g_row);
+}
+
+static bool voice_row_install(uint8_t* exe) {
+    uint8_t* row = cinder_symbol_opt("voice_row");
+    const int64_t first = cinder_field_opt("voice_row_name_1", 0), second = cinder_field_opt("voice_row_name_2", 0);
+    g_row_user = cinder_field_opt("voice_row_user", 0);
+    g_row_channel = cinder_field_opt("voice_row_channel", 0);
+    g_row_speaking = cinder_field_opt("voice_row_speaking", 0);
+    if (!row || !cinder_symbol_opt("voice_row_text_color") || !first || !second || g_row_user <= 0 || g_row_channel <= 0 || g_row_speaking <= 0) {
+        vp_log("colors: no voice_row in this map, names in its voice list keep their colour");
+        return false;
+    }
+    g_name_ret_1 = row + first;
+    g_name_ret_2 = row + second;
+    return hook_at(exe, "voice_row_text_color", (void*)&voice_text_color_hook, (void**)&g_voice_text_color)
+        && hook_at(exe, "voice_row", (void*)&voice_row_hook, (void**)&g_voice_row);
+}
+
+bool role_colors_install() {
+    uint8_t* exe = cinder_exe_base();
+    if (!exe) return false;
+    // Each on its own: a build can have either row, or both.
+    const bool leaf = voice_leaf_install(exe), row = voice_row_install(exe);
+    return leaf || row;
 }

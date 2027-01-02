@@ -80,6 +80,8 @@ color("u3"); runTimers();
 check("... mentions with the next list", [color("u3"), color("u4"), color("u5")], ["#abcdef", "#ff8800", "#abcdef"]);
 editing = false; C.sync();
 check("EditUsers off: the role's color", voice(4), 0xabcdef);
+check("Discord's newer voice list knows the channel, not the server", [C.voiceColor("c1", id(4)), C.voiceColor("c1", "404")], [String(0xabcdef), ""]);
+check("... a call outside a server has no role colors", C.voiceColor("unknown", id(4)), "");
 now += 10 * 60 * 1000;
 color("u4"); runTimers();
 check("... in mentions too", color("u4"), "#abcdef");

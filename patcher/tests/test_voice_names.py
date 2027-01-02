@@ -27,8 +27,9 @@ def build():
     """{function: (size, code)}"""
     builder = ["mov edi, r8d", "mov rsi, rcx", "mov r8d, 0x88", f"call {OTHER:#x}", "ret"]
     return {
-        ROW: (0x3000, ["push rbp", "sub rsp, 0x100", "lea rbp, [rsp + 0x80]", "mov rax, qword ptr [rbp + 0xb0]",
-                       "mov rbx, qword ptr [rax + 0x48]", f"call {LEAF:#x}", "ret"]),
+        ROW: (0x3000, ["push rbp", "sub rsp, 0x100", "lea rbp, [rsp + 0x80]", "mov qword ptr [rbp + 0x20], r8", "mov qword ptr [rbp + 0x28], r9",
+                       "mov rax, qword ptr [rbp + 0xb0]", "mov rbx, qword ptr [rax + 0x48]", f"call {LEAF:#x}", "cmp dword ptr [rbp + 0x20], 1",
+                       "jne 0x1000a", "mov rdi, qword ptr [rbp + 0x28]", "ret"]),
         LEAF: (0x9a, leaf()), TEXT_COLOR: (0x7e, builder), BG: (0x62, builder), OTHER: (0x20, ["ret"]),
     }
 
@@ -113,6 +114,14 @@ def test_the_shape_role_colors_cpp_relies_on():
     refused("does not take (Div, Div, colour)", changed(TEXT_COLOR, "mov edi, r8d", "mov edi, edx"))
     refused("does not read a user's id", changed(ROW, "[rax + 0x48]", "[rax + 0x50]"))
     refused("does not read a user's id", changed(ROW, "[rbp + 0xb0]", "[rbp + 0xa8]"))
+
+
+def test_the_rows_server():
+    no = "does not take a server's id where role_colors.cpp does"
+    refused(no, changed(ROW, "], r8", "], r10"))                                                  # the 3rd argument isn't kept
+    refused(no, changed(ROW, "[rbp + 0x28], r9", "[rbp + 0x30], r9"))                             # the two aren't one value
+    refused(no, changed(ROW, "cmp dword ptr [rbp + 0x20], 1", "test rax, rax"))                   # nobody asks whether there is one
+    refused(no, changed(ROW, "mov rdi, qword ptr [rbp + 0x28]", "xor edi, edi"))
 
 
 def test_other_calls_before_the_colour():
@@ -214,6 +223,120 @@ def test_each_form_has_its_own_names():
     assert in_the_map(12, names=P.SCAN_ONLY | new) == ({"voice_user_row": ROW, "voice_name_leaf": LEAF, "role_text_color": TEXT_COLOR}, set())
     assert in_the_map(12, in_place, P.SCAN_ONLY | new) == (
         {"voice_user_row": ROW, "voice_name_leaf_in_place": LEAF, "role_text_color_in_place": TEXT_COLOR}, set())
+
+
+# --- the row without a leaf (_voice_row), in the shape of 2.0.102154's: one instruction is 1 byte here
+LIST_ROW, KEY = 0x10000, 0x500000
+THEME = ["background-base-low", "channels-default", "interactive-text-active"]     # +4 and +8
+TEXTS = {"vu-row": KEY, "vu-name": KEY + 0x20, "voice-user-name": KEY + 0x27}
+
+
+def list_row():
+    code = ["push rbp", "sub rsp, 0x588", "lea rbp, [rsp + 0x80]", "movaps xmm6, xmm2", "mov rbx, rcx", "mov rcx, qword ptr [rcx + 0xe0]",
+            "mov qword ptr [rbp + 0x480], rcx", "mov r14, qword ptr [rbx + 0xd8]", "mov qword ptr [rbp + 0x438], r14",
+            "mov r8b, byte ptr [rbx + 0x10f]", "mov byte ptr [rbp + 0x4af], r8b", "lea rax, vu-row", "mov qword ptr [rbp + 0x460], rcx",
+            f"call {OTHER:#x}", "mov rdx, qword ptr [rbp + 0x480]", "mov r8, qword ptr [rbp + 0x438]", f"call {OTHER:#x}",
+            # the name on a nameplate
+            "mov r9, qword ptr [rbp + 0x480]", "lea rdx, vu-name", f"call {OTHER:#x}", "cmp byte ptr [rbp + 0x4af], 0", "je <plain>",
+            "mov rcx, r13", "test rsi, rsi", "je <add active>", "lea rcx, [r13 + 0x10]", "<add active>", "add rcx, 0x8", "jmp <load>",
+            "<plain>", "lea rcx, [r13 + 0x70]", "add rcx, 0x4", "<load>", "mov edx, dword ptr [rcx]", "mov rcx, rax",
+            f"call {TEXT_COLOR:#x}", "nop", "lea rdx, voice-user-name", f"call {OTHER:#x}",
+            # the name without one
+            "lea rdx, vu-name", "mov rcx, rax", "mov r9, qword ptr [rbp + 0x460]", f"call {OTHER:#x}", "mov edx, dword ptr [rbp + 0x3cc]",
+            f"call {TEXT_COLOR:#x}", "nop", "lea rdx, voice-user-name", f"call {OTHER:#x}", "ret"]
+    return code
+
+
+class RowImage(Image):
+    def __init__(self, code, text_color=None, theme=THEME):
+        places, ins = {}, []
+        for line in code:
+            if line.startswith("<"):
+                places[line] = LIST_ROW + len(ins)
+            else:
+                ins.append(line)
+        self.sites = {at: [LIST_ROW + k for k, x in enumerate(ins) if x.endswith(", " + key)] for key, at in TEXTS.items()}
+        for place, at in places.items():
+            ins = [x.replace(place, f"{at:#x}") for x in ins]
+        builder = text_color or in_place()[TEXT_COLOR][1]
+        self.funcs = {LIST_ROW: (len(ins), ins), TEXT_COLOR: (0x40, builder), OTHER: (0x20, ["ret"])}
+        self.ins, self._theme_colours = ins, theme
+
+    def strings(self, text):
+        return [TEXTS[text]] if self.sites[TEXTS[text]] else []
+
+    def refs(self, at):
+        return self.sites[at]
+
+
+def found(code, args=5, **kw):
+    img = RowImage(code, **kw)
+    saved, P._stack_args = P._stack_args, lambda img, f: args
+    try:
+        return dict(P._voice_row(img)), img
+    finally:
+        P._stack_args = saved
+
+
+def not_found(why, old="", new="", count=-1, kind=P.PatchError, **kw):
+    text = "\n".join(list_row())
+    assert old in text, old
+    try:
+        got, _ = found(text.replace(old, new, count).split("\n") if old else list_row(), **kw)
+    except kind as e:
+        assert why in str(e), e
+        return
+    raise AssertionError(f"not refused: {got}")
+
+
+def test_the_list_row():
+    got, img = found(list_row())
+    calls = [k + 1 for k, x in enumerate(img.ins) if x == f"call {TEXT_COLOR:#x}"]
+    assert got == {"row": LIST_ROW, "text_color": TEXT_COLOR, "user": 0xe0, "channel": 0xd8, "speaking": 0x10f, "name_1": calls[0], "name_2": calls[1]}
+    # the fields where another build has them
+    moved = "\n".join(list_row()).replace("0xe0]", "0xf0]").replace("0xd8]", "0xe8]").replace("0x10f]", "0x11f]").split("\n")
+    got, _ = found(moved)
+    assert (got["user"], got["channel"], got["speaking"]) == (0xf0, 0xe8, 0x11f)
+
+
+def test_a_build_without_the_list_row():
+    code = [x.replace("vu-row", "other") for x in list_row()]
+    try:
+        found(code)
+    except P.Absent:
+        return
+    raise AssertionError("not absent")
+
+
+def test_the_list_rows_shape():
+    """Each thing role_colors.cpp relies on, changed: refused, so the map has no voice_row and its hooks stay off."""
+    not_found("takes 6 arguments, not 5", args=6)
+    not_found("takes an unknown number of arguments", args=None)
+    not_found("scale as the 3rd argument", "movaps xmm6, xmm2", "nop")
+    not_found("no id of the props", "[rcx + 0xe0]", "[rdx + 0xe0]")
+    not_found("the id in the names' keys: expected 1, found 2", "mov r9, qword ptr [rbp + 0x460]", "mov r9, qword ptr [rbp + 0x438]")
+    not_found("the id that goes with the user's: expected 1, found 0", "mov r8, qword ptr [rbp + 0x438]", "mov r8, rax")
+    not_found("who speaks is not in the props", "byte ptr [rbx + 0x10f]", "byte ptr [r12 + 0x10f]")
+    not_found("does not ask who speaks", "cmp byte ptr [rbp + 0x4af], 0", "test rax, rax")
+    not_found("does not choose between the name's two colours", "add rcx, 0x4", "add rcx, 0xc")
+    not_found("does not choose between the name's two colours", "add rcx, 0x8", "add rcx, 0xc")
+    not_found("does not choose the colour", "je <plain>", "je <load>")
+    not_found("does not choose the colour", "je <plain>", "je <add active>")
+    not_found("does not hand on the colour it chose", "mov edx, dword ptr [rcx]", "mov edx, dword ptr [rax]")
+    not_found("does not hand on the colour it chose", "mov rcx, rax\ncall 0x30000", "mov rdx, rax\ncall 0x30000")
+    not_found("does not hand on the colour it chose", "jmp <load>", "jmp <plain>")
+    not_found("colours a name [1, 0] times", "[rbp + 0x3cc]\ncall 0x30000", "[rbp + 0x3cc]\ncall 0x40000")
+    not_found("does not draw the name in two places", "lea rdx, vu-name", "nop", 1)
+    not_found("no rbp frame", "lea rbp, [rsp + 0x80]", "nop")
+    not_found("the theme lacks the name's colours", theme=["a", "b"])
+
+
+def test_the_list_rows_text_color():
+    good = in_place()[TEXT_COLOR][1]
+    no = "does not take (Div, colour)"
+    for old, new in (("mov rcx, rsi", "mov rcx, rbx"), ("lea rcx, [rbp - 0x20]", "mov edx, r8d"), ("add rsp, 0x48", "xor eax, eax")):
+        assert old in good
+        not_found(no, text_color=[x.replace(old, new) for x in good])
 
 
 if __name__ == "__main__":

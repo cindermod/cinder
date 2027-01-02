@@ -3419,6 +3419,17 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
     return true;
 }
 
+// The same for a name in a voice channel's list, where the row only has the channel's id: JS knows its server.
+bool cinder_js_voice_color(uint64_t channel, uint64_t user, int32_t* rgb) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(10, JsWork::paint);
+    std::string r = call_cinder("voiceColor", {std::to_string(channel), std::to_string(user)});
+    if (r == "?") return false;
+    *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
+    return true;
+}
+
 uint64_t cinder_js_open_guild() { return g_open_guild; }
 
 // A colour for a name Phoenix draws as text (ui/role_colors.cpp: "@Name" mentions), from the

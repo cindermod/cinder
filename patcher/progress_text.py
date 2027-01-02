@@ -236,6 +236,8 @@ DESCRIPTIONS = {
     "role_text_color": "the role colour of names",
     "voice_name_leaf_in_place": "the voice channel user name",
     "role_text_color_in_place": "the role colour of names",
+    "voice_row": "the voice channel user row",
+    "voice_row_text_color": "the role colour of names",
     # Notices
     "shown_notice_get": "the notice bar reader",
     "shown_notice_set": "the notice bar setter",

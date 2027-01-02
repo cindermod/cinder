@@ -3788,6 +3788,12 @@
             return unknown ? "?" : "";
         },
 
+        // userColor("voice", ..) where Discord's row only has the voice channel's id. A call outside a server has no role colours.
+        voiceColor(channelId, userId) {
+            const guildId = globalThis.__cinder.channelGuild?.(channelId);
+            return guildId ? this.userColor("voice", guildId, userId, "", false, channelId) : "";
+        },
+
         // Which painted texts are worth a userColor call, asked by the native side once a second:
         // "" (no plugin colours names), or JSON { headers }: the only names wanted as "roleHeader"
         // (plugins' roleHeaderNames()), null when some plugin doesn't say, so every short grey text is
