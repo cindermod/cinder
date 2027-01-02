@@ -316,6 +316,7 @@ int main() {
         std::vector<Broken> away, cards;             // ... links to what isn't there; what has a card
         bool record_full = false, settings_full = false, settings_linked = false, safe = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
+        std::map<std::string, unsigned> offs;        // how often each has been switched off
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
         std::map<std::string, std::string> own_versions, may;   // Cinder's; what the file that ran last may replace
         std::map<std::string, Ours> cinders;         // the files of Cinder's plugins, by their folder
@@ -356,7 +357,8 @@ int main() {
             l.host.why = [this](const std::string& n) { return broken[n]; };
             l.host.on = [this](const std::string& n) { return !safe && !broken.count(n) && now.count(n) && now[n]; };
             l.host.has_switch = [this](const std::string& n) { return now.count(n) > 0; };
-            l.host.set_switch = [this](const std::string& n, bool v) { if (settings_linked) return false; now[n] = v; return true; };   // (settings.cpp notices a full disk later)
+            l.host.offs = [this](const std::string& n) { return offs[n]; };
+            l.host.set_switch = [this](const std::string& n, bool v) { if (settings_linked) return false; offs[n] += !v; now[n] = v; return true; };   // (settings.cpp notices a full disk later)
             l.host.flush = [this] { if (settings_full) return false; if (!settings_linked) disk = now; log.push_back("settings"); return true; };
             l.host.drop = [this](const std::string& n) { now.erase(n); };
             l.host.write_record = [this](const std::string& s) { if (record_full) return false; record = s; has_record = true; log.push_back("record"); return true; };
@@ -1060,6 +1062,8 @@ int main() {
         check("... switched on: asked", t.asks("b.js"));
         t.end(); t.start();
         check("the next start agrees", !t.ran("b.js") && t.asks("b.js"));
+        t.say("b.js", false); t.flip("B", true);   // (the JS thread looks once a second: it sees "on" both times)
+        check("... refused, and switched on again before the next look: asked", t.asks("b.js"));
 
         // In place of one of Cinder's.
         Machine o; o.own = {"Ours"}; o.defines = {{"x.js", {"Ours"}}}; o.files = {};

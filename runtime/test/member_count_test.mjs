@@ -20,7 +20,7 @@ const settle = async () => { for (let i = 0; i < 4; i++) { now += 1100; C.tick()
 flux("READY", {
     user: { id: "1", username: "me" }, session_id: "s1", private_channels: [{ id: "70", type: 1, recipient_ids: ["2"] }],
     guilds: [{ id: "10", owner_id: "9", member_count: 1234, roles: [{ id: "10", permissions: String((1n << 10n) | (1n << 20n)) }],
-        channels: [{ id: "100", type: 0 }, { id: "101", type: 2 }], voice_states: [] }],
+        channels: [{ id: "100", type: 0 }, { id: "101", type: 2 }, { id: "102", type: 0, permission_overwrites: [{ id: "10", type: 0, allow: "0", deny: "1024" }] }], voice_states: [] }],
 });
 C.paneChannel("100");
 flux("GUILD_MEMBER_LIST_UPDATE", { guild_id: "10", id: "everyone", ops: [], online_count: 12, member_count: 1234, groups: [{ id: "online", count: 12 }, { id: "offline", count: 1222 }] });
@@ -45,6 +45,14 @@ check("nothing above the people in a direct message", slots.get("memberlist-abov
 C.paneChannel("100");
 await settle();
 ok("back with the server", shows().length === 2);
+// Seen on Linux: back from a channel that not everyone sees, Discord sends no new list.
+C.paneChannel("102");
+flux("GUILD_MEMBER_LIST_UPDATE", { guild_id: "10", id: "834", ops: [], online_count: 3, member_count: 1234, groups: [{ id: "online", count: 3 }] });
+await settle();
+check("a channel that not everyone sees: its own list", shows(), ["3", "1,234"]);
+C.paneChannel("100");
+await settle();
+check("back in the other one: that one's number again", shows(), ["12", "1,234"]);
 plugin.settings.store.memberList = false;
 await settle();
 check("the setting takes it away", slots.get("memberlist-above") ?? null, null);

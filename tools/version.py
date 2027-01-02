@@ -10,7 +10,8 @@ everything its branch brought in. Each step bumps by its biggest change:
     patch  fix, perf, revert, plugin (and plugins, its older spelling)
     none   docs, style, refactor, test, build, ci, chore, merges, anything else
 
-A "Release-As: X.Y.Z" footer sets the version outright (e.g. for 1.0.0).
+A "Release-As: X.Y.Z" footer sets the version outright (e.g. for 1.0.0). A merge can bring in several: its own one counts,
+else the newest of them, and that only when the line it goes into has no newer one already.
 
     python tools/version.py            0.3.1
     python tools/version.py --full     0.3.1+1a2b3c4 (with -dirty for uncommitted changes)
@@ -71,27 +72,27 @@ def _git(*args):
     return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
 
 
-def _messages(rev_range):
-    out = _git("log", "--format=%B%x00", rev_range)
-    return [m.strip() for m in out.split("\0") if m.strip()]
+def _messages(*revs):
+    """[(when it was committed, message)], the newest first."""
+    out = _git("log", "--date-order", "--format=%ct %B%x00", *revs)
+    return [(int(when), m.strip()) for when, _, m in (c.strip().partition(" ") for c in out.split("\0")) if when]
 
 
 def steps(head="HEAD"):
     """[(sha, title, bump, release_as)] for each first-parent commit after BASE_COMMIT."""
     out = _git("rev-list", "--first-parent", "--reverse", "--parents", f"{BASE_COMMIT}..{head}")
-    result = []
+    result, newest = [], 0     # (when the last Release-As that counted was committed)
     for line in out.split("\n"):
         if not line.strip():
             continue
         sha, *parents = line.split()
-        own = _git("log", "-1", "--format=%B", sha).strip()
-        messages = _messages(f"{parents[0]}..{parents[1]}") if len(parents) > 1 else [own]
-        bump = max((bump_of(m) for m in messages), default=NONE)
+        when, own = _messages("-1", sha)[0]
+        messages = _messages(f"{parents[0]}..{parents[1]}") if len(parents) > 1 else [(when, own)]
+        bump = max((bump_of(m) for _, m in messages), default=NONE)
+        set_by = next(((t, r) for t, m in [(when, own), *messages] if (r := _RELEASE_AS.search(m))), None)
         release = None
-        for m in [own, *messages]:
-            r = _RELEASE_AS.search(m)
-            if r:
-                release = tuple(int(x) for x in r.groups())
+        if set_by and (set_by[0] >= newest or _RELEASE_AS.search(own)):
+            newest, release = set_by[0], tuple(int(x) for x in set_by[1].groups())
         result.append((sha, own.split("\n")[0], bump, release))
     return result
 

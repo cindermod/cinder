@@ -584,7 +584,7 @@ X-Milestone: Themes work on Linux.
 [CONTRIBUTING.md](../CONTRIBUTING.md#versions) says how the version comes from the titles.
 
 - **Setting the version outright:** add a `Release-As: 1.0.0` footer. It goes at the end of the message of the merge into `main`, with
-  the number you want. No commit that the merge brings in may have another one.
+  the number you want. Of several that a merge brings in, the newest counts, and the merge's own one before all of them.
 - **Never a number that is out already.** While a release is prepared, every merge into `main` needs the same `Release-As`, a
   late fix too. Without it the number counts on from there, for example to 1.1.1 instead of 1.1.0, and the notes and the tag no
   longer fit. Keep the same footer until both platform builds are ready, even if Linux ships first.

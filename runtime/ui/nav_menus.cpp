@@ -1101,6 +1101,7 @@ bool nav_menus_has(const char* menu) {
     if (m == "guild") return built(GUILD_BUILD);
     if (m == "role") return in(ROLE_OPEN, g_role_open_orig != nullptr);
     if (m == "expression") return g_emoji_on;
+    if (m == "profile") return in(PROFILE_OPEN, true) && profile_request_fits();   // (what an entry can open, not a menu)
     if (m == "element") return g_ok_a && (cinder_is_baseline() || cinder_symbol_unchecked("context_menu_open"));
     return false;
 }
