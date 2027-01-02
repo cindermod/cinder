@@ -520,7 +520,7 @@ def test_the_start_at_login_is_discords_again():
         os.symlink(kept, link)
         other = write(os.path.join(apps, "other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n")
         # (only once the launcher is gone: a Discord that still runs points the entry at it again until then)
-        linux.restore_autostart = lambda which: there.append(os.path.lexists(launcher)) or restore(which)
+        linux.restore_autostart = lambda which, *more: there.append(os.path.lexists(launcher)) or restore(which, *more)
         try:
             with contextlib.redirect_stderr(io.StringIO()):
                 linux.uninstall(h.root, False, False)

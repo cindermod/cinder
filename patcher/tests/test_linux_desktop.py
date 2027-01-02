@@ -70,13 +70,13 @@ def discords_package(h, monkeypatch):
     return max(official_discord(h.home).values())
 
 
-def install(h, desktop_id, links=None, version="0.9.0+test", phoenix=None):
+def install(h, desktop_id, links=None, version="0.9.0+test", phoenix=None, bindir=None):
     bundle = os.path.join(h.home, "bundle")
     setattr(linux, "REPO", bundle)   # (temp_home puts it back)
     t.write(os.path.join(bundle, "VERSION"), version + "\n")
     t.write(os.path.join(bundle, linux.SCANNER), t.ELF, 0o755)
     t.write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
-    a = types.SimpleNamespace(runtime=t.write(os.path.join(h.home, "libcinder.so"), t.ELF), dev=False, bindir=None,
+    a = types.SimpleNamespace(runtime=t.write(os.path.join(h.home, "libcinder.so"), t.ELF), dev=False, bindir=bindir,
                               phoenix=phoenix or t.write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), t.ELF, 0o755),
                               desktop_id=desktop_id, links=links)
     err = io.StringIO()
@@ -593,6 +593,53 @@ def test_another_mode_has_its_own_default(h):
     assert ld.default_handler() == f"{DISCORD}.url-handler.desktop" and "links" not in linux.load_conf(h.root)
     uninstall(h)
     assert ld.default_handler() == OTHER
+
+
+def everything(h):
+    """The menu folder, who has the links, and the entries for the login."""
+    login = os.path.join(h.home, ".config", "autostart")
+    return {n: entry(n) for n in apps(h)}, mimeapps(h), ld.default_handler(), {n: open(os.path.join(login, n)).read() for n in sorted(os.listdir(login))}
+
+
+@pytest.mark.parametrize("own_command", [True, False])
+def test_a_second_cinder_leaves_the_entries_of_the_first(h, own_command):
+    """Cinder in a folder of its own (CINDER_DATA_DIR) beside another one, with --desktop-id none."""
+    mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={OTHER}\n")
+    install(h, DISCORD)
+    login, now = opened_at_login(h)
+    install(h, DISCORD)   # (it takes the entry for the login too)
+    first, before = h.root, everything(h)
+    assert len(before[0]) == 2 and before[2] == f"{DISCORD}.url-handler.desktop" and "X-Cinder-Exec=" in "".join(before[3].values())
+    h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "second", "data")
+    os.makedirs(h.root, mode=0o700)
+    bindir = os.path.join(h.home, "second", "bin") if own_command else None
+    for _ in range(2):   # (the first time, and over itself)
+        install(h, "none", bindir=bindir)
+        assert everything(h) == before
+    if own_command:
+        uninstall(h)
+        assert everything(h) == before
+        h.root = os.environ["CINDER_DATA_DIR"] = first
+        uninstall(h)     # the first one still has its notes
+        assert apps(h) == [] and ld.default_handler() == OTHER and now() == login
+
+
+def test_entries_that_the_second_cinder_took_go_with_none(h):
+    """They are its own then. One whose Cinder is gone is nobody's: an install whose notes are lost cleans up as before."""
+    install(h, DISCORD)
+    first = h.root
+    h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "second", "data")
+    os.makedirs(h.root, mode=0o700)
+    bindir = os.path.join(h.home, "second", "bin")
+    install(h, DISCORD, bindir=bindir)
+    assert bindir in entry(f"{DISCORD}.desktop")
+    install(h, "none", bindir=bindir)
+    assert apps(h) == []
+    h.root = os.environ["CINDER_DATA_DIR"] = first
+    install(h, DISCORD)
+    os.remove(os.path.join(first, "linux.json"))
+    install(h, "none")
+    assert apps(h) == []
 
 
 def test_the_doctor_says_how_to_change_it(h, capsys):
