@@ -9,6 +9,7 @@
 // Each site is checked like every other hook: the symbol map first, else a fixed RVA whose first
 // 16 bytes must match this build. A site that is not found leaves its slot empty.
 #include <windows.h>
+#include "core/code_bytes.h"
 #include "core/features.h"
 #include "core/seh.h"
 #include <algorithm>
@@ -807,8 +808,8 @@ bool footer_inline_install(uint8_t* exe) {
     // The call: `call rel32` or `call [rip + GOT slot]` (filled at load); its callee must be the one found.
     void* target = nullptr;
     size_t n = 0;
-    if (at[0] == 0xe8) { target = at + 5 + *(const int32_t*)(at + 1); n = 5; }
-    else if (at[0] == 0xff && at[1] == 0x15) { target = *(void* const*)(at + 6 + *(const int32_t*)(at + 2)); n = 6; }
+    if (at[0] == 0xe8) { target = at + 5 + code_i32(at + 1); n = 5; }
+    else if (at[0] == 0xff && at[1] == 0x15) { target = *(void* const*)(at + 6 + code_i32(at + 2)); n = 6; }
     if (target != callee) {
         vp_log("ui: the settings footer's row call is not as found on this build, Cinder's rows go under the footer");
         return false;
@@ -994,7 +995,7 @@ uint64_t __fastcall member_list_child_node(uint64_t panel, void* list) { return 
 // Redirects the call of such a place, when it is a `call rel32` to child. False when the map doesn't have both.
 bool node_place_install(uint8_t* exe, uint8_t* at, uint8_t* child, NodeChildFn* original, NodeChildFn hook, NodeSlot& slot) {
     if (!at || !child) return false;
-    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+    if (at[0] != 0xe8 || at + 5 + code_i32(at + 1) != child) {
         vp_log("ui: the call at +%#llx is not the one in the map, no slot goes in there", (unsigned long long)(at - exe));
         return false;
     }
@@ -1020,7 +1021,7 @@ bool user_panels_install(uint8_t* exe) {
         vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? "ui_child_any" : "user_panels_child_call");
         return false;
     }
-    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+    if (at[0] != 0xe8 || at + 5 + code_i32(at + 1) != child) {
         vp_log("ui: the account panel's card call at +%#llx is not a call to ui_child_any, accountpanel-above off",
                (unsigned long long)(at - exe));
         return false;
@@ -1062,7 +1063,7 @@ bool member_list_install(uint8_t* exe) {
         vp_log("ui: the member list's call is not in the symbol map, memberlist-above off on this build");
         return false;
     }
-    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+    if (at[0] != 0xe8 || at + 5 + code_i32(at + 1) != child) {
         vp_log("ui: the member list's call at +%#llx is not the one in the map, memberlist-above off", (unsigned long long)(at - exe));
         return false;
     }
@@ -1351,7 +1352,7 @@ bool ui_inject_install(uint8_t* exe) {
         }
         // its TypeId check: pcmpeqb xmm0, [rip+disp32] (66 0f 74 05 disp32), +0x39 on 2.0.101321
         for (int k = 0; p && k < 0x70 && !g_composer_type; k++)
-            if (memcmp(p + k, "\x66\x0f\x74\x05", 4) == 0) g_composer_type = p + k + 8 + *(int32_t*)(p + k + 4);
+            if (memcmp(p + k, "\x66\x0f\x74\x05", 4) == 0) g_composer_type = p + k + 8 + code_i32(p + k + 4);
         if (composer < 0) g_composer_type = nullptr;
         else g_pane_composer = (size_t)composer;
         const uint8_t* set_text = cinder_symbol_opt("rich_text_set_text");

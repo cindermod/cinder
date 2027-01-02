@@ -29,6 +29,7 @@
 //
 // Adding only: hiding stock items would need their drop glue, which is not known. The menus are
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
+#include "core/code_bytes.h"
 #include "core/features.h"
 #include "core/symbols.h"
 #include "core/context_menu.h"
@@ -865,7 +866,7 @@ size_t push_stride(const uint8_t* fn) {
     if (!fn || !read_bytes(fn, code, sizeof code)) return 0;
     for (size_t i = 0; i + 7 <= 0x80; i++)
         if ((code[i] & 0xf8) == 0x48 && code[i + 1] == 0x69 && (code[i + 2] & 0xc0) == 0xc0) {
-            uint32_t v = *(const uint32_t*)(code + i + 3);
+            const uint32_t v = (uint32_t)code_i32(code + i + 3);
             return v >= 0x40 && v <= kItemMax ? v : 0;
         }
     return 0;
@@ -895,7 +896,7 @@ size_t grow_stride(const uint8_t* fn) {
 #endif
     uint8_t code[sizeof head + 4];
     if (!fn || !read_bytes(fn, code, sizeof code) || memcmp(code, head, sizeof head) != 0) return 0;
-    uint32_t v = *(const uint32_t*)(code + sizeof head);
+    const uint32_t v = (uint32_t)code_i32(code + sizeof head);
     return v <= kItemMax ? v : 0;
 }
 
