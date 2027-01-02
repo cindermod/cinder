@@ -142,6 +142,7 @@ struct Wanted {
 // Read for every painted text, so without a lock.
 std::atomic<bool> g_wanted_any{false};        // some started plugin colours names
 std::atomic<ULONGLONG> g_wanted_next{0};
+constexpr int kTries = 120;
 std::atomic<int> g_wanted_tries{0};   // another server was opened: how many more frames may be asked for until JS answers
 
 void refresh_wanted() {
@@ -178,7 +179,7 @@ void refresh_wanted() {
 void role_colors_guild_open() {
     g_wanted_next.store(0, std::memory_order_relaxed);
     if (!g_wanted_any.load(std::memory_order_acquire)) return;
-    g_wanted_tries.store(120, std::memory_order_relaxed);
+    g_wanted_tries.store(kTries, std::memory_order_relaxed);
     native_page_request_redraw();
 }
 
@@ -188,11 +189,21 @@ void role_colors_guild_open() {
 int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     static NameColors colors;
     const std::string text(name, n);
-    if (!strcmp(kind, "roleHeader")) {   // only the names plugins would colour are worth a call
+    const bool header = !strcmp(kind, "roleHeader");
+    if (header) {   // only the names plugins would colour are worth a call
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_wanted.all_headers && !g_wanted.headers.count(text)) return -1;
     }
-    return colors.get(kind, text, GetTickCount64(), cinder_js_open_guild, [&](int32_t* rgb) { return cinder_js_name_color(kind, text, rgb); });
+    bool asked = false, answered = false;
+    const int32_t rgb = colors.get(kind, text, GetTickCount64(), cinder_js_open_guild, [&](int32_t* c) {
+        asked = true;
+        return answered = cinder_js_name_color(kind, text, c);
+    });
+    // Nothing else draws the member list again, so a header drawn while JS was busy would stay grey until the mouse is over it.
+    static std::atomic<int> tries{kTries};   // a limit, as above: JS can be busy for long
+    if (answered) tries.store(kTries, std::memory_order_relaxed);
+    else if (header && asked && rgb < 0 && tries.load(std::memory_order_relaxed) > 0 && tries.fetch_sub(1) > 0) native_page_request_redraw();
+    return rgb;
 }
 
 // Whether a started plugin colours names at all; painted texts ask this before role_colors_name.
