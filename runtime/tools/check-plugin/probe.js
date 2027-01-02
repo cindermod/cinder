@@ -135,7 +135,7 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
             C.sync();
             try { await settle(C, started); }
             catch (e) { if (!offline.has(e)) throw e; }
-            if (p.cinderFailed || loggedError || (!p.started && C.host.usable(p))) throw new Error();
+            if (C.lifeOf(p).state === "failed" || loggedError || (!p.started && C.host.usable(p))) throw new Error();
         } catch {
             return error("start", "Check start() and the hooks it registers. Startup failed or logged an error.");
         } finally {

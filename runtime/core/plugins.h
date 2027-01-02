@@ -99,6 +99,7 @@ struct PluginDef {
     bool cpp_bad = false, cpp_ask = false;   // cpp_ask: cpp is the question before a build
     int live = -1;   // live reload of a user plugin: -1 it can't have it, 0 off, 1 on
     bool required = false;   // a built-in that runs even with a saved false, as in cinder.js
+    const char* state = nullptr;   // why it doesn't run though it is switched on, or what went wrong with it: for its page
     uint64_t revision = 0;   // assigned by the registry each time a definition is installed
 
     // Both settings windows must agree about the switch and its saved choice.
@@ -220,5 +221,6 @@ void cinder_register_plugin(const PluginDef& def);
 // What the hooks that went in mean for a registered plugin (js/cinder.js hostReady): its off, or its part and note.
 // The texts must stay.
 void cinder_plugin_lacks(const std::string& name, const char* off, const char* part, const char* note);
+void cinder_plugin_state(const std::string& name, const char* text);   // its state
 // { "plugins": { "<name>": { "enabled": ..., "<key>": <default>, ... } } }
 nlohmann::json cinder_default_settings();

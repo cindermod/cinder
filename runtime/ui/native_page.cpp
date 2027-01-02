@@ -3034,6 +3034,7 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
         }
     }
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
+    if (p.state) add_label(c, p.state, 14, 600, g_look.text);
     if (p.note) {
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
