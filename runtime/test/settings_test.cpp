@@ -870,6 +870,9 @@ static void odd(const std::filesystem::path& path) {
     CHECK(file_json(path)["plugins"]["Switch"]["on"] == "false");   // the file keeps what it had
 }
 
+void cinder_hold_test_snapshot();
+bool cinder_finish_settings_test();   // ends Cinder's own threads. Nothing is written after it
+
 static int run(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
@@ -1084,6 +1087,8 @@ static int run(int argc, char** argv) {
     CHECK(cinder_settings_flush());
     CHECK(!file_json(path)["plugins"].contains("Gone") && file_json(path)["plugins"]["Outside"]["y"] == 2);
 
+    // A look at the file that was asked for just now makes a new one when it is gone, so it is over before the folder goes.
+    CHECK(cinder_settings_flush() && cinder_finish_settings_test());
     std::error_code ec;
     fs::remove_all(dir, ec);
     if (ec) printf("could not delete %s: %s\n", dir.string().c_str(), ec.message().c_str());
@@ -1094,9 +1099,6 @@ static int run(int argc, char** argv) {
 
 // Says what ended it: an exception that nobody catches ends the program on Windows without a word, and what was printed
 // before it but not written yet is lost.
-void cinder_hold_test_snapshot();
-bool cinder_finish_settings_test();
-
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     int result = 1;

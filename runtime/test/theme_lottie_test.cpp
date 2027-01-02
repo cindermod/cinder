@@ -269,8 +269,27 @@ static void themes() {
     for (const auto& c : all.corner) { sound(file(c)); CHECK(file(c)["layers"].size() == 9); }
     // They end inside the picture, with every corner however they are turned: Discord cuts off what is beyond it.
     const auto flat = boost({{"character", "art/row.json"}, {"particles", "art/a.json"}});
-    for (const auto* set : {&all, &flat}) for (const auto& c : set->corner) for (int i = 1; i <= 8; i++) for (const json& key : file(c)["layers"][i]["ks"]["p"]["k"])
-        for (int at : {0, 1}) CHECK(key["s"][at].get<double>() >= 21.2 && key["s"][at].get<double>() <= 196 - 21.2);
+    json high = good(), near = good();
+    high["w"] = 64, high["h"] = 448, near["h"] = 80;
+    g_theme["art/tall.json"] = high.dump(), g_theme["art/near.json"] = near.dump();
+    const auto tall = boost({{"character", "art/tall.json"}, {"particles", "art/a.json"}});
+    const auto usual = boost({{"character", "art/near.json"}, {"particles", "art/a.json"}});
+    for (const auto* set : {&all, &flat, &tall, &usual}) for (const auto& c : set->corner) {
+        CHECK(c);
+        const json whole = file(c);
+        for (int i = 1; i <= 8; i++) for (const json& key : whole["layers"][i]["ks"]["p"]["k"])
+            for (int at : {0, 1}) CHECK(key["s"][at].get<double>() >= 21.2 && key["s"][at].get<double>() <= 196 - 21.2);
+    }
+    // Where they begin and end with a character that has room for them, for the corner at the bottom right. The others mirror it.
+    const double places[8][4] = {{86.1445, 129.0595, 21.216, 122.6646}, {101.8581, 105.5424, 56.7847, 21.216}, {89.5424, 117.8581, 21.216, 81.3369}, {113.0595, 102.1445, 105.0887, 21.216},
+                                 {96.9682, 108.8097, 27.1849, 23.7785}, {87.2918, 123.2915, 21.216, 103.2476}, {107.2915, 103.2918, 82.394, 21.216}, {92.8097, 112.9682, 21.216, 54.2128}};
+    for (int i = 0; i < 4; i++) {
+        const json whole = file(usual.corner[i]);
+        for (int n = 0; n < 8; n++) for (int v = 0; v < 4; v++) {
+            const double at = whole["layers"][n + 1]["ks"]["p"]["k"][v / 2]["s"][v % 2];
+            CHECK(std::abs(((v % 2 ? i < 2 : i % 2 == 0) ? 196 - at : at) - places[n][v]) < 1e-9);
+        }
+    }
     const json r = file(all.row);
     sound(r);
     CHECK(r["w"] == 224 && r["h"] == 32 && r["fr"] == 30 && r["op"] == 376 && r["layers"][0]["ks"]["s"]["k"][0] == 50);

@@ -85,7 +85,7 @@ SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap ic
           "install/tests/test_full_disk.py": "linux",   # needs /dev/full
           **{"install/tests/test_" + n + ".py": "linux" for n in "folded_text open_discord uninstall_rest".split()},
           "tools/test_own_cinder.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_access linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
                                                                   "linux_start_lock linux_steps sanitize_preload url_handler").split()},
           "patcher/tests/test_linux_stale_map.py": "unix",
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers

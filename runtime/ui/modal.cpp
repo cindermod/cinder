@@ -17,6 +17,7 @@
 // Both also poll for modals Phoenix closed itself (a click on the backdrop): their backing entity is
 // released.
 #include <windows.h>
+#include "core/code_bytes.h"
 #include "core/seh.h"
 #include <atomic>
 #include <chrono>
@@ -933,7 +934,7 @@ void modal_capture(void* window, void* app) {
     void* open = cinder_symbol_opt("modal_open");
     void* close = cinder_symbol_opt("modal_close");
     const void* vt = nullptr;
-    if (uint8_t* lea = cinder_symbol_opt("modal_opts_vtable_lea")) vt = lea + 7 + *(const int32_t*)(lea + 3);   // lea rcx, [rip+vt]
+    if (uint8_t* lea = cinder_symbol_opt("modal_opts_vtable_lea")) vt = lea + 7 + code_i32(lea + 3);   // lea rcx, [rip+vt]
     if (open && close && vt) {
         vp_log("modal: hooks from the symbol map (open +%#llx, close +%#llx, options vtable +%#llx)",
                (unsigned long long)((uint8_t*)open - exe), (unsigned long long)((uint8_t*)close - exe),

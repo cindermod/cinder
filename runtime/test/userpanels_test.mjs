@@ -18,7 +18,7 @@ check("installed only where the account_panel site is not hooked",
     [/if \(g_account_hooked\)\s+vp_log\([^;]*\);\s+else if \(!native_page_ready\(\)\)\s+vp_log\([^;]*\);\s+else\s+g_account_cards = user_panels_install\(exe\);/.test(inject), /if \(st == MH_OK && strcmp\(s\.name, "account_panel"\) == 0\) \{\s+g_account_hooked = true;/.test(inject)].every(Boolean), true);
 const install = fn("user_panels_install");
 check("the call is checked to be `call rel32` to ui_child_any before it is changed",
-    /if \(at\[0\] != 0xe8 \|\| at \+ 5 \+ \*\(const int32_t\*\)\(at \+ 1\) != child\) \{/.test(install), true);
+    /if \(at\[0\] != 0xe8 \|\| at \+ 5 \+ code_i32\(at \+ 1\) != child\) \{/.test(install), true);
 check("the original is set before the call is redirected",
     install.indexOf("g_cards_child = (CardChildFn)child;") > 0 &&
     install.indexOf("g_cards_child = (CardChildFn)child;") < install.indexOf("redirect_call(at, (void*)&user_panels_child,"), true);
@@ -29,7 +29,7 @@ check("every way out says why in the log", [install, redirect].map(f => (f.match
 // The place above the member list (memberlist-above) takes the same way.
 const list = fn("member_list_install"), above = fn("member_list_child");
 check("the member list's call is checked, and its original set, before it is redirected",
-    [/if \(at\[0\] != 0xe8 \|\| at \+ 5 \+ \*\(const int32_t\*\)\(at \+ 1\) != child\) \{/, /g_list_child = \(ListChildFn\)child;/, /redirect_call\(at, \(void\*\)&member_list_child,/].map(r => list.search(r)).every((n, i, all) => n > (all[i - 1] ?? 0)), true);
+    [/if \(at\[0\] != 0xe8 \|\| at \+ 5 \+ code_i32\(at \+ 1\) != child\) \{/, /g_list_child = \(ListChildFn\)child;/, /redirect_call\(at, \(void\*\)&member_list_child,/].map(r => list.search(r)).every((n, i, all) => n > (all[i - 1] ?? 0)), true);
 check("Discord's own list always goes in, after the slot", /\n    \}\n    return g_list_child\(out, panel, list\);\n\}$/.test(above), true);
 check("nothing is added above the list while the slot is empty or plugin elements are off",
     /if \(!g_failed && native_page_ready\(\)\) \{/.test(above) && /if \(node && node->is_object\(\) && !panel_cards_guarded\(/.test(above), true);

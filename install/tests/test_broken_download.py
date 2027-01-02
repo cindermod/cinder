@@ -317,15 +317,19 @@ def test_two_runs_at_once(tmp_path, cert, server, shell):
     assert first.returncode == 0 and (tmp_path / "got").read_bytes() == FILE and opt(tmp_path) == [], out
 
 
-def test_a_full_disk_keeps_what_there_is(tmp_path, cert, server):
-    """Its files can be 2 MB at most here."""
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_a_full_disk_keeps_what_there_is(tmp_path, cert, server, shell):
+    """Its files can be 2 MB at most here, or 4 MB: one of ulimit's blocks has 512 bytes in sh and 1024 in bash, also where that is sh (macOS)."""
     if subprocess.run(["sh", "-c", "trap '' XFSZ; ulimit -f 4096"], capture_output=True).returncode:
         pytest.skip("no ulimit -f")
-    rc, out = run(tmp_path, cert, server, more="trap '' XFSZ; ulimit -f 4096")
-    assert rc == 1 and opt(tmp_path) == [PART] and "The next run goes on from 2.1 MB" in out, out
+    rc, out = run(tmp_path, cert, server, shell=(shell,), more="trap '' XFSZ; ulimit -f 4096")
+    assert rc == 1 and opt(tmp_path) == [PART], out
+    kept = (tmp_path / "opt" / PART).stat().st_size
+    said = {4096 * 512: "2.1 MB", 4096 * 1024: "4.2 MB"}
+    assert kept in said and f"The next run goes on from {said[kept]}" in out, (kept, out)
     server.asked = []
     good(tmp_path, run(tmp_path, cert, server))
-    assert server.asked == [(4096 * 512)]
+    assert server.asked == [kept]
 
 
 def test_a_part_of_another_package_goes_and_so_does_an_old_one(tmp_path, cert, server):
