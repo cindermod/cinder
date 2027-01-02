@@ -88,9 +88,11 @@ A volume kept for the wrong person, slider or account would make somebody sudden
   limit can miss a request: on a busy start a call was cut off by its time budget (seen live). So
   `core/volume_limit.h` is the last step for every settings request, without JavaScript and also with the
   plugin off. It only touches volumes over 200.
-- Discord's program has its own copy of the settings and a `user_settings_version` for its sign-in. On one
-  start READY was about 13 KB smaller than on others and nothing was put back, which fits settings left out of
-  it. Not seen directly yet. While volumes are kept, the plugin leaves that version out.
+- Discord's program has its own copy of the settings and sends a `user_settings_version` at its sign-in. With it
+  READY came without `user_settings_proto` (two starts); with the version left out READY had them (one start).
+  So while volumes are kept, the plugin leaves that version out.
+- That own copy keeps a volume over 200 that was put back: after a restart with the plugin off, Discord had it
+  again and sent it with the next change. That is why the limit also holds with the plugin off.
 - Answers to requests have no account in them, so a volume without its entry's own `modified_at` isn't put
   back from those.
 
