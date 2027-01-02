@@ -1427,7 +1427,7 @@ std::wstring setup_said(DWORD code, bool watcher, bool awake, bool asks, const I
                 : icons.how == Icons::kReplace ? L"Close Discord completely, then open it again."
                         : L"Close Discord completely, then open \"" + lnk_name() + L"\" from the Start Menu.") + icons_said(icons);
     if (code != 0)
-        return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
+        return setup::failed_says(code, S.phoenix_version, cinder_home() + L"\\launcher.log");
     std::wstring scan = scan_result();
     // The patcher's own word on this version of Discord (nothing is said where it left no record)
     if (S.access && says_false(builds_dir() + L"\\phoenix-" + S.phoenix_version + L"\\build.json", "gate_open"))
@@ -2813,11 +2813,11 @@ void start(bool install) {
         ask = L"Uninstall " + lnk_name() + L"?\n\n" + cinder_home() + L" is a link to " + elsewhere + L", and that is not a folder of Cinder's. Only the link goes: nothing in there is deleted.";
     bool discord_goes = false;
     // the Discord that Cinder downloaded is named, whether it goes too or stays
-    if (!install && elsewhere.empty() && (S.purge || kept::stands_in(cinder_home(), settings(S.channel), !newest_phoenix(discord_dir(S.channel), L"").empty()))) {
+    if (!install && elsewhere.empty()) {
         kept::Discord d = kept::downloaded(cinder_home());
-        discord_goes = kept::goes(d, cinder_home());
+        discord_goes = (S.purge || kept::stands_in(cinder_home(), settings(S.channel), !newest_phoenix(discord_dir(S.channel), L"").empty())) && kept::goes(d, cinder_home());
         if (discord_goes) ask += L"\n\nThis also deletes the Discord app that Cinder downloaded:\n" + d.folder + L"\nYour Discord login and data stay.";
-        else if (S.purge && !d.folder.empty()) ask += L"\n\nThe Discord app that Cinder downloaded stays:\n" + d.folder;
+        else ask += kept::stays(d);
     }
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;

@@ -18,6 +18,7 @@
 #include "core/native_plugins.h"
 #include "core/plugin_start_notes.h"
 #include "core/notice_id.h"
+#include "core/notice_turns.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
 #include "core/account_check.h"
@@ -45,6 +46,7 @@
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
+void modal_look();                                  // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its content is in a frame for the first time
 #include "core/fetch.h"
@@ -416,6 +418,16 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
     return out;
 }
 
+// The same with a time budget of its own, for a call that stops plugins of the user's: one whose stop() is cut off ends the
+// call, and the next try goes on behind it.
+std::string call_through(const char* fn, std::initializer_list<std::string> args, size_t plugins) {
+    for (;;) {
+        JsScope one(3000);
+        std::string out = call_cinder(fn, args);
+        if (!g_interrupted || !plugins--) return out;
+    }
+}
+
 // call_cinder with a binary last argument (an ArrayBuffer).
 void call_cinder_bin(const char* fn, std::initializer_list<std::string> args, const std::string& bytes) {
     if (g_mu.dead()) return;
@@ -601,6 +613,20 @@ JSValue n_plugin_enabled(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
     if (argc < 1) return JS_FALSE;
     return JS_NewBool(ctx, cinder_plugin_enabled(arg_str(ctx, argv[0]).c_str(), argc > 1 && JS_ToBool(ctx, argv[1])));
 }
+// pluginOffs(name): how often it has been switched off. pluginState(name, line): what its page says about its state, "" for nothing.
+JSValue n_plugin_offs(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return JS_NewUint32(ctx, argc < 1 ? 0 : cinder_plugin_offs(arg_str(ctx, argv[0]).c_str()));
+}
+std::map<std::string, const char*> g_plugin_states;   // under the JS lock
+void refresh_plugin_pages();
+JSValue n_plugin_state(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2) return JS_UNDEFINED;
+    const std::string name = arg_str(ctx, argv[0]), line = arg_str(ctx, argv[1]);
+    const char* text = g_plugin_states[name] = line.empty() ? nullptr : cinder_plugin_text(line);
+    cinder_plugin_state(name, text);
+    refresh_plugin_pages();
+    return JS_UNDEFINED;
+}
 // VencordNative.pluginHelpers: nativeHelpers(plugin) lists a plugin's native.cpp helpers (JSON
 // array of names); nativeCall(plugin, name, argsJson) runs one and returns its result as JSON.
 // Windows ARM64 lists none: none of them runs there yet (nativeCall refuses them), so a plugin sees
@@ -692,8 +718,7 @@ static bool notice_id_arg(JSContext* ctx, JSValueConst v, uint64_t* id) {
     double d = 0;
     return JS_IsNumber(v) && JS_ToFloat64(ctx, &d, v) == 0 && notice_id(true, d, id);
 }
-bool ask_notice_first(uint64_t id, const std::function<void()>& show);   // below: Cinder's own notice is up, this one comes after it
-void ask_notice_drop(uint64_t id);
+NoticeTurns g_ask_notice;   // Cinder's own notice about a question (ask_notice_turn): a plugin's comes after it
 JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     uint64_t id = 0;
     if (argc < 4 || !notice_available() || !notice_id_arg(ctx, argv[0], &id)) return JS_FALSE;
@@ -704,7 +729,7 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
                                   account = own ? strtoull(arg_str(ctx, argv[4]).c_str(), nullptr, 10) : 0] {
         notice_show(id, text, button, colour, own ? NoticeStay::this_account : NoticeStay::any_account, account);
     };
-    if (!ask_notice_first(id, show)) show();
+    if (!g_ask_notice.wait(id, show)) show();
     return JS_TRUE;
 }
 // optionState(plugin, '{"hidden":[key...],"disabled":[key...]}'): the plugin's options that a
@@ -727,6 +752,7 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (!listening) {
         listening = true;
         ui_inject_set_click_listener([](uint64_t id, int button) {
+            modal_look();
             const int mods = button == 0 || button == 2 ? ui_inject_held_mods() : 0;   // now: JS runs later
             std::string i = std::to_string(id), b = std::to_string(button), m = std::to_string(mods);
             post([i, b, m] { call_cinder("uiClick", {i, b, m}); });
@@ -858,7 +884,7 @@ JSValue n_server_menus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     uint64_t id = 0;
-    if (argc > 0 && notice_id_arg(ctx, argv[0], &id)) ask_notice_drop(id), notice_clear(id);   // (never 0, "the one that is up")
+    if (argc > 0 && notice_id_arg(ctx, argv[0], &id)) g_ask_notice.drop(id), notice_clear(id);   // (never 0, "the one that is up")
     return JS_UNDEFINED;
 }
 // notifLogAdd(json, limit) / notifLogGet(): the Notification Log on Cinder's settings tab
@@ -1418,7 +1444,7 @@ void install_native() {
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0}, {"utf8Text", n_utf8_text, 1},
-        {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
+        {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2}, {"pluginOffs", n_plugin_offs, 1}, {"pluginState", n_plugin_state, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"channelNamesChanged", n_channel_names_changed, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"channelAgain", n_channel_again, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
@@ -1829,7 +1855,7 @@ userplugins::Host user_plugin_host() {
         bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
         bool waiting = false;
         ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting);
-        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : "", waiting ? "1" : ""})), nullptr, false);
+        about = json::parse(json_from_js(call_through("endUser", {ok ? "1" : "", waiting ? "1" : ""}, p.before.size() + p.replaces.size())), nullptr, false);
         // endUser discarded a pending load with no definitions, keeping any previously loaded version.
         if (ok && waiting && (!about.is_array() || about.empty())) {
             problem = "a top-level await is still pending before definePlugin. Call definePlugin first and wait in start().";
@@ -1858,8 +1884,7 @@ userplugins::Host user_plugin_host() {
     };
     h.changed = [] { user_questions_changed(); };
     h.unload = [](const std::vector<std::string>& names) {
-        JsScope one(3000);
-        call_cinder("removeUsers", {json(names).dump(-1, ' ', false, json::error_handler_t::replace)});
+        call_through("removeUsers", {json(names).dump(-1, ' ', false, json::error_handler_t::replace)}, names.size());
     };
     h.work = user_plugins_work;
     h.clock = [] { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); };
@@ -1867,6 +1892,7 @@ userplugins::Host user_plugin_host() {
     h.now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     h.dev = cinder_dev_mode;
     h.safe = cinder_safe_start();
+    h.offs = [](const std::string& name) { return cinder_plugin_offs(name.c_str()); };
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
     h.ours = [](const std::string& name) { return plugin_sources().named(name); };
     h.helper = [](const std::string& name, const std::string& fn) {
@@ -1991,57 +2017,28 @@ void updated_notice() {
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
 constexpr uint64_t kAskNotice = UINT64_MAX - 1;   // (a plugin's ids end at 2^53-1)
-std::mutex g_ask_mu;
-bool g_ask_up = false;
-std::function<void()> g_ask_next;   // the plugins' notice that waits
-uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
     updated_notice();
-    bool over = false;
-    {
-        std::lock_guard<std::mutex> lk(g_ask_mu);
-        if (g_ask_up && !(over = g_user_questions.settled())) return;
-    }
+    if (g_ask_notice.up() && !notice_available()) g_ask_notice.end();   // (Discord's bar went off with it: nothing closes it)
+    const bool over = g_ask_notice.up() && g_user_questions.settled();
+    if (g_ask_notice.up() && !over) return;
     const std::string text = g_user_questions.news();
     if (text.empty()) {
         if (!over) return;
         notice_clear(kAskNotice);   // each question has its answer, or its file is gone
-        std::function<void()> next;
-        {
-            std::lock_guard<std::mutex> lk(g_ask_mu);
-            g_ask_up = false;
-            next = std::exchange(g_ask_next, nullptr);
-        }
-        if (next) next();
-        return;
+        return g_ask_notice.end();
     }
     if (!notice_available()) return cinder_notify("Cinder", text, nullptr);
-    { std::lock_guard<std::mutex> lk(g_ask_mu); g_ask_up = true; }
+    g_ask_notice.begin();
     notice_show(kAskNotice, text, "", 2, NoticeStay::each_account);
-}
-bool ask_notice_first(uint64_t id, const std::function<void()>& show) {
-    std::lock_guard<std::mutex> lk(g_ask_mu);
-    if (!g_ask_up) return false;
-    g_ask_next = show, g_ask_next_id = id;
-    return true;
-}
-void ask_notice_drop(uint64_t id) {
-    std::lock_guard<std::mutex> lk(g_ask_mu);
-    if (g_ask_next_id == id) g_ask_next = nullptr;
 }
 // UI thread: the user closed it, or the bar can't be used after all.
 bool ask_notice_event(uint64_t id, const std::string& what) {
     if (id != kAskNotice) return false;
     if (what == "hidden") return true;
-    std::function<void()> next;
-    {
-        std::lock_guard<std::mutex> lk(g_ask_mu);
-        g_ask_up = false;
-        next = std::exchange(g_ask_next, nullptr);
-    }
     if (what == "off") cinder_notify("Cinder", "A plugin in your plugins folder waits for your answer. Decide under Plugins in Cinder's settings.", nullptr);
-    if (next) next();
+    g_ask_notice.end();
     return true;
 }
 
@@ -2209,7 +2206,7 @@ void list_plugins(bool start) {
         if (!swap.button.empty()) d.swap_button = keep(swap.button);
         if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad, d.cpp_ask = cpp.asking;
         if (!cpp.button.empty()) d.cpp_button = keep(cpp.button);
-        d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
+        d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (test/plugin_descriptions_test.mjs)
         const bool user = p.value("user", true);
         ShownAuthors authors = read_authors(p, user);
         for (const std::string& name : authors.names) d.authors.push_back(keep(name));
@@ -2228,6 +2225,7 @@ void list_plugins(bool start) {
             if (!user || !d.file_name) cinder_plugin_block(d.name);
         }
         if (user) std::tie(d.part, d.note) = user_plugin_note(p.value("name", ""));
+        if (const auto state = g_plugin_states.find(name); state != g_plugin_states.end()) d.state = state->second;
         for (const json& o : p["options"]) {
             int t = o.value("type", -1);
             OptionType ot;
@@ -2497,13 +2495,14 @@ void look_at_memory() {
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------
+unsigned g_synced_gen = 0;   // the settings that the plugins were started with (a switch can change before this thread's first look)
 // Each job, the plugin sync and the tick enter JS on their own (js_run_queued): between them a thread
 // of Phoenix's that waits for the JS lock (a gateway rewrite) goes first, so a burst of jobs does not
 // hold it for its whole length. A pass runs the jobs queued when it began; those queued meanwhile
 // run in the next one, after the plugin sync and the timers.
 void js_thread() {
     cinder_thread_name("cinder-js");
-    unsigned seen_gen = cinder_settings_generation();
+    unsigned seen_gen = g_synced_gen;
     cinder_sync_dev_files();   // the setting could have changed before this worker sampled the generation
     uint32_t wait = 1000;
     for (;;) {
@@ -3186,6 +3185,7 @@ void cinder_js_start() {
            (unsigned long long)(t0 - g_loaded_ms));
     plugins_lack();
     g_startup.begin();
+    g_synced_gen = cinder_settings_generation();
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));

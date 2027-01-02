@@ -214,7 +214,7 @@ notice and the Updater page, and by `cinder --status` on Linux:
 | `staged` | downloaded and verified into `updates/<version>/`; waits until Discord with Cinder is closed, or for Restart | notice, once for each release: "Cinder 0.15.0 is ready. You don't need to do anything: it installs when you close Discord." with Restart now |
 | `applying` | the applier holds `update.lock` and swaps and patches | nothing (Discord is closed). When Discord opens after it, or somebody opens Discord meanwhile, a small window says "Cinder is putting in its update", and Discord opens with Cinder when it is done. While an installer is at work instead, Discord starts without Cinder this once, with a note saying why |
 | `rollback-pending` | a failed install could not put the previous release back yet (a file in use) | a watcher round starts the staged copy to finish it (after 1 minute, again after 1 minute, then every 30 minutes); checks and installs wait meanwhile; `app` is never missing |
-| `failed` | a check or download failed; `error` says why; retried at the next interval | page shows the error |
+| `failed` | a check or download failed; `error` says why; tried again after 30 minutes, unless updates are `off` | page shows the error |
 
 `last` records the result of the most recent install. A failed patch always rolls back; what
 happens next depends on why it failed:
@@ -563,6 +563,8 @@ as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start w
 (paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
 2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
 It stops when Cinder is uninstalled, and waits while an uninstall runs (a lock on the data folder).
+Nothing of Cinder's stays beside such a Discord, as the script becomes Discord (`exec`). So a release that helps is looked for
+at the next start, not while this Discord runs, and goes in at the start after that.
 
 Cinder's own updates (`patcher/linux_update.py`, for a release install only: the one-line
 installer's, `install.sh` saved in the data folder, no checkout in `linux.json`). The same
@@ -580,7 +582,9 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 - If a crash left `app/` missing, the launcher uses the previous copy of the CLI to restore
   the app under the same lock before running any checks.
 - check and stage: `linux.py --update-check` in the background (Discord is not held up) when
-  `update.json` is older than 6 hours or a request is waiting. Mode "auto" (or an "install"
+  `update.json` is older than 6 hours or a request is waiting. After a check that failed or was cut short it is 25 minutes (the
+  updater sets the file's time back): the launcher looks at each start and every 30 minutes while Discord runs. A downloaded release stays `staged` during a check
+  (`"looking": true`), so the next start installs it also when the check was cut short. Mode "auto" (or an "install"
   request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
   `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
   paths outside), `staged.json` last. Mode "notify" says a new release once with
@@ -622,7 +626,7 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   only when the release that went in lists this Discord build as working, or lets builds run that it doesn't list. A build that the
   release calls `bad` stays paused.
 - roll back: an install that fails (its exit status, a scan that fails, the wrong app/VERSION, 3 minutes without an end)
-  puts `app.prev`, `linux.json` and the old launcher and menu entries back; the release is tried
+  puts `app.prev`, `linux.json`, the version in `install.conf` and the old launcher and menu entries back; the release is tried
   again after 30 minutes, 3 times, then given up for this Discord build (a notification and `cinder --status` say
   so). `--restart-for VERSION BUILD` (what a Restart button showed) tries at once, but only when
   that is exactly the staged release, looked at under `update.lock`. An install cut short (`update.json` "applying", `update.lock` free) is put back at the

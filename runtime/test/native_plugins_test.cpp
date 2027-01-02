@@ -269,7 +269,8 @@ int main(int argc, char** argv) {
             look(mine);
             if (linked) check("a link instead of its folder: the page says so, and nothing about an old version", says("is a link to another place.") && view("Mine").text.find("before") == std::string::npos);
             if (turn == "link") put_back();
-            if (turn == "cut") check("the page says what happened, and it can be built again", says("crashed within a minute") && view("Mine").button == "Build");
+            if (turn == "cut") check("the page says what happened, and it can be built again", says("closed within a minute") && view("Mine").button == "Build");
+            if (turn == "cut") check("... and doesn't say that it is the plugin's fault", says("sometimes closes by itself") && says("to be safe") && says("select Build"));
             if (turn == "cut") { ask("Mine"); check("... with a new question", view("Mine").asking); }
         }
     }

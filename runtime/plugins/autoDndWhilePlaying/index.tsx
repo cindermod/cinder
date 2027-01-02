@@ -20,12 +20,13 @@
 // so a presence that flaps does not send several. Only Phoenix's own "Playing" activity counts:
 // plugins see the presence in folder order, so CustomRPC's is added after this one looks.
 // All of this is about one account: after a switch to another, nothing of the old one's status is used
-// or put back. The old account then keeps the status this plugin gave it, as a request made now would
-// go out as the new one.
+// or put back. The old account then keeps the status this plugin gave it until it signs in again, as a request
+// made now would go out as the new one.
 // Except when both are connected (cinder/accounts): then no status can be changed at all. The plugin says
 // so, as you may think you are invisible, and catches up when one is left: what it couldn't set, and the
 // old status of the account that is left.
 
+import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Flex } from "@components/Flex";
@@ -39,6 +40,8 @@ import { FluxDispatcher, RestAPI, Select, TextInput, UserStore, useState } from 
 
 const logger = new Logger("AutoDNDWhilePlaying");
 const SETTLE_MS = 3000;
+const GAMES_MS = 20000;   // after a start: so long Discord has to find a game that still runs
+const AGAIN_MS = [10000, 30000, 90000, 270000, 600000];   // after a request that failed, the last one from then on
 
 interface Game { key: string; name: string; }
 type GameRule = "set" | "block";
@@ -56,6 +59,7 @@ let shown: string | null = null;        // the status in the last presence that 
 // playing: whether the games that run, by their rules, are to change the status.
 let games: Game[] = [], active = false;
 let playing = false, timer: any = null, seenPresence = false;
+let retry: any = null, failed = 0;   // the next try for what is owed, and how many didn't work
 // With savedStatus: until when it was set, and since when (raw, as Discord wrote it). For account `whose`.
 let savedTimes: { whose: string | null, status: string, expires: number, created: number[] } | null = null;
 
@@ -79,6 +83,55 @@ let whose: string | null = null, as: string | null = null;
 let looking: any = null, tries = 0, unlisten: (() => void) | null = null;
 const LOOK_AGAIN_MS = 30000, LOOKS = 10;
 
+// What this plugin changed, for each account: written down as the change goes out, and forgotten once it is put back or you
+// picked another status. So a game that runs while Discord quits or crashes doesn't leave you on Do Not Disturb. set, at:
+// the status it set and since when, as Discord has it. A status you picked yourself has a time of its own, also the same
+// one and on another device: then nothing is put back.
+interface Kept { back: string; expires: number; created: number[]; set: string; at: number[]; }
+const KEY = "AutoDNDWhilePlaying_changed";
+let kept: Record<string, Kept> = {}, loaded: Promise<void> | null = null;
+let writing: Kept | null = null;   // the change that is on its way: Discord can tell of it before it answers
+const me = (): string | undefined => as ?? UserStore.getCurrentUser()?.id;
+const changedHere = (): Kept | undefined => kept[me() ?? ""];
+
+function keep(id: string | null | undefined, changed: Kept | undefined) {
+    if (!id || !changed && !kept[id]) return;
+    if (changed) kept[id] = changed;
+    else delete kept[id];
+    DataStore.set(KEY, kept).catch(e => logger.error("Failed to save the status to put back", e));
+}
+const same = (a: number[], b: number[]) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+// Whether the setting still is what this plugin made of it, as far as it says. sure: only if it says so.
+function isOurs(proto: string, changed: Kept | undefined, status: string, sure = false) {
+    const { expires, created } = timesOf(proto);   // (throws when it can't be read: that says nothing about you)
+    if ((statusOf(proto) || "online") !== status) return false;
+    if (!changed) return !sure;
+    return !expires && (created.length && changed.at.length ? same(created, changed.at) : !sure);
+}
+// A change of an earlier run of Discord, or one whose answer got lost: known again.
+function adopt(id: string, changed: Kept) {
+    logger.info(`${changed.set} is from this plugin: ${changed.back} is still to put back`);
+    whose = id;
+    savedStatus = changed.back;
+    savedTimes = { whose: id, status: changed.back, expires: changed.expires, created: changed.created };
+    lastStatus = changed.set;
+}
+function pickUp() {
+    if (active && !connecting && changedHere() && !savedStatus && !timer) timer = setTimeout(apply, GAMES_MS);
+}
+
+function calm() {
+    clearTimeout(retry);
+    retry = null;
+    failed = 0;
+}
+// A request failed: no READY may come for a long time, so it is tried again, less and less often.
+function again() {
+    owed = true;
+    clearTimeout(retry);
+    retry = setTimeout(() => { retry = null; if (owed && !timer) void apply(); }, AGAIN_MS[Math.min(failed++, AGAIN_MS.length - 1)]);
+}
+
 // Whether another account is in than the one all of the above is about: then it is forgotten.
 function switched() {
     if (gen === accountGeneration()) return false;
@@ -91,6 +144,7 @@ function switched() {
     savedStatus = lastStatus = shown = deciding = null;
     clearTimeout(timer);
     timer = null;
+    calm();
     playing = owed = false;
     games = [];
     return true;
@@ -101,6 +155,7 @@ function identify(presence: any) {
     connecting = true;
     identified = presence ?? null;
     if (timer || deciding) owed = true;
+    calm();
     clearTimeout(timer);
     timer = deciding = null;
 }
@@ -112,6 +167,13 @@ function ready() {
     see(presence, "IDENTIFY");
     if (due && !timer) timer = setTimeout(apply, SETTLE_MS);   // (a reconnect of the same account)
     if (left && !twoAccounts()) look();
+}
+
+// Nothing else says that requests work again when the connection comes back with the same session.
+function resumed() {
+    if (switched() || !owed || connecting) return;
+    calm();
+    if (!timer) timer = setTimeout(apply, SETTLE_MS);
 }
 
 // What isn't done while it isn't clear which account this is, in your words: once for each (cinder/accounts).
@@ -401,11 +463,34 @@ function updatedStatus(e: any): string | undefined {
 }
 
 // Vencord's handleUserSettingsChange: a status picked meanwhile is not put back later.
-function seeStatus(status: string) {
-    if (status === lastStatus) return;
-    if (lastStatus !== null) choice++;   // (else it was only not known yet)
+function seeStatus(status: string, proto: string) {
+    const id = me();
+    if (writing && changedHere() === writing && status === writing.set) {   // (should the server have its own time for it: that one counts)
+        try {
+            const { expires, created } = timesOf(proto);
+            if (!expires && created.length && !same(created, writing.at)) keep(id, writing = { ...writing, at: created });
+        } catch { }
+    }
+    const changed = changedHere();
+    let ours = false, picked = false;   // as far as its time says
+    try {
+        ours = !!changed && isOurs(proto, changed, changed.set, true);
+        picked = !!changed && !ours && !isOurs(proto, changed, status);
+    } catch { }
+    if (ours && !savedStatus) {
+        adopt(id as string, changed as Kept);
+        if (!playing && !timer) timer = setTimeout(apply, GAMES_MS);
+        return;
+    }
+    if (status === lastStatus && !(savedStatus && picked)) return;
+    if (lastStatus !== null) {
+        choice++;
+        owed = false;
+        calm();
+    }   // (else it was only not known yet)
     lastStatus = status;
     savedStatus = null;
+    if (!ours && !twoAccounts() && (picked || status !== changed?.set)) keep(id, undefined);
 }
 
 // You went invisible and the setting hasn't come back from Discord yet: the presence is there first.
@@ -414,10 +499,10 @@ const hidden = () => shown === "invisible" && lastStatus !== "invisible";
 // Whether requests go out as the account Cinder knows. Between a sign-out and the next IDENTIFY they may
 // already go out as somebody else, so a status is read and written only after a yes to this.
 async function isMe() {
-    const me = as ?? UserStore.getCurrentUser()?.id;
+    const account = me();
     const id = (await RestAPI.get({ url: "/users/@me" }))?.body?.id;
-    if (!me || id !== me) return false;
-    whose = me;
+    if (!account || id !== account) return false;
+    whose = account;
     return true;
 }
 
@@ -434,30 +519,42 @@ async function current(): Promise<string> {
     return proto;
 }
 
-// Whether it is set. proto: from current(). back: a status that is put back, with its times.
-async function write(proto: string, status: string, back: boolean, refused: string) {
+// Whether it is set. proto: from current(). changed: what is kept of a change; null: a status is put back, with its times.
+async function write(proto: string, status: string, changed: Kept | null, refused: string) {
     try {
-        const times = back && savedTimes?.whose === whose && savedTimes.status === status ? savedTimes : null;
-        const settings = times ? withStatus(proto, status, times.expires, times.created) : withStatus(proto, status, 0, createdNow());
+        const times = !changed && savedTimes?.whose === whose && savedTimes.status === status ? savedTimes : null;
+        const settings = times ? withStatus(proto, status, times.expires, times.created) : withStatus(proto, status, 0, changed?.at ?? createdNow());
+        const id = whose;
+        if (changed) keep(id, changed);
+        writing = changed;
         const r = await RestAPI.patch({ url: "/users/@me/settings-proto/1", body: { settings }, refused });
         logger.info(`status set to ${status} (HTTP ${r?.status})`);
+        failed = 0;
+        const now = r?.body?.settings;
+        if (!changed) keep(id, undefined);
+        else if (typeof now === "string" && id && kept[id] === writing && statusOf(now) === status) keep(id, { ...changed, at: timesOf(now).created });
         return true;
     } catch (e: any) {
         if (e?.twoAccounts) logger.info(`status ${status} not set: not sure which account this is`);
         else logger.error(`Failed to set status ${status}`, e);
         return false;
+    } finally {
+        writing = null;
     }
 }
 
 // Vencord's RUNNING_GAMES_CHANGE handler, on the detected state once it has settled.
 async function apply() {
     timer = null;
+    clearTimeout(retry);
+    retry = null;
     if (switched()) return;
     if (connecting) { owed = true; return; }
     if (twoAccounts()) {
         owed = true;
         return held();
     }
+    owed = false;
     const run = deciding = { login, choice };
     // (a timer: the game began or ended meanwhile, and that decision is the one that counts)
     const stands = () => deciding === run && !timer && !connecting && login === run.login && choice === run.choice && gen === accountGeneration();
@@ -475,11 +572,29 @@ async function apply() {
             }
             if (lastStatus === null) return logger.info("status setting still not known: nothing changed");
         }
-        const status = lastStatus as string, target = playing ? settings.store.statusToSet as string : due(savedStatus, whose);
+        const before = changedHere(), id = me() as string;
+        if (before && !savedStatus) {
+            // Changed before Discord was started again, or its answer got lost: whether it is still so.
+            const proto = await current();
+            const mine = await isMe();
+            if (!stands()) return;
+            if (!mine) { owed = true; return; }
+            if (isOurs(proto, before, before.set, true)) adopt(id, before);
+            else {
+                logger.info("the status isn't this plugin's any more: kept");
+                keep(id, undefined);
+                lastStatus = statusOf(proto) || "online";
+            }
+        }
+        let status = lastStatus as string;
+        const target = playing ? settings.store.statusToSet as string : due(savedStatus, whose);
         const what = playing ? "playing" : "stopped playing";
         if (!target) return logger.info(`${what}: nothing to put back (${status})`);
         if (status === target) {
-            if (!playing) savedStatus = null;
+            if (!playing) {
+                savedStatus = null;
+                keep(id, undefined);
+            }
             return logger.info(`${what}: already ${status}`);
         }
         if (playing && status === "invisible") return logger.info("playing: invisible, left alone");
@@ -490,18 +605,33 @@ async function apply() {
             owed = true;
             return logger.info(`${what}: not the account this status is for, nothing written`);
         }
+        const now = statusOf(proto) || "online";
+        if (savedStatus && !isOurs(proto, kept[id], status)) {
+            logger.info(`${what}: you picked a status meanwhile (${now}): kept`);
+            savedStatus = null;
+            lastStatus = now;
+            return keep(id, undefined);
+        }
+        if (now !== status) {   // (only when it is about to be changed for a game: that is the one to come back to)
+            lastStatus = status = now;
+            if (now === target || now === "invisible") return logger.info(`${what}: it is ${now}, left alone`);
+        }
         logger.info(`${what}: ${status} -> ${target}`);
-        const old = savedStatus;
+        const old = savedStatus, had = kept[id];
         if (playing && !old) savedTimes = { whose, status, ...timesOf(proto) };
         savedStatus = playing ? old ?? status : null;
         lastStatus = target;
-        if (!await write(proto, target, !playing, sorry(target, !playing)) && choice === run.choice && gen === accountGeneration() && lastStatus === target) {
+        const times = savedTimes?.whose === id && savedTimes.status === savedStatus ? savedTimes : null;
+        const changed = playing ? { back: savedStatus as string, expires: times?.expires ?? 0, created: times?.created ?? [], set: target, at: createdNow() } : null;
+        if (!await write(proto, target, changed, sorry(target, !playing)) && choice === run.choice && gen === accountGeneration() && lastStatus === target) {
             savedStatus = old;   // it is still as it was
             lastStatus = status;
-            owed = true;
+            if (had && changed) keep(id, had);   // (else the change may have got there: what is kept shows it)
+            if (twoAccounts()) owed = true;   // (accountsChanged goes on)
+            else again();
         }
     } catch (e) {
-        owed = true;   // for the next READY
+        if (deciding === run) again();
         logger.error("Failed to ask Discord before a status change", e);
     } finally {
         if (deciding === run) deciding = null;
@@ -510,10 +640,10 @@ async function apply() {
 
 // The plugin is switched off while it holds the status: put back, unless you pick one meanwhile. Its own
 // handlers no longer run then, so this listens for itself.
-async function putBack(status: string, ours: string | null, id?: string) {
+async function putBack(status: string, ours: string | null, id?: string, sure = false) {
     const refused = `AutoDNDWhilePlaying is off, but your status is still ${nameOf(ours ?? "")}: Cinder isn't sure yet which account this is, so it couldn't put it back to ${nameOf(status)}. Please change it yourself.`;
     if (twoAccounts()) return tellRefused("AutoDNDWhilePlaying", refused);
-    const account = gen;
+    const account = gen, changed = id ? kept[id] : changedHere(), whoseIs = id ?? me();
     let picked = false;
     const watch = (e: any) => { const now = updatedStatus(e); if (now && now !== ours) picked = true; };
     FluxDispatcher.subscribe("USER_SETTINGS_PROTO_UPDATE", watch);
@@ -521,10 +651,14 @@ async function putBack(status: string, ours: string | null, id?: string) {
         const proto = await current();
         const mine = id ? (await RestAPI.get({ url: "/users/@me" }))?.body?.id === id && isConnected(id) : await isMe();
         if (!mine || picked || account !== accountGeneration()) return logger.info("stopped: something changed meanwhile, nothing written");
+        if (!isOurs(proto, changed, ours ?? "", sure)) {
+            logger.info("stopped: you picked a status meanwhile, kept");
+            return keep(whoseIs, undefined);
+        }
         whose = id ?? whose;
         const back = due(status, whose) as string;
         logger.info(`stopped: ${ours} -> ${back}`);
-        await write(proto, back, true, refused);
+        await write(proto, back, null, refused);
     } catch (e) {
         logger.error("Failed to ask Discord before a status change", e);
     } finally {
@@ -561,6 +695,7 @@ export default definePlugin({
     privacy: [
         { text: "Changes the status others see while you play a game." },
         { text: "Remembers the names of the games you played, on this computer only, to list them in its settings." },
+        { text: "Remembers the status you had before a game until it is put back, on this computer only." },
     ],
     security: [],
     settings,
@@ -568,13 +703,15 @@ export default definePlugin({
     flux: {
         READY(e: any) {
             ready();
+            void loaded?.then(pickUp);
             if (typeof e?.userSettingsProto !== "string") {
                 logger.info("READY has no userSettingsProto: the status setting is fetched when needed");
                 return;
             }
-            seeStatus(statusOf(e.userSettingsProto) || "online");   // not in it: Discord's default
+            seeStatus(statusOf(e.userSettingsProto) || "online", e.userSettingsProto);   // not in it: Discord's default
             logger.info(`READY: status setting ${lastStatus}`);
         },
+        RESUMED: resumed,
         USER_SETTINGS_PROTO_UPDATE(e: any) {
             switched();
             const status = updatedStatus(e);
@@ -584,7 +721,11 @@ export default definePlugin({
                 savedStatus = lastStatus = null;
                 return;
             }
-            seeStatus(status);
+            if (lastStatus === null && retry) {   // (it may be your choice, made since the last try)
+                owed = false;
+                calm();
+            }
+            seeStatus(status, e.settings.proto);
             logger.info(`status setting updated: ${lastStatus}`);
         },
     },
@@ -599,6 +740,8 @@ export default definePlugin({
         active = true;
         gen = accountGeneration();
         unlisten = onAccountsChange(accountsChanged);
+        loaded ??= DataStore.get<Record<string, Kept>>(KEY).then(saved => { kept = { ...saved, ...kept }; }, e => logger.error("Failed to read the status to put back", e));
+        void loaded.then(pickUp);
     },
 
     stop() {
@@ -610,7 +753,15 @@ export default definePlugin({
         left = looking = whose = unlisten = null;
         // The status this plugin changed goes back (as when the game stops): with savedStatus kept,
         // the next start's first status update would only forget it.
-        if (savedStatus && !connecting && !hidden()) void putBack(savedStatus, lastStatus);   // (not while it is open whose status it would be)
+        const changed = changedHere();
+        if (!connecting && !hidden()) {   // (not while it is open whose status it would be)
+            if (savedStatus) void putBack(savedStatus, lastStatus);
+            else if (changed && !twoAccounts()) {
+                adopt(me() as string, changed);
+                void putBack(changed.back, changed.set, undefined, true);
+            }
+        }
+        calm();
         savedStatus = deciding = shown = null;
         connecting = owed = false;
         clearTimeout(timer);

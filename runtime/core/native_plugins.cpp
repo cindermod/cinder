@@ -340,7 +340,8 @@ View view(const std::string& key) {
         return {s, "Build It", true, true};
     }
     if (i.failed == i.hash) return {"Its C++ code can't be built." + std::string(i.loaded.empty() ? "" : " The version from before runs.") + "\n" + i.errors, "Try Again", true};
-    if (e.cut) return {"Discord crashed within a minute after its C++ code was loaded, so it isn't loaded any more. You can build it again and try once more.", "Build", true};
+    if (e.cut) return {"Discord closed within a minute after this plugin's C++ code was loaded. Discord sometimes closes by itself at the start, but to be safe the C++ code is off now.\n"
+                       "To switch it on again, select Build, then restart Discord.", "Build", true};
     if (e.allowed != i.hash) return {(e.allowed.empty() ? "It has C++ code that isn't built yet." : "Its C++ code has changed.") + runs, "Build"};
     if (e.file.empty()) return {"Its C++ code isn't built yet.", "Build"};
     if (i.loaded == e.file) return {"Its C++ code runs.", ""};

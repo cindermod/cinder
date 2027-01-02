@@ -277,10 +277,13 @@ def test_an_uninstall_says_what_it_really_deletes():
     assert ask.index("check_home(false") < ask.index("if (!elsewhere.empty())") < ask.index("kept::downloaded(") < ask.index("MessageBoxW(S.wnd, ask")
     # The copy of Discord goes only when the question names it, and never what a link leads to. Without "delete my data" that is only
     # the one that stands in for Discord's own app (kept.h stands_in, kept_test).
-    assert "if (!install && elsewhere.empty() && (S.purge || kept::stands_in(" in ask
-    assert re.findall(r"discord_goes = [^;]+;", ask) == ["discord_goes = false;", "discord_goes = kept::goes(d, cinder_home());"]
+    goes = ("discord_goes = (S.purge || kept::stands_in(cinder_home(), settings(S.channel), !newest_phoenix(discord_dir(S.channel), L\"\").empty()))"
+            " && kept::goes(d, cinder_home());")
+    assert re.findall(r"discord_goes = [^;]+;", ask) == ["discord_goes = false;", goes]
+    named = ask[ask.index("if (!install && elsewhere.empty()) {"):]
+    assert goes in named[:named.index("\n    }")]
     assert 'if (discord_goes) ask += L"\\n\\nThis also deletes the Discord app that Cinder downloaded:\\n" + d.folder' in ask
-    assert 'else if (S.purge && !d.folder.empty()) ask += L"\\n\\nThe Discord app that Cinder downloaded stays:' in ask
+    assert "else ask += kept::stays(d);" in named[:named.index("\n    }")]
     assert "new Job{install, install ? desktop : S.purge, discord_goes, choice}" in ask
     does = body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
     assert "if (!own) held.close();" in does and "if (purge || discord_goes) {" in does and "if (!discord_goes) {" in does

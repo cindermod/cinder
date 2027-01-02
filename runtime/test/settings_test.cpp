@@ -328,6 +328,30 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
         CHECK(copies(path.parent_path()) == 1 && !cinder_settings_warning().empty());
         return;
     }
+    if (which == "vanished") {
+        // A half-written edit, and then the file is gone. The next half-written one gets as long as the first did.
+        std::ofstream(path) << original;
+        start(path);
+        const std::string cut = R"({"plugins":{"Test":)";
+        std::ofstream(path) << cut;
+        CHECK(cinder_setting_set_string("Test", "name", "first"));
+        CHECK(!cinder_settings_flush());
+        CHECK(cinder_settings_paused());
+        remove_file(path);
+        CHECK(soon([&] { return file_json(path).is_object(); }, 20000));
+        CHECK(cinder_settings_flush() && !cinder_settings_paused());
+        CHECK(copies(path.parent_path()) == 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5500));       // (longer than an edit is waited for)
+        std::ofstream(path) << cut;
+        CHECK(cinder_setting_set_string("Test", "name", "second"));
+        CHECK(!cinder_settings_flush());
+        CHECK(file_bytes(path) == cut && copies(path.parent_path()) == 0);
+        std::ofstream(path) << R"({"plugins":{"Test":{"n":1}}})";
+        CHECK(soon([&] { return !cinder_settings_paused(); }, 20000));
+        CHECK(cinder_settings_flush());
+        CHECK(file_json(path)["plugins"]["Test"] == json({{"n", 1}, {"name", "second"}}));
+        return;
+    }
     if (which == "missing" || which == "mixed") {
         json input = json::parse(original);
         if (which == "missing") input.erase("plugins");
@@ -615,7 +639,8 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         limit.rlim_cur = all;       // and once there is room, the copy is made and the change is saved
         if (setrlimit(RLIMIT_FSIZE, &limit) != 0) { CHECK(false); return; }
         CHECK(cinder_settings_flush());     // (at once, not at the next look a second later)
-        CHECK(cinder_setting_set_bool("Test", "enabled", false) && cinder_settings_flush());
+        const unsigned offs = cinder_plugin_offs("Test");
+        CHECK(cinder_setting_set_bool("Test", "enabled", false) && cinder_settings_flush() && cinder_plugin_offs("Test") == offs + 1);
         CHECK(copies(file.parent_path()) == 1 && file_bytes(last) == backup && file_json(file).contains("_cinderRecoveryId"));
         CHECK(cinder_settings_warning().find("settings.json was gone") != std::string::npos);
 #endif
@@ -848,7 +873,7 @@ static void odd(const std::filesystem::path& path) {
 static int run(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
-        const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
+        const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "vanished", "snapshot", "broken",
                                      "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "held flush", "held import", "dismissed", "named", "named again", "truncated", "again", "deep", "odd",
 #ifndef _WIN32
                                      "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
@@ -876,7 +901,7 @@ static int run(int argc, char** argv) {
         } else if (std::string(argv[2]) == "backups") backups(path);
         else if (std::string(argv[2]) == "odd") odd(path);
         else if (std::string mode = argv[2]; mode == "mixed" || mode == "missing" ||
-                 mode == "linked" || mode == "hardlink" || mode == "collision" || mode == "stays") compatible(path, mode);
+                 mode == "linked" || mode == "hardlink" || mode == "collision" || mode == "stays" || mode == "vanished") compatible(path, mode);
         else if (std::string mode = argv[2]; mode == "snapshot" || mode == "broken" ||
                  mode == "notice" || mode == "restored" || mode == "unsafe" ||
                  mode == "guard" || mode == "short" || mode == "unsaved" || mode == "dismissed" ||

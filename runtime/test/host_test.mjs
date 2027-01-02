@@ -18,9 +18,9 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
     const C = bootCinder(base);
     const listed = C.host.features().flatMap(f => C.host.functions(f));
     // Asked by the runtime itself, in no feature (httpFallback: the desktop core's own, for a call cut off; changesHeld, accountConnected: cinder/accounts.js, no and yes where they are missing;
-    // userPluginCut, userPluginFetch, userPluginText, userPluginReview, pluginData: only the desktop core has a folder for user plugins; saveFile: @api/Upload looks whether it is there; utf8Text: TextDecoder decodes by itself without it; hoverEnd: macOS doesn't have it, and @components/Button
+    // userPluginCut, userPluginFetch, userPluginText, userPluginReview, pluginData: only the desktop core has a folder for user plugins; pluginOffs, pluginState: its settings page; saveFile: @api/Upload looks whether it is there; utf8Text: TextDecoder decodes by itself without it; hoverEnd: macOS doesn't have it, and @components/Button
     // looks whether it is there, so it must get no stand-in and must not make a feature "no")
-    const own = new Set(["hostInfo", "hoverEnd", "utf8Text", "guildOpen", "channelAgain", "httpFallback", "httpGuarded", "changesHeld", "accountConnected", "commandNames", "userPluginCut", "userPluginFetch", "userPluginText", "userPluginReview", "pluginData", "saveFile"]);
+    const own = new Set(["hostInfo", "hoverEnd", "utf8Text", "guildOpen", "channelAgain", "httpFallback", "httpGuarded", "changesHeld", "accountConnected", "commandNames", "userPluginCut", "userPluginFetch", "userPluginText", "userPluginReview", "pluginData", "saveFile", "pluginOffs", "pluginState"]);
     const notListed = [...NATIVE_NAMES].filter(n => !listed.includes(n) && !own.has(n));
     // core/js.cpp's updater functions are named cinder_n_*, which the harness's table reader skips.
     check("every core/js.cpp function is in one feature", notListed, []);
