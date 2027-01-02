@@ -14,7 +14,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Find-DiscordLinks', 'Discord-StartupCommand', 'Set-DiscordStartup', 'Restore-EntryPoints', 'Is-OurBackup', 'Is-There', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Plain-Folder', 'Surely-Gone', 'Discord-Gone', 'Gone-Discord', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
+foreach ($name in 'Find-DiscordLinks', 'Discord-StartupCommand', 'Set-DiscordStartup', 'Set-OneStartup', 'Startup-InCinder', 'Restore-EntryPoints', 'Is-OurBackup', 'Is-There', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Plain-Folder', 'Surely-Gone', 'Discord-Gone', 'Gone-Discord', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
         'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))

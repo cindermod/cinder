@@ -13,7 +13,7 @@ $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Find-DiscordLinks', 'Discord-StartupCommand', 'Set-DiscordStartup', 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
+foreach ($name in 'Find-DiscordLinks', 'Discord-StartupCommand', 'Set-DiscordStartup', 'Set-OneStartup', 'Startup-InCinder', 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
         'Restore-EntryPoints', 'Discord-Own', 'Plain-Folder', 'Surely-Gone', 'Discord-Gone', 'Gone-Discord', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
         'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In', 'Is-OurBackup',
@@ -389,12 +389,15 @@ try {
     # A previous Replace installation left sign-in alone. A failed mode switch must do the same.
     Start-Pc 'Replace'
     Set-ItemProperty -LiteralPath $script:RunKey -Name 'Discord' -Value $signInCommand
+    $newCommand = '"' + $script:DiscordDir + '\phoenix-2.0.1\Discord.exe" --start-inactive'     # (Discord's new app)
+    Set-ItemProperty -LiteralPath $script:RunKey -Name 'Discord (GPUI)' -Value $newCommand
     New-Shortcut $onlyLink "$script:DiscordDir\Discord.exe" '--start-inactive' $top 'Discord' $null
     foreach ($managed in $false, $true) {
         if ($managed) {
             Check 'explicit Replace upgrade' (Install '2.0.0' 'works' 0) 'done'
             Check 'upgrade uses the existing startup entries' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).target)" ('"' + $exe + '" | ' + $exe)
         }
+        Check "the entry of Discord's new app, managed=$managed" (Get-RegValue $script:RunKey 'Discord (GPUI)') $(if ($managed) { '"' + $exe + '" -- --start-inactive' } else { $newCommand })
         $beforeSwitch = Entries
         $script:FailAfterLinks = $true
         try { Check "failed switch, managed=$managed" (Install '2.0.1' 'works' 0 'Alongside') 'failure after shortcuts' }
@@ -402,6 +405,7 @@ try {
         Check "restores exactly the prior startup choices, managed=$managed" (Entries) $beforeSwitch
     }
     Check 'switching to Alongside succeeds on retry' (Install '2.0.1' 'works' 0 'Alongside') 'done'
+    Check 'Alongside returns the entry of the new app' (Get-RegValue $script:RunKey 'Discord (GPUI)') $newCommand
     Check 'Alongside returns both entries' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).target)" "$signInCommand | $script:DiscordDir\Discord.exe"
 
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($nth) Install '2.0.0' 'works' $nth }

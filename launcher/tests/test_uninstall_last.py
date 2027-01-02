@@ -556,6 +556,19 @@ def test_only_cinders_own_sign_in_entry_goes(pc, ours):
     assert pc.values(run) == {"Other": "x", **({} if ours else {"Cinder": value})}
 
 
+@pytest.mark.parametrize("to, goes", [("Cinder\\builds\\phoenix-2.0.1\\Discord.exe", True), ("Cinder\\app\\Cinder.exe", True),
+                                      ("Cinder\\ptb\\app\\Cinder.exe", False), ("Discord\\phoenix-2.0.1\\Discord.exe", False)])
+def test_discords_sign_in_entry_goes_with_what_it_starts(pc, to, goes):
+    """The one from the switch in Discord's new app. In Cinder it names a program that the uninstall removes."""
+    run, starts = r"Software\Microsoft\Windows\CurrentVersion\Run", f'"{pc.app_exe}" --uninstall'
+    pc.install(starts)
+    value = f'"{os.path.dirname(pc.home)}\\{to}" --start-inactive'
+    pc.set(run, "Discord (GPUI)", value)
+    pc.set(run, "Other", "x")
+    assert pc.start(starts).startswith("+")
+    assert pc.values(run) == {"Other": "x", **({} if goes else {"Discord (GPUI)": value})}
+
+
 def test_a_copy_left_by_an_older_installer_goes(pc):
     """It was ended after it had moved itself: the entry starts nothing. Any installer finishes it, also that copy itself."""
     moved = os.path.join(pc.home, "CinderInstaller.removing.exe")

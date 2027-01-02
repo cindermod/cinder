@@ -1589,6 +1589,7 @@ def after_stock(a):
 def take_links_back(a, cfg):
     """reassert_url_handler, once after each start of Discord. A stock Discord that Cinder started took discord:// too. That
     one is the only stock Discord it is taken back from: one the user started keeps it."""
+    reassert_sign_in()
     if isinstance(cfg, Unread):     # (nobody knows Cinder's handler now: "stock_started" stays for the next start)
         return
     mark = load_state().get("stock_started")
@@ -2172,6 +2173,7 @@ def launch(a):
             return 1
         if reason:
             log.info("built %s", dst)
+            reassert_sign_in()      # (before the build it names can go)
             prune(os.path.dirname(dst), a.keep, protect=(name,), source=a.source)
 
     if a.build_only or opened_without_cinder(a, src):
@@ -2952,6 +2954,7 @@ def watch_rounds(a):
             settings_read(a, cfg)
             follow_source(a, cfg)
             reassert_url_handler(cfg)   # (a Discord that was started without the launcher took discord:// too)
+            reassert_sign_in()
             wanted = discord_end.asked(CINDER_HOME) if buildinfo.FROZEN else None
             if wanted == "restart":
                 restart_discord(a, cfg, usable(cfg))
@@ -3206,6 +3209,34 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
     if done:
         log.info("discord:// pointed at a Cinder build again: set back to %s", cfg.get("url_handler"))
     return done
+
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+DISCORD_RUN = "Discord (GPUI)"
+
+
+def reassert_sign_in(exe=None, home=None):
+    """"Open Discord when your computer starts" in Discord's new app names the program it runs as: with Cinder a build in
+    Cinder\\builds, which would start without this launcher and goes away with the next Discord. Such an entry gets Cinder.exe,
+    with the same flag. Never makes one, and any other stays. Returns whether it changed it."""
+    if sys.platform != "win32" or not (exe or buildinfo.FROZEN):
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as k:
+            now = winreg.QueryValueEx(k, DISCORD_RUN)[0]
+            build = re.escape((home or CINDER_HOME) + "\\builds\\") + r'[^\\"]+\\[^\\"]+\.exe'
+            m = re.fullmatch(f'(?:"{build}"|{build})( --start-(?:inactive|minimized))?', now, re.I) if isinstance(now, str) else None
+            if not m:
+                return False
+            winreg.SetValueEx(k, DISCORD_RUN, 0, winreg.REG_SZ, f'"{exe or sys.executable}"' + (f" --{m[1]}" if m[1] else ""))
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        log.warning("Discord's sign-in entry stays: %s", e)
+        return False
+    log.info("Discord's sign-in entry opens Cinder again")
+    return True
 
 
 MENU_SAVED = "start-menu.lnk"

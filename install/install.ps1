@@ -2531,7 +2531,7 @@ function Entries-Before {
         }
     }
     return @{ there = [IO.File]::Exists((Join-Path $script:AppDir 'Cinder.exe')); entry = $entry; run = (Get-SignInEntry); settings = $script:LCfg.Clone(); record = $script:Record.Clone()
-        discordRun = $(if ($script:Side -eq 'stable') { Get-RegValue $script:RunKey 'Discord' })
+        discordRun = @{ 'Discord' = (Get-RegValue $script:RunKey 'Discord'); 'Discord (GPUI)' = (Get-RegValue $script:RunKey 'Discord (GPUI)') }
         lnk = $l; links = $links; taken = $taken; opens = $links -or $taken.Count -gt 0 -or (Into-Cinder $n.command) -or (Into-Cinder $n.icon)
         mode = $(if ($script:Record['mode']) { [string]$script:Record['mode'] } else { 'Alongside' })
         gate = $(if ($script:Record['gate']) { [string]$script:Record['gate'] } else { 'Leave' })
@@ -2784,12 +2784,12 @@ function Discord-Icon {
     return $null
 }
 
-# Keep Discord's single, user-controlled Startup Apps entry. Never create an
-# entry, enable a disabled one, or restore a command supplied by another app.
+# Keep Discord's own, user-controlled Startup Apps entries: "Discord", and "Discord (GPUI)" from the switch in its new app.
+# Never create an entry, enable a disabled one, or restore a command supplied by another app.
 function Discord-StartupCommand([string]$Original) {
     if (-not $Original) { return }
     $base = [regex]::Escape($script:DiscordDir)
-    $app = $base + '\\Discord\.exe'
+    $app = $base + '(?:\\phoenix-[0-9.]+)?\\Discord\.exe'
     $update = $base + '\\Update\.exe'
     $flag = '--start-(?:inactive|minimized)'
     $direct = '^(?:"' + $app + '"|' + $app + ')(?: (?<start>' + $flag + '))?\z'
@@ -2800,31 +2800,45 @@ function Discord-StartupCommand([string]$Original) {
     }
 }
 
+# Whether a sign-in command starts something in this Cinder's folder (not in Cinder\ptb or Cinder\canary, another channel's).
+# Discord's new app names the program it runs as, and with Cinder that is a build in there.
+function Startup-InCinder([string]$Command) {
+    return $Command -match ('^"?' + [regex]::Escape($script:CinderHome) + '\\(?!(?:ptb|canary)\\)')
+}
+
 function Set-DiscordStartup([switch]$Restore, [hashtable]$Was) {
     if ($script:Side -ne 'stable') { return }
-    $now = Get-RegValue $script:RunKey 'Discord'
+    foreach ($name in 'Discord', 'Discord (GPUI)') { Set-OneStartup $name -Restore:$Restore -Was $Was }
+}
+
+function Set-OneStartup([string]$Name, [switch]$Restore, [hashtable]$Was) {
+    # (a record from before the second entry has no name)
+    $mine = { (Prop $_ 'kind') -eq 'startup' -and $(if (Prop $_ 'name') { Prop $_ 'name' } else { 'Discord' }) -eq $Name }
+    $now = Get-RegValue $script:RunKey $Name
     if ($now -isnot [string] -or -not $now) { return }
     if ($Restore) {
-        $saved = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'startup' })
+        $saved = @($script:Record['takeover'] | Where-Object $mine)
         if ($saved.Count -ne 1) { return }
         $next = Prop $saved[0] 'old'
-        if ($next -isnot [string] -or (Discord-StartupCommand $next) -ine $now) { return }
+        if ($next -isnot [string]) { return }
+        # (the new app can have written its own again since: that one is Cinder's in any form)
+        if ((Discord-StartupCommand $next) -ine $now -and -not ($Name -ne 'Discord' -and (Startup-InCinder $now))) { return }
         $action = 'Restore Discord at Windows sign-in'
     } else {
         $next = Discord-StartupCommand $now
         if (-not $next) { return }
         if ($Was) {
             # Undo may restore an existing choice, never extend it to an unmanaged entry.
-            $prior = @($Was.record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'startup' })
-            if ($prior.Count -ne 1 -or $Was.discordRun -ine $next -or (Prop $prior[0] 'old') -cne $now) { return }
+            $prior = @($Was.record['takeover'] | Where-Object $mine)
+            if ($prior.Count -ne 1 -or $Was.discordRun[$Name] -ine $next -or (Prop $prior[0] 'old') -cne $now) { return }
         }
-        $script:Takeover += @{ kind = 'startup'; old = $now }
+        $script:Takeover += @{ kind = 'startup'; name = $Name; old = $now }
         Save-Takeover
         $action = 'Open Discord with Cinder at Windows sign-in when enabled'
     }
     Act $action {
-        if ((Get-RegValue $script:RunKey 'Discord') -ceq $now) {
-            Set-ItemProperty -LiteralPath $script:RunKey -Name Discord -Value $next -ErrorAction Stop
+        if ((Get-RegValue $script:RunKey $Name) -ceq $now) {
+            Set-ItemProperty -LiteralPath $script:RunKey -Name $Name -Value $next -ErrorAction Stop
         }
     }
 }
@@ -4183,6 +4197,8 @@ function Remove-Cinder {
     if (@($script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) -and -not (Is-Marked $_) }).Count) { Mark-Recorded $script:CinderHome }
     $n = $script:LnkName
     if ($null -ne (Get-SignInEntry)) { Act "remove the sign-in entry ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n } }
+    # Written by Discord while Cinder was there (one from before is back already): it would start a program that goes now.
+    if (Startup-InCinder (Get-RegValue $script:RunKey 'Discord (GPUI)')) { Act "remove the sign-in entry ($($script:RunKey)\Discord (GPUI))" { Remove-ItemProperty -LiteralPath $script:RunKey -Name 'Discord (GPUI)' } }
     # left by a self-update cut short between its two renames (launcher/updater.py way_back)
     $once = 'CinderUpdate' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
     if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once } }

@@ -14,7 +14,7 @@ $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-$functions = 'Read-Shortcut', 'Is-OurExe', 'Opens-Cinder', 'Remove-Cinder', 'Remove-HalfIcons', 'Get-SignInEntry', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
+$functions = 'Read-Shortcut', 'Is-OurExe', 'Opens-Cinder', 'Remove-Cinder', 'Remove-HalfIcons', 'Get-SignInEntry', 'Startup-InCinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -45,7 +45,7 @@ $never = @('.log-notes.txt', 'notes.txt', 'takeover\not given back.lnk', 'canary
 
 # (nothing, when the folder is gone)
 function Left { return ((Get-ChildItem -LiteralPath $script:CinderHome -Force -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') }
-function Run([string]$Side, [bool]$All) {
+function Run([string]$Side, [bool]$All, [string]$NewEntry = "`"$top\Cinder$(if ($Side -ne 'stable') { "\$Side" })\builds\phoenix-2.0.1\Discord.exe`" --start-inactive") {
     $script:Side = $Side; $script:Purge = $All; $script:Record = @{ phoenix_owned = $null }; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @()
     $script:LnkName = $(if ($Side -eq 'stable') { 'Cinder' } else { 'Cinder PTB' })
     $script:CinderHome = Join-Path $top "Cinder$(if ($Side -ne 'stable') { "\$Side" })"
@@ -62,6 +62,7 @@ function Run([string]$Side, [bool]$All) {
     foreach ($k in 'Run', 'RunOnce', 'Uninstall\Cinder', 'Uninstall\Cinder-ptb') { New-Item -Path "$reg\$k" -Force | Out-Null }
     foreach ($v in @('Cinder', "`"$top\Cinder\app\Cinder.exe`" --watch"), @('Cinder PTB', "`"$top\Cinder\ptb\app\Cinder.exe`" --watch"), @('Other', 'x')) { Set-ItemProperty -LiteralPath "$reg\Run" -Name $v[0] -Value $v[1] }
     foreach ($v in 'CinderUpdate', 'CinderUpdate-ptb', 'Other') { Set-ItemProperty -LiteralPath "$reg\RunOnce" -Name $v -Value x }
+    if ($NewEntry) { Set-ItemProperty -LiteralPath "$reg\Run" -Name 'Discord (GPUI)' -Value $NewEntry }
     Remove-Cinder
     $script:before = "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.json')) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.ps1'))"
     Remove-UninstallEntry
@@ -251,6 +252,7 @@ try {
     Check 'a folder with the name of a file stays, twice' ((('settings.json\child.txt', 'launcher.log\child.txt', 'launcher.json\child.txt', 'themes', 'updates') | ForEach-Object { [IO.File]::ReadAllText((Join-Path $script:CinderHome $_)) }) -join ' ') 'mine mine mine mine mine'
     Check 'and is named' $script:StayedBehind '.log-notes.txt, launcher.json, launcher.log, map-signing, notes.txt, settings.json, takeover, themes, updates'
     Run 'ptb' $true
+    Check 'another channel''s program and Discord''s own are not this Cinder''s' "$(Startup-InCinder "`"$top\Cinder\app\Cinder.exe`"") $(Startup-InCinder "`"$top\Discord\Discord.exe`"") $(Startup-InCinder '')" 'False False False'
     Check 'purge of PTB' (Left) ''
     Check 'PTB''s entries only' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder, Other | CinderUpdate, Other'
     Set-ItemProperty -LiteralPath "$reg\Run" -Name 'Cinder PTB' -Value '"C:\Games\Cinder.exe" --watch'; Remove-Cinder

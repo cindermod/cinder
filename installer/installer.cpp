@@ -2206,6 +2206,18 @@ bool link_taken(const std::wstring& key) {
     return has(cinder_home() + L"\\") && !(S.channel == 0 && (has(cinder_home() + L"\\ptb\\") || has(cinder_home() + L"\\canary\\")));
 }
 
+// The sign-in entry of Discord's new app, when it starts something in this Cinder's folder (as install.ps1 Startup-InCinder).
+const wchar_t kDiscordRun[] = L"Discord (GPUI)";
+bool discord_run_here() {
+    wchar_t now[2048];
+    DWORD n = sizeof now;
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kDiscordRun, RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS) return false;
+    const wchar_t* at = now + (now[0] == L'"');
+    auto in = [&](const std::wstring& dir) { return _wcsnicmp(at, dir.c_str(), dir.size()) == 0; };
+    const std::wstring home = cinder_home() + L"\\";
+    return in(home) && !in(home + L"ptb\\") && !in(home + L"canary\\");
+}
+
 // How many keys are in a key, and values other than these; -1 without the key.
 int reg_left(const std::wstring& key, std::initializer_list<const wchar_t*> but = {}) {
     HKEY k;
@@ -2565,6 +2577,9 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     };
     LSTATUS run = has_sign_in_entry() ? RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str()) : ERROR_SUCCESS;
     if (run != ERROR_SUCCESS && run != ERROR_FILE_NOT_FOUND) stuck += L"\nthe sign-in entry " + lnk_name() + L" (Task Manager, Startup apps)";
+    // Discord wrote it while Cinder was there (the script has put back one from before): what it starts goes now.
+    run = discord_run_here() ? RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kDiscordRun) : ERROR_SUCCESS;
+    if (run != ERROR_SUCCESS && run != ERROR_FILE_NOT_FOUND) stuck += L"\nthe sign-in entry " + std::wstring(kDiscordRun) + L" (Task Manager, Startup apps)";
     // left by a self-update cut short between its two renames (launcher/updater.py way_back)
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
                        (std::wstring(L"CinderUpdate") + (S.channel ? std::wstring(L"-") + kChannelId[S.channel] : L"")).c_str());
