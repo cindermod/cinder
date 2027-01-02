@@ -69,6 +69,30 @@ struct Entry { std::string text; ULONGLONG at = 0; uint32_t gen = 0; bool hover 
 std::mutex g_mu;
 std::unordered_map<uint64_t, Entry> g_cache;
 
+// JS was busy when a message asked for something it has no current answer to: drawn again soon, or it would stay without it
+// until something else draws the chat. All messages share the tries, which an answer gives back; those of one moment are one.
+struct Retry {
+    static constexpr int kTries = 5;
+    static constexpr ULONGLONG kMomentMs = 100;
+    bool missed(ULONGLONG now) {
+        if (!tries || now - last >= kMomentMs) {
+            if (tries >= kTries) return false;
+            tries++;
+            last = now;
+        }
+        return true;
+    }
+    int tries = 0;
+    ULONGLONG last = 0;
+} g_decoration_retry, g_name_retry, g_color_retry;   // (under g_mu)
+
+void draw_again() {
+#ifdef _WIN32
+    if (modal_refresh_views()) return;   // (at most every half second, however many ask)
+#endif
+    native_page_request_redraw();
+}
+
 std::string decoration_for(uint64_t id) {
     ULONGLONG now = GetTickCount64();
     const bool hover = tooltip_hover_ready();
@@ -84,22 +108,19 @@ std::string decoration_for(uint64_t id) {
     if (text == "\x01") return std::string();   // author not known yet: ask again next time
     if (!asked) {
         // A busy renderer may keep an expired answer only for the same plugin state.
-        // On a change or an initial miss, share one retry across all visible rows.
+        bool again;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             auto it = g_cache.find(id);
             if (it != g_cache.end() && it->second.gen == gen && it->second.hover == hover)
                 return it->second.text;
-            static uint32_t retry_gen = 0;
-            static bool retry_hover = false;
-            if (retry_gen == gen && retry_hover == hover) return {};
-            retry_gen = gen;
-            retry_hover = hover;
+            again = g_decoration_retry.missed(now);
         }
-        native_page_request_redraw();
+        if (again) draw_again();
         return {};
     }
     std::lock_guard<std::mutex> lk(g_mu);
+    g_decoration_retry.tries = 0;
     if (g_cache.size() >= kMaxCache) g_cache.clear();
     g_cache[id] = {text, now, gen, hover};
     return text;
@@ -262,15 +283,21 @@ std::string author_name_for(uint64_t id, const std::string& name) {
     std::string text;
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_message_author_name(id, name, text);
-    std::lock_guard<std::mutex> lk(g_mu);
+    std::unique_lock<std::mutex> lk(g_mu);
     if (g_names.size() >= kMaxCache) g_names.clear();
     // Author not known yet: not cached, so the redraw that follows its loading asks again (as for
     // decorations). Only snowflake-shaped ids get here.
     if (text == "\x01") return std::string();
     if (!asked) {
         auto it = g_names.find(key);
-        return it != g_names.end() ? it->second.text : std::string();
+        const std::string last = it != g_names.end() ? it->second.text : std::string();
+        const bool current = it != g_names.end() && it->second.gen == gen;   // only old: good enough until the next frame
+        const bool again = !current && g_name_retry.missed(now);
+        lk.unlock();
+        if (again) draw_again();
+        return last;
     }
+    g_name_retry.tries = 0;
     g_names[key] = {text, now, gen};
     return text;
 }
@@ -319,30 +346,6 @@ std::atomic<bool> g_color_failed{false};
 struct ColorEntry { int32_t rgb = -1; ULONGLONG at = 0; uint32_t gen = 0; };
 std::unordered_map<std::string, ColorEntry> g_colors;   // "id:colored:name" -> answer (under g_mu)
 
-// JS was busy when a name asked for a colour it has no current one for: drawn again soon, or it would keep the old one
-// until something else draws the chat. All names share the tries, which an answer gives back; those of one moment are one.
-struct ColorRetry {
-    static constexpr int kTries = 5;
-    static constexpr ULONGLONG kMomentMs = 100;
-    bool missed(ULONGLONG now) {
-        if (!tries || now - last >= kMomentMs) {
-            if (tries >= kTries) return false;
-            tries++;
-            last = now;
-        }
-        return true;
-    }
-    int tries = 0;
-    ULONGLONG last = 0;
-} g_color_retry;   // (under g_mu)
-
-void draw_names_again() {
-#ifdef _WIN32
-    if (modal_refresh_views()) return;   // (at most every half second, however many ask)
-#endif
-    native_page_request_redraw();
-}
-
 int32_t author_color_for(u64 id, const std::string& name, bool colored) {
     std::string key = std::to_string(id) + (colored ? ":1:" : ":0:") + name;
     ULONGLONG now = GetTickCount64();
@@ -361,7 +364,7 @@ int32_t author_color_for(u64 id, const std::string& name, bool colored) {
         const bool current = it != g_colors.end() && it->second.gen == gen;   // only old: good enough until the next frame
         const bool again = !current && g_color_retry.missed(now);
         lk.unlock();
-        if (again) draw_names_again();
+        if (again) draw_again();
         return last;
     }
     g_color_retry.tries = 0;
