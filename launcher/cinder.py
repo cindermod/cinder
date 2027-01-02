@@ -799,17 +799,58 @@ MB_DEFBUTTON2 = 0x100
 MB_YESNOCANCEL, IDNO = 0x3, 7
 
 
-def message_box(text, flags, timeout=None):
-    """A message box; with timeout (seconds) it closes by itself (MessageBoxTimeoutW)."""
+answers_a_start = False     # whether this launcher's messages answer the user's own start of Discord (main)
+
+
+def started_by_user(a):
+    """Whether somebody opened Discord just now, and so waits for what this launcher has to say: not in Cinder's background part, and not
+    at the sign-in to Windows. (Discord's own entry there says so with an argument, unless Discord is set to open its window then.)"""
+    return not (a.watch or a.build_only or a.apply_update or any(x in ("--start-minimized", "--start-inactive") for x in a.discord_args or ()))
+
+
+def lift_message(thread, done):
+    """Put the message of this thread above the other windows once, when it is there. It doesn't stay above them, and it isn't
+    made the active window: somebody may be typing elsewhere by now, and a key must not answer it."""
     try:
         import ctypes
+        from ctypes import wintypes
+        user32, found = ctypes.windll.user32, []  # pyright: ignore[reportAttributeAccessIssue]
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # pyright: ignore[reportAttributeAccessIssue]
+        def look(hwnd, _):
+            name = ctypes.create_unicode_buffer(16)
+            user32.GetClassNameW(wintypes.HWND(hwnd), name, 16)
+            if name.value == "#32770" and user32.IsWindowVisible(wintypes.HWND(hwnd)):
+                found.append(hwnd)
+            return True
+        end = time.monotonic() + 5
+        while not found and time.monotonic() < end and not done.wait(0.05):
+            user32.EnumThreadWindows(wintypes.DWORD(thread), look, wintypes.LPARAM(0))
+        for hwnd in found:
+            for place in (-1, -2):      # HWND_TOPMOST, then HWND_NOTOPMOST: above all that aren't kept on top
+                user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(place), 0, 0, 0, 0, 0x13)   # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+    except Exception as e:
+        log.info("the message could not be put in front: %s: %s", type(e).__name__, e)
+
+
+def message_box(text, flags, timeout=None):
+    """A message box; with timeout (seconds) it closes by itself (MessageBoxTimeoutW). One that answers a start of the user's comes
+    in front of the other windows (lift_message): by then Windows often keeps it behind the window that was clicked."""
+    done = threading.Event()
+    try:
+        import ctypes
+        if answers_a_start:
+            threading.Thread(target=lift_message, args=(ctypes.windll.kernel32.GetCurrentThreadId(), done), daemon=True).start()
+        else:
+            flags |= MB_SETFOREGROUND
         if timeout:
-            return ctypes.windll.user32.MessageBoxTimeoutW(None, text, "Cinder", flags | MB_SETFOREGROUND, 0,
-                                                           int(timeout * 1000))
-        return ctypes.windll.user32.MessageBoxW(None, text, "Cinder", flags | MB_SETFOREGROUND)
+            return ctypes.windll.user32.MessageBoxTimeoutW(None, text, "Cinder", flags, 0, int(timeout * 1000))
+        return ctypes.windll.user32.MessageBoxW(None, text, "Cinder", flags)
     except Exception:
         print(text, file=sys.stderr or sys.__stderr__)
         return 0
+    finally:
+        done.set()
 
 
 def start_detached(exe, args=()):
@@ -3990,6 +4031,8 @@ def main(argv=None):
         return doctor_cli(options)
     dropped = inherited.drop_settings(os.environ, LOCAL, os.environ.get("APPDATA") or "", buildinfo.CHANNEL_DIRS.values())
     a = parse_args(argv)
+    global answers_a_start
+    answers_a_start = started_by_user(a)
     try:
         if setup_logging() is False:
             a.log_details = ""      # it goes on without a log, and no message names one
