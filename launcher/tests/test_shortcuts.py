@@ -323,6 +323,31 @@ def test_what_changed_meanwhile_counts(pc, monkeypatch, change, when):
     assert list(pc.saved()) == ([] if when == "while it is read" else ["shortcut-1.lnk"])      # (nothing half made stays)
 
 
+@pytest.mark.parametrize("where", ["one the install took over", "the one in the Start menu"])
+@pytest.mark.parametrize("who", ["another Cinder", "the installer", "the user"])
+def test_only_the_icon_that_was_looked_at_is_saved(pc, monkeypatch, who, where):
+    """Somebody changes it right after Cinder has looked that it is still the same: what is there then isn't Discord's, and isn't
+    saved as that. For the one in the Start menu that would be the first one saved, which the uninstall gives back."""
+    icon, name = (in_the_start_menu(pc, ""), "start-menu.lnk") if "Start" in where else (pc.icons[0], "shortcut-1.lnk")
+    icon.write_text(DISCORD + r"\Discord.exe")
+    looks = []
+
+    def sha(path):
+        digest = cinder._file_sha(path)
+        looks.append(path)
+        if path == str(icon) and looks.count(path) == 2:
+            if who == "another Cinder":
+                with monkeypatch.context() as m:
+                    m.setattr(cinder.os, "getpid", lambda: 4711)
+                    assert pc.look() == [path]
+            else:
+                icon.write_text(pc.exe if who == "the installer" else r"C:\Games\Other.exe")
+        return digest
+    assert pc.look(sha=sha) == [] and looks.count(str(icon)) >= 2
+    assert icon.read_text() == (r"C:\Games\Other.exe" if who == "the user" else pc.exe)
+    assert pc.saved() == ({name: DISCORD + r"\Discord.exe"} if who == "another Cinder" else {})
+
+
 def test_a_cinder_that_is_ended_leaves_discords_icon(pc):
     """The uninstall ends Cinder.exe. Ended while it makes the new icon, it hasn't touched the one the user clicks."""
     class Ended(BaseException):
