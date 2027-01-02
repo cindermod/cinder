@@ -84,6 +84,7 @@ int main() {
         n.begin(0, ONE);
         check("it signs in again, over the same websocket: until READY nothing goes out, and nothing is lost", !n.may() && n.waits() && n.c.may_ask(n.now) == before && n.c.turn(before, n.now) == Connections::Turn::wait);
         n.ready(ONE);
+        n.asks(n.c.epoch()); n.c.checked(100000000000000001ull, n.c.unchecked(n.now));
         check("... it was the same: it goes out, and nothing changed", n.may() == before && n.c.turn(before, n.now) == Connections::Turn::go && n.c.accounts() == 1);
         n.c.closed(n.at, n.now); n.begin(1, ONE);
         const bool held = !n.may() && n.waits();
@@ -338,7 +339,7 @@ int main() {
         n.send(3, 6, "{\"token\":\"x\",\"seq\":5}"); n.send(3, 6, "{\"token\":\"x\",\"session_id\":\"\"}"); n.send(3, 6, "{\"token\":\"x\",\"session_id\":5}");
         check("... none, an empty one, a number: the same", !n.may() && n.c.accounts() == 2);
         n.c.closed(n.at + 3, n.now); n.c.closed(n.at + 2, n.now); n.login(4, TWO); n.beats({4}, 80); n.resume(5, ONE);
-        check("a session is forgotten with its connection", n.c.accounts() == 2 && n.c.maybe(7));
+        check("a session is known after its connection is forgotten: two accounts, and whose", n.c.accounts() == 2 && n.c.maybe(100000000000000001ull) && !n.c.maybe(7) && !n.may());
     }
     {   // ---- accounts
         Net n;
@@ -624,6 +625,137 @@ int main() {
         const bool both = is(u, 0, false, true, true);
         u.beats({1}, 200); u.asks(u.c.epoch());
         check("a login from before the hooks signs in again before it has a name: not sure, and never two", both && is(u, one, false, true));
+    }
+    {   // ---- whose Phoenix's REST client is, before a change goes out
+        using Turn = Connections::Turn;
+        constexpr uint64_t one_id = 100000000000000001ull, two_id = 100000000000000002ull;
+        auto turn = [](Net& n) { return n.c.turn(n.c.may_ask(n.now), n.now); };
+        auto want = [](Net& n) { return n.c.unchecked(n.now); };
+        {
+            Net n; n.begin(0, ONE); n.asks(n.c.epoch()); const uint64_t number = n.c.may_ask(n.now);
+            check("a change while the first account signs in: waits, and nobody is asked yet", n.c.turn(number, n.now) == Turn::wait && !want(n));
+            n.ready(ONE); const uint64_t t = want(n);
+            check("... after READY Discord is asked whose the client is", t && n.c.turn(number, n.now) == Turn::wait);
+            check("... then that same change goes out", n.c.checked(one_id, t) && n.c.turn(number, n.now) == Turn::go && !want(n));
+            n.beats({0}, 400); n.asks(n.c.epoch()); n.c.closed(n.at, n.now); n.resume(1, ONE); n.beats({1}, 200); n.asks(n.c.epoch());
+            check("... and nobody is asked again, also after it resumed", turn(n) == Turn::go && !want(n));
+            n.c.closed(n.at + 1, n.now); n.quiet(3600); n.resume(2, ONE); n.asks(n.c.epoch()); n.c.checked(one_id, want(n));
+            check("... an hour without a connection, then that session goes on: Discord is asked, and changes go out", turn(n) == Turn::go);
+            n.begin(1, ONE); n.ready(ONE); n.asks(n.c.epoch());
+            check("... but after a new sign-in", turn(n) == Turn::wait && want(n));
+        }
+        {
+            Net n; n.login(0, ONE); n.asks(n.c.epoch()); const uint64_t number = n.c.may_ask(n.now), t = want(n);
+            n.c.checked(0, t);
+            check("no answer: a change waits on, and the same is asked again", n.c.turn(number, n.now) == Turn::wait && want(n) == t);
+            n.begin(0, ONE); n.ready(ONE); n.asks(n.c.epoch()); const uint64_t later = want(n);
+            n.c.checked(one_id, t);
+            check("something changed while Discord was asked: that answer doesn't count, another question is wanted", later && later != t && n.c.turn(number, n.now) == Turn::wait && want(n) == later);
+            n.c.checked(one_id, later);
+            check("... and its answer does", n.c.turn(number, n.now) == Turn::go);
+        }
+        {
+            Net n; n.asks(n.c.epoch(), 1); n.login(0, ONE);
+            check("the only client was there before the sign-in, and is somebody else's: refused", !n.c.checked(two_id, want(n)) && n.may() && turn(n) == Turn::refused && !want(n));
+        }
+        {
+            Net n; n.login(0, ONE); n.asks(n.c.epoch()); n.login(1, TWO); n.asks(n.c.epoch(), 1);
+            n.c.closed(n.at + 1, n.now); n.beats({0}, 80); n.asks(n.c.epoch(), 1);   // one of TWO's that began before
+            const uint64_t t = want(n);
+            check("the other one left, and its late request comes: a change waits", n.may() && t && turn(n) == Turn::wait);
+            n.c.checked(two_id, t);
+            check("... and is refused, as the client is the other one's", turn(n) == Turn::refused && !want(n));
+            n.asks(n.c.epoch(), 0); n.beats({0}, 80); const uint64_t back = want(n);
+            check("... the client of the one that is left: waits again", n.may() && back && back != t && turn(n) == Turn::wait);
+            n.c.checked(one_id, back);
+            check("... and goes out", turn(n) == Turn::go && !want(n));
+        }
+        {
+            Net n; n.login(0, ONE); n.asks(n.c.epoch()); n.c.checked(one_id, want(n)); const uint64_t number = n.c.may_ask(n.now);
+            n.asks(n.c.epoch(), 1);
+            check("the answer was right, then another client comes: not any more", n.c.turn(number, n.now) != Turn::go);
+            n.beats({0}, 80); const uint64_t t = want(n);
+            check("... also once it counts as Phoenix's, until Discord is asked", n.may() && t && turn(n) == Turn::wait && !n.c.checked(two_id, t) && turn(n) == Turn::refused);
+        }
+        {
+            Net n; n.beats({0}, 200); n.asks(n.c.epoch(), 1);
+            const bool unknown = n.may() && !want(n) && turn(n) == Turn::refused && n.c.unseen(n.now);
+            n.c.name(two_id, n.c.nameless());
+            check("a connection that nobody knows: refused, also once it has its name from the client", unknown && n.may() && !want(n) && turn(n) == Turn::refused);
+            n.login(1, TWO); n.beats({0, 1}, 80); n.asks(n.c.epoch(), 1);
+            check("... and while it is there, also as that account signs in beside it", !want(n) && turn(n) == Turn::refused);
+            n.c.closed(n.at, n.now); n.beats({1}, 200); n.asks(n.c.epoch(), 1); n.c.checked(two_id, want(n));
+            check("... until it is gone", turn(n) == Turn::go && !n.c.unseen(n.now));
+        }
+    }
+    {   // ---- when Discord is asked whose the client is
+        constexpr uint64_t one_id = 100000000000000001ull;
+        Net n; ClientCheck k(10'000); auto ask = [&](bool change, int ms) { return k.ask(n.c, change, n.now += ms); };
+        n.login(0, ONE); n.asks(n.c.epoch());
+        check("no change, no question", !ask(false, 0) && !ask(false, 60'000));
+        const uint64_t t = ask(true, 0);
+        check("many changes at once share one question", t && !ask(true, 1) && !ask(true, 1) && !ask(false, 1000));
+        k.failed(t, 0, n.now);
+        check("no answer: asked again after two seconds while a change waits", !ask(false, 1900) && ask(false, 200) == t && !ask(false, 1));
+        k.failed(t, 0, n.now);
+        check("... not any more once no change waits", !ask(false, 10'001) && !ask(false, 2000));
+        check("a question without an end: another one after ten seconds", ask(true, 1) && !ask(true, 9'000) && ask(false, 1'001));
+        n.now += 60'000;
+        const uint64_t u = ask(true, 1); k.failed(u, 429, n.now);
+        check("429: not before ten seconds", u && !ask(true, 9'900) && ask(true, 200));
+        n.now += 60'000;
+        const uint64_t v = (n.begin(0, ONE), n.ready(ONE), n.asks(n.c.epoch()), ask(true, 1)); n.begin(0, ONE); n.ready(ONE); n.asks(n.c.epoch());
+        k.failed(v, 429, n.now);   // (that answer comes once something changed)
+        bool still = v != 0;
+        for (int i = 0; i < 99; i++) { n.begin(0, ONE); n.ready(ONE); n.asks(n.c.epoch()); still = still && !ask(true, 100); }
+        check("... also while accounts or clients change", still && ask(true, 200));
+        n.now += 60'000; n.begin(0, ONE); n.ready(ONE); n.asks(n.c.epoch());
+        const uint64_t w = ask(true, 1); n.begin(0, ONE); n.ready(ONE); n.asks(n.c.epoch());
+        check("another thread looked at the clock a moment earlier, and comes after it: no second question", w && !k.ask(n.c, true, n.now - 1) && !ask(true, 1) && ask(true, 2'000));
+        n.now += 60'000;
+        n.c.checked(one_id, n.c.unchecked(n.now));
+        check("the answer is there: nobody is asked any more", !ask(true, 1) && !ask(true, 60'000));
+        n.begin(0, ONE);
+        const bool none = !ask(true, 1); n.ready(ONE); n.asks(n.c.epoch());
+        check("a change during a sign-in: asked right after READY, without another change", none && ask(false, 1) && !ask(false, 1));
+    }
+    {   // ---- and how often at most
+        constexpr uint64_t one_id = 100000000000000001ull;
+        auto most = [](auto&& turn) {   // a change every 10 ms for three minutes: the most questions in any two seconds and any minute
+            Net n; ClientCheck k(10'000); std::vector<uint64_t> at;
+            n.login(0, ONE); n.asks(n.c.epoch());
+            for (int i = 0; i < 18'000; i++) if (const uint64_t t = k.ask(n.c, true, n.now += 10); turn(n, k, t, i), t) at.push_back(n.now);
+            auto in = [&](uint64_t ms) { size_t m = 0; for (size_t i = 0, j = 0; i < at.size(); i++) { while (at[i] - at[j] >= ms) j++; m = std::max(m, i - j + 1); } return m; };
+            return std::pair(in(2000), in(60'000));
+        };
+        using P = std::pair<size_t, size_t>;
+        auto again = [](Net& n) { n.begin(0, ONE); n.ready(ONE); n.asks(n.c.epoch()); };
+        const P flaps = most([&](Net& n, ClientCheck&, uint64_t, int) { again(n); });
+        const P both = most([&](Net& n, ClientCheck& k, uint64_t t, int i) { if (t) k.failed(t, 0, n.now); if (i % 3 == 0) again(n); });
+        const P fails = most([](Net& n, ClientCheck& k, uint64_t t, int) { if (t) k.failed(t, 0, n.now); });
+        const P silent = most([](Net&, ClientCheck&, uint64_t, int) {});
+        check("accounts or client change all the time: one in two seconds, ten in a minute", flaps == P(1, 10) && both == P(1, 10));
+        check("every answer fails: the same", fails == P(1, 10));
+        check("no answer at all: six or seven in a minute", silent.first == 1 && silent.second >= 6 && silent.second <= 7);
+        Net n; ClientCheck k(10'000); bool quick = true, soon = true;
+        n.login(0, ONE); n.asks(n.c.epoch());
+        auto goes = [&] { return n.c.turn(n.c.may_ask(n.now), n.now) == Connections::Turn::go; };
+        for (int i = 0; i < 20; i++) {   // a new sign-in, and every other time Phoenix's first request has a new client right after the question
+            n.now += 30'000; n.c.closed(n.at + i % 2, n.now); n.login(1 - i % 2, ONE);
+            const uint64_t a = k.ask(n.c, true, n.now += 1);
+            if (i % 2) n.asks(n.c.epoch(), 1 + i % 4);
+            n.c.checked(one_id, a);
+            quick = quick && a && (i % 2 || goes());
+            if (i % 2) { const uint64_t b = k.ask(n.c, false, n.now += 2'000); n.c.checked(one_id, b); soon = soon && b && b != a && goes(); }
+        }
+        check("the first change after a sign-in: asked for at once, each time", quick);
+        check("... a new client comes before the answer: two seconds later", soon);
+    }
+    {   // ---- what Discord answers
+        auto in = Connections::account_in;
+        check("an answer names the account", in(200, R"({"id":"100000000000000001","username":"a","x":{"id":"5"}})") == 100000000000000001ull);
+        check("401, 429, no answer, or none that says it: nobody", !in(401, R"({"message":"401: Unauthorized","code":0})") && !in(429, R"({"id":"1","retry_after":3})")
+              && !in(0, "") && !in(200, "") && !in(200, "[]") && !in(200, R"({"id":5})") && !in(200, R"({"x":{"id":"5"}})") && !in(200, "{"));
     }
     {   // ---- one account and nobody else: sole()
         Net n;

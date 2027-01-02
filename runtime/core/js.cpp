@@ -1128,6 +1128,20 @@ JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst
     return JS_NewBool(ctx, argc > 0 && g_connections.maybe(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)));
 }
 
+// A plugin's change waits until Discord has said whose Phoenix's REST client is (ClientCheck). Called with change as one is asked
+// for, and without as the accounts or the client change, and from the JS thread's turns. Never from cinder_js_change_turn: the
+// queue is locked then.
+static void check_client(bool change = false) {
+    static ClientCheck& check = *new ClientCheck(kSignInWaitMs);
+    const uint64_t turn = check.ask(g_connections, change, plat::now_ms());
+    if (!turn) return;
+    cinder_rest(1, "/users/@me", "", [turn](int status, std::string body, std::string) {
+        const uint64_t who = Connections::account_in(status, body);
+        if (!g_connections.checked(who, turn)) vp_log("gateway: Discord's requests aren't the connected account's, plugins can't change anything for now");
+        if (!who) check.failed(turn, status, plat::now_ms());
+    });
+}
+
 // rest(id, method, path, body[, contentType]): a Discord API request through Phoenix's own client
 // (core/rest.cpp), then __cinder.restDone(id, status, body, error) on the JS thread. body is JSON
 // text, or bytes (an ArrayBuffer or typed array) with a multipart contentType.
@@ -1155,6 +1169,14 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (method != "GET" && !may_change) {
         post([id] { call_cinder("restDone", {id, "0", "", kRestHeld}); });
         return JS_TRUE;
+    }
+    if (may_change) {
+        check_client(true);
+        static bool told = false;   // (JS thread)
+        if (!told && g_connections.unseen(plat::now_ms())) {
+            told = true;
+            vp_log("gateway: the sign-in of the connected account wasn't seen, plugins can't change anything until Discord connects again");
+        }
     }
     cinder_rest(tag, path, arg_bytes(ctx, argv[3]), [id, account](int status, std::string body, std::string error) {
         if (account) token_guard::hide_answer(&body);
@@ -2551,6 +2573,7 @@ void js_thread() {
         if (!g_dev_dir.empty()) js_enter(g_mu, [] { return JsScope(10000); }, dev_reload);
         g_mu.yield();
         cinder_no_throw("js: the notice about a question", ask_notice_turn);
+        check_client();
         std::string next;
         {
             JsScope js(5000);
@@ -3803,6 +3826,7 @@ static bool guarded_locked(const std::string& type) {
 }
 // Every command that leaves, and a websocket that is closed (the outgoing hooks): core/connections.h.
 static void accounts_changed() {
+    check_client();
     static std::mutex& mu = *new std::mutex;
     static int last_n = 0;
     static Connections::Held last = Connections::Held::no;

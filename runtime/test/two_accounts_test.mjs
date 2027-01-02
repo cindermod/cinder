@@ -32,7 +32,7 @@ check("two accounts", twoAccounts(), true);
 check("reading goes on, and nothing is said", [await as("A", "get"), notices.length], ["sent", 0]);
 const e = await as("A", "post");
 check("a change: refused, and the plugin can tell why", [e.twoAccounts, e.ok, e.status], [true, false, 0]);
-check("... said with the plugin's name", [notices.length, texts()[0].startsWith("A couldn't make a change: Cinder isn't sure yet which account this is")], [1, true]);
+check("... said with the plugin's name", [notices.length, texts()[0].startsWith("A couldn't make a change, because Cinder isn't sure which account it would be for")], [1, true]);
 await as("A", "patch"); await as("A", "del"); await as("A", "put");
 check("... once, not per try", [notices.length, toasts.length], [1, 0]);
 await as("B", "post");

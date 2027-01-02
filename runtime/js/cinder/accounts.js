@@ -59,7 +59,7 @@ export function requestTracker() {
 // Says that plugin `who` (null: not known) couldn't do something. text: in its own words, else a general one.
 // In the notice bar, or as a toast where there is none, or while another notice is in it.
 export function tellRefused(who, text) {
-    text ??= `${who ?? "A plugin"} couldn't make a change: Cinder isn't sure yet which account this is. That happens while you sign in or while two accounts are connected, and ends soon after.`;
+    text ??= `${who ?? "A plugin"} couldn't make a change, because Cinder isn't sure which account it would be for. Try again in a moment, and restart Discord if it happens again.`;
     const key = `${who}\n${text}`;
     if (told.has(key)) return;
     told.add(key);
