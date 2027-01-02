@@ -28,6 +28,7 @@ sys.path.insert(0, PATCHER)
 #            found above
 _PLUGINS_SAME = {"char_counter_remaining": 8, "char_counter_max": 0x30, "char_counter_count": 0x38,
                  "char_counter_flair": 0x40, "dm_update_changed": 0x18}
+_VOICE_ROW = {"voice_row_user": 0xe0, "voice_row_channel": 0xd8, "voice_row_speaking": 0x10f}
 EXPECTED = {
     "101321": {
         "symbols": {
@@ -166,6 +167,15 @@ EXPECTED = {
         },
         # menu_ctx_message: read in message_menu_entry_item through fields.FUNC_ALIASES
         "fields": dict(_PLUGINS_SAME, menu_ctx_message=0x40),
+    },
+    # only what was found first on these: the voice list's other row
+    "102170": {
+        "symbols": {"voice_user_row": 0x4890dfe, "voice_name_leaf": 0x45a063e, "voice_row": 0x122f800c, "voice_row_text_color": 0x6da5371},
+        "absent": [], "derived": dict(_VOICE_ROW, voice_row_name_1=0xff9, voice_row_name_2=0x16a3), "fields": {},
+    },
+    "102348": {
+        "symbols": {"voice_row": 0x5f039b5, "voice_row_text_color": 0x60bd865},
+        "absent": [], "derived": dict(_VOICE_ROW, voice_row_name_1=0xe79, voice_row_name_2=0x1633), "fields": {},
     },
 }
 

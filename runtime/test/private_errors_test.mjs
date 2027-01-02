@@ -23,7 +23,7 @@ let way, now = 1_800_000_000_000, log = [], asked = new Set();
 const stored = new Map();
 const later = fn => setImmediate(fn);
 const C = bootCinder({
-    now: () => now, log: (level, text) => log.push(`${level} ${text}`), pluginEnabled: () => true, toast: () => true, inject: () => true, openUrl: () => true, copy: () => true,
+    soleAccount: () => [1, 0], eventAccounts: () => [1, 0], now: () => now, log: (level, text) => log.push(`${level} ${text}`), pluginEnabled: () => true, toast: () => true, inject: () => true, openUrl: () => true, copy: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v), dataLoad: () => "{}", dataSave: () => { }, modalOpen: () => true, uiSet: () => { },
     // The desktop stands still for a promise, and gives up after 5 seconds.
     waitIO: () => { skipped += 6000; now += 6000; }, runJobs: () => { },

@@ -1421,6 +1421,111 @@ def test_a_purge_of_one_folder_leaves_another_install_whole():
             assert quiet_uninstall(types.SimpleNamespace(root=x), purge=True)[0] is None and not os.path.exists(x)
 
 
+def test_an_uninstall_leaves_the_discord_command_of_another_cinder():
+    """X and Y each have a `cinder` of their own. The `discord` or the "Cinder" entry of install.sh starts one of them, also
+    when the other one's list names it, and goes with that one only. By linux.py and by install.sh."""
+    if not sys.platform.startswith("linux"):
+        return
+    for by_script in (False, True):
+        for noted in (False, True):
+            for entry in (False, True):
+                with temp_home() as h:
+                    x, y = h.root, os.path.join(h.home, "it's another")
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        for d, tools in (x, "tools"), (y, "it's bin"):
+                            h.root = os.environ["CINDER_DATA_DIR"] = d
+                            fake_install(h, checkout=False)
+                            conf = {**linux.load_conf(d), "launcher": os.path.join(h.home, tools, "cinder")}
+                            linux.save_conf(d, conf)
+                            launcher = linux.write_launcher(conf, d)
+                    os.chmod(y, 0o700)
+                    if entry:   # (as linux_mode of install.sh writes them)
+                        path, mark, text = os.path.join(linux.apps_dir(), "dev.inimi.Cinder.desktop"), "X-Cinder=true", f'[Desktop Entry]\nExec="{launcher}" %U\nX-Cinder=true\n'
+                    else:
+                        path, mark = os.path.join(h.home, ".local", "bin", "discord"), "cinder-install"
+                        text = "#!/bin/sh\n# cinder-install: x\nexec '" + launcher.replace("'", "'\\''") + "' \"$@\"\n"
+                    write(path, text, 0o755)
+                    for d in (x, y):
+                        write(os.path.join(d, "installer-undo"), f"remove\t{path}\t{mark}\n" if noted else "")
+                    for d, stays in (x, True), (y, False):
+                        if by_script:
+                            rc, said = installer(h, "--uninstall", "--yes", CINDER_DATA_DIR=d)
+                        else:
+                            rc, said = quiet_uninstall(types.SimpleNamespace(root=d), purge=False)
+                        assert not rc and not os.path.exists(os.path.join(d, "app")), (by_script, noted, entry, said)
+                        assert os.path.exists(path) == stays, (by_script, noted, entry, d, said)
+
+
+def test_the_users_own_discord_is_kept_while_another_cinder_uses_the_command():
+    """X saved the user's own `discord`, then Y took the command over. Without X, Y's command still works, and the user's
+    own waits in X's folder, also with --purge, until Y is gone and X's uninstall is run again. By linux.py and install.sh."""
+    if not sys.platform.startswith("linux"):
+        return
+    own = "#!/bin/sh\necho mine\n"
+    for by_script in (False, True):
+        for purge in (False, True):
+            with temp_home() as h:
+                x, y = h.root, os.path.join(h.home, "it's another")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    for d, tools in (x, "tools"), (y, "it's bin"):
+                        h.root = os.environ["CINDER_DATA_DIR"] = d
+                        fake_install(h, checkout=False)
+                        conf = {**linux.load_conf(d), "launcher": os.path.join(h.home, tools, "cinder")}
+                        linux.save_conf(d, conf)
+                        launcher = linux.write_launcher(conf, d)
+                os.chmod(y, 0o700)
+                cmd, saved = os.path.join(h.home, ".local", "bin", "discord"), os.path.join(x, "backup", "bin", "discord")
+                ys = "#!/bin/sh\n# cinder-install: x\nexec '" + launcher.replace("'", "'\\''") + "' \"$@\"\n"
+                write(cmd, ys, 0o755)
+                write(saved, own, 0o755)
+                write(os.path.join(x, "installer-undo"), f"restore\t{saved}\t{cmd}\nremove\t{cmd}\tcinder-install\n")
+                write(os.path.join(y, "installer-undo"), f"remove\t{cmd}\tcinder-install\n")
+
+                def remove(d):
+                    if by_script:
+                        return installer(h, "--uninstall", "--yes", *(["--purge"] if purge else []), CINDER_DATA_DIR=d)[1]
+                    return quiet_uninstall(types.SimpleNamespace(root=d), purge=purge)[1]
+
+                said = remove(x)
+                assert linux.content(cmd) == ys and linux.content(saved) == own, (by_script, purge, said)
+                assert f"another Cinder uses {cmd} now" in said and f"your own is kept as {saved}" in said, (by_script, purge, said)
+                assert "move it away" not in said and "or delete" not in said, (by_script, purge, said)
+                said = remove(y)
+                assert not os.path.lexists(cmd) and linux.content(saved) == own, (by_script, purge, said)
+                said = remove(x)
+                assert linux.content(cmd) == own and not os.path.lexists(saved), (by_script, purge, said)
+
+
+def test_an_uninstall_cleans_up_a_discord_command_that_is_nobodys():
+    """The Cinder that it starts is gone, or it doesn't say which one it starts: then it goes, as it always did."""
+    if not sys.platform.startswith("linux"):
+        return
+    for by_script in (False, True):
+        for entry in (False, True):
+            for gone in (False, True):
+                with temp_home() as h:
+                    x, launcher = h.root, os.path.join(h.home, "tools", "cinder")
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "gone")
+                        fake_install(h, checkout=False)
+                        linux.write_launcher({**linux.load_conf(h.root), "launcher": launcher}, h.root)
+                        shutil.rmtree(h.root)
+                        h.root = os.environ["CINDER_DATA_DIR"] = x
+                        fake_install(h, checkout=False)
+                    if entry:
+                        path = os.path.join(linux.apps_dir(), "dev.inimi.Cinder.desktop")
+                        text = "[Desktop Entry]\n" + (f'Exec="{launcher}" %U\n' if gone else "") + "X-Cinder=true\n"
+                    else:
+                        path = os.path.join(h.home, ".local", "bin", "discord")
+                        text = "#!/bin/sh\n# cinder-install\n" + (f"exec '{launcher}' \"$@\"\n" if gone else "")
+                    write(path, text, 0o755)
+                    if by_script:
+                        rc, said = installer(h, "--uninstall", "--yes", CINDER_DATA_DIR=x)
+                    else:
+                        rc, said = quiet_uninstall(types.SimpleNamespace(root=x), purge=False)
+                    assert not rc and not os.path.exists(path) and not os.path.exists(os.path.join(x, "app")), (by_script, entry, gone, said)
+
+
 def test_sudo_is_refused_before_anything_is_written():
     if not sys.platform.startswith("linux") or os.geteuid() == 0:
         return

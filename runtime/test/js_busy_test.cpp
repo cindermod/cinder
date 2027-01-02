@@ -118,12 +118,55 @@ export default definePlugin({ name: "PageC", description: "d", authors: [], enab
     gateway: { MESSAGE_DELETE: d => { seen.push("deleted " + d.id); } },
     httpRequest: { "PUT /busy/seen": d => ({ ...d, seen }) } });
 )";
-    std::ofstream(dir / "settings.json") << R"({"plugins": {"PageA": {"enabled": true}, "PageB": {"enabled": true}, "PageC": {"enabled": true}, "Busy": {"enabled": true}, "Stuck": {"enabled": true}, "Guard": {"enabled": true}, "Tail": {"enabled": true}}})";
+    // (what eventAccounts() says while an event runs, and after it)
+    std::ofstream(dir / "userplugins" / "Arrived.js") << R"(import definePlugin from "@utils/types";
+const seen = [], N = globalThis.__native;
+export default definePlugin({ name: "Arrived", description: "d", authors: [], enabledByDefault: true,
+    flux: { BUSY_ARRIVED(e) { seen.push([e.n, N.eventAccounts()?.[0] ?? null, N.soleAccount()?.[0] ?? null]); } },
+    httpRequest: { "PUT /busy/arrived": d => ({ ...d, seen, after: N.eventAccounts() }) } });
+)";
+    std::ofstream(dir / "settings.json") << R"({"plugins": {"Arrived": {"enabled": true}, "PageA": {"enabled": true}, "PageB": {"enabled": true}, "PageC": {"enabled": true}, "Busy": {"enabled": true}, "Stuck": {"enabled": true}, "Guard": {"enabled": true}, "Tail": {"enabled": true}}})";
     cinder_settings_init(dir / "settings.json");
     if (!cinder_js_init(dir / "userplugins")) { std::printf("FAIL  JavaScript didn't start\n"); return 1; }
     for (const char* f : {"http.request", "http.response", "gateway.rewrite", "gateway.send"}) cinder_feature_try(f, [] { return true; });
     cinder_js_start();
 
+    {   // the accounts when an event arrived, not when JavaScript gets it. (First: every READY below counts as an account's.)
+        int ws[2]{};
+        auto sent = [&](int i) { const std::string t = R"({"op":2,"d":{"token":"x"}})"; cinder_js_gateway_sent(&ws[i], 2, (const uint8_t*)t.data(), t.size()); };
+        auto ready = [](const char* id) {
+            const std::string f = std::string(R"({"op":0,"s":1,"t":"READY","d":{"v":9,"a":3,"user":{"id":")") + id + R"("},"session_id":"s)" + id + R"("}})";
+            std::string shown;
+            EventAccounts at;
+            cinder_js_gateway_rewrite("READY", (const uint8_t*)f.data(), f.size(), &shown, &at);
+            return at;
+        };
+        auto arrives = [](int n, size_t pad, auto&& meanwhile) {
+            const std::string f = R"({"op":0,"s":2,"t":"BUSY_ARRIVED","d":{"n":)" + std::to_string(n) + R"(,"pad":")" + std::string(pad, 'x') + R"("}})";
+            std::string shown;
+            EventAccounts at;
+            cinder_js_gateway_rewrite("BUSY_ARRIVED", (const uint8_t*)f.data(), f.size(), &shown, &at);
+            meanwhile();
+            cinder_js_gateway_event("BUSY_ARRIVED", (const uint8_t*)f.data(), f.size(), at);
+        };
+        sent(0);
+        check(ready("100000000000000001").accounts == 1, "READY of the only account: it counts already");
+        arrives(1, 0, [] {});
+        arrives(2, 3'000'000, [] {});   // in slices
+        arrives(3, 0, [&] { sent(1); });
+        arrives(4, 0, [] {});
+        check(!ready("100000000000000002").accounts, "READY of a second one: none");
+        std::string seen;
+        for (int i = 0; i < 100 && seen.find("[4,") == std::string::npos; i++) {
+            usleep(50'000);
+            seen = cinder_js_http("req:PUT /busy/arrived", "/busy/arrived", 0, R"({"a":1})", "");
+        }
+        check(seen.find("[1,1,") != std::string::npos && seen.find("[2,1,") != std::string::npos, "an event, also one in slices, comes with the accounts it arrived with");
+        check(seen.find("[3,1,null]") != std::string::npos, "... also when they are others once JavaScript gets it");
+        check(seen.find("[4,null,null]") != std::string::npos, "... and with none when somebody was signing in");
+        check(seen.find("\"after\":null") != std::string::npos, "... and it is gone after the event");
+        if (g_fail) std::printf("%s\n", seen.c_str());
+    }
     // Each limit is passed by half.
     Went w = request("/busy/work", 0);
     check(changed(w), "a plugin changes a request");

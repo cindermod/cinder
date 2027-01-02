@@ -66,7 +66,7 @@ PROGRAMS = {
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.
 ELSEWHERE = {T + n for n in """
     accountpanel_native_test authorcolor_native_test autostart_test channelclick_native_test composer_native_test
-    composersticker_native_test disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test
+    composersticker_native_test customidle_native_test disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test
     linux_early_hooks_test
     linux_no_thread_test menu_click_test nav_menu_open_test seh_rust_test toast_test url_handler_test
     fetch_mac_test fetch_test flux_slices_test gateway_main_test grey_rules_test guarded_test held_keys_test
@@ -78,10 +78,11 @@ ELSEWHERE = {T + n for n in """
     stores_memory_test js_memory_test sign_in_memory_test kept_frames_test ready_rewrite_test
     js_message_menu_test
     linux_start_test
+    modal_panes_test
     linux_links_test
     update_mode_test update_quit_test
     message_popover_native_test nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
-    chat_panes_test overrideforumdefaults_native_test page_gif_host_test page_gif_test painting_view_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
+    chat_panes_test overrideforumdefaults_native_test page_gif_host_test page_gif_test painting_view_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test rich_span_test
     owned_body_test
     rest_request_test return_stub_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
     entity_slot_test frame_wake_test gif_frames_test ui_task_test plugin_texts_test
@@ -90,6 +91,7 @@ ELSEWHERE = {T + n for n in """
     a11y_text_test card_colors_test dm_row_test rail_heights_test user_look_layout_test voice_name_test role_names_test replytimestamp_native_test
     open_channel_test
     page_title_test
+    modal_fields_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
     file_writer_test log_queue_test login_first_test no_throw_test settings_slow_test slider_track_test text_pool_test theme_assets_test theme_boost_test theme_cases_test theme_files_test theme_home_test theme_lottie_test theme_pages_test theme_sounds_test theme_tray_test
 """.split()}

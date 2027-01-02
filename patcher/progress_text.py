@@ -236,6 +236,8 @@ DESCRIPTIONS = {
     "role_text_color": "the role colour of names",
     "voice_name_leaf_in_place": "the voice channel user name",
     "role_text_color_in_place": "the role colour of names",
+    "voice_row": "the voice channel user row",
+    "voice_row_text_color": "the role colour of names",
     # Notices
     "shown_notice_get": "the notice bar reader",
     "shown_notice_set": "the notice bar setter",
@@ -284,6 +286,7 @@ DESCRIPTIONS = {
     "experiment_eval_bool": "the experiment check",
     "idle_timer_poll": "the idle timer",
     "idle_state_set": "going idle and coming back",
+    "presence_send": "sending your status",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     "boost_peek_lottie": "the character on a boost message",

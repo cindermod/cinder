@@ -625,6 +625,123 @@ int main() {
         u.beats({1}, 200); u.asks(u.c.epoch());
         check("a login from before the hooks signs in again before it has a name: not sure, and never two", both && is(u, one, false, true));
     }
+    {   // ---- one account and nobody else: sole()
+        Net n;
+        auto sole = [&] { return n.c.sole(n.now); };
+        n.begin(0, ONE); n.ready(ONE);
+        const auto first = sole();
+        n.asks(n.c.epoch());
+        const auto one = sole();
+        check("sole: one account, and its first request", first.accounts == 1 && one.accounts == 1 && one.client != first.client);
+        n.beats({0}, 400); n.asks(n.c.epoch());
+        check("... stays the same", sole().accounts == one.accounts && sole().client == one.client);
+        n.c.closed(n.at, n.now); n.resume(1, ONE);
+        check("... also as it resumes alone", sole().accounts == one.accounts && sole().client == one.client);
+        n.begin(1, ONE); const bool waits = !sole().accounts; n.ready(ONE);
+        check("... it signs in again: not until READY", waits && sole().accounts == one.accounts);
+        n.begin(2, TWO);
+        check("another one signs in: none, although a change may wait", !sole().accounts && n.c.may_ask(n.now));
+        n.ready(TWO);
+        check("... both are connected: none", !sole().accounts);
+        n.c.closed(n.at + 1, n.now); n.beats({2}, 80);
+        check("... one left: none before the next request", !sole().accounts);
+        n.asks(n.c.epoch(), 1);
+        check("... nor after it: there was another account", !sole().accounts && n.may());
+        Net c;
+        c.login(0, ONE); c.asks(c.c.epoch());
+        const auto before = c.c.sole(c.now);
+        c.asks(c.c.epoch(), 1);
+        const bool held = !c.c.sole(c.now).accounts;
+        c.beats({0}, 80);
+        const auto after = c.c.sole(c.now);
+        check("another one's client asks, without a login: other numbers once it counts as Phoenix's",
+              held && c.c.alone(c.now) && after.accounts > before.accounts && after.client != before.client);
+        Net b;
+        b.begin(0, ONE); b.begin(1, TWO); b.ready(ONE);
+        check("two sign in, the READY of one: none", !b.c.sole(b.now).accounts);
+    }
+    {   // ---- alone(): one account since the start, and it is proven
+        auto one = [](Net& n) { return n.c.alone(n.now); };
+        auto only = [](Net& n) { n.login(0, ONE); n.asks(n.c.epoch()); };
+        {
+            Net n;
+            check("alone: nobody yet", !one(n));
+            n.begin(0, ONE); const bool waits = !one(n); n.ready(ONE); n.asks(n.c.epoch());
+            check("... one account, from its READY on", waits && one(n));
+            n.c.closed(n.at, n.now); n.resume(1, ONE);
+            check("... it resumes", one(n));
+            n.begin(1, ONE); const bool again = !one(n); n.ready(ONE);
+            check("... signs in again on top: not until READY", again && one(n));
+            n.c.closed(n.at + 1, n.now); n.begin(2, ONE); n.ready(ONE); n.beats({2}, 400); n.asks(n.c.epoch());
+            check("... over a new connection", one(n));
+            n.now += 3'600'000; n.beats({2}, 200); n.asks(n.c.epoch());
+            check("... the computer slept, and the same connection goes on", one(n) && !n.c.mixed());
+            n.c.closed(n.at + 2, n.now); n.now += 3'600'000; n.quiet(400); n.resume(3, ONE); n.beats({3}, 200); n.asks(n.c.epoch());
+            check("... comes back after a long sleep", one(n) && !n.c.mixed());
+            n.send(4, 2, "{\"server_id\":\"1\"}"); n.send(4, 0, "{}"); n.c.closed(n.at + 4, n.now);
+            n.c.closed(n.at + 3, n.now); n.begin(5, ONE); n.c.closed(n.at + 5, n.now); const bool cut = !one(n); n.login(6, ONE); n.beats({6}, 200); n.asks(n.c.epoch());
+            check("... a sign-in that is cut off, and the next one", cut && one(n) && !n.c.mixed());
+            check("... and a voice connection doesn't matter", one(n));
+        }
+        {
+            Net n; only(n);
+            n.begin(1, TWO); const bool waits = !one(n) && !n.c.mixed(); n.ready(TWO);
+            check("another known account: no, for good", waits && !one(n) && n.c.mixed());
+            n.c.closed(n.at + 1, n.now); n.beats({0}, 200); n.asks(n.c.epoch());
+            check("... also once it is gone", n.may() && !one(n));
+        }
+        {
+            Net n; only(n);
+            n.c.closed(n.at, n.now); n.login(1, TWO); n.beats({1}, 200); n.asks(n.c.epoch(), 1);
+            check("... and one after the other", n.may() && !one(n) && n.c.mixed());
+        }
+        {
+            Net n; only(n);
+            n.begin(1, ONE); const bool waits = !one(n); n.ready(ONE); n.asks(n.c.epoch());
+            check("a second connection: not until READY says it is the same account", waits && one(n) && !n.c.mixed());
+            n.begin(2, TWO); const bool second = !one(n) && !n.c.mixed(); n.c.closed(n.at + 2, n.now); n.beats({0, 1}, 200); n.asks(n.c.epoch());
+            check("... one that ends without READY: no, for good", second && n.may() && !one(n) && n.c.mixed());
+        }
+        {
+            Net n; only(n);
+            n.begin(1, TWO); n.beats({0, 1}, 60); n.c.closed(n.at + 1, n.now); n.beats({0}, 200); n.asks(n.c.epoch(), 1);
+            check("one beside it signs in, leaves, and its client asks later: no, for good", !one(n) && n.c.mixed());
+        }
+        {
+            Net n; only(n);
+            n.begin(1, TWO); n.beats({0, 1}, 200);
+            check("a READY that wasn't seen: no", !one(n));
+            n.c.closed(n.at, n.now); n.beats({1}, 200); n.asks(n.c.epoch(), 1);
+            check("... nor when that one is left", !one(n));
+            n.c.closed(n.at + 1, n.now); n.login(2, ONE); n.beats({2}, 200); n.asks(n.c.epoch());
+            check("... nor for the first one after it", n.may() && !one(n) && n.c.mixed());
+        }
+        {
+            Net n; only(n);
+            n.send(1, 6, "{\"token\":\"x\",\"session_id\":\"of somebody\",\"seq\":5}"); n.beats({0, 1}, 80);
+            check("a session that nobody knows: no", !one(n) && !n.c.mixed());
+            n.c.closed(n.at + 1, n.now); n.beats({0}, 200); n.asks(n.c.epoch());
+            check("... for good once it ends", n.may() && !one(n) && n.c.mixed());
+        }
+        {
+            Net n;
+            n.beats({0}, 200); n.asks(n.c.epoch());
+            check("a login from before the hooks: no", n.may() && !one(n));
+            n.login(1, ONE); n.beats({1}, 200); n.asks(n.c.epoch());
+            check("... for good once it ends, whoever signs in then", n.may() && !one(n) && n.c.mixed());
+            Net r;
+            r.ready(ONE); r.beats({0}, 80); r.asks(r.c.epoch());
+            check("a login that wasn't seen, but its READY was: alone", one(r));
+            Net u;
+            u.begin(0, NOBODY); u.ready(NOBODY); u.asks(u.c.epoch());
+            check("a READY that doesn't say whose it is: no", !one(u));
+        }
+        {
+            Net n;
+            n.begin(0, ONE); n.begin(1, ONE); n.ready(ONE); const bool half = !one(n); n.ready(ONE); n.asks(n.c.epoch());
+            check("two connections of the same account: once both had their READY", half && one(n));
+        }
+    }
     printf("%d/%d passed\n", total - bad, total);
     return bad != 0;
 }

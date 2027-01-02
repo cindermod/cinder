@@ -265,6 +265,8 @@ GROUPS = [
         ("role_text_color", "wm", ""),
         ("voice_name_leaf_in_place", "w", ""),       # 2.0.102307: these two change the element in its place
         ("role_text_color_in_place", "w", ""),
+        ("voice_row", "w", ""),                      # the channel list's row on 2.0.102154, and the colour of its names
+        ("voice_row_text_color", "w", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wm", ""),
@@ -391,6 +393,7 @@ GROUPS = [
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
         ("idle_state_set", "w", ""),                   # customIdle (remain in idle)
+        ("presence_send", "w", ""),                    # customIdle (its "Go online")
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),

@@ -169,6 +169,31 @@ fn text_align(s: &Scan) -> R<(u64, u64)> {
     Ok(*r)
 }
 
+/// `_span_painter_over_helper(img, runs)`: the span painter since Canary 2.0.102350, which draws each line with a helper
+/// around the runs paint and reads no text itself. It calls the helper more than once and reads the span's kind (+8), its
+/// second index (+0x68) and its layout (+0x20) from one register, and its first index (+0x60) before it copies the span there.
+fn span_painter_over_helper(s: &Scan, runs: u64) -> R<BTreeSet<u64>> {
+    let mut helpers = BTreeSet::new();
+    for c in s.call_sites(runs) { helpers.insert(s.func_of(c)?.0); }
+    let mut hits = BTreeSet::new();
+    for h in helpers {
+        let mut callers: BTreeMap<u64, usize> = BTreeMap::new();
+        for c in s.call_sites(h) { *callers.entry(s.func_of(c)?.0).or_default() += 1; }
+        for (&f, _) in callers.iter().filter(|(_, &n)| n > 1) {
+            let (b, e) = s.func_of(f)?;
+            let mut reads: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for x in s.disasm(b, e)?.iter().filter(|x| x.mnemonic == "mov") {
+                if let Some(m) = rsearch(r"(dword|qword) ptr \[(r\w+) \+ (8|0x20|0x60|0x68)\]$", &x.op_str) {
+                    if &m[2] != "rsp" { reads.entry(m[2].to_string()).or_default().insert(format!("{} {}", &m[1], &m[3])); }
+                }
+            }
+            if reads.values().any(|r| r.contains("dword 0x60"))
+                && reads.values().any(|r| ["dword 8", "qword 0x20", "dword 0x68"].iter().all(|k| r.contains(*k))) { hits.insert(f); }
+        }
+    }
+    Ok(hits)
+}
+
 /// `_lx_rich_text_glyph_runs(img)`.
 fn rich_text_glyph_runs(s: &Scan) -> R<u64> {
     let pl = paint_line(s)?;
@@ -189,6 +214,7 @@ fn rich_text_glyph_runs(s: &Scan) -> R<u64> {
             hits.insert(b);
         }
     }
+    if hits.is_empty() { hits = span_painter_over_helper(s, runs)?; }
     one(hits, "rich_text_glyph_runs")
 }
 

@@ -171,6 +171,17 @@ Phoenix has no per-message colour for content text: the rich-text runs get theme
   is the best user-id candidate (guess). The `voice-user-trigger-{}-{}` key is formatted from two u32 at
   `[r14+8]`/`[r14+0xc]`, an entity key, not the snowflake. (medium)
 
+**The channel list's other row** (2.0.102154 and 2.0.102170 at `0x122f800c`, canary 2.0.102348 at `0x5f039b5`; read from the
+program, not seen live yet). The list draws its voice users with it, so the hooks above never see them:
+
+- `row(props*, theme, f32 scale, style, a5)`, element keys `"vu-row"`, `"vu-name"`, `"voice-user-name"`. In the props: the voice
+  channel's id at +0xd8, the user's at +0xe0, a byte at +0x10f for who speaks. The server's id isn't there.
+- It has no leaf. It calls `text_color(Div*, rgba)` itself, once for a name on a nameplate and once for one without.
+- That function is behind every text colour in Discord. So `ui/role_colors.cpp` hooks both (`voice_row`, `voice_row_text_color`)
+  and only changes a colour while a row is built and the call returns to one of those two places (`voice_row_name_1`, `_2`).
+- JS looks up the channel's server (`voiceColor` in `js/cinder.js`). In a call outside a server the name stays as it is.
+- While the mouse is on the row Discord's own hover colour shows.
+
 ### (4) reactorsList
 
 - Reactor row builder **`0x35fed30`** (`expressions/src/ui/view_reactions.rs:909`, 1 caller): node API, element ids `reactor-name` (`0x35ff4b5`),

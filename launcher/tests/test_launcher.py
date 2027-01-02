@@ -1033,14 +1033,14 @@ def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
     for _ in range(2):
         e.run()
         e.confirm([0xC0000409] + [None, 0xC0000409] * 3)    # (the first three of each are only opened again; None: open after SETTLE_SECS)
-    assert len(e.boxes) == 1 and "closed 2 times" in e.boxes[0]
+    assert len(e.boxes) == 2 and e.boxes[0].startswith(cinder.STAYS_CLOSED) and "closed 2 times" in e.boxes[1]     # (the first only says so)
     assert e.started[-1] == stock                                 # started right away
     assert e.state_now().get("stock_started")
     e.run()
     e.run()
     assert e.started[-1] == stock and e.last.started is None      # no question again
-    assert len(e.boxes) == 2 and "without Cinder" in e.boxes[1]   # a note, once this session
-    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
+    assert len(e.boxes) == 3 and "without Cinder" in e.boxes[2]   # a note, once this session
+    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes[1:])
     e.run("--retry")
     assert e.started[-1] == os.path.join(e.build, "Discord.exe") and e.state_now()["crashes"] == {}
 
@@ -1063,7 +1063,58 @@ def test_discord_that_closes_right_after_its_start_is_opened_again(tmp_path):
     assert e.started == [exe] * 6 and e.boxes == [] and _counts(e) == []
     e.run()
     assert e.confirm([0xC0000409] + [None, 0xC0000409] * 3 + [None]) == 0xC0000409      # the fourth time counts, and nothing opens it then
-    assert e.started == [exe] * 10 and e.boxes == [] and _counts(e) == [1]
+    assert e.started == [exe] * 10 and len(e.boxes) == 1 and _counts(e) == [1]
+
+
+def test_a_discord_that_stays_closed_is_said_once(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    exe, each_time = os.path.join(e.build, "Discord.exe"), [0xC0000409] + [None, 0xC0000409] * 3
+    e.answer = 0
+    e.run()
+    with mock.patch.object(cinder.log, "warning") as said:
+        assert e.confirm(each_time + [None]) == 0xC0000409
+    assert e.started == [exe] * 4 and _counts(e) == [1]      # nothing opens it a fourth time
+    assert len(e.boxes) == 1 and e.boxes[0].startswith(cinder.STAYS_CLOSED)
+    assert any("stays closed" in str(c) for c in said.call_args_list)
+    e.run()     # the next click ends like that too: only the question, as before
+    e.answer = cinder.IDYES
+    e.confirm(each_time)
+    assert len(e.boxes) == 2 and "Start Discord without Cinder?" in e.boxes[1] and cinder.STAYS_CLOSED not in e.boxes[1]
+
+
+def test_nothing_is_said_after_another_end_or_when_discord_is_open(tmp_path):
+    for i, (last, there) in enumerate(((0xC0000005, 0), (101, 0), (0, 0), (0xFFFFFFFF, 0), (0xC0000409, 1))):
+        os.mkdir(tmp_path / str(i))
+        e = Env(tmp_path / str(i))
+        _built(e)
+        e.run()
+        # (there: another click has opened one of this build after the last that closed)
+        listed = lambda a, e=e, there=there: {7: os.path.join(e.build, "Discord.exe")} if there and len(e.started) == 4 else {}
+        with mock.patch.object(cinder, "discord_procs", listed), mock.patch.object(cinder, "GONE_SECS", 0.3):
+            assert e.confirm([0xC0000409] + [None, 0xC0000409] * 2 + [None, last]) == last
+        assert e.boxes == [] and len(e.started) == 4, last
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.confirm(0xC0000005)       # the first crash, never opened again
+    assert e.boxes == [] and len(e.started) == 1
+
+
+def test_the_last_one_that_closed_or_the_regular_discord_does_not_hide_the_words(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    looks = []
+
+    def listed(a):      # after the last start: the one that closed stays listed for some looks, the regular Discord for good
+        if len(e.started) < 4:
+            return {}
+        looks.append(1)
+        return {5: e.stock, **({7: e.cinder} if len(looks) < 5 else {})}
+    with mock.patch.object(cinder, "discord_procs", listed):
+        e.confirm([0xC0000409] + [None, 0xC0000409] * 3)
+    assert len(e.boxes) == 1 and e.boxes[0].startswith(cinder.STAYS_CLOSED) and len(looks) >= 5
 
 
 def test_opening_it_again_leaves_the_count_as_it_is(tmp_path):
@@ -1077,7 +1128,7 @@ def test_opening_it_again_leaves_the_count_as_it_is(tmp_path):
 
 
 def test_only_that_way_of_closing_opens_discord_again(tmp_path):
-    for i, (rc, late, counts) in enumerate(((0xC0000005, 0, [1]), (101, 0, [1]), (0xC0000409, 20, [1]),
+    for i, (rc, late, counts) in enumerate(((0xC0000005, 0, [1]), (101, 0, [1]), (0xC0000409, 91, [1]), (0xC0000005, 33, [1]),
                                             (0, 0, []), (1, 0, []), (0xFFFFFFFF, 0, []))):      # (0: closed by the user)
         os.mkdir(tmp_path / str(i))
         e = Env(tmp_path / str(i))
@@ -1086,6 +1137,18 @@ def test_only_that_way_of_closing_opens_discord_again(tmp_path):
         e.last.began -= late
         assert e.confirm([rc, None]) == rc
         assert len(e.started) == 1 and _counts(e) == counts, rc
+
+
+def test_a_slow_first_start_that_closes_is_opened_again_too(tmp_path):
+    assert cinder.AGAIN_SECS <= cinder.CONFIRM_SECS     # (confirm_start doesn't look any longer)
+    for late in (22, 33):
+        os.mkdir(tmp_path / str(late))
+        e = Env(tmp_path / str(late))
+        _built(e)
+        e.run()
+        e.last.began -= late
+        assert e.confirm([0xC0000409, None]) is None
+        assert e.started == [os.path.join(e.build, "Discord.exe")] * 2 and e.boxes == [] and _counts(e) == [], late
 
 
 def test_no_second_discord_while_another_of_the_same_build_is_open(tmp_path):
@@ -1125,6 +1188,130 @@ def test_the_discord_opened_again_gets_the_link(tmp_path):
     with mock.patch.object(cinder, "_open_discord", opening):
         e.confirm([0xC0000409, None])
     assert seen == [(False, ["discord://-/channels/1/2"], os.path.join(e.build, "Discord.exe"))]
+
+
+RECENT = json.dumps({"recent": ["mine.ts", "other.js"], "running": ""})
+
+
+class Noted:
+    """A Discord with two plugins of the user's that started a moment ago. closes(): it ends like that, and each start writes
+    the note again, as the runtime does. seen: the note that each start found."""
+    def __init__(self, tmp_path, note=RECENT, procs=None):
+        self.note, self.e, self.procs, self.seen = note, Env(tmp_path), procs or {}, []
+        self.path = str(tmp_path / "Cinder" / "user-plugins-running.json")
+        os.mkdir(tmp_path / "Cinder")
+        self.local = str(tmp_path)
+        _built(self.e)
+        self.e.run()
+        self.put()
+
+    def put(self):
+        write(self.path, self.note)
+        os.utime(self.path, (self.e.last.asked_at + 1,) * 2)    # (a file's time is coarser than the clock)
+
+    def read(self):
+        if not os.path.exists(self.path):
+            return None
+        with open(self.path, encoding="utf-8") as f:
+            return f.read()
+
+    def closes(self, rcs, **also):
+        def start(a, exe, *more):
+            got = opened(a, exe, *more)
+            self.seen.append(self.read())
+            self.put()
+            return got
+        opened = cinder._open_discord
+        with mock.patch.object(cinder, "LOCAL", self.local), mock.patch.dict(os.environ), \
+                mock.patch.object(cinder.updater, "process_paths", also.get("paths", lambda strict=False: self.procs)), \
+                mock.patch.object(cinder, "_open_discord", start):
+            os.environ.pop("CINDER_DATA_DIR", None)
+            os.environ.update(also.get("env", {}))
+            self.e.confirm(rcs)
+        return self.seen
+
+
+def test_an_end_that_is_not_counted_blames_no_plugin(tmp_path):
+    n = Noted(tmp_path)
+    assert n.closes([0xC0000409, None]) == [None]
+    assert len(n.e.started) == 2 and _counts(n.e) == []
+
+
+def test_after_the_last_try_the_plugins_are_suspects_again(tmp_path):
+    n = Noted(tmp_path)
+    assert n.closes([0xC0000409] + [None, 0xC0000409] * 3) == [None] * 3
+    assert n.read() == RECENT and _counts(n.e) == [1] and len(n.e.started) == 4     # the next start finds it
+
+
+def test_any_other_note_stays_when_discord_is_opened_again(tmp_path):
+    for i, note in enumerate((json.dumps({"recent": ["mine.ts"], "running": "mine.ts"}), json.dumps({"recent": [], "running": ""}),
+                              json.dumps({"recent": ["mine.ts"]}), json.dumps({"recent": "mine.ts", "running": ""}), "[]", "{", "")):
+        os.mkdir(tmp_path / str(i))
+        n = Noted(tmp_path / str(i), note)
+        assert n.closes([0xC0000409, None]) == [note], note
+        assert len(n.e.started) == 2, note
+
+
+def test_the_note_stays_after_any_other_end(tmp_path):
+    for i, (rc, late) in enumerate(((0xC0000005, 0), (0xC0000409, 91), (101, 0), (0, 0))):
+        os.mkdir(tmp_path / str(i))
+        n = Noted(tmp_path / str(i))
+        n.e.last.began -= late
+        assert n.closes([rc, None]) == [] and n.read() == RECENT, rc
+
+
+def test_a_note_from_before_this_start_stays(tmp_path):
+    n = Noted(tmp_path)
+    os.utime(n.path, (n.e.last.asked_at - 5,) * 2)
+    assert n.closes([0xC0000409, None]) == [RECENT]
+
+
+def test_a_note_is_from_this_start_while_windows_still_holds_it(tmp_path):
+    n = Noted(tmp_path)
+    n.e.last.began += 60        # (the call came back only after the plugins had started)
+    assert n.closes([0xC0000409, None]) == [None]
+
+
+def test_the_note_of_another_open_discord_stays(tmp_path):
+    ptb = str(tmp_path / "ptb" / "DiscordPTB.exe")
+    os.mkdir(tmp_path / "ptb")
+    n = Noted(tmp_path, procs={7: ptb})
+    write(str(tmp_path / "ptb" / "cindercore.dll"), "")
+    assert n.closes([0xC0000409, None]) == [RECENT]
+    os.remove(tmp_path / "ptb" / "cindercore.dll")      # one without Cinder writes none
+    n.e.run()
+    n.put()
+    assert n.closes([0xC0000409, None])[1:] == [None]
+
+
+def test_a_note_that_cannot_be_looked_at_or_removed_does_not_stop_discord(tmp_path):
+    def fails(*a, **k):
+        raise PermissionError("in use")
+    for i, broken in enumerate(("remove", "list", "folder")):
+        os.mkdir(tmp_path / str(i))
+        n = Noted(tmp_path / str(i))
+        if broken == "folder":
+            os.remove(n.path)
+            os.mkdir(n.path)
+            n.read, n.put = lambda p=n.path: os.path.isdir(p), lambda: None
+            assert n.closes([0xC0000409, None]) == [True]
+        elif broken == "remove":
+            with mock.patch.object(cinder.os, "remove", fails), mock.patch.object(cinder.log, "warning") as said:
+                assert n.closes([0xC0000409, None]) == [RECENT]
+            assert any("stays" in str(c) for c in said.call_args_list)
+        else:
+            assert n.closes([0xC0000409, None], paths=fails) == [RECENT]
+        assert len(n.e.started) == 2 and _counts(n.e) == [], broken
+
+
+def test_the_note_is_looked_for_where_the_settings_are(tmp_path):
+    n = Noted(tmp_path)
+    own = str(tmp_path / "own")
+    os.mkdir(own)
+    write(os.path.join(own, "user-plugins-running.json"), RECENT)
+    os.utime(os.path.join(own, "user-plugins-running.json"), (n.e.last.asked_at + 1,) * 2)
+    assert n.closes([0xC0000409, None], env={"CINDER_DATA_DIR": own}) == [RECENT]
+    assert not os.path.exists(os.path.join(own, "user-plugins-running.json"))
 
 
 def test_crash_fallback_no_tries_cinder_again(tmp_path):

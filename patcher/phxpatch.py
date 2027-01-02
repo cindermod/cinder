@@ -902,6 +902,30 @@ def sym_shaped_line_paint_runs(img):
 
 
 
+def _span_painter_over_helper(img, runs):
+    """The rich_text span painter since Canary 2.0.102350 (Linux and Windows): one line is drawn by a helper, which calls
+    the runs paint and takes the text's length from the layout, so the painter reads no text. The only function that
+    calls such a helper more than once (for a plain span with and without a layer, and for each part of a span laid out
+    in parts) and reads the span's kind (dword at +8), its second index (+0x68) and its Arc<LineLayout> (+0x20) from one
+    register, and its first index (+0x60), on Linux before it copies the span to that register. Returns every match."""
+    import collections
+    hits = set()
+    for helper in {img.func_of(c)[0] for c in _call_sites(img, runs)}:
+        callers = collections.Counter(img.func_of(c)[0] for c in _call_sites(img, helper))
+        for f, n in callers.items():
+            if n < 2:
+                continue
+            reads = collections.defaultdict(set)
+            for x in img.disasm(*img.func_of(f)):
+                m = re.search(r"(dword|qword) ptr \[(r(?!sp)\w+) \+ (8|0x20|0x60|0x68)\]$", x.op_str) if x.mnemonic == "mov" else None
+                if m:
+                    reads[m[2]].add((m[1], m[3]))
+            if any(("dword", "0x60") in r for r in reads.values()) and \
+                    any({("dword", "8"), ("dword", "0x68"), ("qword", "0x20")} <= r for r in reads.values()):
+                hits.add(f)
+    return hits
+
+
 def sym_rich_text_glyph_runs(img):
     """mana rich_text span painter: the caller of shaped_line_paint_runs that reads self+0x28. self holds the span's
     Arc<LineLayout> at +0x20 and its text (SmolStr) at +0x28; Cinder stashes the text here so the
@@ -916,6 +940,7 @@ def sym_rich_text_glyph_runs(img):
                or (x.mnemonic == "lea" and re.fullmatch(r"rcx, \[r(?!sp|bp)\w+ \+ 0x28\]", x.op_str))
                for x in img.disasm(beg, end)):
             funcs.add(beg)
+    funcs = funcs or _span_painter_over_helper(img, target)
     if len(funcs) != 1:
         raise PatchError(f"rich_text_glyph_runs: expected 1 span painter calling shaped_line_paint_runs, found {len(funcs)}")
     return funcs.pop()
@@ -4938,6 +4963,8 @@ def _voice_names(img):
         raise PatchError(f"role_text_color: {text_color:#x} does not take (Div, Div, colour)")
     if not _reads_user_of_arg5(img, row):
         raise PatchError(f"voice_user_row: {row:#x} does not read a user's id where role_colors.cpp does")
+    if not _takes_server_of_arg3(img, row):
+        raise PatchError(f"voice_user_row: {row:#x} does not take a server's id where role_colors.cpp does")
     # role_colors.cpp passes on 12 arguments. A row with more would read the rest from Cinder's stack.
     args = _stack_args(img, row)
     if args is None or args > 12:
@@ -5014,6 +5041,168 @@ def _reads_user_of_arg5(img, fn):
         elif x.mnemonic not in ("cmp", "test", "push"):
             held.discard(dst)
     return False
+
+
+def _takes_server_of_arg3(img, fn):
+    """Whether fn keeps its 3rd and 4th argument next to each other, asks whether the 3rd is 1 and reads the 4th: an
+    Option<GuildId> {tag, id}, as role_colors.cpp takes them."""
+    b, e, _ = _rbp_frame(img, fn, "voice_user_row")
+    ins = img.disasm(b, e)
+    first = next((k for k, x in enumerate(ins) if x.mnemonic == "call"), len(ins))
+    kept = {r[2]: int(r[1], 0) for x in ins[:first] if x.mnemonic == "mov"
+            and (r := re.fullmatch(r"qword ptr \[rbp \+ (\w+)\], (r8|r9)", x.op_str))}
+    if len(kept) != 2 or kept["r9"] != kept["r8"] + 8:
+        return False
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    return (any(mn == "cmp" and re.fullmatch(rf"(d|q)word ptr \[rbp \+ {kept['r8']:#x}\], 1", o) for mn, o in ops)
+            and any(mn == "mov" and re.fullmatch(rf"r\w+, qword ptr \[rbp \+ {kept['r9']:#x}\]", o) for mn, o in ops))
+
+
+def _voice_row(img):
+    """RoleColorEverywhere (ui/role_colors.cpp): the other row of a voice channel's users, which the channel list draws on
+    2.0.102154 and 2.0.102170. {"row", "text_color", "user", "channel", "speaking", "name_1", "name_2"}:
+      row(props*, theme, f32 scale, style, a5)   its keys are "vu-row", "vu-name", ...
+      text_color(Div*, rgba)                     changes the Div in its place and hands it back. Every element uses it, so the
+                                                 hook only acts on the row's own two calls for the name:
+      name_1, name_2                             where those calls return to, from the row's start
+      user, channel, speaking                    offsets in the props: two ids and a byte
+    The first name's colour is chosen right before its call: the theme's "interactive-text-active" for who speaks, else
+    "channels-default". That says what text_color is, as its code fits bg and border_color too. The second name (without a
+    nameplate) gets the colour from a variable, through the same text_color.
+    What role_colors.cpp relies on is checked here. Anything else is refused, and then only these names stay grey."""
+    cache = img.__dict__.setdefault("_voice_row", {})
+    if cache:
+        return cache
+    what = "voice_row"
+    sites = {at: img.refs(at) for key in ("vu-row", "vu-name", "voice-user-name") for at in img.strings(key)}
+    def owners(key):
+        return {img.func_of(site)[0] for at in img.strings(key) for site in sites[at]}
+    rows = owners("vu-row") & owners("vu-name")
+    if not rows:
+        raise Absent(f"{what}: this build draws no such row: see voice_user_row")
+    row = _one(rows, what)
+    b, e, _ = _rbp_frame(img, row, what)
+    if (args := _stack_args(img, row)) != 5:
+        raise Refused(f"{what}: {row:#x} takes {args or 'an unknown number of'} arguments, not 5")
+    ins = img.disasm(b, e)
+    ops, at = [(x.mnemonic, x.op_str) for x in ins], {x.address: k for k, x in enumerate(ins)}
+
+    # the props' fields that the row keeps in its frame, before it calls anything
+    first = next((k for k, o in enumerate(ops) if o[0] == "call"), 0)
+    props, held, kept, scale = {"rcx"}, {}, {}, False
+    for mn, o in ops[:first]:
+        dst, _, src = o.partition(", ")
+        scale = scale or src == "xmm2"
+        if mn in ("push", "cmp", "test"):
+            continue
+        if mn == "mov" and (r := re.fullmatch(r"(?:byte|qword) ptr \[rbp \+ (\w+)\]", dst)):
+            kept[int(r[1], 0)] = held.get(_reg64(src))
+            continue
+        field = re.fullmatch(r"(byte|qword) ptr \[(\w+) \+ (\w+)\]", src) if mn == "mov" else None
+        value = (field[1], int(field[3], 0)) if field and field[2] in props else held.get(src) if mn == "mov" else None
+        moved = mn == "mov" and src in props
+        props.discard(_reg64(dst))
+        held.pop(_reg64(dst), None)
+        if moved:
+            props.add(dst)
+        elif value:
+            held[_reg64(dst)] = value
+    if not scale:
+        raise Refused(f"{what}: {row:#x} does not take its scale as the 3rd argument")
+
+    def slot(mn, o, form):
+        r = re.fullmatch(form, o) if mn in ("mov", "cmp") else None
+        return kept.get(int(r[1], 0)) if r else None
+
+    # each element key "vu-name" up to the "voice-user-name" after it: the one element that gets the colour
+    places = []
+    for key in sorted(at[x] for a in img.strings("vu-name") for x in sites[a] if b <= x < e):
+        end = min((at[x] for a in img.strings("voice-user-name") for x in sites[a] if b <= x < e and at[x] > key), default=None)
+        places.append((key, end))
+    if len(places) != 2 or None in places[0] + places[1] or places[0][1] >= places[1][0]:
+        raise Refused(f"{what}: {row:#x} does not draw the name in two places")
+
+    users = set()
+    for key, _ in places:
+        call = next((k for k in range(key, len(ops)) if ops[k][0] == "call"), key)
+        # the id is part of the key. It may be loaded before the key's text
+        ids = [v for mn, o in ops[max(key - 12, 0):call] if (v := slot(mn, o, r"r9, qword ptr \[rbp \+ (\w+)\]"))]
+        users.add(ids[-1] if ids else None)
+    if len(users) != 1:
+        raise Refused(f"{what}: the id in the names' keys: expected 1, found {len(users)}")
+    user = users.pop()
+    if not user or user[0] != "qword":
+        raise Refused(f"{what}: the names' keys have no id of the props")
+    channels = set()
+    for k, (mn, o) in enumerate(ops):
+        if slot(mn, o, r"rdx, qword ptr \[rbp \+ (\w+)\]") == user and ops[k + 1:]:
+            v = slot(*ops[k + 1], r"r8, qword ptr \[rbp \+ (\w+)\]")
+            if v and v != user:
+                channels.add(v)
+    if len(channels) != 1:
+        raise Refused(f"{what}: the id that goes with the user's: expected 1, found {len(channels)}")
+    channel = channels.pop()
+    if channel[0] != "qword":
+        raise Refused(f"{what}: {channel} is no id")
+
+    names = _theme_colours(img)
+    if not {"channels-default", "interactive-text-active"} <= set(names):
+        raise PatchError(f"{what}: the theme lacks the name's colours")
+    plain, active = (4 * names.index(n) for n in ("channels-default", "interactive-text-active"))
+    key, end = places[0]
+    adds = {n: [k for k in range(key, end) if ops[k][0] == "add" and re.fullmatch(rf"r\w+, {n:#x}", ops[k][1])] for n in (plain, active)}
+    if [len(v) for v in adds.values()] != [1, 1]:
+        raise Refused(f"{what}: {row:#x} does not choose between the name's two colours")
+    default, speaks = adds[plain][0], adds[active][0]
+    reg = ops[default][1].split(",")[0]
+    load = default + 1
+    call = next((k for k in range(load, end) if ops[k][0] == "call"), None)
+    if (call is None or ops[load] != ("mov", f"edx, dword ptr [{reg}]") or ops[speaks][1].split(",")[0] != reg
+            or ops[speaks + 1] != ("jmp", f"{ins[load].address:#x}") or not ops[call][1].startswith("0x")
+            or any(_reg64(o.split(", ")[0]) == "rdx" for _, o in ops[load + 1:call])):
+        raise Refused(f"{what}: {row:#x} does not hand on the colour it chose")
+    test = next((k for k in range(key, end) if ops[k][0] == "cmp" and re.fullmatch(r"byte ptr \[rbp \+ \w+\], 0", ops[k][1])), None)
+    if test is None or ops[test + 1][0] != "je":
+        raise Refused(f"{what}: {row:#x} does not ask who speaks")
+    if _leads_to(ops, at, test + 2, {default, speaks}) != {speaks} or _leads_to(ops, at, at.get(int(ops[test + 1][1], 0)), {default, speaks}) != {default}:
+        raise Refused(f"{what}: what {row:#x} asks does not choose the colour")
+    speaking = slot(*ops[test], r"byte ptr \[rbp \+ (\w+)\], 0")
+    if not speaking or speaking[0] != "byte":
+        raise Refused(f"{what}: who speaks is not in the props")
+
+    text_color = int(ops[call][1], 0)
+    tb, te = img.func_of(text_color)
+    if tb != text_color or te - tb > 0x100 or not _colours_in_place([(x.mnemonic, x.op_str) for x in img.disasm(tb, te)]):
+        raise Refused(f"voice_row_text_color: {text_color:#x} does not take (Div, colour)")
+    calls = [[k for k in range(*p) if ops[k] == ops[call]] for p in places]
+    if [len(c) for c in calls] != [1, 1]:
+        raise Refused(f"{what}: {row:#x} colours a name {[len(c) for c in calls]} times")
+    back = [ins[c[0] + 1].address - row for c in calls]
+    cache.update(row=row, text_color=text_color, user=user[1], channel=channel[1], speaking=speaking[1], name_1=back[0], name_2=back[1])
+    return cache
+
+
+def _leads_to(ops, at, start, goals, most=24):
+    """Which of the goals (instructions by number) the code from start on comes to first, over its jumps."""
+    found, todo, seen = set(), [start], set()
+    while todo:
+        k = todo.pop()
+        if k is None or k >= len(ops) or len(seen) > most:
+            return set()
+        if k in seen:
+            continue
+        seen.add(k)
+        if k in goals:
+            found.add(k)
+            continue
+        mn, o = ops[k]
+        if mn.startswith("j"):
+            if not o.startswith("0x"):
+                return set()
+            todo.append(at.get(int(o, 0)))
+        if mn not in ("jmp", "ret"):
+            todo.append(k + 1)
+    return found
 
 
 def sym_channel_list_label(img):
@@ -10004,6 +10193,43 @@ def sym_idle_state_set(img):
     return fn
 
 
+def sym_presence_send(img):
+    """CustomIdle's "Go online": presence.rs's send(out, &client, always, late), which sends the presence as it is now.
+    set_idle (idle_state_set) ends in the update of every account, that in the update of one, and that sends with
+    `xor r8d, r8d; xor r9d, r9d` right before the call: the one function called that way up to two calls below set_idle.
+    What `always` does is told by the handler of Discord's "RESUMED", which has to send the same presence again: it
+    compares the event's name and calls with `mov r8b, 1; xor r9d, r9d`. And the function must keep both flags.
+    0xc7b7850 on 2.0.102170, 0x104abba0 on 2.0.102335 and 0x105068b0 on 2.0.102348 (Canary)."""
+    import re
+
+    def ops(f):
+        try:
+            beg, end = img.func_of(f)
+        except PatchError:
+            return []      # a leaf without unwind data
+        return [(i.mnemonic, i.op_str) for i in img.disasm(f, end)] if f == beg and end - beg < 0x4000 else []
+
+    def calls(f):
+        return {int(o, 16) for m, o in ops(f) if m == "call" and o.startswith("0x")}
+
+    def called_with(f, r8):
+        code = ops(f)
+        return {int(o, 16) for k, (m, o) in enumerate(code) if m == "call" and o.startswith("0x")
+                and r8 in code[max(0, k - 5):k] and ("xor", "r9d, r9d") in code[max(0, k - 5):k]}
+
+    near = calls(sym_idle_state_set(img))
+    near |= {g for f in near for g in calls(f)}
+    fn = _one({g for f in near for g in called_with(f, ("xor", "r8d, r8d"))}, "presence_send: what the update of one account sends with")
+    head = ops(fn)[:40]
+    if not all(any(m == "mov" and re.fullmatch(r"byte ptr \[.+\], " + r, o) for m, o in head) for r in ("r8b", "r9b")):
+        raise PatchError(f"presence_send: {fn:#x} doesn't keep two flags")
+    for f in _callers(img, fn):
+        name = {o.split(", ")[-1] for _, o in ops(f)}
+        if {"0x55534552", "0x44454d55"} <= name and fn in called_with(f, ("mov", "r8b, 1")):   # "RESU", "UMED"
+            return fn
+    raise PatchError(f"presence_send: the handler of RESUMED doesn't call {fn:#x}")
+
+
 def _idle_timer(img):
     """CustomIdle: Phoenix's idle timer (libdiscord client ops/presence.rs). The presence update
     spawns a timer future holding the idle timeout in milliseconds, a fixed 10 minutes (600000;
@@ -11221,6 +11447,9 @@ SYMBOLS.append(("dm_row_render_view", sym_dm_row_render_view, "discord.exe"))
 SYMBOLS.append(("reply_quote_b", sym_reply_quote_b, "discord.exe"))
 SYMBOLS.append(("voice_name_leaf_in_place", _voice_name_form("voice_name_leaf", True), "discord.exe"))
 SYMBOLS.append(("role_text_color_in_place", _voice_name_form("role_text_color", True), "discord.exe"))
+SYMBOLS.append(("voice_row", lambda img: _voice_row(img)["row"], "discord.exe"))
+SYMBOLS.append(("voice_row_text_color", lambda img: _voice_row(img)["text_color"], "discord.exe"))
+DERIVED_FIELDS.update({f"voice_row_{_n}": lambda img, _n=_n: _voice_row(img)[_n] for _n in ("user", "channel", "speaking", "name_1", "name_2")})
 SYMBOLS.append(("header_time_build_21", sym_header_time_build_21, "discord.exe"))
 SYMBOLS.append(("rail_render", sym_rail_render, "discord.exe"))
 SYMBOLS.append(("rail_render_direct", sym_rail_render_direct, "discord.exe"))
@@ -11853,6 +12082,7 @@ SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe")
 # CustomIdle: the idle timer future's poll (its timeout field is DERIVED_FIELDS["idle_timer_ms"])
 SYMBOLS.append(("idle_timer_poll", lambda img: _idle_timer(img)["poll"], "discord.exe"))
 SYMBOLS.append(("idle_state_set", sym_idle_state_set, "discord.exe"))
+SYMBOLS.append(("presence_send", sym_presence_send, "discord.exe"))
 
 
 def _workspace_hooks(img):
@@ -13775,7 +14005,7 @@ def _lx_rich_text_glyph_runs(img):
         b, e = img.func_of(c)
         if any(x.mnemonic == "add" and x.op_str == "rdi, 0x28" for x in img.disasm(b, e)):
             hits.add(b)
-    return _one(hits, "rich_text_glyph_runs")
+    return _one(hits or _span_painter_over_helper(img, runs), "rich_text_glyph_runs")
 
 
 def _lx_paint_svg(img):
