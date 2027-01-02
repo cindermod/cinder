@@ -269,37 +269,25 @@ static void one_line() {
     check("a text stays on one line when its plugin says so", theirs != 1 && first("{\"size\":12,\"nowrap\":1}") == 1);
 }
 
-// A window's text fields get new ids each time it opens
-static void fields_given_back() {
+// A window's text fields are its own: a closed window's, with all that Phoenix remembers of them, never stand in another one
+static void fields_of_windows() {
     static int app[64], window;
     native_tree_set_context(app, &window);
-    static std::vector<string> heard;
-    heard.clear();
-    native_tree_set_input_listener([](const string& id, const string& now) { heard.push_back(id + "=" + now); });
-    const auto field = [](const string& id, const string& v) { return "{\"t\":\"input\",\"id\":\"" + id + "\",\"ph\":\"p\"" + (v.empty() ? "" : ",\"v\":\"" + v + "\"") + "}"; };
-    const auto show = [&](const string& key, const string& tree) { native_tree_set_window(&key); draw(tree); native_tree_set_window(nullptr); };
-    const string keep = "keep";
-    show(keep, box(field("keep@1:0", "stays")));
-    const uint32_t before = g_fields_made, kept = before - 1;
+    native_tree_set_input_listener([](const string&, const string&) {});
     bool right = true;
-    for (int i = 0; i < 100; i++) {
-        const string n = std::to_string(i);
-        show("w", box(field("w@" + n + ":0", "") + "," + field("w@" + n + ":1", "value " + n)));
-        std::vector<string> now(g_field_texts.begin() + before, g_field_texts.end());
-        std::sort(now.begin(), now.end());
-        right = right && now == std::vector<string>{"", "value " + n};
-        for (size_t f = before; f < g_field_texts.size(); f++) g_field_texts[f] += " typed";
-        show("w", box(field("w@" + n + ":0", "") + "," + field("w@" + n + ":1", "value " + n)));
-        right = right && heard.size() == 2;
-        heard.clear();
-        native_page_modal_closed("w");
+    for (int i = 0; i < 5; i++) {
+        const string key = "w" + std::to_string(i % 2), id = key + "@" + std::to_string(i) + ":0";
+        const uint32_t before = g_fields_made;
+        native_tree_set_window(&key);
+        const string tree = box("{\"t\":\"input\",\"id\":\"" + id + "\",\"ph\":\"p\"}");
+        draw(tree);
+        draw(tree);
+        native_tree_set_window(nullptr);
+        right = right && g_fields_made == before + 1 && g_field_texts.back().empty();
+        g_field_texts.back() = "typed";
+        native_page_modal_closed(key);
     }
-    check("100 openings of a window with two fields: two fields in all", g_fields_made == before + 2 && g_watched == (int)g_fields_made);
-    check("... each with its own text, and what was typed in the last window isn't in it", right);
-    check("another window that is open keeps its own", g_field_texts[kept] == "stays");
-    show(keep, box(field("keep@1:0", "stays")));
-    check("... also the next time it is drawn", g_fields_made == before + 2 && heard.empty());
-    native_page_modal_closed(keep);
+    check("each opening of a window: a new field, used by no other window before", right && g_watched == (int)g_fields_made);
     native_tree_set_context(nullptr, nullptr);
 }
 
@@ -394,7 +382,7 @@ int main(int argc, char** argv) {
     native_tree_set_context(app, &window);
     draw(box("{\"t\":\"input\",\"id\":\"f\",\"ph\":\"p\"}"));
     check("... and not again by the next frame", heard.size() == 1);
-    fields_given_back();
+    fields_of_windows();
     end_frame();
     check("none of all these texts is left in memory", g_live == 0);
     printf("\n%d/%d passed\n", g_n - g_bad, g_n);

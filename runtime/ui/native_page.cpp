@@ -4239,18 +4239,13 @@ bool native_page_hover(uint64_t id, bool on) {
     return true;
 }
 
-static std::string g_field_window;   // the window being built, "": none (its text fields, tree_input)
-static void tree_fields_closed(const std::string& window);   // below
-
 // A native modal body for key (ui/modal.cpp's render): "plugin:<name>" is that plugin's settings.
 bool native_page_build_modal(const std::string& key, void* out, void* window, void* app) {
     if (!g_ready || !g_widgets || !app || !window) return false;
     g_app = app;
     g_window = window;
     DWORD code = 0;
-    g_field_window = key;
     bool ok = build_modal_guarded(key, out, &code);
-    g_field_window.clear();
     if (!ok && code) {
         g_ready = false;
         vp_log("native page: building modal %s faulted (%#lx), native pages off", key.c_str(), (unsigned long)code);
@@ -4272,7 +4267,6 @@ static bool scroll_unused(const uint8_t* h) {
 }
 
 void native_tree_set_window(const std::string* key) {
-    g_field_window = key ? *key : std::string();
     g_tree_window_scrolls = key && kScrollHandle && g_scroll_new ? &g_tree_scrolls[*key] : nullptr;
     if (g_tree_window_scrolls) g_tree_window_scrolls->build++;
 }
@@ -4332,7 +4326,6 @@ bool native_page_modal_scroll_stale() {
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).
 void native_page_modal_closed(const std::string& key) {
     tree_scrolls_closed(key);
-    tree_fields_closed(key);
     if (key.starts_with(kCreditPrefix)) return;   // credits stay ready between visits
     if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
@@ -4470,21 +4463,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // is drawn as text. "rows": the fewest lines of a box of several lines (native_tree_large_text; else one line).
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
-// "id" is the one it was drawn with last, "window" the window it was in (as in native_tree_set_window; "": none).
-struct FieldEntity { alignas(16) uint8_t b[0x20]; };
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener, id, window; std::deque<std::string> sent; };
-std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field
-// The ids are new each time a window opens, and Cinder can't end an entity: those of a closed window wait here for the
-// next fields. [1]: of several lines.
-std::vector<FieldEntity> g_spare_fields[2];
-
-// A field of a closed window, emptied. False: there is none.
-bool take_spare_field(std::vector<FieldEntity>& spare, void* app, uint8_t* entity) {
-    if (spare.empty() || !entity_field_set(app, spare.back().b, std::string())) return false;
-    memcpy(entity, spare.back().b, sizeof spare.back().b);
-    spare.pop_back();
-    return true;
-}
+// "id" is the one it was drawn with last.
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener, id; std::deque<std::string> sent; };
+std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
 void* g_tree_app_last = nullptr;   // the App of the last render; it stays where it is
@@ -4524,12 +4505,9 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
 #ifdef _WIN32
         if (rows) make = text_area().state;
 #endif
-        if (!take_spare_field(g_spare_fields[rows > 0], app, f->entity)) {
-            make(f->entity, app, g_tree_window);
-            WATCH_FIELD(f->entity);
-        }
+        make(f->entity, app, g_tree_window);
+        WATCH_FIELD(f->entity);
     }
-    if (f->window != g_field_window) f->window = g_field_window;
     if (created || (!field.empty() && f->listener != id)) {
         f->sent.clear();
         if ((!created || !v.empty()) && !entity_field_set(app, f->entity, v) && !field.empty()) {
@@ -4766,18 +4744,6 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
 }
 
 }  // namespace
-
-static void tree_fields_closed(const std::string& window) {
-    for (auto it = g_tree_inputs.begin(); it != g_tree_inputs.end();) {
-        TreeInput* f = it->second;
-        if (!f || f->window != window) { ++it; continue; }
-        FieldEntity e;
-        memcpy(e.b, f->entity, sizeof e.b);
-        g_spare_fields[it->first.starts_with('\n')].push_back(e);
-        delete f;
-        it = g_tree_inputs.erase(it);
-    }
-}
 
 // A new FieldState entity (a private, otherwise unused entity: backs Cinder's modals).
 bool native_page_new_entity(void* out, void* app, void* window) {
