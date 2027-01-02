@@ -268,7 +268,7 @@ int main(int argc, char** argv) {
 
     // Pictures: what a file is counts by its content, and its size before anything is unpacked.
     auto png = [](int w, int h) { return std::string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0", 18) + (char)(w >> 8) + (char)w + std::string(2, 0) + (char)(h >> 8) + (char)h + "rest"; };
-    const std::string gif("GIF89a\x80\x02\x68\x01", 10), jpeg("\xff\xd8\xff\xe0\0\x04..\xff\xff\xc2\0\x0b\x08\x04\x38\x07\x80\3...", 27);
+    const std::string gif("GIF89a\x80\x02\x68\x01", 10), jpeg("\xff\xd8\xff\xe0\0\x04..\xff\xff\xc2\0\x0b\x08\x04\x38\x07\x80\3...", 22);
     Picture m;
     CHECK(measure(png(1920, 1080), m).empty() && m.kind == Picture::PNG && m.w == 1920 && m.h == 1080);
     CHECK(measure(gif, m).empty() && m.kind == Picture::GIF && m.w == 640 && m.h == 360);

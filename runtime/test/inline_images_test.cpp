@@ -236,7 +236,8 @@ struct Early {
     bool wait(std::chrono::milliseconds most) { std::unique_lock<std::mutex> lk(mu); return cv.wait_for(lk, most, [&] { return over; }); }
 };
 static Early& early_picture() {
-    Early& e = *new Early;       // (its thread can outlive main)
+    static auto& all = *new std::vector<Early*>;   // (their threads can outlive main: never freed, and not lost for LeakSanitizer either)
+    Early& e = *all.emplace_back(new Early);
     g_file_w = 200, g_file_h = 100;
     plat::g_start_over = false;
     e.source = page_source_still(std::make_shared<const std::string>("early"), 200, 100, [&e](const std::string& why) {
