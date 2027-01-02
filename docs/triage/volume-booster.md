@@ -85,7 +85,8 @@ A volume kept for the wrong person, slider or account would make somebody sudden
   One case stays: the plugin was turned off while Discord was closed, or Discord ran without Cinder for a
   while, and somebody was set to exactly 200 then. The plugin can't see that, so the kept volume comes back.
 - Discord doesn't limit a volume that was put back for it: it syncs it as it is (seen live). So the plugin
-  limits what is sent to 200, and goes on with that after it is turned off, until Discord restarts.
+  limits what is sent to 200. From the first volume put back until Discord restarts it goes on with that,
+  also while the plugin is off.
 - Answers to requests have no account in them, so a volume without its entry's own `modified_at` isn't put
   back from those.
 

@@ -119,6 +119,9 @@ for (const jump of [0, 3600_000, -3600_000]) {
     c.menu(U1); clock += 2000; c.sets([U1, false, 360, 1000]);
     c.patch(1, people(200, at, 200, T1)); await c.flush();
     check("(after a restart put back)", login(c, SELF, people(200, at, 200, T1)), people(360, at, 200, T1));
+    const count = () => c.C.httpInterceptors.get("req:PATCH /users/@me/settings-proto/:id")?.size ?? 0;
+    c.flip(false);
+    check("just switched off, stop() not run yet: nothing over 200 goes out", c.patch(1, over), people(200, at, 57, at + 5));
     await c.turn(false);
     check("turned off, then another person's volume changed: nothing over 200 goes out", c.patch(1, over), people(200, at, 57, at + 5));
     check("another settings proto isn't touched", c.patch(2, over), over);
@@ -127,6 +130,8 @@ for (const jump of [0, 3600_000, -3600_000]) {
     check("and nothing is kept while off", kept(c), {});
     await c.turn(true); await c.turn(false);
     check("on and off once more: the same", c.patch(1, over), people(200, at, 57, at + 5));
+    login(c, SELF, people(200, at, 200, T1));
+    check("one handler for it, however often", count(), 1);
     await c.turn(true);
     c.patch(1, over); await c.flush();
     check("on again: kept as usual", kept(c)[U]?.volume, 360);

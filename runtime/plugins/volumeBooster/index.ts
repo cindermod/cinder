@@ -182,8 +182,10 @@ function cap(body: any, req: { path: string; }) {
 }
 
 // Phoenix doesn't limit a volume that was put back for it: with the plugin turned off it would sync it
-// as it is. So until Discord restarts (or the plugin is on again) those are still sent as 200.
-let handed = false, stopCapping: (() => void) | null = null;
+// as it is. So from the first one put back until Discord restarts, this sends them as 200 as well.
+// Not only added in stop(): the core stops asking a plugin's own handlers at once when it is turned
+// off (core/js.cpp wanted_locked), and stop() runs later.
+let capping = false;
 // (unowned: a plugin's own interceptor isn't asked while the plugin is off)
 const capWhileOff = (globalThis as any).__cinder.unowned((body: any, req: { path: string; }) => {
     if (!/\/settings-proto\/1$/.test(req.path) || typeof body?.settings !== "string") return;
@@ -225,7 +227,10 @@ function restore<T>(proto: unknown, account: string | undefined, drop: Drop, wha
     if (drop === "all") for (const k of Object.keys(rec)) if (!r.seen!.has(k) && !rec[k].upTo) { delete rec[k]; changed = true; }
     if (changed) { save(); watchReady(); }
     logger.info(`${what}: put back ${back}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.length}` : ""}`);
-    if (r.restored.length) handed = true;
+    if (r.restored.length && !capping) {
+        addHttpInterceptor("request", "PATCH /users/@me/settings-proto/:id", capWhileOff);
+        capping = true;
+    }
     return r.proto ? replace(r.proto) : undefined;
 }
 
@@ -285,8 +290,6 @@ export default definePlugin({
 
     async start() {
         const run = ++runs;
-        stopCapping?.();
-        stopCapping = null;
         if (UserStore.getCurrentUser() && !(lost.GET && lost.PATCH)) {   // Discord's requests so far were not seen
             lost.GET = lost.PATCH = true;
             logger.info("turned on during a session: settings answers are left as they are until Discord restarts (READY and live updates still put volumes back)");
@@ -298,7 +301,6 @@ export default definePlugin({
     },
     stop() {
         runs++;
-        if (handed) stopCapping ??= addHttpInterceptor("request", "PATCH /users/@me/settings-proto/:id", capWhileOff);
         inflight.GET = [];
         inflight.PATCH = [];
         mixed.GET = mixed.PATCH = false;   // (`lost` stays: answers to requests from before can still come)

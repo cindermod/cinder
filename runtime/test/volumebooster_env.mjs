@@ -50,6 +50,8 @@ export async function client() {
         // Turned on or off (in settings), then let it settle.
         async turn(on) { enabled = on; C.sync(); await flush(); },
         sync(on) { enabled = on; C.sync(); },
+        // The switch alone: the core sees it at once, JavaScript only when it next looks (stop() not run yet).
+        flip(on) { enabled = on; },
         ready(user, proto) {
             const frame = JSON.stringify({ op: 0, t: "READY", d: { user: { id: user }, user_settings_proto: proto, guilds: [] } });
             const r = C.intercept("READY", frame);
@@ -62,8 +64,12 @@ export async function client() {
             const r = C.intercept("USER_SETTINGS_PROTO_UPDATE", frame);
             return (r ? JSON.parse(r) : JSON.parse(frame)).d.settings.proto;
         },
+        // As the core does (core/js.cpp wanted_locked): JavaScript is only asked while the plugin's switch is on or a
+        // handler was added at run time.
         patch(n, proto) {
-            const r = C.http("req:PATCH /users/@me/settings-proto/:id", `/users/@me/settings-proto/${n}`, "0", JSON.stringify({ settings: proto }));
+            const key = "req:PATCH /users/@me/settings-proto/:id";
+            if (!enabled && !C.httpInterceptors.get(key)?.size) return proto;
+            const r = C.http(key, `/users/@me/settings-proto/${n}`, "0", JSON.stringify({ settings: proto }));
             return r ? JSON.parse(r).settings : proto;
         },
         getReq: n => C.http("req:GET /users/@me/settings-proto/:id", `/users/@me/settings-proto/${n}`, "0", ""),
