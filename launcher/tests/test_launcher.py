@@ -22,6 +22,7 @@ cinder.updater.set_run_once = lambda name, command: None   # never the real RunO
 if sys.platform != "win32":
     import types
     sys.modules.setdefault("msvcrt", types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=lambda fd, mode, n: None))
+    cinder.system_folder = lambda: r"X:\Windows\System32"     # (only Windows can say it; nothing is started from there)
 
 
 def windows_only(why):
@@ -2502,7 +2503,7 @@ def test_the_script_opens_discord_only_for_a_click(tmp_path):
     script, envs = write(str(tmp_path / "install.ps1"), "#"), []
     with mock.patch.object(cinder.subprocess, "call", lambda cmd, env=None, **k: envs.append(env) or 0):
         assert cinder.check_update(script) == 0 and cinder.check_update(script, opens=True) == 0
-    assert envs[0] is None and envs[1] == {**os.environ, "CINDER_OPENS_DISCORD": "1"}
+    assert "CINDER_OPENS_DISCORD" not in envs[0] and envs[1] == {**envs[0], "CINDER_OPENS_DISCORD": "1"}
     with mock.patch.object(cinder, "patient_call", lambda cmd, env: envs.append(env) or 0):     # (an expired Discord, at a start)
         assert cinder.check_update(script, look="late") == 0 and cinder.check_update(script, opens=True, look="late") == 0
     assert "CINDER_OPENS_DISCORD" not in envs[2] and envs[3]["CINDER_OPENS_DISCORD"] == "1" and envs[3]["CINDER_NEWER_DISCORD"] == "late"
@@ -2830,7 +2831,7 @@ def test_the_check_is_told_that_it_is_about_a_newer_discord(tmp_path):
             mock.patch.object(cinder, "patient_call", lambda cmd, env: seen.append(env) or cinder.CHECK_STOPPED):
         assert cinder.check_update(script) == 0
         assert cinder.check_update(script, look="quiet") == cinder.CHECK_STOPPED
-    assert seen[0] is None and seen[1]["CINDER_NEWER_DISCORD"] == "quiet" and "CINDER_OPENS_DISCORD" not in seen[1]
+    assert "CINDER_NEWER_DISCORD" not in seen[0] and seen[1]["CINDER_NEWER_DISCORD"] == "quiet" and "CINDER_OPENS_DISCORD" not in seen[1]
 
 
 def test_watch_skips_a_paused_build(tmp_path):
