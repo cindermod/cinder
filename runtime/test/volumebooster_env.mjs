@@ -28,13 +28,13 @@ export const around = (...audio) => b64([
 ]);
 
 export async function client() {
-    let enabled = true, data = "{}", now = 1000, drawn = [];
+    let enabled = true, data = "{}", now = 1000, sets = [];
     const logs = [];
     const C = bootCinder({
         now: () => now, pluginEnabled: () => enabled,
         log: (level, msg) => logs.push(`${level} ${msg}`),
         dataLoad: () => data, dataSave: v => { data = v; },
-        nativeHelpers: plugin => plugin === "VolumeBooster" ? '["drawn"]' : "[]", nativeCall: () => JSON.stringify(drawn),
+        nativeHelpers: plugin => plugin === "VolumeBooster" ? '["sets"]' : "[]", nativeCall: () => JSON.stringify(sets),
     });
     const [{ default: Plugin }, S] = await bundle(["plugins/volumeBooster/index.ts", "plugins/volumeBooster/sync.ts"]);
     C.sync();
@@ -43,12 +43,8 @@ export async function client() {
     await flush();
     const c = {
         C, Plugin, S, logs, flush,
-        // What the menu's volume sliders were drawn with: [volume, ms ago], newest first (native.cpp).
-        draws(...d) { drawn = d; },
-        // In a voice channel, streaming or not.
-        voice(id, stream = false) {
-            C.flux("VOICE_STATE_UPDATE", JSON.stringify({ op: 0, t: "VOICE_STATE_UPDATE", d: { guild_id: "700000000000000001", channel_id: "700000000000000002", user_id: id, session_id: `s${id[0]}`, self_stream: stream } }));
-        },
+        // What was set with the menu's sliders: [id, stream, volume, ms ago], newest first (native.cpp).
+        sets(...d) { sets = d; },
         menu: id => C.navMenu("user-context", id, ""),
         // Turned on or off (in settings), then let it settle.
         async turn(on) { enabled = on; C.sync(); await flush(); },

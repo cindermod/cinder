@@ -368,7 +368,7 @@ Windows. Changes a synced setting (a user's volume): only on an account whose ow
 and set it back after.
 1. With the plugin on, set a user's volume to 250% (user menu > User Volume) while in a voice
    call or DM call with them. The log shows `sent at 200% as Phoenix had them: 1` and
-   `kept here what the slider showed: ...%` (the amplitude, more than the slider's number).
+   `kept here as set: ...%` (the amplitude, more than the slider's number).
 2. Restart Discord. The log shows `READY: put back ...%` with the same number, and the slider shows 250%.
    If it was put back but the slider shows 200%, Phoenix clamps when it applies it: note it.
 3. On another device (or the web client), set that user's volume to 80%. Back in Phoenix it

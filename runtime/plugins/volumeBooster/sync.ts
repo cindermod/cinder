@@ -176,19 +176,10 @@ export function capOutgoing(b64: unknown): { proto: string | null; capped: Cappe
     return { proto: changed ? encodeB64(p.bytes) : null, capped, at200, ok: true };
 }
 
-// upTo: kept without having seen what was synced (Phoenix doesn't send a change from one volume over
-// 200 to another, both are 200 to it); modifiedAt is then the time it was seen, and the entry is ours
-// when it isn't newer than that.
+// upTo: what was synced for it isn't known yet, or nothing was (Phoenix sends no change from one volume
+// over 200 to another: both are 200 to it). modifiedAt is then the time it was set, and an entry at 200
+// that isn't newer is the one.
 export interface Kept { volume: number; modifiedAt: string; upTo?: boolean; }
-
-export type Drawn = [volume: number, ms: number][];   // newest first; ms: how long ago
-
-// The volume the menu showed last. A user who streams has two sliders in one menu, drawn in the same
-// frame: with two volumes in it, it can't be told which is whose, so undefined. one: it has one slider.
-const FRAME_MS = 50;
-export function latestIn(drawn: Drawn, one: boolean): number | undefined {
-    return one ? drawn[0][0] : drawn.filter(d => d[1] - drawn[0][1] <= FRAME_MS).length === 1 ? drawn[0][0] : undefined;
-}
 
 // What Phoenix receives: an entry synced as 200 whose modified_at is the one sent with a capped
 // volume gets that volume back. Only a key's last entry counts. stale: records whose entry is
@@ -216,7 +207,3 @@ export function restoreIncoming(b64: unknown, records: { [key: string]: Kept; })
     }
     return { proto: restored.length ? encodeB64(p.bytes) : null, restored, stale, settled, seen, ok: true };
 }
-
-// Every entry's modified_at.
-export const stampsOf = (b64: unknown) => (parse(b64)?.entries ?? [])
-    .flatMap(e => e.last && e.modifiedAt !== null ? [[e.key, e.modifiedAt] as [string, string]] : []);

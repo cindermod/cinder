@@ -63,24 +63,24 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   never a real value to keep.
 - It takes a volume over 200 from READY as it is: the slider shows it.
 
-- It makes a menu's slider once and keeps it, so the constructor is not asked again after a change.
-  Each time the menu is drawn it asks the curve for the current volume, always from the same place.
+- It makes a menu's slider once and keeps it, and neither the slider's constructor nor the curve is asked
+  again when the volume changes.
 - It sends nothing when a volume goes from one value over 200 to another, or from 200 to more: both are
   200 to it.
 
-So the value comes from the menu: `native.cpp` remembers the volumes that place asked for last (the
-place is learned when the slider is made), `index.ts` knows whose menu it was. What is drawn in a menu's
-first 300 ms doesn't count: it can be the menu before.
+So the value is taken where it is set. The slider's change goes through the curve's way back, which is the
+function right behind the curve, in the handler of the menu's item (`0x45edbe0` is the call). That handler
+has the person's id and whether it is their stream.
 
-A volume kept for the wrong person, slider or account would make somebody suddenly louder, so it is only
-kept when all of this holds:
-- The menu was opened under the account and login that is there now. Another one: everything is forgotten.
-- The PATCH has the entry at 200 with a `modified_at` from after that menu opened, and not one that came
-  from another device. Then the volume of the menu's last frame is kept with it.
-- With no PATCH: the person is in voice and doesn't stream, so the menu has one slider. The volume is kept
-  with the time it was seen, and the next settings that have that person at 200, changed no later than
-  that, are taken as the same.
-- A user who streams has two sliders. Two different volumes in one frame: nothing is kept.
+A volume kept for the wrong person, slider or account would make somebody suddenly louder. So these hold:
+- The handler is only read when its code is one of two known ones, byte by byte (2.0.102170 and PTB
+  2.0.102154, Canary 2.0.102348). On another build nothing new is kept over a restart; the log says so when
+  the way back isn't found.
+- What was set before the login that is there now doesn't count.
+- The volume is kept with the time it was set. The entry at 200 that isn't newer than that is the one; a
+  newer one was changed on another device and wins.
+- Answers to requests have no account in them, so a volume without its entry's own `modified_at` isn't put
+  back from those.
 
 The steps below were written before that and are only needed if this isn't enough.
 
