@@ -336,8 +336,8 @@ const uint8_t* g_composer_type = nullptr;
 // The same instructions on 2.0.102170 and on canary 2.0.102318 to 2.0.102346. -1: not there, or not exactly once.
 int state_text_at(const uint8_t* set_text) {
     constexpr int kLook = 0x200, kShape = 24;
-    int at = -1;
     SEH_TRY {
+        int at = -1;
         for (int i = 0; i + kShape <= kLook; i++) {
             const uint8_t* p = set_text + i;
             if (memcmp(p, "\x4c\x8b\x47", 3) || memcmp(p + 4, "\x4c\x39\x45", 3) || p[8] != 0x75 || memcmp(p + 10, "\x48\x8b\x4d", 3)
@@ -346,8 +346,8 @@ int state_text_at(const uint8_t* set_text) {
             if (at >= 0 || len >= 0x80 || ptr != len - 8 || ptr < 8) return -1;
             at = ptr - 8;
         }
+        return at;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
-    return at;
 }
 
 // The releases up to 2.0.102170 have it at +0x30, whatever set_text looks like there.
