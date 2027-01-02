@@ -514,7 +514,8 @@ std::string peek(const Animation& character, const Animation* particles, int cor
             // Not past the picture's edge: Discord cuts it off there.
             const double far = std::min({120.0 + 20 * (i % 3), (kSide - half_w - kRoom) / std::cos(turn), (kSide - half_h - kRoom) / std::sin(turn)});
             auto to = [&](double d) {
-                const double x = kSide - half_w - std::cos(turn) * d, y = kSide - half_h - std::sin(turn) * d;
+                // (the middle of a flat or narrow character is nearer to its own edge than a particle has room)
+                const double x = std::min(kSide - half_w - std::cos(turn) * d, kSide - kRoom), y = std::min(kSide - half_h - std::sin(turn) * d, kSide - kRoom);
                 return json{plain(left ? kSide - x : x), plain(top ? kSide - y : y), 0};
             };
             all.push_back(shown("particle", particles->w, particles->h, from, from + 60, from,
