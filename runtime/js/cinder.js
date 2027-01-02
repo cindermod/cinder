@@ -913,11 +913,18 @@
     // For Cinder's shared modules (cinder/timers re-exports these): timers of no plugin, never
     // cleared by a plugin's stop. set(fn, ms, { every, owner }) also takes an explicit owner, for a
     // timer a shared module keeps for one plugin's callback (sleep(), a notification's onClose).
+    // Nor does taking the plugin away that called the module: the module waits for its timer (cinder/ui draws nothing before).
+    const shared = id => {
+        const t = timers.get(id);
+        if (t) t.shared = true;
+        if (loadingFile?.timers.at(-1) === id) loadingFile.timers.pop();
+        return id;
+    };
     const timerApi = Object.freeze({
         set: (fn, ms = 0, { every = false, owner: o = null, args = [] } = {}) => addTimer(fn, ms, every, args, o),
         clear: clearTimer,
-        setTimeout: (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, null),
-        setInterval: (fn, ms = 0, ...args) => addTimer(fn, ms, true, args, null),
+        setTimeout: (fn, ms = 0, ...args) => shared(addTimer(fn, ms, false, args, null)),
+        setInterval: (fn, ms = 0, ...args) => shared(addTimer(fn, ms, true, args, null)),
         clearTimeout: clearTimer,
         clearInterval: clearTimer,
     });
@@ -1220,7 +1227,7 @@
         for (const [id, fn] of [...decorationsFactories]) if (isOf(fn, name)) drawn = decorationsFactories.delete(id);
         for (const [id, d] of [...memberListDecorators]) if (isOf(d.render, name)) drawn = memberListDecorators.delete(id);
         if (drawn) N.decorationsChanged?.();
-        for (const [id, t] of [...timers]) if (t.owner === name || t.by === name) timers.delete(id);
+        for (const [id, t] of [...timers]) if (t.owner === name || (t.by === name && !t.shared)) timers.delete(id);
         for (const id of fileOf.get(name)?.timers ?? []) timers.delete(id);
         for (const fn of removed) try { fn(name, replacing); } catch (e) { report("a plugin was taken away", e); }
     }
