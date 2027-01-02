@@ -2148,15 +2148,17 @@
         const sink = globalThis.__cinder.tipSink;
         const individual = sink?.iconStart !== undefined;
         const tip = (iconTips || individual) && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
+        // At a message's time Discord's own tooltip, the date, opens above: U+2060, which nobody sees or hears, puts this one below (ui/tooltip.cpp).
+        const shown = individual && tip ? "\u2060" + tip : tip;
         let marker = "";
         const [color, theme] = iconColor(node.type === "phoenix-icon" ? p.color : p.fill ?? p.color);
         if (node.type === "phoenix-icon") {
             const name = String(p.name ?? "");
-            if (/^[A-Za-z0-9]+$/.test(name)) marker = N.iconMarker?.(`icons/${name}.svg`, "", color, +p.size || 0, tip, theme) ?? "";
+            if (/^[A-Za-z0-9]+$/.test(name)) marker = N.iconMarker?.(`icons/${name}.svg`, "", color, +p.size || 0, shown, theme) ?? "";
         } else {
             const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
             const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
-            marker = N.iconMarker?.("", svgMarkup(node, true), color, size, tip, theme) ?? "";
+            marker = N.iconMarker?.("", svgMarkup(node, true), color, size, shown, theme) ?? "";
         }
         if (marker) {
             // inline_icon_marker_tip adds a selector after the tag only when it has a tooltip
