@@ -62,6 +62,13 @@ int main() {
     file(px + L"\\.cinder-phoenix", "x");
     check("goes when everything in Cinder's folder does", goes({px + L"\\", true}, home) && !goes({px, true}, mine));
     check("found without install.json", downloaded(home).folder == px);
+    check("nothing stays, nothing is said", stays({}).empty() && stays({L"", false}).empty());
+    check("one that stays is named, and a tiny one has no size", stays({px, true}).find(L"downloaded stays:\n" + px + L"\nKeep it if") != std::wstring::npos);
+    file(px + L"\\big", std::string(2 << 20, 'x'));
+    file(folder(px + L"\\in it") + L"\\more", std::string(1 << 20, 'x'));
+    check("with its size, the folders in it too", stays({px, true}).find(L"stays (3 MB):\n" + px + L"\n") != std::wstring::npos);
+    check("another Cinder can use it too", stays({px, true}).find(L"if another Cinder uses it. If not, you can delete") != std::wstring::npos);
+    check("without Cinder's marker nobody is told to delete it", stays({out, true}).find(out) != std::wstring::npos && stays({out, true}).find(L"delete") == std::wstring::npos);
     check("one that Cinder downloaded for itself isn't a stand-in", !stands_in(home, "{}", true) && !stands_in(home, "{\"own_app\": false}", true));
     check("a stand-in by launcher.json", stands_in(home, "{\"own_app\": true}", true));
     file(px + L"\\.cinder-renewed", "x");

@@ -138,6 +138,31 @@ bool goes(const Discord& d, const std::wstring& home) {
            found.size() == 1 && in(found[0], d.folder) == kYes && in(d.folder, found[0]) == kYes;
 }
 
+// The size of all files in it, in bytes. Links are not followed, and what can't be read doesn't count.
+unsigned long long size_of(const std::wstring& dir) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(raw(dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    unsigned long long sum = 0;
+    do {
+        const std::wstring name = fd.cFileName;
+        if (name == L"." || name == L".." || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        sum += fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? size_of(dir + L"\\" + name) : ((unsigned long long)fd.nFileSizeHigh << 32) + fd.nFileSizeLow;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return sum;
+}
+
+// What the question says about one that doesn't go. Empty: there is none. Without Cinder's marker the folder can have other
+// things in it, so then nobody is told that it may be deleted. Another Cinder can use it too (install.ps1 -Dir or -Phoenix, a build
+// from source, another account's), and nothing here knows of that one: so the question says it.
+std::wstring stays(const Discord& d) {
+    if (d.folder.empty()) return {};
+    const unsigned long long mb = (size_of(d.folder) + (1 << 19)) >> 20;
+    return L"\n\nThe Discord app that Cinder downloaded stays" + (mb ? L" (" + std::to_wstring(mb) + L" MB)" : std::wstring()) + L":\n" + d.folder +
+           (exists(d.folder + L"\\.cinder-phoenix") ? L"\nKeep it if you may install Cinder again or if another Cinder uses it. If not, you can delete that folder afterwards." : L"");
+}
+
 // Whether the one in `home`\phoenix only stands in for Discord's own app (launcher/cinder.py renewed_source). Nothing opens it
 // without Cinder, so it goes with every uninstall, also when the settings stay. cfg: launcher.json's text. own: Discord's own app is
 // here too.

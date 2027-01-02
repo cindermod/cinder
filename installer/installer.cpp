@@ -2813,11 +2813,11 @@ void start(bool install) {
         ask = L"Uninstall " + lnk_name() + L"?\n\n" + cinder_home() + L" is a link to " + elsewhere + L", and that is not a folder of Cinder's. Only the link goes: nothing in there is deleted.";
     bool discord_goes = false;
     // the Discord that Cinder downloaded is named, whether it goes too or stays
-    if (!install && elsewhere.empty() && (S.purge || kept::stands_in(cinder_home(), settings(S.channel), !newest_phoenix(discord_dir(S.channel), L"").empty()))) {
+    if (!install && elsewhere.empty()) {
         kept::Discord d = kept::downloaded(cinder_home());
-        discord_goes = kept::goes(d, cinder_home());
+        discord_goes = (S.purge || kept::stands_in(cinder_home(), settings(S.channel), !newest_phoenix(discord_dir(S.channel), L"").empty())) && kept::goes(d, cinder_home());
         if (discord_goes) ask += L"\n\nThis also deletes the Discord app that Cinder downloaded:\n" + d.folder + L"\nYour Discord login and data stay.";
-        else if (S.purge && !d.folder.empty()) ask += L"\n\nThe Discord app that Cinder downloaded stays:\n" + d.folder;
+        else ask += kept::stays(d);
     }
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
