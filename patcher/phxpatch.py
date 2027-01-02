@@ -902,6 +902,30 @@ def sym_shaped_line_paint_runs(img):
 
 
 
+def _span_painter_over_helper(img, runs):
+    """The rich_text span painter since Canary 2.0.102350 (Linux and Windows): one line is drawn by a helper, which calls
+    the runs paint and takes the text's length from the layout, so the painter reads no text. The only function that
+    calls such a helper more than once (for a plain span with and without a layer, and for each part of a span laid out
+    in parts) and reads the span's kind (dword at +8), its second index (+0x68) and its Arc<LineLayout> (+0x20) from one
+    register, and its first index (+0x60), on Linux before it copies the span to that register. Returns every match."""
+    import collections
+    hits = set()
+    for helper in {img.func_of(c)[0] for c in _call_sites(img, runs)}:
+        callers = collections.Counter(img.func_of(c)[0] for c in _call_sites(img, helper))
+        for f, n in callers.items():
+            if n < 2:
+                continue
+            reads = collections.defaultdict(set)
+            for x in img.disasm(*img.func_of(f)):
+                m = re.search(r"(dword|qword) ptr \[(r(?!sp)\w+) \+ (8|0x20|0x60|0x68)\]$", x.op_str) if x.mnemonic == "mov" else None
+                if m:
+                    reads[m[2]].add((m[1], m[3]))
+            if any(("dword", "0x60") in r for r in reads.values()) and \
+                    any({("dword", "8"), ("dword", "0x68"), ("qword", "0x20")} <= r for r in reads.values()):
+                hits.add(f)
+    return hits
+
+
 def sym_rich_text_glyph_runs(img):
     """mana rich_text span painter: the caller of shaped_line_paint_runs that reads self+0x28. self holds the span's
     Arc<LineLayout> at +0x20 and its text (SmolStr) at +0x28; Cinder stashes the text here so the
@@ -916,6 +940,7 @@ def sym_rich_text_glyph_runs(img):
                or (x.mnemonic == "lea" and re.fullmatch(r"rcx, \[r(?!sp|bp)\w+ \+ 0x28\]", x.op_str))
                for x in img.disasm(beg, end)):
             funcs.add(beg)
+    funcs = funcs or _span_painter_over_helper(img, target)
     if len(funcs) != 1:
         raise PatchError(f"rich_text_glyph_runs: expected 1 span painter calling shaped_line_paint_runs, found {len(funcs)}")
     return funcs.pop()
@@ -13980,7 +14005,7 @@ def _lx_rich_text_glyph_runs(img):
         b, e = img.func_of(c)
         if any(x.mnemonic == "add" and x.op_str == "rdi, 0x28" for x in img.disasm(b, e)):
             hits.add(b)
-    return _one(hits, "rich_text_glyph_runs")
+    return _one(hits or _span_painter_over_helper(img, runs), "rich_text_glyph_runs")
 
 
 def _lx_paint_svg(img):

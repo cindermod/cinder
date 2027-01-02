@@ -27,6 +27,7 @@
 #include "core/session_marker.h"
 #include "core/image_policy.h"
 #include "core/inline_icons.h"
+#include "core/rich_span.h"
 #include "core/symbols.h"
 #include "core/fetch.h"
 #include "ui/native_page.h"
@@ -105,16 +106,6 @@ void rgb_to_hsla(uint32_t rgba, float out[4]) {
 void slot_colour(Slot& s, uint32_t rgba) {
     if (rgba & 0xff) rgb_to_hsla(rgba, s.hsla);
     else memset(s.hsla, 0, sizeof s.hsla);
-}
-
-bool smolstr(const uint8_t* s, const uint8_t** p, size_t* n) {
-    uint8_t tag = s[0];
-    if (tag <= 23) { *p = s + 1; *n = tag; return true; }
-    const uint8_t* ptr = *(const uint8_t* const*)(s + 8);
-    *n = *(const size_t*)(s + 16);
-    if (tag == 24) { *p = ptr; return true; }
-    if (tag == 25) { *p = ptr + 16; return true; }
-    return false;
 }
 
 // A variation selector U+E0100..U+E01EF at v (4 bytes, n left): its index, or -1.
@@ -749,8 +740,7 @@ int line_draws(const uint8_t* a, const uint8_t* t0, size_t n0, Draw* draws) {
         v.n = n0;
         v.ll = *(uint8_t* const*)(a + 0x08);
         if (v.n == 0 && g_span && v.ll) {   // a rich_text span: its own text, if this is its layout
-            const uint8_t* arc = *(const uint8_t* const*)(g_span + 0x20);
-            if (!arc || arc + 0x10 != v.ll || !smolstr(g_span + 0x28, &v.t, &v.n)) return 0;
+            if (!rich_span_text(g_span, v.ll, &v.t, &v.n)) return 0;
         }
         if (!v.t || v.n < 7 || v.n > 100000 || !memchr(v.t, 0xE2, v.n)) return 0;
         const float* lhp = *(const float* const*)(a + 0x00);
@@ -799,8 +789,7 @@ uint64_t g_diag_calls = 0, g_diag_ns = 0, g_diag_next = 0;
 // The text of a rich_text span being painted, if the line paint_line was given is its layout.
 bool span_text(const uint8_t* layout, const uint8_t** t, size_t* n) {
     SEH_TRY {
-        const uint8_t* arc = *(const uint8_t* const*)(g_span + 0x20);
-        return arc && arc + 0x10 == layout && smolstr(g_span + 0x28, t, n);
+        return rich_span_text(g_span, layout, t, n);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (InterlockedIncrement(&g_faults) <= 3) vp_log("inline icons: fault reading a span's text (ignored)");
         return false;
