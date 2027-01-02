@@ -56,6 +56,7 @@ design. Verify behavior on each client and Discord build you support.
 | `menu.guild` | the menu of a server | Functions | Check host |
 | `menu.role` | the menu of a role | Assumed | Check host |
 | `menu.expression` | the menu of an emoji or sticker | Assumed | Check host |
+| `profile.open` | Discord’s own profile of somebody in a server, opened from a menu entry | Assumed | Check host |
 | `menu.element` | this plugin’s own menu | Functions | Check host |
 | `modal` | this plugin’s own window | Functions | Check host |
 | `commands` | slash commands | Assumed | Check host |

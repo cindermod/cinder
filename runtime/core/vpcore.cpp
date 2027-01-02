@@ -777,6 +777,7 @@ static void record_features() {
 #if defined(_WIN32) || defined(__linux__)
     for (const char* m : {"user", "channel", "guild", "role", "expression", "element"})
         cinder_feature_try((std::string("menu.") + m).c_str(), [&] { return nav_menus_has(m); });
+    cinder_feature_try("profile.open", [] { return nav_menus_has("profile"); });
 #endif
 #ifdef __linux__
     extern bool cinder_keys_on(), cinder_link_hook_on();                       // platform/linux/os.cpp

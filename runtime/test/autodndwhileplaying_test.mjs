@@ -22,7 +22,8 @@ const C = bootCinder({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
         patches.push(`${method} ${url} ${body}`);
-        const res = method === "GET" && url === "/users/@me" ? { id: restAs ?? signedIn } : method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: whole ?? (remote === undefined ? undefined : proto(remote ?? "online")) } : {};
+        if (method === "PATCH" && accounts === 1 && !broken && url.endsWith("/settings-proto/1")) whole = JSON.parse(body).settings;
+        const res = method === "GET" && url === "/users/@me" ? { id: restAs ?? signedIn } : method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: whole ?? (remote === undefined ? undefined : proto(remote ?? "online")) } : method === "PATCH" ? { settings: whole } : {};
         if (method !== "GET" && accounts > 1) { setImmediate(() => globalThis.__cinderRestDone(id, "0", "", "not sure yet which account this is")); return true; }
         const answer = () => globalThis.__cinderRestDone(id, broken ? "0" : "200", broken ? "" : JSON.stringify(res), broken ? "no network" : "");
         if (hold?.(url)) held.push(answer); else setImmediate(answer);
@@ -37,6 +38,11 @@ const proto = status => withStatus("", status);
 const GAME = { type: 0, name: "osu!", application_id: "367827983903490050" };
 const CUSTOM = { type: 4, name: "Custom Status", state: "hi" };
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+// Discord's settings have this status now: as this plugin set it, or else picked just now.
+const has = status => {
+    if (status && statusOf(whole ?? "") !== status) { remote = status; whole = null; }
+    return status && (whole ?? proto(status));
+};
 // Phoenix sends a presence: what goes out ("same" = unchanged).
 const presence = async (status, activities) => {
     const r = C.intercept("send:3", JSON.stringify({ op: 3, d: { status, since: 0, activities, afk: false } }));
@@ -54,7 +60,7 @@ const after = async ms => {
 };
 const patched = list => list.filter(x => x !== "GET");
 const setting = (status, partial = false) => C.flux("USER_SETTINGS_PROTO_UPDATE", JSON.stringify({ op: 0, t: "USER_SETTINGS_PROTO_UPDATE",
-    d: { settings: { type: 1, proto: status === null ? "" : proto(status) }, partial } }));
+    d: { settings: { type: 1, proto: has(status) ?? "" }, partial } }));
 
 // The proto: PreloadedUserSettings.status (11) > status (1, a StringValue) > value (1).
 check("encode dnd: 5a 07 0a 05 0a 03 'dnd'", proto("dnd"), b64([0x5a, 7, 0x0a, 5, 0x0a, 3, 0x64, 0x6e, 0x64]));
@@ -120,7 +126,7 @@ check("switched off while it holds the status: idle put back, once it is sure wh
 logs.length = 0;
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, guilds: [] } }));
 check("READY without the proto: logged, nothing fetched yet", [logs.some(l => l.includes("READY has no userSettingsProto")), await after(0)], [true, []]);
-remote = "idle";
+remote = "idle"; whole = null;
 await presence("idle", [GAME]);
 check("a game: the setting is fetched, then set (idle -> dnd)", await after(3000), ["GET", "dnd"]);
 check("logged: first presence, playing, fetched, the change and its result",
@@ -130,10 +136,10 @@ await presence("dnd", []);
 check("and idle put back after, with no second fetch", await after(3000), ["idle"]);
 
 restart();
-remote = undefined;
+remote = undefined; whole = null;
 await presence("online", [GAME]);
 check("settings-proto/1 without a status in it: nothing set, logged", [await after(3000), logs.some(l => l.includes("status setting still not known"))], [["GET"], true]);
-remote = "online";
+remote = "online"; whole = null;
 await presence("online", []);
 check("fetched again on the next change (the game stopped: nothing to put back)", await after(3000), ["GET"]);
 await presence("online", [GAME]);
@@ -161,7 +167,7 @@ await presence("online", []);
 check("on again, the game stops: nothing more", await after(3000), []);
 
 // ---- another account signs in while a game runs: nothing of the old one's status is used for it
-const ready = (id, status) => { signedIn = id; return C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id }, user_settings_proto: status && proto(status), guilds: [] } })); };
+const ready = (id, status) => { signedIn = id; return C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id }, user_settings_proto: has(status), guilds: [] } })); };
 const identify = async (status, activities) => {
     C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "x", presence: { status, since: 0, activities, afk: false } } }));
     await flush();
@@ -175,7 +181,7 @@ const playingAs = async id => {   // account id is online, a game sets it to dnd
     return set;
 };
 check("account 1 plays: dnd", await playingAs("1"), ["dnd"]);
-remote = "invisible";
+remote = "invisible"; whole = null;
 ready("2");
 await presence("invisible", []);
 check("account 2 without a game: account 1's status is not put back on it", (await after(3000)).filter(x => x !== "GET"), []);
@@ -196,7 +202,7 @@ ready("2", "idle");
 check("a switch while that waits: nothing is written", await after(3000), []);
 
 // A status asked for as account 1, answered when 2 is in.
-restart(); remote = "online"; ready("1");
+restart(); remote = "online"; whole = null; ready("1");
 await presence("online", [GAME]);
 now += 3000; C.tick();   // asks, the answer comes a moment later
 ready("2");
@@ -300,21 +306,21 @@ check("... and online comes back at its end", patched(await after(3000)), ["onli
 
 // To account 1 and back before its READY, while account 2's setting is being fetched.
 restart(); ready("2");
-remote = "idle"; restAs = "1";                    // the request goes out as 1 already: 1's setting
+remote = "idle"; whole = null; restAs = "1";                    // the request goes out as 1 already: 1's setting
 await presence("online", [GAME]);
 hold = u => u.includes("settings-proto"); await after(3000);
 await identify("online", [GAME]); await letGo();
-restAs = null; remote = "online";
+restAs = null; remote = "online"; whole = null;
 await identify("online", [GAME]); ready("2");
 const setOn2 = patched(await after(3000));
 setting("dnd"); await presence("dnd", []);
 check("to another account and back while the setting is fetched: 2 gets back what was its own", [setOn2, patched(await after(3000))], [["dnd"], ["online"]]);
 
 restart(); ready("2");
-remote = "idle"; restAs = "1";
+remote = "idle"; whole = null; restAs = "1";
 await presence("online", [GAME]);
 check("fetched as somebody else, answered before the sign-in: not taken", patched(await after(3000)), []);
-restAs = null; remote = "online";
+restAs = null; remote = "online"; whole = null;
 await identify("online", [GAME]); ready("2");
 const own = patched(await after(3000));
 setting("dnd"); await presence("dnd", []);
@@ -409,33 +415,33 @@ const heldBy1 = async () => {   // account 1 is on dnd for a game, 2 signs in be
     return patched(await after(3000));
 };
 check("another account signs in beside it: nothing is written", await heldBy1(), []);
-gone = "2"; restAs = "1"; remote = "dnd";
+gone = "2"; restAs = "1"; remote = "dnd"; whole = null;
 await connected(1);
 check("... it leaves again: the first one gets its online back", patched(await after(3000)), ["online"]);
 
 check("the same", await heldBy1(), []);
-gone = "2"; restAs = "2"; remote = "idle";
+gone = "2"; restAs = "2"; remote = "idle"; whole = null;
 await connected(1);
 check("... requests still go out as the one that is gone: nothing is written", patched(await after(3000)), []);
-restAs = "1"; remote = "dnd";
+restAs = "1"; remote = "dnd"; whole = null;
 check("... until they don't", [patched(await after(30000)), patched(await after(3000))], [[], ["online"]]);
 
 check("the same once more", await heldBy1(), []);
-gone = "1"; restAs = "2"; remote = "idle";
+gone = "1"; restAs = "2"; remote = "idle"; whole = null;
 await connected(1);
 check("... the first one leaves: its status isn't put on the second one", [patched(await after(3000)), patched(await after(30000 * 12))], [[], []]);
 
 await fresh("1", "online", "dnd");
 await connected(2); ready("2", "idle"); await presence("idle", []); await presence("idle", [GAME]);
 check("the second one's game, two accounts", patched(await after(3000)), []);
-gone = "2"; restAs = "2"; remote = "idle";
+gone = "2"; restAs = "2"; remote = "idle"; whole = null;
 await connected(1);
 check("... it is gone, but requests still go out as it: nothing is written", patched(await after(3000)), []);
-restAs = "1"; remote = "online";
+restAs = "1"; remote = "online"; whole = null;
 check("... then the game counts for the one that is left", [patched(await after(30000)), patched(await after(3000))], [[], ["dnd"]]);
 
 check("and again", await heldBy1(), []);
-gone = "2"; restAs = "1"; remote = "invisible";
+gone = "2"; restAs = "1"; remote = "invisible"; whole = null;
 await connected(1);
 check("... a status picked meanwhile is kept", patched(await after(3000)), []);
 
@@ -467,15 +473,15 @@ bar = true;
     const group = (status, expires, created) => msg(11, [...msg(1, msg(1, [...Buffer.from(status)])), ...CUSTOM_STATUS, ...NOT_SHARED, ...expires ? fixed(4, expires) : [], ...created ? msg(5, [8, ...varint(created)]) : [], ...LATER]);
     const other = msg(1, [8, 5]);   // another group
     const sentWhole = () => patches.filter(p => p.startsWith("PATCH ")).map(p => JSON.parse(p.slice(p.indexOf("{"))).settings);
-    const has = (settings, part) => Buffer.from(settings, "base64").includes(Buffer.from(part));
-    const kept = s => [CUSTOM_STATUS, NOT_SHARED, LATER].map(p => has(s, p));
+    const contains = (settings, part) => Buffer.from(settings, "base64").includes(Buffer.from(part));
+    const kept = s => [CUSTOM_STATUS, NOT_SHARED, LATER].map(p => contains(s, p));
     const game = async (status, expires, created) => {
         await fresh("1", status, "dnd");
         whole = b64([...other, ...group(status, expires, created)]);
         await presence(status, [GAME]); await after(3000);
         const [set] = sentWhole();
         setting("dnd");
-        whole = b64([...other, ...group("dnd", 0, 1)]);
+        if (set) whole = b64([...other, ...Buffer.from(set, "base64")]);
         return set;
     };
     const ends = async () => { await presence("dnd", []); await after(3000); return sentWhole()[0]; };
@@ -483,7 +489,7 @@ bar = true;
     const soon = Date.now() + 3600000;
     const set = await game("idle", soon, 1700000000000);
     check("a game: the custom status, activity sharing and an unknown field are sent back as they were", [statusOf(set), kept(set)], ["dnd", [true, true, true]]);
-    check("... dnd is for good, from now on, and other groups aren't sent", [timesOf(set).expires, timesOf(set).created.length > 2, has(set, other)], [0, true, false]);
+    check("... dnd is for good, from now on, and other groups aren't sent", [timesOf(set).expires, timesOf(set).created.length > 2, contains(set, other)], [0, true, false]);
     const back = await ends();
     check("... after it: idle, until when it was set to, since when it was, and the rest again",
         [statusOf(back), timesOf(back), kept(back)], ["idle", { expires: soon, created: msg(5, [8, ...varint(1700000000000)]) }, [true, true, true]]);

@@ -24,7 +24,7 @@ import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { TooltipContainer } from "@components/TooltipContainer";
-import { Button, Menu, MessageStore, Modal, openModal, SearchableSelect, showToast, useEffect, useMemo, useState } from "@webpack/common";
+import { Button, Menu, MessageStore, Modal, openModal, Parser, SearchableSelect, showToast, useEffect, useMemo, useState } from "@webpack/common";
 import { hideSpoilers } from "cinder/markdown";
 
 import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages, KagiLanguages } from "./languages";
@@ -407,9 +407,13 @@ function TranslationAccessory({ message }: { message: any; }) {
         shown.delete(message.id);
         return null;
     }
+    // Mentions, timestamps and the like as Discord shows them, and spoilers closed. Whoever translated just a spoiler asked
+    // for its words, so those are shown.
+    const onlySpoiler = !hideSpoilers(translation.of, "").trim();
+    const text = onlySpoiler ? translation.text.replaceAll("||", "") : translation.text;
     return (
         <div style={{ display: "flex", flexDirection: "column", color: "var(--text-muted)" }}>
-            <span>{translation.text}</span>
+            {Parser.parse(text, false, { channelId: message.channel_id })}
             <span style={{ fontSize: 12 }}>
                 (translated from {translation.sourceLanguage} - <span style={{ color: "var(--text-link)" }} onClick={() => hideTranslation(message.id)}>Dismiss</span>)
             </span>
