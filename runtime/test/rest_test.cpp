@@ -95,6 +95,7 @@ static bool all_as(int name) { return g_read[0] == name && g_read[1] == name && 
 int main() {
     static const char login[] = "{\"op\":2,\"d\":{\"token\":\"x\"}}";
     auto ready = [](const char* id) { g_who.ready(std::string("{\"t\":\"READY\",\"s\":1,\"op\":0,\"d\":{\"user\":{\"id\":\"") + id + "\"},\"session_id\":\"s" + id + "\"}}"); };
+    auto told = [] { g_who.checked(100000000000000001ull, g_who.unchecked(g_now)); };   // Discord says whose the client is
     static int ws[2];
     rest_install();
     g_who.sent(ws, 2, login, sizeof login - 1, g_now);
@@ -102,6 +103,8 @@ int main() {
     phoenix_asks(&g_a);
     check("ready, with the first client", g_ready && g_client.load() == &g_a && g_a.count == 2);
     uint64_t number = g_who.may_ask(g_now);
+    check("nobody knows whose the client is yet: a change waits", !change(number, g_now) && g_started == 0 && g_status == -1);
+    told();
     change(number);
     check("a change goes out", g_status == 204 && g_started == 1 && all_as(1));
     check("... its answer is read, and freed once with Phoenix's own drop", g_answer == "{}" && g_error.empty() && g_bodies_freed == 1);
@@ -130,6 +133,7 @@ int main() {
     check("a change that waited meanwhile isn't sent", g_started == 0 && g_error == kRestHeld);
     check("... nor is a new one", g_who.may_ask(g_now) == 0);
     phoenix_asks(&g_a);
+    told();
     change(number);
     check("the first client is back: sent, with that one", g_status == 204 && all_as(1));
 
@@ -144,6 +148,7 @@ int main() {
     check("... alone: nothing to do now", rest_next(jobs, g_now) == 1);
     check("... at most ten seconds, then it is refused", rest_next(jobs, g_now + kSignInWaitMs) == 0 && change(number, g_now - kSignInWaitMs) && g_started == 0 && g_error == kRestHeld);
     ready("100000000000000001");
+    told();
     check("it was the same account: sent", change(number, g_now) && g_started == 1 && g_status == 204);
     g_who.sent(ws, 2, login, sizeof login - 1, g_now);
     check("another login: it waits", !change(number, g_now));

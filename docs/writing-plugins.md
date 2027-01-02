@@ -1006,7 +1006,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   are refused), and `execute` finds it as on Discord,
   `UploadAttachmentStore.getUpload(channelId, optionName, DraftType.SlashCommand)`
   (`{ filename, mimeType, isImage, isVideo, item: { file } }`, `file` a `File`); the option's
-  value is the file's name. The run's files are removed when `execute` is done. A command run
+  value is the file's name. The run's files are removed when `execute` is done. Another run
+  never finds them. In a plugin of your own (the userplugins folder), take the file before the first
+  `await`: after it, and in a click or a store listener, Cinder can't tell which run asks, and once a
+  second account has signed in since Discord started, `getUpload` gives `undefined` there. A command run
   while another run in the channel still holds a file under the same option name is refused.
   The option's name as a bare word anywhere outside a `name:value` token counts, so quote other
   values that contain it (`text:"my file"`). A Cinder command takes precedence over a bot's slash command with the same name

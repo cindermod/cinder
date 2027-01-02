@@ -292,12 +292,26 @@ void report_rejections() {
     }
 }
 
+// Every way into JavaScript (a call, a module, a promise job) is a turn with a number of its own, the ones inside another too.
+// One that its time budget cuts off ends at once, without its finally blocks, and what comes next finds its variables as they
+// were: js/cinder.js tells by the number that they aren't its own (__native.jsTurn, for the run of a command).
+uint64_t g_turn = 0, g_turns = 0;   // (under the JS lock)
+template <class Fn>
+auto js_turn(Fn&& fn) {
+    struct Turn {
+        const uint64_t before = g_turn;
+        Turn() { g_turn = ++g_turns; }
+        ~Turn() { g_turn = before; }
+    } turn;
+    return js_inside(g_mu, std::forward<Fn>(fn));
+}
+
 // report: whether rejections still unhandled are logged after (not inside a JS call that runs the
 // jobs itself, __native.runJobs, whose caller may still attach a handler).
 void run_jobs(bool report = true) {
     JSContext* c;
     for (int i = 0; i < 10000; i++) {
-        int r = js_inside(g_mu, [&] { return JS_ExecutePendingJob(g_rt, &c); });
+        int r = js_turn([&] { return JS_ExecutePendingJob(g_rt, &c); });
         if (r == 0) break;
         if (r < 0) log_exception("promise job");
     }
@@ -399,7 +413,7 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
     JSValue f = JS_IsUndefined(own) ? JS_GetPropertyStr(g_ctx, cinder, fn) : JS_DupValue(g_ctx, own);
     std::vector<JSValue> argv;
     for (const std::string& a : args) argv.push_back(JS_NewStringLen(g_ctx, a.data(), a.size()));
-    JSValue r = js_inside(g_mu, [&] { return JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data()); });
+    JSValue r = js_turn([&] { return JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data()); });
     std::string out;
     if (JS_IsException(r)) {
         log_exception(fn);
@@ -425,7 +439,7 @@ void call_cinder_bin(const char* fn, std::initializer_list<std::string> args, co
     std::vector<JSValue> argv;
     for (const std::string& a : args) argv.push_back(JS_NewStringLen(g_ctx, a.data(), a.size()));
     argv.push_back(JS_NewArrayBufferCopy(g_ctx, (const uint8_t*)bytes.data(), bytes.size()));
-    JSValue r = js_inside(g_mu, [&] { return JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data()); });
+    JSValue r = js_turn([&] { return JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data()); });
     if (JS_IsException(r)) log_exception(fn);
     for (JSValue& v : argv) JS_FreeValue(g_ctx, v);
     JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
@@ -439,7 +453,7 @@ void after_interrupt() {
     JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
     JSValue f = JS_IsObject(cinder) ? JS_GetPropertyStr(g_ctx, cinder, "afterInterrupt") : JS_UNDEFINED;
     if (JS_IsFunction(g_ctx, f)) {
-        JSValue r = js_inside(g_mu, [&] { return JS_Call(g_ctx, f, cinder, 0, nullptr); });
+        JSValue r = js_turn([&] { return JS_Call(g_ctx, f, cinder, 0, nullptr); });
         if (JS_IsException(r)) log_exception("afterInterrupt");
         JS_FreeValue(g_ctx, r);
         vp_log("js: a call was cut off by its time budget; the owner and busy plugins are reset");
@@ -542,6 +556,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
     return JS_NewBool(ctx, !work.empty());
 }
+JSValue n_js_turn(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewInt64(ctx, (int64_t)g_turn); }
 JSValue n_now(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewFloat64(ctx, (double)plat::now_ms()); }
 // contextMenuOpen(navId): opens the plugin menu navId (served by navMenu) at the last press on a
 // plugin element. False when there was none or menus are off.
@@ -1114,6 +1129,9 @@ JSValue sole_js(JSContext* ctx, const EventAccounts& s) {
 
 JSValue n_sole_account(JSContext* ctx, JSValueConst, int, JSValueConst*) { return sole_js(ctx, sole_now()); }
 
+// onlyAccount(): whether only one account has signed in since Discord started, for certain.
+JSValue n_only_account(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, g_connections.only_one()); }
+
 // eventAccounts(): what soleAccount() was when the gateway event arrived that JS gets in this call (it may have waited
 // since, and the accounts may be others now). null outside of one.
 EventAccounts g_event_sole;   // (under the JS lock)
@@ -1126,6 +1144,20 @@ JSValue n_event_accounts(JSContext* ctx, JSValueConst, int, JSValueConst*) { ret
 // accountConnected(id): whether that account is; true as well when a connection's account isn't known.
 JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_NewBool(ctx, argc > 0 && g_connections.maybe(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)));
+}
+
+// A plugin's change waits until Discord has said whose Phoenix's REST client is (ClientCheck). Called with change as one is asked
+// for, and without as the accounts or the client change, and from the JS thread's turns. Never from cinder_js_change_turn: the
+// queue is locked then.
+static void check_client(bool change = false) {
+    static ClientCheck& check = *new ClientCheck(kSignInWaitMs);
+    const uint64_t turn = check.ask(g_connections, change, plat::now_ms());
+    if (!turn) return;
+    cinder_rest(1, "/users/@me", "", [turn](int status, std::string body, std::string) {
+        const uint64_t who = Connections::account_in(status, body);
+        if (!g_connections.checked(who, turn)) vp_log("gateway: Discord's requests aren't the connected account's, plugins can't change anything for now");
+        if (!who) check.failed(turn, status, plat::now_ms());
+    });
 }
 
 // rest(id, method, path, body[, contentType]): a Discord API request through Phoenix's own client
@@ -1155,6 +1187,14 @@ JSValue n_rest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (method != "GET" && !may_change) {
         post([id] { call_cinder("restDone", {id, "0", "", kRestHeld}); });
         return JS_TRUE;
+    }
+    if (may_change) {
+        check_client(true);
+        static bool told = false;   // (JS thread)
+        if (!told && g_connections.unseen(plat::now_ms())) {
+            told = true;
+            vp_log("gateway: the sign-in of the connected account wasn't seen, plugins can't change anything until Discord connects again");
+        }
     }
     cinder_rest(tag, path, arg_bytes(ctx, argv[3]), [id, account](int status, std::string body, std::string error) {
         if (account) token_guard::hide_answer(&body);
@@ -1438,7 +1478,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0}, {"utf8Text", n_utf8_text, 1},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"channelNamesChanged", n_channel_names_changed, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"soleAccount", n_sole_account, 0}, {"eventAccounts", n_event_accounts, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"soleAccount", n_sole_account, 0}, {"eventAccounts", n_event_accounts, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"jsTurn", n_js_turn, 0}, {"onlyAccount", n_only_account, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"drawnMessages", n_drawn_messages, 0},
@@ -1599,7 +1639,7 @@ std::string user_error() {
 // the JS lock. False too once a fault has stopped JS. problem: what went wrong with one of the user's.
 bool eval_entry(const std::string& name, const std::string& src, std::string* problem = nullptr, bool* pending = nullptr) {
     if (g_mu.dead()) return false;
-    JSValue v = js_inside(g_mu, [&] { return JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE); });
+    JSValue v = js_turn([&] { return JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE); });
     if (JS_IsException(v)) {
         if (problem) *problem = user_error();
         log_exception(name.c_str(), true);
@@ -2551,6 +2591,7 @@ void js_thread() {
         if (!g_dev_dir.empty()) js_enter(g_mu, [] { return JsScope(10000); }, dev_reload);
         g_mu.yield();
         cinder_no_throw("js: the notice about a question", ask_notice_turn);
+        check_client();
         std::string next;
         {
             JsScope js(5000);
@@ -2945,7 +2986,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
         std::string core;
         if (!source_of("js/cinder.js", core)) vp_log("js: cinder.js missing from the bundle");
         else {
-            JSValue r = js_inside(g_mu, [&] { return JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL); });
+            JSValue r = js_turn([&] { return JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL); });
             if (JS_IsException(r)) log_exception("js/cinder.js");
             else { core_ok = true; g_error_log.core_ran(g_ctx); }
             JS_FreeValue(g_ctx, r);
@@ -3638,7 +3679,7 @@ void cinder_js_last_jobs() {
     JSContext* c;
     while (!g_mu.dead() && js_clock_ms() < end) {
         g_deadline = JsDeadline::in(1000);   // each its own: one that hangs doesn't take the time of the next
-        const int r = js_inside(g_mu, [&] { return JS_ExecutePendingJob(g_rt, &c); });
+        const int r = js_turn([&] { return JS_ExecutePendingJob(g_rt, &c); });
         if (r == 0) break;
         if (r < 0) log_exception("promise job");
     }
@@ -3803,6 +3844,7 @@ static bool guarded_locked(const std::string& type) {
 }
 // Every command that leaves, and a websocket that is closed (the outgoing hooks): core/connections.h.
 static void accounts_changed() {
+    check_client();
     static std::mutex& mu = *new std::mutex;
     static int last_n = 0;
     static Connections::Held last = Connections::Held::no;

@@ -33,6 +33,8 @@ struct World {
     std::vector<Late> late;                                // READYs that come although their connection is closed
     std::vector<std::pair<uint64_t, int>> waiting;         // changes asked for: their number, and the account asked last then
     std::string log;
+    // Cinder asks Discord whose client it has, before a change goes out.
+    void told() { if (const uint64_t t = asked >= 0 ? c->unchecked(now) : 0) c->checked(std::strtoull(ID[asked], nullptr, 10), t); }
 
     explicit World(unsigned seed) : r(seed) {}
     int below(int n) { return (int)(r() % (unsigned)n); }
@@ -149,6 +151,7 @@ struct World {
 static int g_shown[4];
 static bool check_step(World& w, unsigned seed, const char* kind) {
     // A change that waits belongs to the account whose client was in use when it was asked for.
+    w.told();
     bool other = false;
     for (const auto& [number, under] : w.waiting) other = other || (under != w.asked && w.c->turn(number, w.now) == Connections::Turn::go);
     const uint64_t number = w.c->may_ask(w.now);
@@ -256,9 +259,11 @@ static void one_account(unsigned seed, Holds* h) {
         if (w.below(2)) w.ask(0);
         w.ready(w.live.back());
         if (held) { h->held++; h->ms += w.now - began; h->longest = std::max(h->longest, w.now - began); }
-        if (w.c->turn(number, w.now) != Connections::Turn::go) h->refused++;
+        if (w.c->turn(number, w.now) == Connections::Turn::refused) h->refused++;
         outside("after READY");
         w.ask(0);
+        w.told();
+        if (w.c->turn(number, w.now) != Connections::Turn::go) h->refused++;   // (it waited for that request at most)
         outside("after a request");
     };
     sign_in(w.address(false));

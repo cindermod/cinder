@@ -128,7 +128,7 @@
     // page ("Not available on this platform: keyboard shortcuts"). test/host_test.mjs checks this
     // list against core/js.cpp, and against contract.json where that file is.
     const FEATURES = Object.fromEntries([
-        ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["core", "log now wake jsTurn settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
         ["settings.backup", "settingsBackup settingsFlush settingsImport", "A copy of the settings in a file, before an import changes them, whether they were saved after it, and a whole backup taken back"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
@@ -518,19 +518,28 @@
     // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
     // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
     let owner = null;
+    // The run of a plugin's command whose code runs now (@api/Commands), or null. It goes on with that code only where it surely
+    // is the run's own: through .then (so a built-in plugin's await too) and the timers it sets. Everything else runs in none:
+    // a kept callback, whoever caused the call, and what follows a native await. A file picked for a run is only for that run.
+    let run = null;   // { of: the run, turn: the core's turn it was set in }
+    // (Set in another turn, it was left behind by code that was cut off, or is the one of the code that this turn came into.)
+    const currentRun = () => run !== null && run.turn === N.jsTurn?.() ? run.of : null;
     const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
     // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
     // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the
     // plugin's only while the plugin runs.
     const settingsOwner = name => byName.get(name)?.started ? name : null;
-    function runAs(o, fn, self, ...args) {
-        const prev = owner;
+    const runAs = (o, fn, self, ...args) => enter(null, o, fn, self, args);
+    const runIn = (r, o, fn, self, ...args) => enter(r, o, fn, self, args);   // (in run r)
+    function enter(r, o, fn, self, args) {
+        const prev = owner, prevRun = run;
         owner = o ?? null;
+        run = r === null ? null : { of: r, turn: N.jsTurn?.() };
         try { return fn.apply(self, args); } catch (e) {
             // (the innermost plugin it went through first is the one)
             if (owner !== null) { if (e === null || typeof e !== "object") thrown = { e, by: owner }; else if (!throwers.has(e)) throwers.set(e, owner); }
             throw e;
-        } finally { owner = prev; }
+        } finally { owner = prev; run = prevRun; }
     }
     // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
     // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
@@ -560,27 +569,27 @@
     // functions to generators driven by .then (esbuild's lowering, tools/plugin_syntax.mjs); user
     // plugins loaded as plain JS keep native await, whose continuations run unowned.
     const promiseThen = Promise.prototype.then;
-    const bindTo = (f, o) => typeof f === "function" ? function (v) { return runAs(o, f, this, v); } : f;
+    const bindTo = (f, o, r) => typeof f === "function" ? function (v) { return enter(r, o, f, this, [v]); } : f;
     Promise.prototype.then = function then(onFulfilled, onRejected) {
-        const o = owner;
-        return o === null ? promiseThen.call(this, onFulfilled, onRejected) : promiseThen.call(this, bindTo(onFulfilled, o), bindTo(onRejected, o));
+        const o = owner, r = run === null ? null : currentRun();
+        return o === null && r === null ? promiseThen.call(this, onFulfilled, onRejected) : promiseThen.call(this, bindTo(onFulfilled, o, r), bindTo(onRejected, o, r));
     };
 
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
-    const timers = new Map();   // id -> { at, fn, args, every, owner, by }
+    const timers = new Map();   // id -> { at, fn, args, every, owner, by, run }
     // Plugins in their start() or stop() call (start hooks and stop hooks included).
     const busy = new Set();
     // A plugin that is off sets no timers: code of it that still runs after its stop() (an async
     // start() still waiting, a fetch answer arriving later, a listener it forgot to remove) gets
     // an id that never fires. Only its stop() may set timers then (a last save, a cleanup).
     const isOff = o => o !== null && byName.get(o)?.started === false && !busy.has(o);
-    function addTimer(fn, ms, every, args, o) {
+    function addTimer(fn, ms, every, args, o, r = null) {
         const id = ++timerSeq;
         if (isOff(o)) { console.debug(`[Cinder] plugin ${o} is off: a timer it set after its stop() was not set`); return id; }
         const wait = every ? Math.max(1, +ms || 0) : Math.max(0, +ms || 0);
         // by: the plugin whose code set it (an unowned timer of a shared module it called included)
-        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null, by: o ?? owner });
+        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null, by: o ?? owner, run: r });
         loadingFile?.timers.push(id);
         N.wake();
         return id;
@@ -588,8 +597,8 @@
     // Runs the due timers that `keep` accepts, each under its owner, as tick() does; returns ms
     // until the next of them (-1: none).
     function runTimers(keep) {
-        const prev = owner;
-        owner = null;
+        const prev = owner, prevRun = run;
+        owner = run = null;
         let next = -1;
         try {
             const now = N.now();
@@ -597,10 +606,10 @@
                 if (!timers.has(id) || !keep(t) || t.at > now) continue;
                 if (t.every) t.at = now + t.every; else timers.delete(id);
                 const where = t.owner ? `${t.owner} timer` : "timer";
-                try { reportAsync(runAs(t.owner, t.fn, undefined, ...t.args), where, t.owner); } catch (e) { report(where, e); }
+                try { reportAsync(enter(t.run, t.owner, t.fn, undefined, t.args), where, t.owner); } catch (e) { report(where, e); }
             }
             for (const t of timers.values()) if (keep(t)) { const w = Math.max(0, t.at - N.now()); if (next < 0 || w < next) next = w; }
-        } finally { owner = prev; }
+        } finally { owner = prev; run = prevRun; }
         return next;
     }
     // Waits for v, at most ms, where the host waits inside a request (or at Enter): on Phoenix's
@@ -905,8 +914,8 @@
     globalThis.window ??= globalThis;
     // The global timers belong to the plugin running (see owners above); shared modules use the
     // unowned ones in __cinder.timers instead.
-    globalThis.setTimeout = (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, owner);
-    globalThis.setInterval = (fn, ms = 0, ...args) => addTimer(fn, ms, true, args, owner);
+    globalThis.setTimeout = (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, owner, currentRun());
+    globalThis.setInterval = (fn, ms = 0, ...args) => addTimer(fn, ms, true, args, owner, currentRun());
     globalThis.clearTimeout = globalThis.clearInterval = clearTimer;
     globalThis.queueMicrotask = fn => { Promise.resolve().then(fn); };
     // For Cinder's shared modules (cinder/timers re-exports these): timers of no plugin, never
@@ -3237,7 +3246,7 @@
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
         isOptionStub: name => inactiveOptions.has(name),
         isOf, removed, registrationSource, registeredBy,
-        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
+        runAs, runIn, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, currentRun, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
@@ -3469,7 +3478,7 @@
         // One plugin; core/js.cpp calls this per plugin, each with its own time budget. A plugin whose
         // start() was cut off by the budget (uncatchable) is left alone from then on.
         syncOne(name) {
-            owner = null;   // as in tick()
+            owner = run = null;   // as in tick()
             const p = byName.get(name);
             if (!p) return;
             if (p.cinderStarting) return;
@@ -4057,7 +4066,7 @@
         // held back (down()), and the log, a toast and a notice that stays say so.
         afterInterrupt() {
             const slow = cutHandler = owner;   // the finally that puts it back didn't run
-            owner = null;
+            owner = run = null;
             if (!takeCut()) wentWrong(slow, "It took too long, so Cinder stopped it.");
             waitDepth = 0;
             globalThis.__cinder.currentPlugin = undefined;
@@ -4074,9 +4083,9 @@
         tick() {
             // Each call into plugin code sets its owner and puts the previous one back; a call cut
             // off by the time budget (uncatchable) may not have. Nothing runs under an owner here.
-            owner = null;
+            owner = run = null;
             const next = runTimers(() => true);
-            owner = null;
+            owner = run = null;
             return next;
         },
     };

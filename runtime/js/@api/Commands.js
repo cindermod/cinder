@@ -18,12 +18,13 @@
 // the system Open dialog asks for the file, which execute() then finds as on Discord, in
 // UploadAttachmentStore.getUpload(channelId, optionName, DraftType.SlashCommand). Cancelling the
 // dialog cancels the command (execute() does not run); files over 25 MB are refused. The files are
-// removed when execute() is done.
+// removed when execute() is done. Only code of that run finds them, and once a
+// second account has signed in, a plugin of the user's own only before its first await (js/cinder.js "run").
 export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
 import { onAccountsChange, tellRefused } from "cinder/accounts";
-import { accountCertain, addUpload, ChannelStore, currentLogin, DraftType, GuildStore, UploadAttachmentStore, UploadManager } from "cinder/stores";
+import { accountCertain, addUpload, ChannelStore, currentLogin, DraftType, GuildStore } from "cinder/stores";
 import { contentTypeOf, openFile } from "@api/Upload";
 import { sendMessage } from "@utils/discord";
 
@@ -242,7 +243,8 @@ C.runCommand = (text, channelId) => {
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
     const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null, isCurrent: current };
-    C.runAs(entry.owner, () => Promise.resolve().then(async () => {
+    const run = Object.freeze({});
+    C.runIn(run, entry.owner, () => Promise.resolve().then(async () => {
         if (!current()) return;
         const args = parseArgs(command, rest);
         // ATTACHMENT options: their files first. This module's own awaits run unowned, so execute()
@@ -271,16 +273,15 @@ C.runCommand = (text, channelId) => {
                     reading = true;
                     for (const [name, upload] of added) {
                         if (!current()) return;
-                        if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand))
+                        if (C.stagedUploads(channelId, DraftType.SlashCommand).some(([other]) => other === name))
                             throw `Another command in this channel is still using its ${name} file. Try again when it is done.`;
-                        addUpload(channelId, name, DraftType.SlashCommand, upload);
+                        addUpload(channelId, name, DraftType.SlashCommand, upload, run);
                     }
                     if (current()) return command.execute(args, ctx);
                 })
                 .finally(() => {
                     if (reading && --readers === 0) readerLogin = readerConnection = undefined;
-                    for (const [name, upload] of added)
-                        if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand) === upload) UploadManager.remove(channelId, name, DraftType.SlashCommand);
+                    for (const [name, upload] of added) C.removeUpload(channelId, name, DraftType.SlashCommand, upload);
                 })
             : command.execute(args, ctx));
         // As Discord does: only text commands (/shrug style) send what they return.
