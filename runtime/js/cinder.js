@@ -159,6 +159,7 @@
         ["menu.guild", "serverMenus", "Entries in the menu of a server"],
         ["menu.role", "", "Entries in the menu of a role (Vencord’s dev-context)"],
         ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
+        ["profile.open", "", "Open Discord’s own profile of somebody in a server from a menu entry"],
         ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
         ["modal", "modalOpen modalClose", "A plugin’s own window: an element tree, text fields, pictures"],
         ["commands", "", "Run plugin slash commands when you submit them"],
