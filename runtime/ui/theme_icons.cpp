@@ -19,6 +19,7 @@
 #ifdef _WIN32
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <map>
@@ -205,7 +206,12 @@ void apply_badges(ITaskbarList3* tb) {
 
 // ------------------------------------------------------------------ the windows (all on the icons' thread)
 
-struct Window { HICON before[2] = {}; Icon set[2]; };     // ICON_SMALL, ICON_BIG
+struct Window {                             // ICON_SMALL, ICON_BIG
+    HICON before[2] = {};
+    Icon set[2];
+    std::vector<Icon> late[2];              // sent, not answered in time: the window can have taken it, or take it still
+    bool ours(HICON h, int i) const { return h && (h == set[i].h || std::ranges::any_of(late[i], [h](const Icon& l) { return l.h == h; })); }
+};
 std::map<HWND, Window> g_windows;
 std::set<HWND> g_late;                      // didn't answer in time, as a new window while Discord starts: asked again
 UINT_PTR g_late_timer = 0;
@@ -242,12 +248,15 @@ bool apply_window(HWND h, const Pic& pic) {
         if (pic) {
             Icon icon = make_icon(*pic, GetSystemMetrics(i ? SM_CXICON : SM_CXSMICON));
             if (!icon.h) continue;
-            if (!send(h, WM_SETICON, i, (LPARAM)icon.h, &now)) { done = false; continue; }
-            if (now != w.set[i].h) w.before[i] = now;      // Discord's own, also one that it set meanwhile
+            // (asked first, because the answer to WM_SETICON can come too late)
+            if (!w.set[i].h && w.late[i].empty()) { if (!send(h, WM_GETICON, i, 0, &now)) { done = false; continue; } w.before[i] = now; }
+            if (!send(h, WM_SETICON, i, (LPARAM)icon.h, &now)) { w.late[i].push_back(std::move(icon)); done = false; continue; }
+            if (!w.ours(now, i)) w.before[i] = now;       // Discord's own, also one that it set meanwhile
             w.set[i] = std::move(icon);     // (the one before goes with `icon`, when the window no longer has it)
-        } else if (w.set[i].h) {
+            w.late[i].clear();              // (a window takes them in the order they were sent)
+        } else if (w.set[i].h || !w.late[i].empty()) {
             if (!send(h, WM_GETICON, i, 0, &now)) done = false;
-            else if (now == w.set[i].h && !send(h, WM_SETICON, i, (LPARAM)(w.before[i] ? w.before[i] : class_icon(h, i)), &now)) done = false;
+            else if (w.ours(now, i) && !send(h, WM_SETICON, i, (LPARAM)(w.before[i] ? w.before[i] : class_icon(h, i)), &now)) done = false;
         }
     }
     if (!pic && done) g_windows.erase(h);

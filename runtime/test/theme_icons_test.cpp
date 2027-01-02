@@ -76,10 +76,16 @@ template <class F> static bool soon(F&& f) {
     }
     return false;
 }
+// A window that takes its next icon, but answers only after Cinder has stopped waiting for that
+static HWND g_slow = nullptr;
+static LRESULT CALLBACK answers(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_SETICON && h == g_slow) { g_slow = nullptr; Sleep(1500); }
+    return DefWindowProcW(h, m, w, l);
+}
 static HWND window(const wchar_t* cls, HICON icon = nullptr) {
     WNDCLASSW c{};
     c.hIcon = icon;
-    c.lpfnWndProc = DefWindowProcW;
+    c.lpfnWndProc = answers;
     c.hInstance = GetModuleHandleW(nullptr);
     c.lpszClassName = cls;
     RegisterClassW(&c);
@@ -184,6 +190,16 @@ int main() {
     Sleep(2500);
     CHECK(soon([&] { return window_icon(busy, ICON_BIG) == kClass && window_icon(busy, ICON_SMALL) == kClass; }));
     DestroyWindow(busy);
+    // One that answers too late has taken the theme's icon: that is never kept as Discord's own.
+    HWND late = window(L"Zed::Window");
+    SendMessageW(late, WM_SETICON, ICON_SMALL, (LPARAM)own.h);
+    g_slow = late;                             // (the small one is sent first)
+    ShowWindow(late, SW_SHOWNOACTIVATE);
+    g_listener(m);
+    CHECK(soon([&] { return !g_slow && window_icon(late, ICON_BIG) == kTheme && window_icon(late, ICON_SMALL) == kTheme && g_late.empty(); }));
+    g_listener({});
+    CHECK(soon([&] { return window_icon(late, ICON_BIG) == kClass && window_icon(late, ICON_SMALL) == kOwn; }));
+    DestroyWindow(late);
     // An icon that Discord sets while a theme is on is the one that comes back.
     g_listener(m);
     CHECK(soon([&] { return window_icon(first, ICON_BIG) == kTheme; }));
