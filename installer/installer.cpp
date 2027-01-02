@@ -55,6 +55,7 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include "no_app.h"
 #include "pe.h"
 #include "sign_in.h"
 #include "wait.h"
@@ -86,7 +87,7 @@ constexpr UINT kMsgPercent = WM_APP + 3;  // worker progress; wParam: 0..100, or
 constexpr UINT kMsgNewest = WM_APP + 4;   // newest.h; wParam: what
 constexpr UINT kMsgSetup = WM_APP + 5;    // a setup that went on in the background has ended; lParam: heap Setup*; wParam: 1 when it did during another install
 
-enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kAccess, kChStable, kChPtb, kChCanary, kThisOne, kBtnCount };
+enum Btn { kInstall, kUninstall, kLaunch, kDesktop, kPurge, kAccess, kChStable, kChPtb, kChCanary, kThisOne, kPage, kBtnCount };
 
 // Discord's channels, as install.ps1 -Channel: stable, ptb, canary (index = Btn - kChStable).
 constexpr int kChannels = 3;
@@ -2785,9 +2786,7 @@ void start(bool install) {
         }
     }
     if (install && S.phoenix.empty()) {
-        S.status = S.channel == 0
-                       ? L"Discord's new desktop app was not found. If you have it, open it once and restart this installer. If not, cinder.inimi.dev/install shows how to get it together with Cinder."
-                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. If you have it, open it once and restart this installer. If not, cinder.inimi.dev/install shows how to get it together with Cinder.";
+        S.status = no_app::text(kChannelSuffix[S.channel]);
         S.status_error = true;
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;
@@ -2841,6 +2840,11 @@ void start(bool install) {
     if (t) CloseHandle(t);
     else S.busy = false;
     InvalidateRect(S.wnd, nullptr, FALSE);
+}
+
+void open_page() {
+    if ((INT_PTR)ShellExecuteW(S.wnd, L"open", no_app::kPage, nullptr, nullptr, SW_SHOWNORMAL) > 32) return;
+    MessageBoxW(S.wnd, (std::wstring(no_app::kNotOpened) + no_app::kPage).c_str(), L"Cinder", MB_OK | MB_ICONINFORMATION);
 }
 
 void launch() {
@@ -3139,6 +3143,15 @@ void paint(HWND w) {
             y += px(18);
         }
         text(dc, S.body, S.status.empty() ? kMuted : sc, st, {m, y, rc.right - m, rc.bottom - px(16)});
+        S.btn[kPage] = {};
+        if (!S.busy && S.status == no_app::text(kChannelSuffix[S.channel])) {   // below its text, and never below the window
+            RECT t{0, 0, rc.right - 2 * m, 0};
+            SelectObject(dc, S.body);
+            DrawTextW(dc, st.c_str(), -1, &t, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+            const int top = std::min(y + (int)t.bottom + px(10), (int)rc.bottom - px(8 + 34));
+            S.btn[kPage] = {m, top, m + px(160), top + px(34)};
+            draw_button(g, dc, kPage, no_app::kOpen, kButton, kButtonHot);
+        }
     }
     BitBlt(wdc, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
     SelectObject(dc, oldb);
@@ -3160,6 +3173,7 @@ void click(int b) {
     case kThisOne: start(true); break;
     case kUninstall: start(false); break;
     case kLaunch: launch(); break;
+    case kPage: open_page(); break;
     case kDesktop: S.desktop = !S.desktop; S.picked_desktop = true; break;
     case kPurge: S.purge = !S.purge; break;
     case kAccess: S.access = !S.access; break;
