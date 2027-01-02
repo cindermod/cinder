@@ -54,9 +54,10 @@ int main() {
     {   // partial: the IDENTIFY kept the cached versions, or left before the outgoing hook was in
         ReadyWatch w;
         CHECK(w.feed("INITIAL_GUILD", A::cached) == C::none);
-        CHECK(w.feed("READY", A::cached) == C::partial && w.state() == S::seen);
+        CHECK(w.feed("READY", A::cached) == C::partial && w.state() == S::partial);
         CHECK(w.feed("MESSAGE_CREATE", A::cached) == C::none);
-        // the recovery's new session asks for everything: its READY is complete, and nothing to tell
+        // a new session asks for everything: its READY is complete, which is told once (cinder --status said partial)
+        CHECK(w.feed("READY", A::all) == C::seen_again && w.state() == S::seen);
         CHECK(w.feed("READY", A::all) == C::none);
         // a later session whose IDENTIFY wasn't changed is told again
         CHECK(w.feed("READY", A::cached) == C::partial);
@@ -72,7 +73,8 @@ int main() {
     {   // missed, then a new session: complete or partial depending on its IDENTIFY
         ReadyWatch w;
         CHECK(w.feed("PRESENCE_UPDATE", A::none) == C::missed);
-        CHECK(w.feed("READY", A::cached) == C::partial_again);
+        CHECK(w.feed("READY", A::cached) == C::partial_again && w.state() == S::partial);
+        CHECK(w.feed("READY", A::all) == C::seen_again && w.state() == S::seen);
         ReadyWatch v;
         CHECK(v.feed("PRESENCE_UPDATE", A::none) == C::missed);
         CHECK(v.feed("READY", A::all) == C::seen_again);
