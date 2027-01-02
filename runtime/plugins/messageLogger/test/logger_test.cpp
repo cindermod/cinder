@@ -806,6 +806,7 @@ int main() {
     // ---- An edit nobody told of (the plugin was off, or the computer asleep): the channel's messages are loaded again with it
     {
         settings("");
+        const auto& D = word_mark::mark(word_mark::Deleted);   // (the paint hook is on here)
         const char* const first = "2026-12-14T02:00:00+00:00", * const second = "2026-12-14T02:00:00.500000+00:00";
         auto loaded = [](const char* id, const char* content, const json& edited, json more = json::object()) {
             json m = {{"id", id}, {"channel_id", "900"}, {"content", content}, {"timestamp", "2026-12-14T01:00:00+00:00"}, {"edited_timestamp", edited},
@@ -816,7 +817,8 @@ int main() {
         auto load = [&](const json& m) { msglog_remember(json::array({m})); };
         auto texts = [](const char* id) {
             std::string all;
-            for (const json& e : entry("900", id).value("edits", json::array())) all += e.value("content", "?") + "|";
+            const json now = entry("900", id);   // (null: nothing is kept about it)
+            if (now.is_object()) for (const json& e : now.value("edits", json::array())) all += e.value("content", "?") + "|";
             return all;
         };
         load(loaded("1210001", "old", nullptr));
@@ -832,7 +834,7 @@ int main() {
         load(loaded("1210001", "who knows", "soon"));
         load(loaded("1210001", "who knows", "2026-12-14T09:00:00+05:00"));
         check(texts("1210001") == "old|new|" && entry("900", "1210001")["content"] == "newer", "messages that aren't newer, or don't say so, change nothing");
-        check(content_of(del("1210001")) == "newer", "deleted: it keeps the text it had last");
+        check(content_of(del("1210001")) == "newer" + D, "deleted: it keeps the text it had last");
         load(loaded("1210001", "after it was deleted", "2026-12-14T03:00:00+00:00"));
         check(entry("900", "1210001")["content"] == "newer" && msglog_menu_state("1210001").deleted, "one that is marked deleted is left as it is");
 
@@ -847,7 +849,7 @@ int main() {
         settings(R"("logEdits":false)");
         load(loaded("1210005", "old", nullptr));
         load(loaded("1210005", "new", first));
-        check(texts("1210005").empty() && content_of(del("1210005")) == "new", "edits aren't logged: no history, but the right text once it is deleted");
+        check(texts("1210005").empty() && content_of(del("1210005")) == "new" + D, "edits aren't logged: no history, but the right text once it is deleted");
     }
 
     // ---- What goes when there is too much: a server's message that is neither deleted nor edited nor on screen goes first
