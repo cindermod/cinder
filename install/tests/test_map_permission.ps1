@@ -61,9 +61,10 @@ $script:Fails = 0
 # Want: what it did, then launcher.json's paused, pin and allowed, and install.json's tried and skipped.
 function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $by = $With['by']
-    $builds = @{ '2.0.7' = @{ status = $(if ($With['old']) { $With['old'] } else { 'ok' }); cinder = '1.0.0' } }
+    $builds = @{ '2.0.7' = @{ status = $(if ($With['old']) { $With['old'] } else { 'ok' }) } }
+    if ($With['old'] -ne 'bad') { $builds['2.0.7'].cinder = '1.0.0' }
     $script:Comes = -not $With['fails']; $script:InWay = [bool]$With['in the way']; $script:Stuck = [bool]$With['stuck']
-    if ($Status) { $builds['2.0.8'] = @{ status = $Status; cinder = $(if ($Status -eq 'bad') { $null } else { '1.0.0' }) } }
+    if ($Status) { $builds['2.0.8'] = @{ status = $Status }; if ($Status -ne 'bad') { $builds['2.0.8'].cinder = '1.0.0' } }   # (make_manifest.py: "bad" has no "cinder")
     $script:Man = @{ discord = @{ 'windows-x86_64' = @{ unlisted = 'pause'; builds = $builds } } } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
     $script:Map = $Map; $script:Answer = $Answer; $script:Did = @(); $script:Said = @()
     $script:LCfg = @{}; $script:Record = @{}
