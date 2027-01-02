@@ -12,6 +12,9 @@ const answerOf = mark => around(entry(1, U2, setting(200, T3)), entry(1, U1, set
 const realNow = Date.now;
 const told = (c, re) => c.logs.filter(l => re.test(l)).length;
 
+// (Turned off, the plugin forgets what it kept: A's volume is set again after.)
+const again = c => { c.ready(SELF, around()); c.patch(1, u2(290, T3)); c.ready(OTHER, around()); };
+
 // ---- A's request at 0 s, a switch to B, B's at 119 s, A's answer at 120.001 s.
 {
     const c = await client();
@@ -32,7 +35,7 @@ const told = (c, re) => c.logs.filter(l => re.test(l)).length;
     check("another one lost: still logged once", told(c, /no answer in 2 minutes/), 1);
     c.getReq(1);
     check("GET answers are counted on their own: one in time is put back", c.answer("GET", 1, u2(200, T3)), u2(330, T3));
-    await c.turn(false); await c.turn(true);
+    await c.turn(false); await c.turn(true); again(c);
     c.patch(1, u2(330, T3));
     check("off and on does not bring it back", c.answer("PATCH", 1, u2(200, T3)), u2(200, T3));
     check("READY still puts B's volume back", c.ready(OTHER, u2(200, T3)), u2(330, T3));
@@ -52,6 +55,7 @@ const told = (c, re) => c.logs.filter(l => re.test(l)).length;
     check("B's answer first (mixed): left alone", c.answer("PATCH", 1, answerOf(87)), answerOf(87));
     await c.turn(false); await c.turn(true);
     ok("turned on during a session: logged", told(c, /turned on during a session: settings answers are left as they are until Discord restarts/) === 1);
+    again(c);
     c.patch(1, u2(330, T3));
     check("A's answer, then B's: both left alone", [c.answer("PATCH", 1, answerOf(61)), c.answer("PATCH", 1, answerOf(87))], [answerOf(61), answerOf(87)]);
     c.patch(1, u2(330, T3));

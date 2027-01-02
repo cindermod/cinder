@@ -334,9 +334,15 @@ await turn(false);
 check("plugin off: 250% goes out as 250%", patch(1, both), both);
 check("plugin off: READY untouched", ready(SELF, sent), sent);
 
+check("plugin off: nothing is kept any longer", stored(), {});
+
 // Off then on again before the DataStore read finishes: one READY watcher, records loaded once.
 sync(true); sync(false); await turn(true);
-check("on, off, on: works again, kept records come back", ready(SELF, around(entry(1, U1, setting(200, T1)))), around(entry(1, U1, setting(300, T1))));
+check("on, off, on: what was kept before doesn't come back", ready(SELF, around(entry(1, U1, setting(200, T1)))), around(entry(1, U1, setting(200, T1))));
+ready(SELF, around());
+patch(1, around(entry(1, U1, setting(300, T1))));
+await flush();
+check("and works again", ready(SELF, around(entry(1, U1, setting(200, T1)))), around(entry(1, U1, setting(300, T1))));
 await turn(false);
 sync(true); await turn(false);
 check("off with a start() still waiting: nothing restored after", ready(SELF, around(entry(1, U1, setting(200, T1)))), around(entry(1, U1, setting(200, T1))));

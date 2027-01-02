@@ -79,6 +79,8 @@ A volume kept for the wrong person, slider or account would make somebody sudden
 - What was set before the login that is there now doesn't count.
 - The volume is kept with the time it was set. The entry at 200 that isn't newer than that is the one; a
   newer one was changed on another device and wins.
+- Turning the plugin off forgets every kept volume: one turned down to exactly 200 meanwhile isn't sent by
+  Discord, and would come back louder than chosen.
 - Answers to requests have no account in them, so a volume without its entry's own `modified_at` isn't put
   back from those.
 

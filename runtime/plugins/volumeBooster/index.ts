@@ -27,6 +27,7 @@
 
 import * as DataStore from "@api/DataStore";
 import { addGatewayInterceptor, onlyChanged } from "@api/Gateway";
+import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -288,6 +289,9 @@ export default definePlugin({
         mixed.GET = mixed.PATCH = false;   // (`lost` stays: answers to requests from before can still come)
         stopReady?.();
         stopReady = null;
+        // Turned off: what is set from now on isn't seen, and Discord sends nothing when such a volume
+        // goes down to exactly 200. Put back later it would be louder than chosen, so none is kept.
+        if (!isPluginEnabled("VolumeBooster")) { records = {}; save(); }
         records = null;
         login = null;
         if (timer) clearTimeout(timer);
