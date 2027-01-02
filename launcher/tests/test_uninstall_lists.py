@@ -410,12 +410,17 @@ def test_only_cinders_names_go_in_its_own_folders():
 
 def test_a_sign_in_entry_goes_only_when_it_is_cinders():
     """Any program can have an entry with that name: all four places compare what it starts."""
-    assert CPP.count("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, ") == CPP.count("has_sign_in_entry() ? RegDeleteKeyValueW(") + CPP.count("if (has_sign_in_entry()) RegDeleteKeyValueW(") == 2
-    assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS) == (
+    discord = body(CPP, "void startup_to_discord(bool last) {")
+    assert CPP.replace(discord, "").count("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, ") == CPP.count("has_sign_in_entry() ? RegDeleteKeyValueW(") + CPP.count("if (has_sign_in_entry()) RegDeleteKeyValueW(") == 2
+    assert discord.index("if (ours(name, flags)) {") < discord.index("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, name") < discord.index("if (!ours(kNew, flags_new)) return;") < discord.index("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kNew)")
+    new = PS[PS.index('\n# "Discord (GPUI)": the entry'):PS.index("\n# Mode Replace: Discord's shortcuts and discord:// open Cinder")]
+    assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS.replace(new, "")) == (
         ["Get-RegValue $script:RunKey $script:LnkName", "Get-RegValue $script:RunKey 'Discord'",
-         "Get-RegValue $script:RunKey $script:LnkName"] + ["Get-RegValue $script:RunKey 'Discord'"] * 2
+         "Get-RegValue $script:RunKey $script:LnkName", "Get-RegValue $script:RunKey $w.name"] + ["Get-RegValue $script:RunKey 'Discord'"] * 2
     )
-    startup = PS[PS.index("function Set-DiscordStartup"):PS.index("function Set-EntryPoints")]
+    assert new.count("Remove-ItemProperty") == new.count("Set-ItemProperty") == 1 and "if ((Get-RegValue $script:RunKey $Name) -cne $Now) { return }" in new
+    assert "-not (Startup-InCinder $new)) { return }" in new and "if ($now -is [string] -and (Startup-InCinder $now)) {" in new
+    startup = PS[PS.index("function Set-DiscordStartup"):PS.index(new)]
     assert "Remove-ItemProperty" not in startup and "New-Item" not in startup
     assert "if ((Get-RegValue $script:RunKey 'Discord') -ceq $now)" in startup
     assert "(Discord-StartupCommand $next) -ine $now" in startup

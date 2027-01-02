@@ -13,7 +13,7 @@ $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Find-DiscordLinks', 'Discord-StartupCommand', 'Set-DiscordStartup', 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
+foreach ($name in 'Find-DiscordLinks', 'Discord-StartupCommand', 'Set-DiscordStartup', 'Startup-InCinder', 'Startup-Flags', 'Set-Startup', 'Startup-ToCinder', 'Startup-ToDiscord', 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
         'Restore-EntryPoints', 'Discord-Own', 'Plain-Folder', 'Surely-Gone', 'Discord-Gone', 'Gone-Discord', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
         'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In', 'Is-OurBackup',
@@ -332,13 +332,14 @@ try {
     # Every step of $Run fails once: what opens Cinder or Discord, and the mode in the record, are as before, and the next try works.
     function Test-EachStep([string]$What, [scriptblock]$Start, [scriptblock]$Run, [switch]$StillOne) {
         & $Start; $was = Entries; $modeWas = (To-Hash (Read-Json $script:RecordPath))['mode']
-        $ended = & $Run 0; $want = Entries; $count = $script:Now; $bad = @()
+        $ended = & $Run 0; $want = Entries; $wantBoth = if ($StillOne) { Both }; $count = $script:Now; $bad = @()
         for ($n = 1; $n -le $count; $n++) {
             & $Start; $done = (& $Run $n) -eq 'done'; $name = "$n ($($script:Names[$n - 1]))"
             # (one that can't be given back first is no failure: it goes on opening Cinder)
             if ($done -and $script:Names[$n - 1] -notmatch 'takeover\\shortcut-|\(Cinder made it\)') { $bad += "${name}: said done" }
-            # (StillOne: Discord's shortcut that couldn't go back opens Cinder until the next try)
+            # (StillOne: Discord's shortcut that couldn't go back opens Cinder until the next try. Only that one: what starts with Windows is right)
             if (-not ($StillOne -and $done -and $script:NotBack.Count) -and (Entries) -cne $(if ($done) { $want } else { $was })) { $bad += "${name}: $(Entries)" }
+            if ($StillOne -and $done -and (Both) -cne $wantBoth) { $bad += "${name}: starts with Windows: $(Both)" }
             if (-not $done -and "$((To-Hash (Read-Json $script:RecordPath))['mode'])" -ne "$modeWas") { $bad += "${name}: the record has another mode" }
             if ((& $Run 0) -ne 'done' -or (Entries) -cne $want) { $bad += "${name}: the next try" }
         }
@@ -403,6 +404,61 @@ try {
     }
     Check 'switching to Alongside succeeds on retry' (Install '2.0.1' 'works' 0 'Alongside') 'done'
     Check 'Alongside returns both entries' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).target)" "$signInCommand | $script:DiscordDir\Discord.exe"
+
+    # "Discord (GPUI)", of the switch in Discord's new app: nothing is saved of it, so what counts is the command it has now and the
+    # Discord there is now.
+    $cinders = '"' + $exe + '" -- --start-inactive'; $regular = '"' + $script:DiscordDir + '\'; $inBuild = '"' + $script:CinderHome + '\builds\phoenix-2.0.9\Discord.exe" '
+    $writes = 'Discord.exe" --processStart Discord.exe --process-start-args '
+    function Both { return "$(Get-RegValue $script:RunKey 'Discord') | $(Get-RegValue $script:RunKey 'Discord (GPUI)')" }
+    # (Discord's own entry: '' for none)
+    function Sign-In([string]$Discord, [string]$NewApp) {
+        foreach ($v in @('Discord', $Discord), @('Discord (GPUI)', $NewApp)) {
+            if ($v[1]) { Set-ItemProperty -LiteralPath $script:RunKey -Name $v[0] -Value $v[1] } else { Remove-ItemProperty -LiteralPath $script:RunKey -Name $v[0] -ErrorAction SilentlyContinue }
+        }
+    }
+    foreach ($c in @('Discord.exe" --start-inactive', $cinders), @('phoenix-2.0.1\Discord.exe" --start-minimized', $cinders.Replace('inactive', 'minimized')), @('Discord.exe" --other', "${regular}Discord.exe`" --other")) {
+        Start-Pc 'fresh'; Sign-In 'theirs' "$regular$($c[0])"
+        Check "the new app's entry, Replace: $($c[0])" "$(Install '2.0.0' 'works' 0) | $(Both)" "done | theirs | $($c[1])"
+    }
+    Start-Pc 'fresh'; Sign-In "$regular$writes`"--start-inactive --start-minimized`"" ''; $null = Install '2.0.0' 'works' 0
+    Check 'what Discord itself writes, Replace' (Both) "$cinders --start-minimized | "
+    $null = Install '2.0.0' 'works' 0 'Alongside'
+    Check 'and back' (Both) "$regular$writes`"--start-inactive --start-minimized`" | "
+    Start-Pc 'fresh'; Sign-In '' ''; $null = Install '2.0.0' 'works' 0; $null = Install '2.0.0' 'works' 0 'Alongside'
+    Check 'none is made where there was none' (Both) ' | '
+    Start-Pc 'Alongside'; Sign-In '' "${inBuild}--start-inactive"; $null = Install '2.0.0' 'works' 0 'Alongside'
+    Check 'switched on in the Cinder alongside: an update leaves it' (Both) " | ${inBuild}--start-inactive"
+    # The change to Alongside. Each: what Discord's folder has, and the two entries from then on
+    foreach ($c in @('Discord.exe Update.exe', "$regular$writes`"--start-minimized`" | "), @('Update.exe', "${regular}Update.exe`" --processStart Discord.exe --process-start-args `"--start-minimized`" | "),
+                   @('phoenix-2.0.9\Discord.exe phoenix-2.0.10\Discord.exe', " | ${regular}phoenix-2.0.10\Discord.exe`" --start-minimized"), @('', " | ${inBuild}--start-minimized")) {
+        # (on with one flag and from a folder that Discord's update takes away, then the other flag, set in Cinder's Discord)
+        Start-Pc 'fresh'; Sign-In '' "${regular}phoenix-2.0.1\Discord.exe`" --start-inactive"; $null = Install '2.0.0' 'works' 0
+        Sign-In '' "${inBuild}--start-minimized"
+        Remove-Item -LiteralPath $script:DiscordDir -Recurse -Force
+        foreach ($f in $c[0] -split ' ' | Where-Object { $_ }) { Put "$script:DiscordDir\$f" 'discord' }
+        Check "the change to Alongside, Discord has: $($c[0])" "$(Install '2.0.1' 'works' 0 'Alongside') | $(Both)" "done | $($c[1])"
+    }
+    # there and back with both flags, where Discord has only folders with versions
+    Start-Pc 'Replace'; Sign-In '' "$cinders --start-minimized"; Remove-Item -LiteralPath $script:DiscordDir -Recurse -Force; Put "$script:DiscordDir\phoenix-2.0.10\Discord.exe" 'discord'
+    foreach ($c in @('Alongside', "${regular}phoenix-2.0.10\Discord.exe`" --start-inactive --start-minimized"), @('Replace', "$cinders --start-minimized")) {
+        Check "both flags, the change to $($c[0])" "$(Install '2.0.1' 'works' 0 $c[0]) | $(Both)" "done |  | $($c[1])"
+    }
+    Start-Pc 'Replace'; Sign-In 'theirs' $cinders; $null = Install '2.0.1' 'works' 0 'Alongside'
+    Check 'the change to Alongside with another entry of Discord''s own' (Both) 'theirs | '
+    Start-Pc 'Replace'; Sign-In '' $cinders; $marks = "$reg\Explorer\StartupApproved\Run"; New-Item -Path $marks -Force | Out-Null
+    Set-ItemProperty -LiteralPath $marks -Name 'Discord (GPUI)' -Value ([byte[]](3, 0, 0, 0)); $null = Install '2.0.1' 'works' 0 'Alongside'
+    Check 'the change to Alongside, switched off in Windows'' settings: none that is on' "$(Both) | $((Get-RegValue $marks 'Discord (GPUI)') -join ' ')" ' |  | 3 0 0 0'
+    # An install that fails: both exactly as before, unless they were changed since
+    foreach ($c in @('', "${inBuild}--start-minimized", 'Replace'), @('', "${regular}phoenix-2.0.1\Discord.exe`" --start-inactive", 'Replace'), @('', $cinders, 'Alongside'), @('theirs', $cinders, 'Alongside'), @($cinders, $cinders, 'Alongside')) {
+        Start-Pc 'Replace'; Sign-In $c[0] $c[1]; $script:FailAfterLinks = $true
+        try { $ended = Install '2.0.1' 'works' 0 $c[2] } finally { $script:FailAfterLinks = $false }
+        Check "a failed install, $($c[2]), from $($c[0]) | $($c[1])" "$ended | $(Both)" "failure after shortcuts | $($c[0]) | $($c[1])"
+    }
+    Start-Pc 'Replace'; Sign-In '' "${inBuild}--start-inactive"; $was = Entries-Before; $null = Set-EntryPoints 'Replace' $false
+    Sign-In '' 'another choice'; $script:Linked = $true; $null = Undo-Install $was
+    Check 'changed since: that stays' (Both) ' | another choice'
+    Test-EachStep 'the new app''s entry, Replace' { Start-Pc 'Replace'; Sign-In '' "${inBuild}--start-inactive" } { param($nth) Install '2.0.0' 'works' $nth }
+    Test-EachStep 'the new app''s entry, to Alongside' { Start-Pc 'Replace'; Sign-In '' $cinders } { param($nth) Install '2.0.0' 'works' $nth 'Alongside' } -StillOne
 
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'one is made in the Start menu, read-only' "$(Opens) $((Get-Item -LiteralPath $menu).IsReadOnly)" 'programs\Discord.lnk True'

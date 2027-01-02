@@ -132,7 +132,7 @@ if ($script:Uni) {
 $script:Steps = New-Object System.Collections.ArrayList
 # Set-StrictMode: every script-wide value exists from the start.
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
-$script:WantPhoenix = $false; $script:SignIn = ''; $script:Takeover = @(); $script:NotesOff = $false; $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
+$script:WantPhoenix = $false; $script:SignIn = ''; $script:Takeover = @(); $script:StartupWrote = @(); $script:NotesOff = $false; $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:Away = $null; $script:OwnDir = $null   # Linked-Elsewhere's answer; -Dir as a full path
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
@@ -2511,6 +2511,7 @@ function Remove-OldEntries {
 
 # What Undo-Install needs to know: what opened Cinder before this run.
 function Entries-Before {
+    $script:StartupWrote = @()   # (Set-Startup)
     # (-Update leaves a shortcut that is gone as it is; -Repair and -Uninstall put it back)
     $script:LeaveGone = @(if ($Update) { $script:Record['takeover'] | ForEach-Object { [string](Prop $_ 'path') } | Where-Object { $_ -and -not (Test-Path -LiteralPath $_) } })
     if ($DryRun) { return @{} }
@@ -2607,6 +2608,13 @@ function Undo-Install([hashtable]$Was) {
         try {
             if ($null -ne $Was.run) { Set-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName -Value $Was.run }
         } catch { $stuck += "Cinder's sign-in entry could not be put back ($_)." }
+        try {
+            # (only while it is still what this run wrote)
+            foreach ($w in $script:StartupWrote) {
+                if ((Get-RegValue $script:RunKey $w.name) -cne $w.new) { continue }
+                if ($w.old) { Set-ItemProperty -LiteralPath $script:RunKey -Name $w.name -Value $w.old } elseif ($w.new) { Remove-ItemProperty -LiteralPath $script:RunKey -Name $w.name }
+            }
+        } catch { $stuck += "Discord's sign-in entry could not be put back ($_)." }
     }
     if ($back) { "The Cinder from before is back in its place$(if (-not $stuck) { ', and opens as before' })." }
     elseif ($Was.opens -and -not $stuck) { "The shortcuts and links are as they were before. To try again, run this once more." }
@@ -2790,10 +2798,10 @@ function Discord-StartupCommand([string]$Original) {
     if (-not $Original) { return }
     $base = [regex]::Escape($script:DiscordDir)
     $app = $base + '\\Discord\.exe'
-    $update = $base + '\\Update\.exe'
     $flag = '--start-(?:inactive|minimized)'
-    $direct = '^(?:"' + $app + '"|' + $app + ')(?: (?<start>' + $flag + '))?\z'
-    $squirrel = '^(?:"' + $update + '"|' + $update + ') --processStart (?:"Discord\.exe"|Discord\.exe)(?: --process-start-args (?:"(?<start>' + $flag + ')"|(?<start>' + $flag + ')))?\z'
+    $direct = '^(?:"' + $app + '"|' + $app + ')(?: (?<start>--start-inactive --start-minimized|' + $flag + '))?\z'
+    # (Discord 1.0.9275 writes this one, with its own Discord.exe where there is one, and both flags when it starts minimized)
+    $squirrel = '^(?:"' + $base + '\\(?:Update|Discord)\.exe"|' + $base + '\\(?:Update|Discord)\.exe) --processStart (?:"Discord\.exe"|Discord\.exe)(?: --process-start-args (?:"(?<start>--start-inactive --start-minimized|' + $flag + ')"|(?<start>' + $flag + ')))?\z'
     if ($Original -match $direct -or $Original -match $squirrel) {
         $argsForDiscord = if ($Matches['start']) { ' -- ' + $Matches['start'] } else { '' }
         return '"' + $script:AppDir + '\Cinder.exe"' + $argsForDiscord
@@ -2829,16 +2837,86 @@ function Set-DiscordStartup([switch]$Restore, [hashtable]$Was) {
     }
 }
 
+# "Discord (GPUI)": the entry that the switch in Discord's new app makes. It names the program Discord runs as, and with Cinder
+# that is a build in Cinder's folder. So nothing is saved of it: with Cinder it opens Cinder, and when Cinder goes, its choice
+# moves to the regular Discord's own entry, each time with the flags it has then.
+
+# Whether a sign-in command is this Cinder's as a whole: its Cinder.exe, or Discord in one of its builds, with Discord's own
+# flags at most. Any other program in Cinder's folder is somebody else's.
+function Startup-InCinder([string]$Command) {
+    $flag = '(?:--start-inactive(?: --start-minimized)?|--start-minimized)'
+    $exe = [regex]::Escape("$($script:AppDir)\Cinder.exe")
+    $build = [regex]::Escape("$($script:CinderHome)\builds\") + '[^\\"]+\\Discord(?:PTB|Canary)?\.exe'
+    return $Command -match ('^(?:"' + $exe + '"|' + $exe + ')(?: -- ' + $flag + ')?\z') -or $Command -match ('^(?:"' + $build + '"|' + $build + ')(?: ' + $flag + ')?\z')
+}
+
+# One of the two entries gets this command, or goes without one, if it is still what it was. Undo-Install knows it then.
+function Set-Startup([string]$Name, $Now, $Next) {
+    Act "$(if ($Next) { "set $($script:RunKey)\$Name to $Next" } else { "remove $($script:RunKey)\$Name" }) (was: $Now)" {
+        if ((Get-RegValue $script:RunKey $Name) -cne $Now) { return }
+        $script:StartupWrote += @{ name = $Name; old = $Now; new = $Next }
+        if ($Next) { Set-ItemProperty -LiteralPath $script:RunKey -Name $Name -Value $Next -ErrorAction Stop }
+        else { Remove-ItemProperty -LiteralPath $script:RunKey -Name $Name -ErrorAction Stop }
+    }
+}
+function Startup-Flags([string]$Command) {
+    if ($Command -match '(?:--start-inactive --start-minimized|--start-inactive|--start-minimized)(?="?\z)') { return $Matches[0] }
+    return ''
+}
+
+# Mode Replace: an entry of the new app that starts the regular Discord or one of Cinder's builds opens Cinder.
+function Startup-ToCinder {
+    $now = Get-RegValue $script:RunKey 'Discord (GPUI)'
+    if ($script:Side -ne 'stable' -or $now -isnot [string]) { return }
+    # (Discord's own folder with a version counts here as well)
+    if (-not (Startup-InCinder $now) -and -not (Discord-StartupCommand ($now -replace '\\phoenix-[0-9.]+\\Discord\.exe', '\Discord.exe'))) { return }
+    $flags = Startup-Flags $now
+    $next = "`"$($script:AppDir)\Cinder.exe`"" + $(if ($flags) { " -- $flags" })
+    if ($next -cne $now) { Set-Startup 'Discord (GPUI)' $now $next }
+}
+
+# Cinder goes, or no longer stands in for Discord: no entry of these names opens it. Without another Discord they stay until
+# the very end of an uninstall (Last).
+function Startup-ToDiscord([switch]$Last) {
+    $name = $script:AppExe -replace '\.exe$'   # (the regular Discord's own entry; its switch knows no other one)
+    $exe = $null
+    foreach ($n in 'Update.exe', $script:AppExe) { $at = Join-Path $script:DiscordDir $n; if (Test-Path -LiteralPath $at -PathType Leaf) { $exe = $at } }
+    $now = Get-RegValue $script:RunKey $name; $new = Get-RegValue $script:RunKey 'Discord (GPUI)'
+    # (as Discord 1.0.9275 writes it)
+    $form = { param($flags) "`"$exe`" --processStart $($script:AppExe)" + $(if ($flags) { " --process-start-args `"$flags`"" }) }
+    if ($now -is [string] -and (Startup-InCinder $now)) {
+        if ($exe) { Set-Startup $name $now (& $form (Startup-Flags $now)) } elseif ($Last) { Set-Startup $name $now $null }
+    }
+    if ($new -isnot [string] -or -not (Startup-InCinder $new)) { return }
+    if ($exe) {
+        # (the first byte of Windows' own mark is odd for an entry that is switched off: then a new one would be on)
+        $mark = @(Get-RegValue "$($script:RunKey -replace '\\[^\\]+\z')\Explorer\StartupApproved\Run" 'Discord (GPUI)')
+        if ($null -eq $now -and -not ($mark.Count -and $mark[0] -band 1)) { Set-Startup $name $null (& $form (Startup-Flags $new)) }
+    } elseif ($own = Discord-Own) {   # (only folders with versions: Discord's new app, whose own entry this is)
+        $flags = Startup-Flags $new
+        Set-Startup 'Discord (GPUI)' $new ("`"$($own.target)`"" + $(if ($flags) { " $flags" }))
+        return
+    } elseif (-not $Last) { return }
+    Set-Startup 'Discord (GPUI)' $new $null
+}
+
 # Mode Replace: Discord's shortcuts and discord:// open Cinder, and Cinder has no icon of its own. Alongside: it has its
 # own icon, and Discord's stay as they are. Was (Undo-Install): Cinder's icons as they were before.
 function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
+    $stoodIn = $script:Record['mode'] -eq 'Replace'   # (before Save-Takeover writes the new one)
     # Switching or repairing: what the last install took over goes back first.
     Restore-EntryPoints
     Save-ProtoBefore
     $script:Takeover = @($script:Record['takeover'])   # what could not be put back
     Save-Takeover
-    if ($Mode -ne 'Replace') { Set-OwnIcons (-not $Was -or $Was.links) $Desk; 'alongside: Discord''s own shortcuts and links stay as they are'; return }
+    if ($Mode -ne 'Replace') {
+        Set-OwnIcons (-not $Was -or $Was.links) $Desk
+        # (only at the change: later, a switch turned on in Cinder's Discord is meant for that one. Undo-Install does its own)
+        if (-not $Was -and $stoodIn) { Startup-ToDiscord }
+        'alongside: Discord''s own shortcuts and links stay as they are'
+        return
+    }
     $bk = Join-Path $script:CinderHome 'takeover'
     $n = 0
     $found = @(Discord-Shortcuts)
@@ -2893,6 +2971,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
         Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $icon
     }
     Set-DiscordStartup -Was $Was
+    if (-not $Was) { Startup-ToCinder }
     if (-not $own) { Set-OwnIcons $false $Desk }   # (last: until here they were what surely opens Cinder)
     "took over $n shortcut(s) and discord://"
 }
@@ -4183,6 +4262,7 @@ function Remove-Cinder {
     if (@($script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) -and -not (Is-Marked $_) }).Count) { Mark-Recorded $script:CinderHome }
     $n = $script:LnkName
     if ($null -ne (Get-SignInEntry)) { Act "remove the sign-in entry ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n } }
+    Startup-ToDiscord   # (without a Discord they go at the very end: Remove-UninstallEntry)
     # left by a self-update cut short between its two renames (launcher/updater.py way_back)
     $once = 'CinderUpdate' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
     if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once } }
@@ -4250,6 +4330,7 @@ function Remove-UninstallEntry {
             throw $why
         }
     }
+    Startup-ToDiscord -Last
     if ($Purge -and -not (Is-Link $script:CinderHome)) { Remove-EmptyFolder $script:CinderHome }   # (of a linked folder the link stays)
 }
 
