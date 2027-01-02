@@ -69,11 +69,18 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   200 to it.
 
 So the value comes from the menu: `native.cpp` remembers the volumes that place asked for last (the
-place is learned when the slider is made), `index.ts` knows whose menu it was. When the PATCH has that
-user at 200 with a new `modified_at`, the volume of the menu's last frame is kept with it. With no PATCH
-it is kept with the time it was seen, and the next settings that have that user at 200, changed no later
-than that, are taken as the same. Two sliders over 200 in one menu (a user who streams) that can't be
-told apart: nothing is kept.
+place is learned when the slider is made), `index.ts` knows whose menu it was. What is drawn in a menu's
+first 300 ms doesn't count: it can be the menu before.
+
+A volume kept for the wrong person, slider or account would make somebody suddenly louder, so it is only
+kept when all of this holds:
+- The menu was opened under the account and login that is there now. Another one: everything is forgotten.
+- The PATCH has the entry at 200 with a `modified_at` from after that menu opened, and not one that came
+  from another device. Then the volume of the menu's last frame is kept with it.
+- With no PATCH: the person is in voice and doesn't stream, so the menu has one slider. The volume is kept
+  with the time it was seen, and the next settings that have that person at 200, changed no later than
+  that, are taken as the same.
+- A user who streams has two sliders. Two different volumes in one frame: nothing is kept.
 
 The steps below were written before that and are only needed if this isn't enough.
 

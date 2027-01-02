@@ -32,9 +32,10 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
+import { VoiceStateStore } from "@webpack/common";
 import { accountCertain, accountGeneration, currentLogin, UserStore } from "cinder/stores";
 
-import { boostedIn, capOutgoing, compareAt, Drawn, Kept, latestIn, MAX_SYNCED, restoreIncoming } from "./sync";
+import { capOutgoing, compareAt, Drawn, Kept, latestIn, MAX_SYNCED, restoreIncoming, stampsOf } from "./sync";
 
 const logger = new Logger("VolumeBooster");
 const STORE_KEY = "VolumeBooster_syncedVolumes";
@@ -85,39 +86,66 @@ function answered(method: string) {
     return ok;
 }
 
-// What the volume sliders of the last user menus showed, by user id. The last opened menu is read
-// when it is needed: it may still be open. Its first frame can be drawn just before onMenu runs.
-const shown = new Map<string, Drawn>();
-const EARLY_MS = 50, MENUS = 20;
-let menu: { id: string; since: number; stream: boolean; } | null = null;
+// What the volume sliders of the last user menus showed, by user id, for one login only (`owner`).
+// The last opened menu is read when it is needed: it may still be open.
+// one: somebody in voice who doesn't stream, so the menu has one slider, and it is their voice's.
+interface Menu { id: string; since: number; one: boolean; }
+const shown = new Map<string, { since: number; drawn: Drawn; one: boolean; }>();
+// The modified_at last received for each entry ("u:<id>" / "s:<id>"): a change that isn't ours.
+const received = new Map<string, string>();
+const MENUS = 20;
+// The menu before is on screen a moment longer: what is drawn right after a menu opens isn't counted.
+const OPENING_MS = 300;
+let menu: Menu | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
-function readMenu(closed = false) {
+let owner: string | undefined;
+function forgetMenus() {
+    shown.clear();
+    received.clear();
+    menu = null;
+}
+// The account whose menus these are; undefined: not known for certain. Another login: all forgotten.
+function menusOf() {
+    const account = confirmedAccount(), now = account && `${accountGeneration()}:${account}`;
+    if (!now || now !== owner) forgetMenus();
+    owner = now;
+    return account;
+}
+function inVoiceOnly(id: string) {
+    const voice = VoiceStateStore.getVoiceStateForUser(id);
+    return !!voice && !voice.selfStream;
+}
+function readMenu() {
     if (!menu) return;
-    const age = Date.now() - menu.since + EARLY_MS;
-    const drawn = (Native?.drawn?.() ?? []).filter(d => d[1] <= age && (!closed || d[1] > EARLY_MS));
-    if (drawn.length) shown.set(menu.id, drawn);
+    menu.one &&= inVoiceOnly(menu.id);
+    const age = Date.now() - menu.since - OPENING_MS;
+    const drawn = (Native?.drawn?.() ?? []).filter(d => d[1] <= age);
+    if (drawn.length) shown.set(menu.id, { since: menu.since, drawn, one: menu.one });
 }
 function onMenu(_children: unknown, props: any) {
     const id = props?.user?.id;
     if (!id) return;
-    note(true);
-    menu = { id, since: Date.now(), stream: props.navId === "stream-context" };
+    note();
+    if (!menusOf()) return;
+    menu = { id, since: Date.now(), one: props.navId !== "stream-context" && inVoiceOnly(id) };
     shown.delete(id);
-    timer ??= setTimeout(follow, FOLLOW_MS);
     for (const old of shown.keys()) if (shown.size > MENUS) shown.delete(old);
+    timer ??= setTimeout(follow, FOLLOW_MS);
 }
 function forgetShown(id: string) {
     shown.delete(id);
-    if (menu?.id === id) menu.since = Date.now() + EARLY_MS;   // (only what is drawn from now on)
+    if (menu?.id === id) menu.since = Date.now();   // (only what is drawn from now on)
 }
 
 // A volume over 200 that Phoenix has nothing to send for: it was over 200 (or at 200) before.
-function note(closed = false) {
-    readMenu(closed);
-    const drawn = menu && shown.get(menu.id), account = confirmedAccount();
-    const volume = drawn ? latestIn(drawn) : undefined;
-    if (!menu || volume === undefined || volume < MAX_SYNCED || !account || !records) return;
-    const rec = records[account] ??= {}, key = (menu.stream ? "s:" : "u:") + menu.id;
+function note() {
+    const account = menusOf();
+    readMenu();
+    const s = menu && shown.get(menu.id);
+    if (!account || !records || !menu || !s?.one) return;
+    const volume = s.drawn[0][0];
+    if (volume < MAX_SYNCED) return;
+    const rec = records[account] ??= {}, key = `u:${menu.id}`;
     const old = Object.hasOwn(rec, key) ? rec[key] : null;
     if (volume === (old?.volume ?? MAX_SYNCED)) return;
     if (volume === MAX_SYNCED) delete rec[key];
@@ -130,9 +158,9 @@ function note(closed = false) {
 const FOLLOW_MS = 2000, FOLLOW_FOR_MS = 60_000;
 function follow() {
     timer = null;
-    if (!menu) return;
     note();
-    const last = Math.max(menu.since, Date.now() - (shown.get(menu.id)?.[0]?.[1] ?? Infinity));
+    if (!menu) return;
+    const last = Math.max(menu.since, Date.now() - (shown.get(menu.id)?.drawn[0][1] ?? Infinity));
     if (Date.now() - last < FOLLOW_FOR_MS) timer = setTimeout(follow, FOLLOW_MS);
 }
 
@@ -179,24 +207,25 @@ function cap(body: any, req: { path: string; }) {
     return { ...body, settings: r.proto };
 }
 
-// Of the volumes Phoenix sent as 200, those whose slider showed more.
+// Of the volumes Phoenix sent as 200, those that were changed in a menu whose slider showed more: the
+// entry's own modified_at is from after that menu opened, and not one we were sent.
 function keepShown(rec: { [key: string]: Kept; }, at200: { key: string; modifiedAt: string | null; }[]) {
     note();
     const kept: number[] = [], used = new Set<string>();
     for (const { key, modifiedAt } of at200) {
-        const id = key.slice(2), drawn = shown.get(id);
-        const old = Object.hasOwn(rec, key) ? rec[key] : null;
         if (modifiedAt === null) continue;
-        if (old?.upTo && compareAt(modifiedAt, old.modifiedAt) <= 0) {   // this is the one it was kept for
-            rec[key] = { volume: old.volume, modifiedAt };
+        const id = key.slice(2), s = shown.get(id), got = received.get(key);
+        const old = Object.hasOwn(rec, key) ? rec[key] : null;
+        if (old && compareAt(modifiedAt, old.modifiedAt) <= 0) {
+            if (!old.upTo) continue;
+            rec[key] = { volume: old.volume, modifiedAt };   // the entry it was kept for
             kept.push(old.volume);
-            used.add(id);
             continue;
         }
-        if (!drawn || (old && compareAt(modifiedAt, old.modifiedAt) <= 0)) continue;
-        const volume = boostedIn(drawn, rec[(key[0] === "u" ? "s:" : "u:") + id]?.volume);
+        if (!s || compareAt(modifiedAt, String(s.since)) < 0 || (got && compareAt(modifiedAt, got) <= 0)) continue;
         used.add(id);
-        if (volume === undefined) continue;
+        const volume = latestIn(s.drawn, s.one);
+        if (volume === undefined || volume <= MAX_SYNCED) continue;
         rec[key] = { volume, modifiedAt };
         kept.push(volume);
     }
@@ -274,6 +303,7 @@ export default definePlugin({
     gateway: {
         USER_SETTINGS_PROTO_UPDATE(d: any) {
             if (d?.settings?.type !== 1) return;
+            if (menusOf() && menu) for (const [k, at] of stampsOf(d.settings.proto)) received.set(k, at);
             return restore(d.settings.proto, confirmedAccount(), d.partial ? "stale" : "all", "USER_SETTINGS_PROTO_UPDATE",
                 v => ({ ...d, settings: { ...d.settings, proto: v } }));
         },
@@ -298,8 +328,8 @@ export default definePlugin({
         stopReady?.();
         stopReady = null;
         records = null;
-        shown.clear();
-        menu = null;
+        forgetMenus();
+        owner = undefined;
         if (timer) clearTimeout(timer);
         timer = null;
     },

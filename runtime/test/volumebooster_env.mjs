@@ -45,6 +45,10 @@ export async function client() {
         C, Plugin, S, logs, flush,
         // What the menu's volume sliders were drawn with: [volume, ms ago], newest first (native.cpp).
         draws(...d) { drawn = d; },
+        // In a voice channel, streaming or not.
+        voice(id, stream = false) {
+            C.flux("VOICE_STATE_UPDATE", JSON.stringify({ op: 0, t: "VOICE_STATE_UPDATE", d: { guild_id: "700000000000000001", channel_id: "700000000000000002", user_id: id, session_id: `s${id[0]}`, self_stream: stream } }));
+        },
         menu: id => C.navMenu("user-context", id, ""),
         // Turned on or off (in settings), then let it settle.
         async turn(on) { enabled = on; C.sync(); await flush(); },

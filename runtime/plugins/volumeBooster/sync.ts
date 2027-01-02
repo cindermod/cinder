@@ -183,21 +183,11 @@ export interface Kept { volume: number; modifiedAt: string; upTo?: boolean; }
 
 export type Drawn = [volume: number, ms: number][];   // newest first; ms: how long ago
 
-// The boosted volume the menu's sliders showed last, as of the newest frame in `drawn`. A user who
-// streams has two sliders in one menu, drawn in the same frame: `other` is what the other one is
-// known to be at. undefined: none over 200, or it can't be told which.
-const FRAME_MS = 4;
-export function boostedIn(drawn: Drawn, other?: number): number | undefined {
-    const over = drawn.filter(d => d[1] - drawn[0][1] <= FRAME_MS && d[0] > MAX_SYNCED).map(d => d[0]);
-    const left = over.length > 1 && other !== undefined ? over.filter(v => Math.abs(v - other) > 0.01) : over;
-    return left.length === 1 ? left[0] : undefined;
-}
-
-// The volume a single slider shows now, if it was over 200 at some point of `drawn`; undefined: two
-// sliders in the newest frame, or never over 200.
-export function latestIn(drawn: Drawn): number | undefined {
-    if (!drawn.some(d => d[0] > MAX_SYNCED)) return;
-    return drawn.filter(d => d[1] - drawn[0][1] <= FRAME_MS).length === 1 ? drawn[0][0] : undefined;
+// The volume the menu showed last. A user who streams has two sliders in one menu, drawn in the same
+// frame: with two volumes in it, it can't be told which is whose, so undefined. one: it has one slider.
+const FRAME_MS = 50;
+export function latestIn(drawn: Drawn, one: boolean): number | undefined {
+    return one ? drawn[0][0] : drawn.filter(d => d[1] - drawn[0][1] <= FRAME_MS).length === 1 ? drawn[0][0] : undefined;
 }
 
 // What Phoenix receives: an entry synced as 200 whose modified_at is the one sent with a capped
@@ -226,3 +216,7 @@ export function restoreIncoming(b64: unknown, records: { [key: string]: Kept; })
     }
     return { proto: restored.length ? encodeB64(p.bytes) : null, restored, stale, settled, seen, ok: true };
 }
+
+// Every entry's modified_at.
+export const stampsOf = (b64: unknown) => (parse(b64)?.entries ?? [])
+    .flatMap(e => e.last && e.modifiedAt !== null ? [[e.key, e.modifiedAt] as [string, string]] : []);
