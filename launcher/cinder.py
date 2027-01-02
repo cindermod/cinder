@@ -1589,9 +1589,9 @@ def after_stock(a):
 def take_links_back(a, cfg):
     """reassert_url_handler, once after each start of Discord. A stock Discord that Cinder started took discord:// too. That
     one is the only stock Discord it is taken back from: one the user started keeps it."""
-    reassert_sign_in()
     if isinstance(cfg, Unread):     # (nobody knows Cinder's handler now: "stock_started" stays for the next start)
         return
+    reassert_sign_in()
     mark = load_state().get("stock_started")
     if not mark:
         reassert_url_handler(cfg)
@@ -2173,8 +2173,7 @@ def launch(a):
             return 1
         if reason:
             log.info("built %s", dst)
-            reassert_sign_in()      # (before the build it names can go)
-            prune(os.path.dirname(dst), a.keep, protect=(name,), source=a.source)
+            prune(os.path.dirname(dst), a.keep, protect=(name, reassert_sign_in()), source=a.source)
 
     if a.build_only or opened_without_cinder(a, src):
         return 0
@@ -3211,6 +3210,7 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
     return done
 
 
+SIGN_IN_ARGS = ["--start-minimized"], ["--start-inactive"], ["--start-inactive", "--start-minimized"]     # what Discord's own sign-in entries start it with: no click
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 DISCORD_RUN = "Discord (GPUI)"
 
@@ -3218,25 +3218,33 @@ DISCORD_RUN = "Discord (GPUI)"
 def reassert_sign_in(exe=None, home=None):
     """"Open Discord when your computer starts" in Discord's new app names the program it runs as: with Cinder a build in
     Cinder\\builds, which would start without this launcher and goes away with the next Discord. Such an entry gets Cinder.exe,
-    with the same flag. Never makes one, and any other stays. Returns whether it changed it."""
+    with the same flags. Never makes one, and any other stays, also the regular Discord's. Returns the build that the entry still
+    names (prune leaves that one), or None."""
     if sys.platform != "win32" or not (exe or buildinfo.FROZEN):
-        return False
+        return None
     import winreg
+    folder = None
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as k:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
             now = winreg.QueryValueEx(k, DISCORD_RUN)[0]
-            build = re.escape((home or CINDER_HOME) + "\\builds\\") + r'[^\\"]+\\[^\\"]+\.exe'
-            m = re.fullmatch(f'(?:"{build}"|{build})( --start-(?:inactive|minimized))?', now, re.I) if isinstance(now, str) else None
-            if not m:
-                return False
-            winreg.SetValueEx(k, DISCORD_RUN, 0, winreg.REG_SZ, f'"{exe or sys.executable}"' + (f" --{m[1]}" if m[1] else ""))
+        build = re.escape((home or CINDER_HOME) + "\\builds\\") + r'([^\\"]+)\\Discord(?:PTB|Canary)?\.exe'
+        m = re.fullmatch(f'(?:"{build}"|{build})( --start-inactive(?: --start-minimized)?| --start-minimized)?', now, re.I) if isinstance(now, str) else None
+        if not m:
+            return None
+        folder = (m[1] or m[2]).lower()
+        if isinstance(load_config(), Unread):
+            return folder
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as k:
+            if winreg.QueryValueEx(k, DISCORD_RUN)[0] != now:    # (switched off or changed just now)
+                return folder
+            winreg.SetValueEx(k, DISCORD_RUN, 0, winreg.REG_SZ, f'"{exe or sys.executable}"' + (f" --{m[3]}" if m[3] else ""))
     except FileNotFoundError:
-        return False
+        return None
     except OSError as e:
         log.warning("Discord's sign-in entry stays: %s", e)
-        return False
+        return folder
     log.info("Discord's sign-in entry opens Cinder again")
-    return True
+    return None
 
 
 MENU_SAVED = "start-menu.lnk"
@@ -3436,7 +3444,7 @@ def update_opens(a, paths):
         if st.get("applier") not in pids:
             return False
         now = st["update_wish"] = time.time()
-        if list(a.discord_args or ()) != ["--start-minimized"]:
+        if list(a.discord_args or ()) not in SIGN_IN_ARGS:
             st["update_visible"] = True
         if a.discord_args:
             st["links"] = [*left_links(st), [now, list(a.discord_args)]][-10:]
@@ -3494,7 +3502,7 @@ def install_before_start(a, argv):
             if isinstance(last, dict) and last.get("version") == mark["version"] and isinstance(last.get("at"), (int, float)) \
                     and 0 <= now - last["at"] < updater.RETRY_EVERY:
                 return False
-            if list(a.discord_args or ()) != ["--start-minimized"]:
+            if list(a.discord_args or ()) not in SIGN_IN_ARGS:
                 mark["visible_pid"] = os.getpid()
             update_state(lambda st: st.__setitem__("update_start", mark))
             if load_state().get("update_start") != mark:
@@ -3585,13 +3593,13 @@ def after_install(a, paths, refused):
         update_state(lambda st: st.get("applier_says") == os.getpid() and st.pop("applier_says"))
 
 
-def take_start_minimized(st, a):
-    """Use a queued sign-in flag on the first launch, before Discord can show its window.
+def take_start_minimized(st, a) -> list:
+    """Use a queued sign-in entry's flags on the first launch, before Discord can show its window ([]: none).
     The previous launcher can have left it while handing over this update (install_before_start).
     A click during installation has its own timestamp in update_wish. Never promote other arguments."""
     started = st.get("applier_at")
     if not isinstance(started, (float, int)):
-        return False
+        return []
     mark = st.get("update_start")
     visible = st.get("update_visible")
     if a.restart and isinstance(mark, dict) and mark.get("version") == a.apply_update:
@@ -3600,19 +3608,19 @@ def take_start_minimized(st, a):
             started = at
             visible = visible or mark.get("visible_pid") == a.wait_pid and a.wait_pid is not None
     links = left_links(st)
-    flags = [e for e in links if e[0] >= started and e[1] == ["--start-minimized"]]
+    flags = [e for e in links if e[0] >= started and e[1] in SIGN_IN_ARGS]
     if not flags:
-        return False
+        return []
     st["links"] = [e for e in links if e not in flags]
     if not st["links"]:
         st.pop("links")
     # A user opening the app or following a link should still get a visible window.
     if visible or len(links) != len(flags):
-        return False
+        return []
     if "update_wish" in st:
         # A legacy bare start leaves no link. A single flag for a later request cannot hide it.
-        return (not a.restart or len(flags) > 1) and any(e[0] == st["update_wish"] for e in flags)
-    return a.restart
+        return flags[-1][1] if (not a.restart or len(flags) > 1) and any(e[0] == st["update_wish"] for e in flags) else []
+    return flags[-1][1] if a.restart else []
 
 
 def apply_update(a):
@@ -3635,11 +3643,11 @@ def apply_update(a):
     def wished(st):
         return st.get("update_wish", "none") != "none"
 
-    minimized = False
+    minimized = []
 
     def start(exe, args):
         # The watcher keeps its own arguments. A refused start retries with the same flag.
-        return start_detached(exe, ["--", "--start-minimized"] if minimized and not args else args)
+        return start_detached(exe, ["--", *minimized] if minimized and not args else args)
 
     def opens():
         def take(st):

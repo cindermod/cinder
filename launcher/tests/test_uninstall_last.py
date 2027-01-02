@@ -143,7 +143,7 @@ if ([Test.Hive]::RegOverridePredefKey([IntPtr](-2147483647), $hive) -or (Test-Pa
 . ([scriptblock]::Create([IO.File]::ReadAllText("$env:T_PARTS\install-parts.txt")))
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Get-RegValue([string]$Key, [string]$Name) { try { (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { $null } }
-$DryRun = $false; $Purge = $false; $script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = ''
+$DryRun = $false; $Purge = $false; $script:Side = 'stable'; $script:AppExe = 'Discord.exe'; $script:DiscordDir = "$env:LOCALAPPDATA\Discord"; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = ''
 $script:CinderHome = $PSScriptRoot; $script:RecordPath = "$PSScriptRoot\install.json"; $script:ProgramsDir = $script:DesktopDir = $script:TaskbarDir = "$PSScriptRoot\..\none"
 $script:RunKey = $script:RunOnceKey = "HKCU:\$env:T_REG\none"; $script:UninstallKey = "HKCU:\$env:T_REG\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
 $script:PhxOwned = $env:T_OWNED; $script:Phx = ''; $script:Record = @{ phoenix_owned = $env:T_OWNED }
@@ -156,7 +156,7 @@ exit 0
 # Single steps of install.ps1, in a PowerShell session of their own: T_DO runs with all its functions there.
 STEPS = SCRIPT[:SCRIPT.index("$DryRun = $false")].replace("-or $PSScriptRoot -ne \"$env:LOCALAPPDATA\\Cinder\" ", "").replace("\\..\\script-failed", "\\script-failed") + r"""
 $DryRun = $Purge = $KeepPhoenix = $CheckUpdate = $false; $TestHome = $Dir = $Phoenix = ''; $CinderDefaultBase = $CinderBaseUrl = 'https://example.com'
-$script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = $script:StayedInApp = ''; $script:KeptFiles = $script:KeptStill = @(); $script:OldApp = $null
+$script:Side = 'stable'; $script:AppExe = 'Discord.exe'; $script:DiscordDir = "$env:LOCALAPPDATA\Discord"; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = $script:StayedInApp = ''; $script:KeptFiles = $script:KeptStill = @(); $script:OldApp = $null
 $script:Away = $script:OwnDir = $null; $script:PhxOwned = $script:Phx = $null; $script:Record = @{}; $script:LCfg = @{}
 $script:LocalAppData = $env:LOCALAPPDATA; $script:CinderHome = "$env:LOCALAPPDATA\Cinder"; $script:AppDir = "$script:CinderHome\app"
 $script:RecordPath = "$script:CinderHome\install.json"; $script:LauncherCfg = "$script:CinderHome\launcher.json"
@@ -200,7 +200,8 @@ else:
 def put(key, values):
     with winreg.CreateKey(HKCU, key) as k:
         for name, value in values.items():
-            winreg.SetValueEx(k, name, 0, winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ, value)
+            kind = winreg.REG_DWORD if isinstance(value, int) else winreg.REG_BINARY if isinstance(value, list) else winreg.REG_SZ
+            winreg.SetValueEx(k, name, 0, kind, bytes(value) if isinstance(value, list) else value)
 
 
 def values(key):
@@ -556,17 +557,48 @@ def test_only_cinders_own_sign_in_entry_goes(pc, ours):
     assert pc.values(run) == {"Other": "x", **({} if ours else {"Cinder": value})}
 
 
-@pytest.mark.parametrize("to, goes", [("Cinder\\builds\\phoenix-2.0.1\\Discord.exe", True), ("Cinder\\app\\Cinder.exe", True),
-                                      ("Cinder\\ptb\\app\\Cinder.exe", False), ("Discord\\phoenix-2.0.1\\Discord.exe", False)])
-def test_discords_sign_in_entry_goes_with_what_it_starts(pc, to, goes):
-    """The one from the switch in Discord's new app. In Cinder it names a program that the uninstall removes."""
+SAME, WRITES = "same", 'Discord.exe" --processStart Discord.exe --process-start-args '
+
+
+@pytest.mark.parametrize("has, own, to, flag, then, new", [     # what Discord's folder has, its own entry, the new app's: a program in Cinder's folder and its flags; then both
+    (["Discord.exe", "Update.exe"], None, "builds\\phoenix-2.0.1\\Discord.exe", " --start-inactive", WRITES + '"--start-inactive"', None),
+    (["Discord.exe"], None, "app\\Cinder.exe", " -- --start-inactive --start-minimized", WRITES + '"--start-inactive --start-minimized"', None),
+    (["Update.exe"], None, "app\\Cinder.exe", "", 'Update.exe" --processStart Discord.exe', None),
+    (["Discord.exe"], "theirs", "app\\Cinder.exe", " -- --start-minimized", SAME, None),
+    (["Discord.exe"], "ours", "app\\Cinder.exe", " -- --start-minimized", WRITES + '"--start-inactive"', None),
+    (["phoenix-2.0.9\\Discord.exe", "phoenix-2.0.10\\Discord.exe"], None, "app\\Cinder.exe", " -- --start-minimized", None, 'phoenix-2.0.10\\Discord.exe" --start-minimized'),
+    ([], None, "app\\Cinder.exe", " -- --start-inactive", None, None), ([], "ours", "builds\\phoenix-2.0.1\\DiscordPTB.exe", "", None, None),
+    (["Discord.exe"], None, "app\\Cinder.exe", " --start-inactive", None, SAME), ([], None, "app\\Cinder.exe", " -- --start-inactive --other", None, SAME),
+    ([], None, "builds\\phoenix-2.0.1\\Discord.exe", " -- --start-inactive", None, SAME), (["Discord.exe"], None, "builds\\phoenix-2.0.1\\Other.exe", "", None, SAME),
+    ([], None, "builds\\a\\b\\Discord.exe", "", None, SAME), ([], None, "tools\\Backup.exe", "", None, SAME), ([], None, "ptb\\app\\Cinder.exe", "", None, SAME)])
+def test_discords_sign_in_entries_open_the_discord_there_is(pc, has, own, to, flag, then, new):
+    """The choice of the switch in Discord's new app moves to the regular Discord's own entry. Without a Discord both go. Any other program stays."""
     run, starts = r"Software\Microsoft\Windows\CurrentVersion\Run", f'"{pc.app_exe}" --uninstall'
+    discord = os.path.join(os.path.dirname(pc.home), "Discord")
+    for name in has:
+        pc.put(os.path.join(discord, name))
     pc.install(starts)
-    value = f'"{os.path.dirname(pc.home)}\\{to}" --start-inactive'
-    pc.set(run, "Discord (GPUI)", value)
-    pc.set(run, "Other", "x")
+    before = {"Discord (GPUI)": f'"{pc.home}\\{to}"{flag}', "Other": "x"}
+    if own:
+        before["Discord"] = own if own == "theirs" else f'"{pc.home}\\app\\Cinder.exe" -- --start-inactive'
+    for name, value in before.items():
+        pc.set(run, name, value)
     assert pc.start(starts).startswith("+")
-    assert pc.values(run) == {"Other": "x", **({} if goes else {"Discord (GPUI)": value})}
+    after = {"Other": "x"}
+    for name, want in (("Discord", then), ("Discord (GPUI)", new)):
+        if want:
+            after[name] = before[name] if want == SAME else f'"{discord}\\{want}'
+    assert pc.values(run) == after
+
+
+def test_a_new_entry_isnt_made_for_one_that_windows_has_switched_off(pc):
+    run, starts = r"Software\Microsoft\Windows\CurrentVersion\Run", f'"{pc.app_exe}" --uninstall'
+    pc.put(os.path.join(os.path.dirname(pc.home), "Discord", "Discord.exe"))
+    pc.install(starts)
+    pc.set(run, "Discord (GPUI)", f'"{pc.app_exe[:-len("CinderInstaller.exe")]}Cinder.exe"')
+    pc.set(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "Discord (GPUI)", [3, 0, 0, 0])
+    assert pc.start(starts).startswith("+")
+    assert not pc.values(run)
 
 
 def test_a_copy_left_by_an_older_installer_goes(pc):

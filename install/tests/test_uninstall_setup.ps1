@@ -21,7 +21,7 @@ function Put([string]$Path, [string]$Text) { New-Item -ItemType Directory -Force
 
 $id = [Guid]::NewGuid().ToString('N')
 $top = Join-Path ([IO.Path]::GetTempPath()) "cinder-uninstall-test-$id"
-$DryRun = $false; $script:Side = 'stable'; $script:LnkName = 'Cinder test'; $script:Record = @{}; $script:PhxOwned = $script:Phx = $null
+$DryRun = $false; $script:Side = 'stable'; $script:AppExe = 'Discord.exe'; $script:DiscordDir = Join-Path $top 'Discord'; $script:LnkName = 'Cinder test'; $script:Record = @{}; $script:PhxOwned = $script:Phx = $null
 $script:RunKey = $script:RunOnceKey = "HKCU:\Software\cinder-uninstall-test-$id"; $script:UninstallKey = "$($script:RunKey)\Uninstall"   # never made
 $script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'; $script:TaskbarDir = Join-Path $top 'taskbar'
 $program = 'app', 'app.setup', 'app.old', 'app.prev', 'app.new', 'app.failed', 'builds', 'updates'

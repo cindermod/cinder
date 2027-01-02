@@ -2206,16 +2206,68 @@ bool link_taken(const std::wstring& key) {
     return has(cinder_home() + L"\\") && !(S.channel == 0 && (has(cinder_home() + L"\\ptb\\") || has(cinder_home() + L"\\canary\\")));
 }
 
-// The sign-in entry of Discord's new app, when it starts something in this Cinder's folder (as install.ps1 Startup-InCinder).
-const wchar_t kDiscordRun[] = L"Discord (GPUI)";
-bool discord_run_here() {
-    wchar_t now[2048];
-    DWORD n = sizeof now;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kDiscordRun, RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS) return false;
-    const wchar_t* at = now + (now[0] == L'"');
-    auto in = [&](const std::wstring& dir) { return _wcsnicmp(at, dir.c_str(), dir.size()) == 0; };
-    const std::wstring home = cinder_home() + L"\\";
-    return in(home) && !in(home + L"ptb\\") && !in(home + L"canary\\");
+// Whether a sign-in command is this Cinder's as a whole (as install.ps1 Startup-InCinder): its Cinder.exe, or Discord in one of
+// its builds, with Discord's own flags at most. Any other program in Cinder's folder is somebody else's.
+bool starts_cinder(std::wstring run, const std::wstring& home) {
+    auto cut = [&](const std::wstring& end) {
+        bool has = run.size() > end.size() && same_name(run.substr(run.size() - end.size()), end);
+        if (has) run.resize(run.size() - end.size());
+        return has;
+    };
+    const bool hidden = cut(L" --start-minimized"), flag = cut(L" --start-inactive") || hidden, passed = flag && cut(L" --");   // (Cinder.exe passes on what is after --)
+    if (run.size() > 2 && run.front() == L'"' && run.back() == L'"') run = run.substr(1, run.size() - 2);
+    if (same_name(run, home + L"\\app\\Cinder.exe")) return passed || !flag;
+    const std::wstring builds = home + L"\\builds\\";
+    if (passed || run.size() <= builds.size() || !same_name(run.substr(0, builds.size()), builds)) return false;
+    const std::wstring in = run.substr(builds.size());   // <one folder>\<Discord's program>
+    const size_t at = in.find(L'\\');
+    return at != std::wstring::npos && at > 0 && std::any_of(std::begin(kDiscordExe), std::end(kDiscordExe), [&](const wchar_t* exe) { return same_name(in.substr(at + 1), exe); });
+}
+
+// When Cinder goes, no sign-in entry of Discord's opens it, as install.ps1 Startup-ToDiscord: one of the regular Discord's name
+// starts that again, and the choice of the switch in Discord's new app moves there. Without another Discord they stay until the
+// very end (last).
+void startup_to_discord(bool last) {
+    const wchar_t *const kNew = L"Discord (GPUI)", *const kMarks = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+    const std::wstring app = kDiscordExe[S.channel], name = app.substr(0, app.size() - 4);   // (the regular Discord's own entry; its switch knows no other one)
+    auto ours = [](const std::wstring& entry, std::wstring& flags) {
+        wchar_t now[2048];
+        DWORD n = sizeof now;
+        if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, entry.c_str(), RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS || !starts_cinder(now, cinder_home())) return false;
+        const std::wstring all = now;
+        for (const wchar_t* f : {L"--start-inactive", L"--start-minimized", L"--start-inactive --start-minimized"})
+            if (all.size() > wcslen(f) && same_name(all.substr(all.size() - wcslen(f)), f)) flags = f;
+        return true;
+    };
+    std::wstring exe;
+    for (const std::wstring& n : {app, std::wstring(L"Update.exe")}) {
+        const std::wstring at = local_app() + L"\\" + kDiscordDir[S.channel] + L"\\" + n;
+        const DWORD a = GetFileAttributesW(at.c_str());
+        if (exe.empty() && a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) exe = at;
+    }
+    auto put = [&](const std::wstring& flags) {   // (as Discord 1.0.9275 writes it)
+        const std::wstring to = L"\"" + exe + L"\" --processStart " + app + (flags.empty() ? L"" : L" --process-start-args \"" + flags + L"\"");
+        return RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, name.c_str(), REG_SZ, to.c_str(), (DWORD)((to.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    };
+    std::wstring flags, flags_new;
+    const bool there = RegGetValueW(HKEY_CURRENT_USER, kRunKey, name.c_str(), RRF_RT_ANY, nullptr, nullptr, nullptr) != ERROR_FILE_NOT_FOUND;
+    if (ours(name, flags)) {
+        if (!exe.empty()) put(flags);
+        else if (last) RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, name.c_str());
+    }
+    if (!ours(kNew, flags_new)) return;
+    if (const Own own = discord_own(); exe.empty() && !own.target.empty()) {   // (only folders with versions: Discord's new app, whose own entry this is)
+        const std::wstring to = L"\"" + own.target + L"\"" + (flags_new.empty() ? L"" : L" " + flags_new);
+        RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kNew, REG_SZ, to.c_str(), (DWORD)((to.size() + 1) * sizeof(wchar_t)));
+        return;
+    }
+    if (exe.empty() && !last) return;
+    // (the first byte of Windows' own mark is odd for an entry that is switched off: then a new one would be on)
+    BYTE mark[64] = {};
+    DWORD n = sizeof mark;
+    const bool off = RegGetValueW(HKEY_CURRENT_USER, kMarks, kNew, RRF_RT_REG_BINARY, nullptr, mark, &n) == ERROR_SUCCESS && (mark[0] & 1);
+    if (!exe.empty() && !there && !off && !put(flags_new)) return;
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kNew);
 }
 
 // How many keys are in a key, and values other than these; -1 without the key.
@@ -2577,9 +2629,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     };
     LSTATUS run = has_sign_in_entry() ? RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str()) : ERROR_SUCCESS;
     if (run != ERROR_SUCCESS && run != ERROR_FILE_NOT_FOUND) stuck += L"\nthe sign-in entry " + lnk_name() + L" (Task Manager, Startup apps)";
-    // Discord wrote it while Cinder was there (the script has put back one from before): what it starts goes now.
-    run = discord_run_here() ? RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kDiscordRun) : ERROR_SUCCESS;
-    if (run != ERROR_SUCCESS && run != ERROR_FILE_NOT_FOUND) stuck += L"\nthe sign-in entry " + std::wstring(kDiscordRun) + L" (Task Manager, Startup apps)";
+    startup_to_discord(false);
     // left by a self-update cut short between its two renames (launcher/updater.py way_back)
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
                        (std::wstring(L"CinderUpdate") + (S.channel ? std::wstring(L"-") + kChannelId[S.channel] : L"")).c_str());
@@ -2662,6 +2712,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     const bool whole = purge && held.open() && held.real == final_path(home.substr(0, home.find_last_of(L'\\'))) + L"\\" + path_leaf(held.real);   // (of a linked folder the link stays)
     held.close();
     uninstalled = true;
+    startup_to_discord(true);
     if (own && (in_app || same_name(running, moved))) {
         // This installer's own file goes once this process has exited, and nothing else. The helper waits on its pid (a fixed delay lost the race whenever
         // the window stayed open), and tries for half a minute: a virus scanner can hold the file just then. With purge it also removes the then empty Cinder folder (not
