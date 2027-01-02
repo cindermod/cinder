@@ -184,6 +184,21 @@ out.shift()("one"); await clicked;
 check("a translation is shown", drawn(m).includes("one"), true);
 check("after an edit it isn't", drawn(text("60", "deux")), "");
 
+// Vencord's Parser.parse: a translation reads as Discord shows a message, not as it is typed.
+const typed = { ...text("63", "fois <t:1798847252:d> **un**") };
+clicked = item(typed).action();
+out.shift()("times <t:1798847252:d> <:hi:123> **one**"); await clicked;
+check("timestamps, emoji and bold in a translation aren't shown as typed",
+    ["times ", ":hi:", "one", "<t:", "<:hi", "**"].map(t => drawn(typed).includes(t)), [true, true, true, false, false, false]);
+const secret = text("64", "mot ||cache||");
+clicked = item(secret).action();
+out.shift()("word ||hidden||"); await clicked;
+check("a spoiler in a translation stays closed", ["word", "hidden"].map(t => drawn(secret).includes(t)), [true, false]);
+const only = text("65", "||cache||");
+clicked = item(only).action();
+out.shift()("||hidden||"); await clicked;
+check("translating just a spoiler shows its words", ["hidden", "||"].map(t => drawn(only).includes(t)), [true, false]);
+
 // A missing content field is not an edit to an empty caption.
 const caption = { ...text("61", "un"), attachments: [{ id: "123", filename: "image.png" }] };
 C.storeFeed("MESSAGE_CREATE", caption);

@@ -339,7 +339,8 @@ bool open_now(const std::string& key) {
     void* w = g_window.load();
     void* app = g_app.load();
     if (!g_open || !g_key_new || !w || !app || !g_ws_ok) { vp_log("modal: cannot open %s (not ready)", key.c_str()); return false; }
-    if (!native_page_ready() || g_broken.count(key)) { vp_log("modal: %s is not opened, a fault was caught before", key.c_str()); return false; }
+    if (!native_page_ready()) { vp_log("modal: %s is not opened, the native pages are off", key.c_str()); return false; }
+    if (g_broken.count(key)) { vp_log("modal: %s is not opened, it could not be drawn before", key.c_str()); return false; }
     ModalHandle h{};
     if (!native_page_new_entity(h.entity, app, w)) { vp_log("modal: no backing entity"); return false; }
     h.render = (void*)&render_modal;
@@ -980,6 +981,11 @@ void modal_capture(void* window, void* app) {
 bool modal_any_open() {
     std::lock_guard<std::mutex> lk(g_mu);
     return !g_open_modals.empty();
+}
+// UI thread, at a click: a window that Phoenix closed since the last poll is reported before the click, which would
+// otherwise find it still open.
+void modal_look() {
+    if (modal_any_open()) poll();
 }
 bool modal_ready() { return handoff_ok() && g_open && g_key_new && (g_ws_ok || g_ws_type_ok); }
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }

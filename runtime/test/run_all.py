@@ -27,8 +27,8 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 RUN = {T + n for n in """
     arm64_reasons_test broken_test character_counter_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test drawn_messages_test experiment_override_test features_test fetch_policy_test
     fetch_win_test first_events_win_test gateway_events_test gateway_frame_test hook_batch_test hook_names_test http_private_test http_url_test
-    identify_state_test inline_images_test js_lock_test memberrow_native_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
-    oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test http_refuse_test rest_sent_test rest_test
+    identify_state_test inline_images_test js_lock_test memberrow_native_test mention_color_test menu_items_test notice_turns_test noserveremojis_filter_test nounblocktojump_check_test
+    oneko_test page_parts_test phoenix_version_test plugin_authors_test plugin_search_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test http_refuse_test rest_sent_test rest_test
     js_timezone_test
     sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_icons_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test native_plugins_test user_await_test user_native_test user_plugins_test user_zips_test watch_folder_test
 """.split()}
@@ -72,9 +72,9 @@ ELSEWHERE = {T + n for n in """
     fetch_mac_test fetch_test flux_slices_test gateway_main_test grey_rules_test guarded_test held_keys_test
     hook_stack_args_test hover_colors_test http_guard_test image_policy_test js_budget_test json_get_test
     linux_crash_trace_test
-    js_lacks_test js_busy_test js_bytes_test js_identify_test
+    js_lacks_test js_busy_test js_lifecycle_test js_bytes_test js_identify_test
     json_head_test json_parts_test key_settle_test linux_image_test linux_minhook_test linux_modes_test linux_notify_test linux_spawn_test
-    linux_vcnarrator_test log_clean_test log_file_test menu_item_style_test menu_layout_test modal_queue_test modal_parts_test name_colors_test
+    linux_vcnarrator_test log_clean_test log_file_test menu_item_style_test menu_layout_test modal_queue_test modal_parts_test modal_look_test name_colors_test
     stores_memory_test js_memory_test sign_in_memory_test kept_frames_test ready_rewrite_test
     js_message_menu_test
     linux_start_test

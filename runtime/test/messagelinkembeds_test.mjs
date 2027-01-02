@@ -181,6 +181,15 @@ Plugin.settings.store.automodEmbeds = "prefer";
 check("prefer, a file besides the image: the rich card", automodBar(Plugin.renderMessageAccessory({ message: fetching })), false);
 Plugin.settings.store.automodEmbeds = "never";
 
+// The rich card has the colour of Discord's embeds (here the one for where the theme isn't known). With
+// messageBackgroundColor the message has a darker box of its own in it: [colour, width, the message in it, the place in it].
+const surfaces = () => nodes(describe(Plugin.renderMessageAccessory({ message: linking }))).filter(n => n.st?.bg && n.c)
+    .map(n => [n.st.bg, n.st.w ?? 0, JSON.stringify(n).includes("hello @bob"), JSON.stringify(n).includes("Server")]);
+check("the card's colour", surfaces(), [[0x2b2d31ff, 432, true, true]]);
+Plugin.settings.store.messageBackgroundColor = true;
+check("messageBackgroundColor: a darker box around the message alone", surfaces(), [[0x2b2d31ff, 448, true, true], [0x1e1f22ff, 0, true, false]]);
+Plugin.settings.store.messageBackgroundColor = false;
+
 // A message that can't be fetched: asked for once, then nothing.
 requests.length = 0;
 answer = () => [200, "[]"];
