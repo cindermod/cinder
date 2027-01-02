@@ -46,6 +46,43 @@ struct Net {
 static std::string story();
 
 int main() {
+    {   // ---- only one account since the start: only_one(), which never comes back
+        auto only = [](Net& n) { return n.c.only_one(); };
+        Net n;
+        check("only one: nobody yet, no", !only(n));
+        n.begin(0, ONE); const bool waits = !only(n); n.ready(ONE);
+        check("... once its READY came", waits && only(n));
+        n.c.closed(n.at, n.now); n.resume(1, ONE); n.beats({1}, 200);
+        check("... it goes on with its session, and the computer slept", only(n));
+        n.now += 3'600'000; n.beats({1}, 80); n.begin(1, ONE); const bool again = !only(n); n.ready(ONE);
+        check("... it signs in again", again && only(n));
+        n.send(4, 2, "{\"server_id\":\"1\"}"); n.send(4, 0, "{}"); n.c.closed(n.at + 4, n.now);
+        check("... a voice connection doesn't matter", only(n));
+        n.begin(2, TWO); const bool comes = !only(n); n.ready(TWO);
+        check("another one signs in: no, from its login on", comes && !only(n));
+        n.c.closed(n.at + 2, n.now); n.beats({1}, 2'000); n.asks(n.c.epoch()); n.begin(3, ONE); n.ready(ONE); n.beats({1, 3}, 20'000);
+        check("... and never again, however long it is gone", !only(n));
+        auto doubt = [&](const char* what, auto&& f) {
+            Net d; d.login(0, ONE); const bool before = only(d); f(d);
+            const bool no = !only(d);
+            d.beats({0}, 2'000); d.begin(6, ONE); d.ready(ONE); d.beats({0, 6}, 2'000);
+            check(what, before && no && !only(d));
+        };
+        doubt("in doubt there was another one, for good: a login that ended without READY", [](Net& d) { d.begin(1, TWO); d.c.closed(d.at + 1, d.now); });
+        doubt("... one whose READY wasn't seen, and that isn't heard of again", [](Net& d) { d.begin(1, TWO); });
+        doubt("... a READY that can't be read", [](Net& d) { d.begin(1, ""); d.ready(""); });
+        doubt("... a READY whose login wasn't seen", [](Net& d) { d.ready(TWO); });
+        doubt("... a session that no READY named", [](Net& d) { d.session[TWO] = "other"; d.resume(1, TWO); });
+        doubt("... a connection from before the hooks", [](Net& d) { d.beats({1}, 40); });
+        doubt("... two logins and one READY", [](Net& d) { d.begin(1, TWO); d.begin(2, ONE); d.ready(ONE); });
+        doubt("... a voice websocket at the address of a login", [](Net& d) { d.begin(1, TWO); d.send(1, 0, "{}"); });
+    }
+    {   // (two accounts connect as Discord starts: of one only the READY is seen, and the other's heartbeat is taken for its own)
+        Net n; n.ready(ONE); const bool first = n.c.only_one(); n.beats({1}, 40);
+        check("the first READY without its login: no, as another one may be there unseen", !first && !n.c.only_one());
+        n.begin(0, ONE); n.ready(ONE); n.beats({0}, 2'000);
+        check("... and never", !n.c.only_one());
+    }
     {   // ---- a login and its READY
         Net n;
         check("a READY without a login: not seen", !n.ready(ONE));

@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "core/only_account.h"
 #include "core/token_guard.h"
 
 class Connections {
@@ -49,8 +50,11 @@ public:
         auto at = std::find_if(all_.begin(), all_.end(), [ws](const One& c) { return c.ws == ws; });
         if (op == 0 || op == 7) {   // how a voice websocket begins: it got the address of a closed one
             if (at != all_.end()) take_out(at);
+            only_.ended(ws);
         } else if (op == 2 || op == 6) {
             if (s.find("\"token\"") == s.npos) return;   // (a voice websocket's)
+            if (op == 2) only_.login(ws);
+            else only_.resume(ws, s);
             One c(ws, unknown(), clock_, now_ms, ++seq_, op == 2);
             c.awake = awake_;
             if (op == 6) {
@@ -70,6 +74,7 @@ public:
             if (op == 1) at->beats++;
         } else if (op == 1 && beat(s) >= 0) {   // a login from before Cinder's hook was in: nobody knows whose
             at = std::find_if(all_.begin(), all_.end(), [](const One& c) { return !c.ws; });   // (its READY was seen)
+            if (at == all_.end()) only_.unknown();
             if (at == all_.end()) at = all_.insert(at, One(nullptr, unknown(), clock_, now_ms, ++seq_, false));
             at->ws = ws;
             at->last = clock_;
@@ -79,6 +84,7 @@ public:
     }
     void closed(const void* ws, uint64_t now_ms) {
         std::lock_guard<std::mutex> lk(mu_);
+        only_.ended(ws);
         step(now_ms);
         auto at = std::find_if(all_.begin(), all_.end(), [ws](const One& c) { return c.ws == ws; });
         if (at != all_.end() && at->waits) take_out(at);
@@ -95,6 +101,7 @@ public:
         Session is;
         read_ready(frame, &is);
         std::lock_guard<std::mutex> lk(mu_);
+        only_.ready(is.account, is.id);
         prune();
         const auto login = std::find_if(all_.begin(), all_.end(), [](const One& c) { return !c.proven && (c.waits || c.owed); });
         const bool same = is.account && (!first_ || first_ == is.account);
@@ -278,7 +285,15 @@ public:
         return k;
     }
 
+    // Whether only one account has signed in since Discord started, for certain (core/only_account.h). Never yes again after a no
+    // that wasn't just a login waiting.
+    bool only_one() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return only_.sure();
+    }
+
 private:
+    OnlyAccount only_;
     struct Session { std::string id; uint64_t account = 0; };
     struct One {
         One(const void* ws, uint64_t account, int64_t clock, uint64_t began, uint64_t seq, bool waits)

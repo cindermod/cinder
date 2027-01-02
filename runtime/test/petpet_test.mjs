@@ -39,7 +39,7 @@ const C = bootCinder({
         return true;
     },
 }, { allowErrors: /executing command "petpet" / });   // the refused big file
-const [{ default: Plugin }, { FluxDispatcher, UploadAttachmentStore, DraftType }, { contentTypeOf }] = await bundle(["plugins/petpet/index.ts", "@webpack/common", "@api/Upload"]);
+const [{ default: Plugin }, { FluxDispatcher, DraftType }, { contentTypeOf }] = await bundle(["plugins/petpet/index.ts", "@webpack/common", "@api/Upload"]);
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "5", username: "me" }, users: [{ id: "222222222222222222", username: "alice", avatar: "abc" }, { id: "333333333333333333", username: "bob", avatar: "a_face" }] } }));
 C.sync();
 
@@ -62,7 +62,7 @@ check("the Open dialog asks for the image", dialogs, ["/petpet image: Image atta
 check("the picked file is drawn (frames and the file decoded)", decoded.filter(b => b === 0xaa).length, 1);
 check("the GIF is sent as petpet.gif", sentGif(), ["petpet.gif"]);
 check("no bot message", bot, []);
-check("the upload is cleared afterwards", UploadAttachmentStore.getUploads("10", DraftType.SlashCommand), []);
+check("the upload is cleared afterwards", C.stagedUploads("10", DraftType.SlashCommand), []);
 
 await run("/petpet image: delay:40");
 check("image: with a colon works too", [dialogs.length, sentGif()], [1, ["petpet.gif"]]);
@@ -74,7 +74,7 @@ check("a .jfif (JPEG, as browsers save them) is an image", [bot, sentGif()], [[]
 pick = { name: "notes.txt", bytes: [0x41] };
 await run("/petpet image");
 check("not an image: Vencord's message, nothing sent", [bot, sentGif()], [["Upload is not an image"], undefined]);
-check("not an image: the upload is cleared", UploadAttachmentStore.getUploads("10", DraftType.SlashCommand), []);
+check("not an image: the upload is cleared", C.stagedUploads("10", DraftType.SlashCommand), []);
 
 pick = null;
 await run("/petpet image");
@@ -87,7 +87,7 @@ check("dialog cancelled with user given: still cancelled", [fetched.some(u => u.
 pick = { name: "huge.png", bytes: new Uint8Array(25 * 1024 * 1024 + 1) };
 await run("/petpet image");
 check("over 25 MB: refused with a clear error, nothing sent", [bot.length === 1 && /huge\.png is 25\.0 MB: a file for a command can be at most 25 MB\./.test(bot[0]), posts.length], [true, 0]);
-check("over 25 MB: no upload left", UploadAttachmentStore.getUploads("10", DraftType.SlashCommand), []);
+check("over 25 MB: no upload left", C.stagedUploads("10", DraftType.SlashCommand), []);
 pick = null;
 
 await run("/petpet url:https://example.com/y.png");

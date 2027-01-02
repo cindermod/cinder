@@ -1825,12 +1825,28 @@ C.draftChanged = () => { DraftStore.emitChange?.(); C.uiSchedule?.(); };
 // @api/Commands asks for it with the system Open dialog when the command runs and keeps it here
 // until the command is done, as Discord clears them. An upload is { id, filename, mimeType, isImage,
 // isVideo, spoiler, description, item: { file, platform } }, its file a File.
+// Only the run of the command that it was picked for finds it and can remove it (js/cinder.js "run"): an older one may still be
+// at work, and could be another account's. Code that isn't known to belong to a run finds every run's as long as that can't be
+// another account's: only one has signed in since the start, by these stores and by the core (core/only_account.h). Else it
+// finds nothing.
 const uploads = new Map();   // "channelId:draftType" -> Map(option name -> upload)
 const uploadKey = (channelId, draftType) => `${channelId}:${draftType ?? DraftType.ChannelMessage}`;
+const runOf = new WeakMap();   // upload -> its run
+// Every run's, as [option name, upload]: for @api/Commands alone, so not exported. A plugin takes UploadAttachmentStore.
+C.stagedUploads = (channelId, draftType) => [...(uploads.get(uploadKey(channelId, draftType)) ?? [])];
+const ownUploads = (channelId, draftType) => {
+    const run = C.currentRun();
+    if (!run) return accountGen === 0 && accountCertain() && N.onlyAccount?.() === true ? C.stagedUploads(channelId, draftType) : [];
+    return C.stagedUploads(channelId, draftType).filter(([, upload]) => runOf.get(upload) === run);
+};
+C.removeUpload = (channelId, name, draftType, upload) => {
+    const staged = uploads.get(uploadKey(channelId, draftType));
+    if (staged?.get(name) === upload && staged?.delete(name)) UploadAttachmentStore.emitChange?.();
+};
 export const UploadAttachmentStore = {
     ...listeners(),
-    getUpload: (channelId, name, draftType) => uploads.get(uploadKey(channelId, draftType))?.get(name),
-    getUploads: (channelId, draftType) => [...(uploads.get(uploadKey(channelId, draftType))?.values() ?? [])],
+    getUpload: (channelId, name, draftType) => ownUploads(channelId, draftType).find(([option]) => option === name)?.[1],
+    getUploads: (channelId, draftType) => ownUploads(channelId, draftType).map(([, upload]) => upload),
     getFirstUpload: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType)[0] ?? null,
     hasAdditionalUploads: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType).length > 1,
     getUploadCount: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType).length,
@@ -1838,14 +1854,16 @@ export const UploadAttachmentStore = {
 };
 export const UploadManager = {
     clearAll(channelId, draftType) {
-        if (uploads.delete(uploadKey(channelId, draftType))) UploadAttachmentStore.emitChange?.();
+        for (const [name, upload] of ownUploads(channelId, draftType)) C.removeUpload(channelId, name, draftType, upload);
     },
     remove(channelId, name, draftType) {
-        if (uploads.get(uploadKey(channelId, draftType))?.delete(name)) UploadAttachmentStore.emitChange?.();
+        const upload = UploadAttachmentStore.getUpload(channelId, name, draftType);
+        if (upload) C.removeUpload(channelId, name, draftType, upload);
     },
 };
-// Cinder: @api/Commands adds the file it asked for.
-export function addUpload(channelId, name, draftType, upload) {
+// Cinder: @api/Commands adds the file it asked for, for that run.
+export function addUpload(channelId, name, draftType, upload, run) {
+    runOf.set(upload, run);
     const k = uploadKey(channelId, draftType);
     if (!uploads.has(k)) uploads.set(k, new Map());
     uploads.get(k).set(name, upload);

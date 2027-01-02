@@ -59,7 +59,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r =>
 const answer = name => globalThis.__cinderFileDone(dialogs.shift(), name, "", new Uint8Array([1, 2]).buffer);
 const bot = [];
 FluxDispatcher.subscribe("MESSAGE_CREATE", a => { if (a.message?.flags === 64) bot.push(a.message.content); });
-const files = () => UploadAttachmentStore.getUploads("10", 5).map(u => u.filename);
+const files = () => C.stagedUploads("10", 5).map(([, u]) => u.filename);
 const gates = [], read = [];
 registerCommand({
     name: "slow", description: "x", options: [{ name: "file", type: 11 }],
@@ -90,9 +90,9 @@ await settle();
 check("run 2 read its own file, then it is removed", [read, files()], [["first.png", "second.png"], []]);
 
 // Without the plugin's clearAll, a second run's file would replace the first's: refused instead.
-registerCommand({ name: "hold", description: "x", options: [{ name: "file", type: 11 }], async execute(args, ctx) {
-    await new Promise(r => gates.push(r));
-    read.push(UploadAttachmentStore.getUpload(ctx.channel.id, "file", 5)?.filename ?? null);
+registerCommand({ name: "hold", description: "x", options: [{ name: "file", type: 11 }], execute(args, ctx) {
+    // (as a built-in plugin's await is compiled: command_files_test.mjs)
+    return new Promise(r => gates.push(r)).then(() => { read.push(UploadAttachmentStore.getUpload(ctx.channel.id, "file", 5)?.filename ?? null); });
 } });
 read.length = 0;
 C.runCommand("/hold file", "10");
