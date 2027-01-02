@@ -27,21 +27,28 @@ export const around = (...audio) => b64([
     ...vint(999, 12345),
 ]);
 
-export async function client() {
-    let enabled = true, data = "{}", now = 1000;
+// kept: what an earlier run left in the DataStore. settled: false gives the client as it is right after the last plugin's start.
+export async function client(kept, settled = true) {
+    let enabled = true, data = JSON.stringify(kept ? { VencordStore: { VolumeBooster_syncedVolumes: kept } } : {}), now = 1000, sets = [];
     const logs = [];
     const C = bootCinder({
         now: () => now, pluginEnabled: () => enabled,
         log: (level, msg) => logs.push(`${level} ${msg}`),
         dataLoad: () => data, dataSave: v => { data = v; },
+        nativeHelpers: plugin => plugin === "VolumeBooster" ? '["sets"]' : "[]", nativeCall: () => { const s = JSON.stringify(sets); sets = []; return s; },
     });
     const [{ default: Plugin }, S] = await bundle(["plugins/volumeBooster/index.ts", "plugins/volumeBooster/sync.ts"]);
     C.sync();
     // Promises settle, then time passes.
     const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick(); };
-    await flush();
+    if (settled) await flush();
+    else for (let i = 0; i < 10; i++) await null;   // (the core runs the waiting promises after each plugin's start)
     const c = {
         C, Plugin, S, logs, flush,
+        // What was set with the menu's sliders: [id, stream, volume, ms ago], newest first (native.cpp; each is
+        // answered once).
+        sets(...d) { sets = d; },
+        menu: id => C.navMenu("user-context", id, ""),
         // Turned on or off (in settings), then let it settle.
         async turn(on) { enabled = on; C.sync(); await flush(); },
         sync(on) { enabled = on; C.sync(); },
@@ -52,13 +59,23 @@ export async function client() {
             C.flux("READY", outFrame);
             return JSON.parse(outFrame).d.user_settings_proto;
         },
+        // What Discord signs in with (IDENTIFY), after the plugins.
+        identify(d) {
+            if (!enabled) return d;
+            const r = C.intercept("send:2", JSON.stringify({ op: 2, d }));
+            return r ? JSON.parse(r).d : d;
+        },
         update(proto, partial = false, type = 1) {
             const frame = JSON.stringify({ op: 0, t: "USER_SETTINGS_PROTO_UPDATE", d: { settings: { type, proto }, partial } });
             const r = C.intercept("USER_SETTINGS_PROTO_UPDATE", frame);
             return (r ? JSON.parse(r) : JSON.parse(frame)).d.settings.proto;
         },
+        // As the core does (core/js.cpp wanted_locked): JavaScript is only asked while the plugin's switch is on or a
+        // handler was added at run time. Its own last step (core/volume_limit.h) is not in here.
         patch(n, proto) {
-            const r = C.http("req:PATCH /users/@me/settings-proto/:id", `/users/@me/settings-proto/${n}`, "0", JSON.stringify({ settings: proto }));
+            const key = "req:PATCH /users/@me/settings-proto/:id";
+            if (!enabled && !C.httpInterceptors.get(key)?.size) return proto;
+            const r = C.http(key, `/users/@me/settings-proto/${n}`, "0", JSON.stringify({ settings: proto }));
             return r ? JSON.parse(r).settings : proto;
         },
         getReq: n => C.http("req:GET /users/@me/settings-proto/:id", `/users/@me/settings-proto/${n}`, "0", ""),

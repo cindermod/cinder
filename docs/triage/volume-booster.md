@@ -57,10 +57,46 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   plugin is off by default.
 - Logged: what was capped and kept, how many entries Phoenix itself sent at 200, what was put back. Never whose volume.
 
-This covers the case where the 200 comes from the synced settings. A live check (docs/live-checks.md)
-tells whether that was all: if the boosted volume is sent as 200 already ("sent at 200% as Phoenix
-had them"), or comes back put back and still shows 200 after a restart, Phoenix
-clamps it itself, and the native steps below are next.
+## Seen live (2027-01-02, Windows, 2.0.102170)
+
+- Phoenix sends a volume over 200 as 200 itself ("sent at 200% as Phoenix had them"), so there was
+  never a real value to keep.
+- It takes a volume over 200 from READY as it is: the slider shows it.
+
+- It makes a menu's slider once and keeps it, and neither the slider's constructor nor the curve is asked
+  again when the volume changes.
+- It sends nothing when a volume goes from one value over 200 to another, or from 200 to more: both are
+  200 to it.
+
+So the value is taken where it is set. The slider's change goes through the curve's way back, which is the
+function right behind the curve, in the handler of the menu's item (`0x45edbe0` is the call). That handler
+has the person's id and whether it is their stream.
+
+A volume kept for the wrong person, slider or account would make somebody suddenly louder. So these hold:
+- The handler is only read when its code is one of two known ones, byte by byte (2.0.102170 and PTB
+  2.0.102154, Canary 2.0.102348). On another build nothing new is kept over a restart; the log says so when
+  the way back isn't found.
+- What was set before the login that is there now doesn't count. The native list is emptied when it is
+  read, so this doesn't depend on the computer's clock.
+- The volume is kept with the time it was set. The entry at 200 that isn't newer than that is the one; a
+  newer one was changed on another device and wins.
+- Turning the plugin off forgets every kept volume: one turned down to exactly 200 meanwhile isn't sent by
+  Discord, and would come back louder than chosen.
+  One case stays: the plugin was turned off while Discord was closed, or Discord ran without Cinder for a
+  while, and somebody was set to exactly 200 then. The plugin can't see that, so the kept volume comes back.
+- Discord doesn't limit a volume that was put back for it: it syncs it as it is (seen live). The plugin's own
+  limit can miss a request: on a busy start a call was cut off by its time budget (seen live). So
+  `core/volume_limit.h` is the last step for every settings request, without JavaScript and also with the
+  plugin off. It only touches volumes over 200.
+- Discord's program has its own copy of the settings and sends a `user_settings_version` at its sign-in. With it
+  READY came without `user_settings_proto` (two starts); with the version left out READY had them (one start).
+  So while volumes are kept, the plugin leaves that version out.
+- That own copy keeps a volume over 200 that was put back: after a restart with the plugin off, Discord had it
+  again and sent it with the next change. That is why the limit also holds with the plugin off.
+- Answers to requests have no account in them, so a volume without its entry's own `modified_at` isn't put
+  back from those.
+
+The steps below were written before that and are only needed if this isn't enough.
 
 ## What a live run should log to decide
 

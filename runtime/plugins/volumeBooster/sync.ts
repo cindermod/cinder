@@ -160,32 +160,37 @@ export interface Capped { key: string; volume: number; modifiedAt: string | null
 // (every entry for a key, every volume field in an entry).
 // proto: the new base64, or null when nothing changed (send the original as it is); ok: false when
 // it didn't parse (sent as it is too). capped: the keys whose value (their last entry) was over
-// 200, with it. at200: keys Phoenix itself sent as 200 (for the log: if a boosted volume shows up
-// here, Phoenix capped it before it got here).
-export function capOutgoing(b64: unknown): { proto: string | null; capped: Capped[]; at200: string[]; ok: boolean; } {
+// 200, with it. at200: those Phoenix itself sent as 200 (a boosted one is among them: Phoenix caps
+// it before it gets here, and index.ts looks up what its slider showed).
+export function capOutgoing(b64: unknown): { proto: string | null; capped: Capped[]; at200: { key: string; modifiedAt: string | null; }[]; ok: boolean; } {
     const p = parse(b64);
     if (!p) return { proto: null, capped: [], at200: [], ok: false };
-    const capped: Capped[] = [], at200: string[] = [];
+    const capped: Capped[] = [], at200: { key: string; modifiedAt: string | null; }[] = [];
     let changed = false;
     for (const e of p.entries) {
         for (const f of e.volumes) if (f.v > MAX_SYNCED) { setF32(p.bytes, f.at, MAX_SYNCED); changed = true; }
         if (e.volume === null || !e.last) continue;
         if (e.volume > MAX_SYNCED) capped.push({ key: e.key, volume: e.volume, modifiedAt: e.modifiedAt });
-        else if (e.volume === MAX_SYNCED) at200.push(e.key);
+        else if (e.volume === MAX_SYNCED) at200.push({ key: e.key, modifiedAt: e.modifiedAt });
     }
     return { proto: changed ? encodeB64(p.bytes) : null, capped, at200, ok: true };
 }
 
-export interface Kept { volume: number; modifiedAt: string; }
+// upTo: what was synced for it isn't known yet, or nothing was (Phoenix sends no change from one volume
+// over 200 to another: both are 200 to it). modifiedAt is then the time it was set, and an entry at 200
+// that isn't newer is the one.
+export interface Kept { volume: number; modifiedAt: string; upTo?: boolean; }
 
 // What Phoenix receives: an entry synced as 200 whose modified_at is the one sent with a capped
 // volume gets that volume back. Only a key's last entry counts. stale: records whose entry is
 // newer (changed elsewhere since: theirs wins); an older one (a late echo) changes nothing. seen:
-// every key in the proto (for dropping records of ids gone).
+// every key in the proto (for dropping records of ids gone). settled: the modified_at of the entries
+// whose record was only known up to a time.
 export function restoreIncoming(b64: unknown, records: { [key: string]: Kept; }) {
     const p = parse(b64);
-    if (!p) return { proto: null as string | null, restored: [] as string[], stale: [] as string[], seen: null as Set<string> | null, ok: false };
+    if (!p) return { proto: null as string | null, restored: [] as string[], stale: [] as string[], settled: {} as { [key: string]: string; }, seen: null as Set<string> | null, ok: false };
     const restored: string[] = [], stale: string[] = [];
+    const settled: { [key: string]: string; } = {};
     const seen = new Set<string>();
     for (const e of p.entries) {
         seen.add(e.key);
@@ -194,10 +199,11 @@ export function restoreIncoming(b64: unknown, records: { [key: string]: Kept; })
         if (!r || e.modifiedAt === null) continue;
         const order = compareAt(e.modifiedAt, r.modifiedAt);
         if (order > 0) stale.push(e.key);
-        else if (order === 0 && e.volume === MAX_SYNCED && r.volume > MAX_SYNCED) {
+        else if ((order === 0 || r.upTo) && e.volume === MAX_SYNCED && r.volume > MAX_SYNCED) {
             setF32(p.bytes, e.volumeAt, r.volume);
             restored.push(e.key);
+            if (r.upTo) settled[e.key] = e.modifiedAt;
         }
     }
-    return { proto: restored.length ? encodeB64(p.bytes) : null, restored, stale, seen, ok: true };
+    return { proto: restored.length ? encodeB64(p.bytes) : null, restored, stale, settled, seen, ok: true };
 }
