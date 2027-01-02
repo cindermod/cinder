@@ -1077,7 +1077,7 @@ def test_opening_it_again_leaves_the_count_as_it_is(tmp_path):
 
 
 def test_only_that_way_of_closing_opens_discord_again(tmp_path):
-    for i, (rc, late, counts) in enumerate(((0xC0000005, 0, [1]), (101, 0, [1]), (0xC0000409, 20, [1]),
+    for i, (rc, late, counts) in enumerate(((0xC0000005, 0, [1]), (101, 0, [1]), (0xC0000409, 91, [1]), (0xC0000005, 33, [1]),
                                             (0, 0, []), (1, 0, []), (0xFFFFFFFF, 0, []))):      # (0: closed by the user)
         os.mkdir(tmp_path / str(i))
         e = Env(tmp_path / str(i))
@@ -1086,6 +1086,18 @@ def test_only_that_way_of_closing_opens_discord_again(tmp_path):
         e.last.began -= late
         assert e.confirm([rc, None]) == rc
         assert len(e.started) == 1 and _counts(e) == counts, rc
+
+
+def test_a_slow_first_start_that_closes_is_opened_again_too(tmp_path):
+    assert cinder.AGAIN_SECS <= cinder.CONFIRM_SECS     # (confirm_start doesn't look any longer)
+    for late in (22, 33):
+        os.mkdir(tmp_path / str(late))
+        e = Env(tmp_path / str(late))
+        _built(e)
+        e.run()
+        e.last.began -= late
+        assert e.confirm([0xC0000409, None]) is None
+        assert e.started == [os.path.join(e.build, "Discord.exe")] * 2 and e.boxes == [] and _counts(e) == [], late
 
 
 def test_no_second_discord_while_another_of_the_same_build_is_open(tmp_path):
