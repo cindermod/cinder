@@ -28,6 +28,12 @@ async function session(on) {
             merged_members: [[{ user_id: id, roles: [] }]],
         }),
         update: (id, premium_type) => event("USER_UPDATE", { id, username: "u" + id, premium_type }),
+        // The user as Phoenix gets it.
+        user(t, user) {
+            const frame = JSON.stringify({ op: 0, t, d: t === "READY" ? { user, guilds: [], merged_members: [] } : user });
+            const d = JSON.parse(C.intercept(t, frame) || frame).d;
+            return t === "READY" ? d.user : d;
+        },
         // Whether the emoji goes out as it is.
         real() {
             const content = "<a:dance:102>";
@@ -68,4 +74,17 @@ s.switch(false);
 s.login("2", 0);
 s.switch(true);
 check("another account while it was off", s.real(), false);
+
+// The picker's locks go by the account's perks.
+const perks = (s, t, premium_type, bits) => s.user(t, { id: "1", username: "u1", premium_type, perks: { active_perks_bitmask: bits, config_by_perk: {} } }).perks;
+s = await session(true);
+check("no perks: only the picker's three", perks(s, "READY", 0, []), { active_perks_bitmask: [14], config_by_perk: {} });
+check("... others stay, none is added", perks(s, "READY", 3, [17, 0, 129]).active_perks_bitmask, [31, 0, 129]);
+check("... after an update of the account too", perks(s, "USER_UPDATE", 0, []).active_perks_bitmask, [14]);
+check("... also one without the tier", perks(s, "USER_UPDATE", undefined, [16]).active_perks_bitmask, [30]);
+check("no perks sent: none made up", s.user("READY", { id: "1", username: "u1", premium_type: 0 }).perks, undefined);
+check("Nitro: as Discord sent them", perks(s, "READY", 2, [1]).active_perks_bitmask, [1]);
+check("... in an update without the tier too", perks(s, "USER_UPDATE", undefined, [1]).active_perks_bitmask, [1]);
+s = await session(false);
+check("switched off: as Discord sent them", perks(s, "READY", 0, []).active_perks_bitmask, []);
 done();
