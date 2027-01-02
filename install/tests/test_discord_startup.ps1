@@ -88,6 +88,7 @@ function Remove-ItemProperty($LiteralPath, $Name, $ErrorAction) {
 }
 function Test-Path($LiteralPath, $PathType) { return $script:files -contains $LiteralPath }
 function Discord-Own { return $script:ownNow }
+function Join-Path($Path, $ChildPath) { return "$Path\$ChildPath" }   # (the real one looks for the drive, and there is no X:)
 $script:run = @{}; $script:mark = @{}
 # TO: 'Cinder', 'Discord' or 'Last'. The two entries before and after: Discord's own, the new app's ($null: not there)
 function Becomes([string]$To, $Before, $After) {
