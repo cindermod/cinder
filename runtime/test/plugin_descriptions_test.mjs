@@ -1,4 +1,5 @@
 // The Plugins page shows at most 300 characters of a plugin's description (core/js.cpp): a longer one ends in the middle of a word.
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
