@@ -15,14 +15,14 @@
  * Discord desktop does.
  *
  * Volumes over 200% across restarts (Vencord's AudioContextSettings and MediaEngineStore patches):
- * the volume of a user or stream is synced to Discord in settings proto 1 (field 16). Anything over
- * 200 is sent as 200, and the real value is kept here (DataStore, per account, with the
+ * the volume of a user or stream is synced to Discord in settings proto 1 (field 16). Phoenix sends
+ * anything over 200 as 200 itself, so the real value is what the menu's slider showed last
+ * (native.cpp remembers it, onMenu says whose menu it was). It is kept here (DataStore, per account, with the
  * modified_at that was sent). When that entry comes back as 200 with the same modified_at (READY,
  * the settings requests, USER_SETTINGS_PROTO_UPDATE), the kept value is put back before Phoenix
  * reads it. Changed on another device since (another modified_at): theirs wins and the record goes.
  * Only that float is written, in place (sync.ts); a proto that doesn't parse goes through as it is.
- * Whether Phoenix also clamps when it applies a volume at start is not known yet: each sync logs
- * what was sent and received, so a live check shows it.
+ * Phoenix takes a volume over 200 from READY as it is. Each sync logs what was sent and received.
  */
 
 import * as DataStore from "@api/DataStore";
@@ -33,10 +33,11 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { accountCertain, accountGeneration, currentLogin, UserStore } from "cinder/stores";
 
-import { capOutgoing, compareAt, Kept, MAX_SYNCED, restoreIncoming } from "./sync";
+import { boostedIn, capOutgoing, compareAt, Drawn, Kept, MAX_SYNCED, restoreIncoming } from "./sync";
 
 const logger = new Logger("VolumeBooster");
 const STORE_KEY = "VolumeBooster_syncedVolumes";
+const Native = VencordNative.pluginHelpers.VolumeBooster as { drawn?(): Drawn; } | undefined;
 
 // account id -> "u:<id>" / "s:<id>" -> what was capped. null until loaded (nothing restored before).
 let records: { [account: string]: { [key: string]: Kept; }; } | null = null;
@@ -83,6 +84,30 @@ function answered(method: string) {
     return ok;
 }
 
+// What the volume sliders of the last user menus showed, by user id. The last opened menu is read
+// when it is needed: it may still be open. Its first frame can be drawn just before onMenu runs.
+const shown = new Map<string, Drawn>();
+const EARLY_MS = 50, MENUS = 20;
+let menu: { id: string; since: number; } | null = null;
+function readMenu(closed = false) {
+    if (!menu) return;
+    const age = Date.now() - menu.since + EARLY_MS;
+    const drawn = (Native?.drawn?.() ?? []).filter(d => d[1] <= age && (!closed || d[1] > EARLY_MS));
+    if (drawn.length) shown.set(menu.id, drawn);
+}
+function onMenu(_children: unknown, props: any) {
+    const id = props?.user?.id;
+    if (!id) return;
+    readMenu(true);
+    menu = { id, since: Date.now() };
+    shown.delete(id);
+    for (const old of shown.keys()) if (shown.size > MENUS) shown.delete(old);
+}
+function forgetShown(id: string) {
+    shown.delete(id);
+    if (menu?.id === id) menu.since = Date.now() + EARLY_MS;   // (only what is drawn from now on)
+}
+
 const mine = (account: string | undefined) => (account && records?.[account]) || null;
 function save() { if (records) DataStore.set(STORE_KEY, records); }
 // READY is big: only read while some account has a volume kept.
@@ -106,6 +131,7 @@ function cap(body: any, req: { path: string; }) {
         return;
     }
     if (r.at200.length) logger.info(`sent at 200% as Phoenix had them: ${r.at200.length}`);
+    if (account && records) keepShown(records[account] ??= {}, r.at200);
     if (r.proto === null) return;
     // (A volume over 200 that isn't the one that counts, e.g. a key's earlier entry: capped, not kept.)
     if (!r.capped.length) return { ...body, settings: r.proto };
@@ -125,6 +151,27 @@ function cap(body: any, req: { path: string; }) {
     return { ...body, settings: r.proto };
 }
 
+// Of the volumes Phoenix sent as 200, those whose slider showed more.
+function keepShown(rec: { [key: string]: Kept; }, at200: { key: string; modifiedAt: string | null; }[]) {
+    readMenu();
+    const kept: number[] = [], used = new Set<string>();
+    for (const { key, modifiedAt } of at200) {
+        const id = key.slice(2), drawn = shown.get(id);
+        const old = Object.hasOwn(rec, key) ? rec[key] : null;
+        if (!drawn || modifiedAt === null || (old && compareAt(modifiedAt, old.modifiedAt) <= 0)) continue;
+        const volume = boostedIn(drawn, rec[(key[0] === "u" ? "s:" : "u:") + id]?.volume);
+        used.add(id);
+        if (volume === undefined) continue;
+        rec[key] = { volume, modifiedAt };
+        kept.push(volume);
+    }
+    for (const id of used) forgetShown(id);
+    if (!kept.length) return;
+    save();
+    watchReady();
+    logger.info(`kept here what the slider showed: ${kept.map(v => `${Math.round(v)}%`).join(", ")}`);
+}
+
 // A synced settings proto 1 coming in: kept volumes put back where it is ours (see sync.ts).
 // drop: which records it may drop. "all" when the proto is the account's whole settings (READY, a
 // full update): records changed elsewhere and those of ids no longer in it. "stale" for a partial
@@ -141,7 +188,7 @@ function restore<T>(proto: unknown, account: string | undefined, drop: Drop, wha
     }
     const back = r.restored.map(k => `${rec[k].volume}%`).join(", ") || "none";   // (before anything is dropped)
     let changed = false;
-    if (drop !== "none") for (const k of r.stale) { delete rec[k]; changed = true; }
+    if (drop !== "none") for (const k of r.stale) { delete rec[k]; forgetShown(k.slice(2)); changed = true; }
     if (drop === "all") for (const k of Object.keys(rec)) if (!r.seen!.has(k)) { delete rec[k]; changed = true; }
     if (changed) { save(); watchReady(); }
     logger.info(`${what}: put back ${back}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.length}` : ""}`);
@@ -171,6 +218,8 @@ export default definePlugin({
 
     // For hosts that read choices (phones), which keep what is saved to the account at 200% themselves.
     choices: { "calls.maxVolume": () => settings.store.multiplier },
+
+    contextMenus: { "user-context": onMenu, "stream-context": onMenu },
 
     httpRequest: {
         "PATCH /users/@me/settings-proto/:id": cap,
@@ -212,5 +261,7 @@ export default definePlugin({
         stopReady?.();
         stopReady = null;
         records = null;
+        shown.clear();
+        menu = null;
     },
 });

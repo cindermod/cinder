@@ -30,7 +30,7 @@ for (const n of [0, 1, 2, 3, 4, 50, 51]) {
 
 const plain = around(entry(1, U1, setting(150, T1, vint(4, 1))), entry(2, ST, setting(200, T1)), entry(1, U2, setting(null, T1)));
 check("parses users, streams, a volume left at the default", volumes(plain), [`u:${U1}=150@${T1}`, `s:${ST}=200@${T1}`, `u:${U2}=null@${T1}`]);
-check("nothing over 200: sent as it is (the one at 200 listed for the log)", S.capOutgoing(plain), { proto: null, capped: [], at200: [`s:${ST}`], ok: true });
+check("nothing over 200: sent as it is (the one at 200 listed for the log)", S.capOutgoing(plain), { proto: null, capped: [], at200: [{ key: `s:${ST}`, modifiedAt: String(T1) }], ok: true });
 check("only field 16 is read (the same shape in another field: left)", S.capOutgoing(b64([...len(15, entry(1, U1, setting(300, T1)))])), { proto: null, capped: [], at200: [], ok: true });
 check("no field 16 at all: the same", S.capOutgoing(b64([...vint(999, 1), ...len(1, [1, 2, 3])])), { proto: null, capped: [], at200: [], ok: true });
 check("an empty proto (no settings yet): the same", S.capOutgoing(""), { proto: null, capped: [], at200: [], ok: true });

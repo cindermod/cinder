@@ -14,13 +14,15 @@
 // by return address), and lifts the curve's cap of 200 to the same max, so a stored volume above
 // 200% shows at its true position. The new volume goes to the same setter (0x530112e on
 // 2.0.101321), which does not clamp.
-// Not yet handled: after a restart a boosted volume comes back as 200%. The MediaEngineStore
-// localVolumes loader (0x7ff3710) clamps to [0, 200], but lifting that clamp did not change it, so
-// the saved value is capped on another path (save, or another loader) still to be found.
+// Phoenix syncs a volume above 200 as 200 and takes that back at the next start. So the volumes
+// these sliders were drawn with are remembered here, and index.ts keeps the one that was set.
 #include <windows.h>
 #include <intrin.h>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
+#include <mutex>
 #include "MinHook.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -56,19 +58,47 @@ double multiplier() {
     return cached;
 }
 
+// The volumes the menu's sliders were drawn with last, newest first, each once.
+using Clock = std::chrono::steady_clock;
+struct Drawn { float volume; Clock::time_point at; };
+constexpr size_t kDrawn = 8;
+std::mutex g_mu;
+std::deque<Drawn> g_drawn;
+thread_local float t_volume = 0, t_position = -1;   // the curve's last question and answer
+
+void remember(float position) {
+    // The curve is asked just before the slider is made; else the way back from its upper branch.
+    const float volume = position == t_position ? t_volume
+        : position > 100 ? (float)(100 * pow(10, (position / 100.0 - 1) * 6 / 20)) : position;
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::erase_if(g_drawn, [&](const Drawn& d) { return d.volume == volume; });
+    g_drawn.push_front({volume, Clock::now()});
+    if (g_drawn.size() > kDrawn) g_drawn.pop_back();
+}
+
+nlohmann::json drawn(const nlohmann::json&) {
+    nlohmann::json out = nlohmann::json::array();
+    const auto now = Clock::now();
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const Drawn& d : g_drawn) out.push_back({d.volume, std::chrono::duration<double, std::milli>(now - d.at).count()});
+    return out;
+}
+
 void* __fastcall slider_hook(void* out, float min, float max, float value) {
     if ((uint8_t*)_ReturnAddress() == g_volume_slider_ret) {
         double m = multiplier();
-        if (m > 1) max = (float)(max * m);
+        if (m > 1) { max = (float)(max * m); remember(value); }
     }
     return g_slider(out, min, max, value);
 }
 
 float __fastcall curve_hook(float volume) {
     double m = multiplier();
-    if (m <= 1 || !(volume > 200)) return g_curve(volume);
+    if (m <= 1) return g_curve(volume);
+    t_volume = volume;
+    if (!(volume > 200)) return t_position = g_curve(volume);
     double pos = (1 + 20 * log10(volume / 100.0) / 6) * 100;   // the curve's upper branch, uncapped
-    return (float)fmin(pos, 200 * m);
+    return t_position = (float)fmin(pos, 200 * m);
 }
 
 void start() {
@@ -92,4 +122,5 @@ void start() {
 }  // namespace
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
+static NativeHelper drawn_helper{"VolumeBooster", "drawn", drawn, true};
 static NativePatch reg{"VolumeBooster", start, true};

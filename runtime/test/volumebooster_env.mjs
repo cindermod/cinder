@@ -28,12 +28,13 @@ export const around = (...audio) => b64([
 ]);
 
 export async function client() {
-    let enabled = true, data = "{}", now = 1000;
+    let enabled = true, data = "{}", now = 1000, drawn = [];
     const logs = [];
     const C = bootCinder({
         now: () => now, pluginEnabled: () => enabled,
         log: (level, msg) => logs.push(`${level} ${msg}`),
         dataLoad: () => data, dataSave: v => { data = v; },
+        nativeHelpers: plugin => plugin === "VolumeBooster" ? '["drawn"]' : "[]", nativeCall: () => JSON.stringify(drawn),
     });
     const [{ default: Plugin }, S] = await bundle(["plugins/volumeBooster/index.ts", "plugins/volumeBooster/sync.ts"]);
     C.sync();
@@ -42,6 +43,9 @@ export async function client() {
     await flush();
     const c = {
         C, Plugin, S, logs, flush,
+        // What the menu's volume sliders were drawn with: [volume, ms ago], newest first (native.cpp).
+        draws(...d) { drawn = d; },
+        menu: id => C.navMenu("user-context", id, ""),
         // Turned on or off (in settings), then let it settle.
         async turn(on) { enabled = on; C.sync(); await flush(); },
         sync(on) { enabled = on; C.sync(); },

@@ -160,23 +160,35 @@ export interface Capped { key: string; volume: number; modifiedAt: string | null
 // (every entry for a key, every volume field in an entry).
 // proto: the new base64, or null when nothing changed (send the original as it is); ok: false when
 // it didn't parse (sent as it is too). capped: the keys whose value (their last entry) was over
-// 200, with it. at200: keys Phoenix itself sent as 200 (for the log: if a boosted volume shows up
-// here, Phoenix capped it before it got here).
-export function capOutgoing(b64: unknown): { proto: string | null; capped: Capped[]; at200: string[]; ok: boolean; } {
+// 200, with it. at200: those Phoenix itself sent as 200 (a boosted one is among them: Phoenix caps
+// it before it gets here, and index.ts looks up what its slider showed).
+export function capOutgoing(b64: unknown): { proto: string | null; capped: Capped[]; at200: { key: string; modifiedAt: string | null; }[]; ok: boolean; } {
     const p = parse(b64);
     if (!p) return { proto: null, capped: [], at200: [], ok: false };
-    const capped: Capped[] = [], at200: string[] = [];
+    const capped: Capped[] = [], at200: { key: string; modifiedAt: string | null; }[] = [];
     let changed = false;
     for (const e of p.entries) {
         for (const f of e.volumes) if (f.v > MAX_SYNCED) { setF32(p.bytes, f.at, MAX_SYNCED); changed = true; }
         if (e.volume === null || !e.last) continue;
         if (e.volume > MAX_SYNCED) capped.push({ key: e.key, volume: e.volume, modifiedAt: e.modifiedAt });
-        else if (e.volume === MAX_SYNCED) at200.push(e.key);
+        else if (e.volume === MAX_SYNCED) at200.push({ key: e.key, modifiedAt: e.modifiedAt });
     }
     return { proto: changed ? encodeB64(p.bytes) : null, capped, at200, ok: true };
 }
 
 export interface Kept { volume: number; modifiedAt: string; }
+
+export type Drawn = [volume: number, ms: number][];   // newest first; ms: how long ago
+
+// The boosted volume the menu's sliders showed last, as of the newest frame in `drawn`. A user who
+// streams has two sliders in one menu, drawn in the same frame: `other` is what the other one is
+// known to be at. undefined: none over 200, or it can't be told which.
+const FRAME_MS = 4;
+export function boostedIn(drawn: Drawn, other?: number): number | undefined {
+    const over = drawn.filter(d => d[1] - drawn[0][1] <= FRAME_MS && d[0] > MAX_SYNCED).map(d => d[0]);
+    const left = over.length > 1 && other !== undefined ? over.filter(v => Math.abs(v - other) > 0.01) : over;
+    return left.length === 1 ? left[0] : undefined;
+}
 
 // What Phoenix receives: an entry synced as 200 whose modified_at is the one sent with a capped
 // volume gets that volume back. Only a key's last entry counts. stale: records whose entry is

@@ -57,10 +57,18 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
   plugin is off by default.
 - Logged: what was capped and kept, how many entries Phoenix itself sent at 200, what was put back. Never whose volume.
 
-This covers the case where the 200 comes from the synced settings. A live check (docs/live-checks.md)
-tells whether that was all: if the boosted volume is sent as 200 already ("sent at 200% as Phoenix
-had them"), or comes back put back and still shows 200 after a restart, Phoenix
-clamps it itself, and the native steps below are next.
+## Seen live (2027-01-02, Windows, 2.0.102170)
+
+- Phoenix sends a volume over 200 as 200 itself ("sent at 200% as Phoenix had them"), so there was
+  never a real value to keep.
+- It takes a volume over 200 from READY as it is: the slider shows it.
+
+So the value comes from the slider: `native.cpp` remembers the volumes the menu's sliders were drawn
+with last, `index.ts` knows whose menu it was. When the PATCH has that user at 200 with a new
+`modified_at`, the volume of the menu's last frame is kept with it. Two sliders over 200 in one menu
+(a user who streams) that can't be told apart: nothing is kept.
+
+The steps below were written before that and are only needed if this isn't enough.
 
 ## What a live run should log to decide
 
