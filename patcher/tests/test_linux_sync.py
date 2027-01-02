@@ -34,7 +34,7 @@ def test_check_cannot_save_an_old_snapshot_over_an_install():
     results = []
 
     def competing_start(paths, st):
-        if st["state"] == "checking":
+        if st.get("looking"):   # (the check is at work, whatever the state says meanwhile)
             results.append(h.apply())
         save(paths, st)
 

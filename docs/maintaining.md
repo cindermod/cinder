@@ -171,6 +171,10 @@ The tree and what a client takes from it: [patch-maps.md](patch-maps.md#hosted-m
   - Maps already in the tree stay, so clients on older Discord builds keep finding theirs; a map in the tree that no longer passes those checks is left out of the index.
   - `index.json` is written last, and `--to` copies the maps first and `index.json` last (rsync when the host has it, else scp), so the server never has an index naming a map it doesn't have. It sends only `index.json` and the maps it lists (so make `--out` a copy of the tree that is online first: a map that isn't in it drops out of the index there), each checked again (sha256 as indexed, signed with the key) into a staging folder first; anything else left in the tree, such as a map `publish` refused, stays behind, and an index that doesn't check stops the upload before anything is sent. Nothing is deployed unless `--to` is given.
 
+**Correcting a Windows map:** never only withdraw a published Windows map that has a mistake. Publish a corrected one that was made again, with a newer `made` time.
+Cinder on Windows keeps using the map it has when that map is gone from the index, and replaces it only with one that [supersedes](patch-maps.md#stale-maps) it.
+It looks for one about every six hours and uses it from Discord's next start. What the corrected map leaves out has to be in its `removed`. Functions that Cinder can't do without can't be taken out like that: if one has no right place in that build, it takes a new version of Cinder.
+
 ## Releasing
 
 Test the files you are going to publish on machines you can reset, for each system: a new install, an
@@ -580,7 +584,7 @@ X-Milestone: Themes work on Linux.
 [CONTRIBUTING.md](../CONTRIBUTING.md#versions) says how the version comes from the titles.
 
 - **Setting the version outright:** add a `Release-As: 1.0.0` footer. It goes at the end of the message of the merge into `main`, with
-  the number you want. No commit that the merge brings in may have another one.
+  the number you want. Of several that a merge brings in, the newest counts, and the merge's own one before all of them.
 - **Never a number that is out already.** While a release is prepared, every merge into `main` needs the same `Release-As`, a
   late fix too. Without it the number counts on from there, for example to 1.1.1 instead of 1.1.0, and the notes and the tag no
   longer fit. Keep the same footer until both platform builds are ready, even if Linux ships first.

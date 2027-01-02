@@ -12,6 +12,7 @@
 #include "core/wpath.h"
 #include "core/app_access.h"
 #include "core/asset_overrides.h"
+#include "ui/login_first.h"
 #include "ui/theme_boost.h"
 #include "ui/theme_home.h"
 #include "ui/theme_icons.h"
@@ -23,6 +24,8 @@
 #include <intrin.h>
 #else
 #include <dlfcn.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -77,6 +80,9 @@ static LogQueue<>& log_q() { static LogQueue<>& q = *new LogQueue<>; return q; }
 static void log_write(const char* text, size_t n) { cinder_log_put(g_log_fd, text, n); }
 
 static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
+#ifdef __linux__
+static char g_log_home[2][PATH_MAX];   // the user's home folder, as it is written and where it is. (No objects: see log_q)
+#endif
 
 // Something else is where cindercore.log should be (core/log_file.h): the log viewer says so.
 static bool g_log_refused = false;
@@ -109,6 +115,12 @@ static void log_start() {
 // first one, which goes on writing.
 static void open_log(const std::wstring& dir, CinderLogUse use) {
     if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
+#ifdef __linux__
+    if (const char* home = getenv("HOME"); home && strlen(home) < PATH_MAX) {
+        if (!realpath(home, g_log_home[0])) g_log_home[0][0] = 0;
+        strcpy(g_log_home[1], home);
+    }
+#endif
     std::vector<std::string> refused;
     g_log = cinder_log_open(wpath(dir), "cindercore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
@@ -153,7 +165,11 @@ void vp_log(const char* fmt, ...) {
     static char line[16384];   // not on the stack: a crash is logged with what is left of it
     va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
     if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
-    size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
+    size_t len = (size_t)n < sizeof line ? (size_t)n : sizeof line - 1;
+#ifdef __linux__
+    for (const char* home : g_log_home) len = cinder_log_clean_home(line, len, home);
+#endif
+    len = cinder_log_clean(line, len, g_log_ids);
     SYSTEMTIME t; GetLocalTime(&t);
     char at[16];
     snprintf(at, sizeof at, "%02d:%02d:%02d.%03d ", t.wHour % 24, t.wMinute % 60, t.wSecond % 100, t.wMilliseconds % 1000);
@@ -574,7 +590,7 @@ template <class F> static void start_step(const char* what, F&& run) {
 #ifndef __APPLE__
 // What has to be in before Phoenix draws its first frame. Every system's early start calls this (early_hooks, session_hooks),
 // and vp_main does when that didn't come to it: what is put in here is in on all of them. The themes are read later: until
-// then these pass everything on as it is. Once. Returns how many went in.
+// then these pass everything on as it is, but for the login picture. Once. Returns how many went in.
 static int first_frame_hooks() {
     static bool done = false;
     if (done) return 0;
@@ -583,6 +599,7 @@ static int first_frame_hooks() {
     cinder_hooks_begin("first frame");
     start_step("connecting screen", [] { loading_quotes_install(); });
     start_step("pictures", [] { asset_overrides_install(); });   // before Phoenix draws its icons
+    start_step("login picture", [] { login_first_load(); });     // the themes' own, kept from the last start
     start_step("tray icon", [] { theme_icons_early(); });        // before Phoenix makes it
     start_step("first frame", [&] { in = cinder_hooks_apply(); });
     return in;
@@ -677,6 +694,7 @@ static void app_access_open(const std::filesystem::path& dir) {
 static bool g_start_late = false;
 static void session_hooks(const std::filesystem::path& dir) {
     if (dir.empty()) return;
+    g_dir = cinder_wide(dir.native());   // (the login picture of the last start is in it, and the first frame needs that)
     const uint64_t t0 = plat::now_ms();
     // One that fails (no thread to be had for the settings' backup) doesn't keep the others from being done: vp_main doesn't
     // do them again, and hooks mustn't go in without the list of those that are off.
@@ -804,7 +822,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
-    g_dir = cinder_wide(linux_data_dir().native());
+    if (g_dir.empty()) g_dir = cinder_wide(linux_data_dir().native());   // (session_hooks has it already)
     uint8_t* exe = cinder_exe_lo();
 #endif
     // Without its folder Cinder stays off: a path built on an empty one lands in the working directory

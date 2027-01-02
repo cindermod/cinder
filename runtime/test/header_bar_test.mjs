@@ -69,6 +69,18 @@ for (const id of ["Low", "High", "Broken"]) api.removeChannelToolbarButton(id);
 await show("100");
 check("removed", labels("channel-toolbar"), ["Jump To Top"]);
 
+// A thread beside its channel, which is the chat in use: the header is still the channel's.
+C.storeFeed("THREAD_CREATE", { id: "101", type: 11, name: "side", parent_id: "100", guild_id: "10" });
+C.storeFeed("CHANNEL_UPDATE", { id: "100", type: 0, guild_id: "10", name: "general" });
+C.storeFeed("GUILD_UPDATE", { id: "10", name: "forge" });
+now += 1000; C.pageTitle("#general | forge - Discord");
+await show("101");
+navigated.length = 0;
+C.uiClick(button("Jump To Top").click, 0);
+await settle();
+check("the header's arrow is for the channel, also with the thread in use", navigated, ["/channels/10/100/100"]);
+await show("100");
+
 there = "no"; C.hostChanged();
 C.uiSchedule(true); await settle();
 check("where the place is missing the arrow is in the chat bar", [api.channelToolbarWorks(), labels("chatbar-buttons")], [false, ["Jump To Top"]]);

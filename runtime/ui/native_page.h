@@ -47,7 +47,7 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
 // Wraps an element in the flow (as native_page_wrap) and adds a marker over its top left corner:
 // absolute, `size` x `size`, taking no place. `decorate` gets the marker (see native_page.cpp).
 // 1 done, 0 not ready (nothing built), -1 the marker's style can't be set (`any` untouched).
-int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
+int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx, float inset = 0);
 // Layers ("layer" in a node's style, gpui's deferred) are drawn over what clips their parent.
 bool native_page_layers();
 
@@ -79,3 +79,6 @@ bool native_page_hover(uint64_t id, bool on);
 // JSON), keeping the newest `limit`; the log as JSON, newest first.
 void cinder_notif_log_add(const std::string& json, int limit);
 std::string cinder_notif_log_json();
+// The size of a window of Discord in logical pixels, as it is drawn now: gpui's Window on Linux, on Windows always the largest one.
+// False when it isn't known. UI thread.
+bool native_page_window_size(const void* window, float& w, float& h);

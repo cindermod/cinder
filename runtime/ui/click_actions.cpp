@@ -120,11 +120,13 @@ void* __fastcall alloc_from_rust(size_t align, size_t size) { return g_rust_allo
 std::atomic<bool> g_on{false};             // hooks installed and every check passed
 std::atomic<bool> g_failed{false};         // a fault happened: off for the session
 std::atomic<int> g_logs{0};
+std::atomic<bool> g_two_chats{false};      // a thread is open beside its channel (click_actions_two_chats)
 
 std::mutex g_pane_mu;
 uint8_t g_pane[0x20];
 bool g_have_pane = false;
 PaneList g_panes;   // the panes whose channel is known (Linux), under g_pane_mu
+RowPanes g_row_panes;   // the pane of each message drawn (Windows), under g_pane_mu
 
 // ---- guarded memory access (no C++ objects in SEH_TRY functions)
 uint64_t read_u64(const uint8_t* p) {
@@ -199,22 +201,33 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
         uint64_t mid = strtoull(cid.c_str(), nullptr, 10);
         if (!mid) { vp_log("clicks: %s without a message id ignored", cmd.c_str()); continue; }
         if (!any_row && mid != id) { vp_log("clicks: %s for another message ignored", cmd.c_str()); continue; }
-        if (!have || !valid_handle(pane)) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
+        uint8_t own[0x20];   // the message's own chat: with a thread beside its channel, the row drawn last can be the other one's
+        bool known;
+        {
+            std::lock_guard<std::mutex> lk(g_pane_mu);
+            known = g_row_panes.find(mid, own);
+        }
+        const auto run = [&](uint8_t* f) {
+            return run_in_pane(known && valid_handle(own) ? own : nullptr, have && valid_handle(pane) ? pane : nullptr,
+                               [&](const uint8_t* p) { return run_cmd_guarded((cmd_t)f, p, &app, &mid, window); },
+                               [&] { std::lock_guard<std::mutex> lk(g_pane_mu); g_row_panes.forget(mid); });
+        };
         uintptr_t rc;
         if (cmd == "edit") {
-            rc = run_cmd_guarded((cmd_t)g_fn[S_EDIT], pane, &app, &mid, window);
+            rc = run(g_fn[S_EDIT]);
         } else if (cmd == "reply") {
             // Phoenix reads Shift to decide the mention: Shift held = no mention.
             bool mention = json_bool(c, "mention", true);
             uint8_t* shift = g_shift_off ? (uint8_t*)window + g_shift_off : nullptr;
             int was = shift ? swap_shift(shift, mention ? 0 : 1) : -1;
             if (shift && was < 0) vp_log("clicks: the window's Shift byte is not where it is expected, the reply uses your own Shift key");
-            rc = run_cmd_guarded((cmd_t)g_fn[S_REPLY], pane, &app, &mid, window);
+            rc = run(g_fn[S_REPLY]);
             // Also after a fault, or Phoenix goes on thinking that Shift is held (or isn't).
             if (was >= 0) swap_shift(shift, (uint8_t)was);
         } else {
             continue;
         }
+        if (rc == kNoPane) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
         vp_log("clicks: %s message %llu -> %s", cmd.c_str(), (unsigned long long)mid,
                rc == 0 ? "ok" : rc == (uintptr_t)-2 ? "FAULT, message clicks off" : "pane gone");
     }
@@ -249,10 +262,16 @@ Press read_press(const uint8_t* ev, const void* hitbox, void* window) {
     return p;
 }
 
+constexpr size_t kHitboxBounds = 0x08;   // Hitbox: {x, y, w, h} as f32 (ui/tooltip.cpp)
+ChatAreas g_areas;                       // UI thread only
+bool read_place(const uint8_t* ev, const void* hitbox, float at[2], float box[4]) {
+    return read_bytes(ev + kEvPosition, at, 2 * sizeof *at) && read_bytes((const uint8_t*)hitbox + kHitboxBounds, box, 4 * sizeof *box);
+}
 void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     if (!g_on || g_failed) return;
     Press p = read_press(ev, hitbox, window);
     if (!p.ok) { g_failed = true; vp_log("clicks: reading a mouse event faulted, message clicks off"); return; }
+    if (float at[2], box[4]; phase == kPhaseCapture && g_two_chats && read_place(ev, hitbox, at, box)) g_areas.row(box, p.hovered, at[0], at[1], GetTickCount64());
     if (!p.hovered || p.button != kButtonLeft) return;
 #ifdef __linux__
     // The modifiers are the window's own, as Phoenix saw them; Backspace is asked of the platform.
@@ -359,6 +378,36 @@ void __fastcall ui_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, v
 }
 const void* const kUiPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_press, (void*)&ui_press, (void*)&ui_press};
 
+// Two chats side by side: a press anywhere in one says that it is the one in use. The listeners below are on the buttons of
+// each chat's message box and on those of the channel's header. They hear every press in the window, and the press goes on
+// as if they weren't there. Theirs is the "bubble" turn, after whatever is drawn over the chats: a window that takes the
+// press keeps it. A menu doesn't (ChatAreas says how it is noticed). Which box has the keyboard's focus can't be read, so after Tab the last press or typing counts.
+void (*g_chat_press)(uint64_t id, bool sure) = nullptr;
+void __fastcall chat_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void*, void*) {
+    float at[2], box[4];
+    if (phase == kPhaseCapture) { g_areas.start(GetTickCount64()); return; }
+    if (!g_chat_press || phase != kPhaseBubble || !read_place(ev, hitbox, at, box)) return;
+    if (const auto hit = g_areas.press(box, at[0], at[1])) g_chat_press((uint64_t)(uintptr_t)data, hit == ChatAreas::kIn);
+}
+void __fastcall header_press(void*, uint8_t* ev, uint8_t phase, void* hitbox, void*, void*) {
+    float at[2], box[4];
+    if (phase == kPhaseCapture && read_place(ev, hitbox, at, box)) g_areas.header(box, GetTickCount64());
+}
+void __fastcall layer_press(void*, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void*) {
+    if (phase != kPhaseCapture) return;
+    if (const Press p = read_press(ev, hitbox, window); p.ok) g_areas.layer(p.hovered, GetTickCount64());
+}
+const void* const kLayerPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&layer_press, (void*)&layer_press, (void*)&layer_press};
+constexpr float kLayerReach = 8000;   // to each side of the box's buttons: further than any window
+const void* const kChatPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&chat_press, (void*)&chat_press, (void*)&chat_press};
+const void* const kHeaderPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&header_press, (void*)&header_press, (void*)&header_press};
+struct AreaCtx { uint64_t id; const void* vtable; };
+void add_area_listener(uint8_t* div, void* ctx) {
+    const AreaCtx& a = *(const AreaCtx*)ctx;
+    uint8_t* inter = *(uint8_t**)(div + 8);
+    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)a.id, a.vtable);
+}
+
 // A right-click listener on one of Phoenix's own elements (ui_inject's element context menus): a
 // right press is reported like a plugin element's (button 2) and stops there; others go on to Phoenix.
 void __fastcall ui_ctx_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
@@ -426,6 +475,7 @@ bool wanted() {
         g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
         on = g_key_rows || g_ctrl_clicks || cinder_plugin_enabled("MessageClickActions", false);
     }
+    if (g_two_chats) return true;   // the rows say where each chat is
     return on;
 }
 
@@ -470,7 +520,11 @@ void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3
     if (!listen && !tint) return r;
     long off = scan_type(a2, 0x1000);
     uint8_t h[0x20];
-    if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) note_pane(h, "row frame");
+    if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) {
+        note_pane(h, "row frame");
+        std::lock_guard<std::mutex> lk(g_pane_mu);
+        g_row_panes.note(id, h);
+    }
     static std::atomic<int> rows{0};
     if (rows.fetch_add(1) < 5) vp_log("clicks: row %llu rendered, pane type id at a2%+ld", (unsigned long long)id, off);
     if (!wrap_guarded(sret, id, listen, tint)) {
@@ -685,6 +739,10 @@ void click_actions_run_later(const std::string& res) {
                    : !g_on ? "message clicks are off on this build" : "the mouse-move listeners are unknown");
         return;
     }
+    if (ui_inject_chat_unsure()) {   // no reply at all is better than one in the other chat
+        vp_log("clicks: keybind commands dropped: which of the two chats is meant isn't certain");
+        return;
+    }
     unsigned settle = 0;
     {
         auto j = nlohmann::json::parse(res, nullptr, false);
@@ -754,6 +812,20 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// With two chats open (`two`): reports presses into the chat whose box has this button (`any`, an AnyElement; with `handler`),
+// or learns from the header's buttons where the headers are (without). False: it faulted.
+void click_actions_two_chats(bool two) { g_two_chats = two; }
+bool click_actions_add_chat_press(void* any, uint64_t id, void (*handler)(uint64_t id, bool sure)) {
+    if (!g_two_chats || !g_on || g_failed || !g_push) return true;
+    if (handler) g_chat_press = handler;
+    AreaCtx a{id, handler ? kChatPressVtable : kHeaderPressVtable};
+    AreaCtx layer{0, kLayerPressVtable};
+    SEH_TRY {
+        if (handler) native_page_wrap_marker(any, 2 * kLayerReach, &add_area_listener, &layer, -kLayerReach);
+        return native_page_wrap(any, &add_area_listener, &a);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Whether the element with this click id is under the mouse (UI thread, building it).

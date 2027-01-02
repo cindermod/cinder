@@ -2266,10 +2266,12 @@
         const login = reserved ? menuLogin() : undefined;
         const held = reserved && N.changesHeld?.();
         const add = added.map(it => {
-            // The click comes back with the id Phoenix kept, so the action is kept under that one.
+            // The click comes back with this id, so the action is kept under it. Phoenix gets the item's own id (shown): the
+            // menu is built again while it is open, and when an id in it has changed, Phoenix places it again, elsewhere.
             const transient = it.freshMessageAction === true;
-            let id = cutId(String(it.id));
+            let id = cutId(String(it.id)), shown;
             if (transient) {
+                shown = id;
                 do { id = "c-action-" + (++nextMessageAction).toString(36); } while (reserved.has(id));
             }
             const key = `${pluginName}\0${id}`;
@@ -2281,7 +2283,7 @@
             if (transient && held) it = { ...it, disabled: true };
             setAction(key, it, pluginName, transient ? login : undefined);
             const icon = iconName(it.icon);
-            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
+            return { id, shown, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
         return { hide, add };
     }
@@ -2369,8 +2371,11 @@
                 ? new Set(added.map(it => String(it.id))) : null;
             for (let it of added) {
                 const fresh = recent && (all || it.freshNavAction === true);
-                let id = String(it.id);
+                // The click comes back with this id. Phoenix gets the item's own (shown) in the menus where each item has a click
+                // of its own: an open menu is built again and again, and with other ids in it Phoenix places it anew.
+                let id = String(it.id), shown;
                 if (fresh) {
+                    shown = id;
                     do { id = "nav-" + (++nextNavAction).toString(36); } while (reserved?.has(id));
                 }
                 const key = `${plugin}\0${navId}|${id}`;
@@ -2381,7 +2386,7 @@
                 setAction(key, it, owner, fresh ? login : undefined);
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(owner, rowOf, undefined, it) });
+                out.push({ plugin, id, shown, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(owner, rowOf, undefined, it) });
             }
         }
         if (navId.startsWith("cinder-open:")) {

@@ -39,6 +39,7 @@ alignas(4096) Parse slot[512] = {from_utf8};   // (a page of its own: Cinder lea
 void* parse_a(void* out, const uint8_t* text, size_t len);
 void* parse_b(void* out, const uint8_t* text, size_t len);
 extern const uint8_t ret_a[], ret_b[], crash_gate[], buffer_frame_a[], buffer_frame_b[], static_clone[];
+void* tray(void* out, uint64_t state, uint64_t has_size, uint64_t size);         // the tray icon's picture: none
 uint64_t* picture(uint64_t* out, void* bundle, const char* path, size_t len);   // Discord's lookup of its own pictures: it has none
 }
 // A payload's functions; one of them frees it.
@@ -46,7 +47,7 @@ static void nothing() {}
 static void (*const bytes_vtable[8])() = {nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing};
 asm(R"(
 .text
-.globl picture, parse_a, parse_b, ret_a, ret_b, crash_gate, buffer_frame_a, buffer_frame_b, static_clone
+.globl tray, picture, parse_a, parse_b, ret_a, ret_b, crash_gate, buffer_frame_a, buffer_frame_b, static_clone
 parse_a: sub $8, %rsp
     call *slot(%rip)
 ret_a: add $8, %rsp
@@ -70,6 +71,11 @@ buffer_frame_a: mov %rdi, %rax
 buffer_frame_b: mov %rdi, %rax
     mov %rsi, %r8
     mov %rdx, %rcx
+    ret
+    .zero 16, 0xcc
+    .balign 16
+tray: mov %rdi, %rax
+    movq $-1, (%rdi)
     ret
     .zero 16, 0xcc
     .balign 16
@@ -110,6 +116,7 @@ static void write_map() {
     put("crash_reports_gate_branch", crash_gate, hex(crash_gate));
     put("ws_buffer_frame_a", buffer_frame_a, hex(buffer_frame_a));
     put("ws_buffer_frame_b", buffer_frame_b, hex(buffer_frame_b));
+    put("tray_icon_load", (const void*)tray, hex((const uint8_t*)tray));
     put("asset_embedded_get", (const void*)picture, hex((const uint8_t*)picture));
     put("bytes_static_clone", static_clone, hex(static_clone));
     printf("}}\n");
@@ -142,7 +149,7 @@ int main(int argc, char** argv) {
     if (flock(open((std::string(getenv("HOME")) + "/app.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600), LOCK_EX | LOCK_NB) != 0) return 3;
     printf("hooked in: %d %d %d\n", slot[0] != from_utf8, *(volatile const uint8_t*)buffer_frame_a == 0xe9, *(volatile const uint8_t*)buffer_frame_b == 0xe9);
     uint64_t none[3] = {};
-    const bool first_frame = *(volatile const uint8_t*)picture == 0xe9;
+    const bool first_frame = *(volatile const uint8_t*)picture == 0xe9 && *(volatile const uint8_t*)tray == 0xe9;
     printf("first frame: %d %d\n", first_frame, picture(none, nullptr, "icons/a.svg", 11) == none && none[0] == ~1ull);
     const std::string hello = R"({"t":null,"s":null,"op":10,"d":{"heartbeat_interval":41250}})";
     // It signs in, as Discord does with what it has cached.
@@ -227,6 +234,7 @@ run() {   # $1: ready, older, flood or alone, $2: a name for the run, $3: broken
         holder=$!
         while flock -n "$at/data/core.lock" true; do kill -0 "$holder" 2>/dev/null || { ok 1 "something holds the lock"; break; }; sleep 0.1; done
     fi
+    echo damaged >"$at/data/login-picture.bin"
     [ "$1" != alone ] || echo '{"plugins":{}}' >"$at/data/settings.json"   # (its backup is made on a thread)
     log=$at/data/cindercore.log
     r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
@@ -245,9 +253,10 @@ before() { a=$(line "$1"); b=$(line "$2"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" 
 check_ready() {
 says "hooked in: 1 1 1" "what Discord sends and gets is hooked before main()"
 says "first frame: 1 1" "so is what Discord needs for its first frame, and it gets its own pictures until a theme is read"
-before "hooks: batch session: " "hooks: batch first frame: 1 of 1 in" "that comes after the session's hooks"
+before "hooks: batch session: " "hooks: batch first frame: 2 of 2 in" "that comes after the session's hooks"
 [ "$(grep -c "hook asset_embedded_get @ " "$log")" = 1 ] && [ "$(grep -c "asset overrides: on, " "$log")" = 1 ] && r=0 || r=1
 ok $r "and once, also when the start goes on on Cinder's thread"
+before "the login picture of the last start isn't used: its size is wrong" "hooks: batch first frame: " "the login picture of the last start is looked for before the first frame, in Cinder's folder"
 says "asked for everything: 1" "the first sign-in asks for everything"
 says "INITIAL_GUILD waited for the plugins to start: 1" "the first event waits for the plugins"
 says "READY as a plugin changed it: 1" "a plugin can change READY"

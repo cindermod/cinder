@@ -60,18 +60,22 @@ inline std::string sha256(const std::string& data) {
     return out;
 }
 
-// "a/b/../c.js" -> "a/c.js", for the names QuickJS asks for ("<folder of the importer>/" + "./x").
-// A leading "/" stays.
+// "a/b/../c.js" -> "a/c.js", for the names QuickJS asks for ("<folder of the importer>/" + "./x"). What a path starts with stays:
+// "/", "C:" or the "//computer/folder" of a network drive. "" for a path whose ".." go further than that.
 inline std::string collapse(const std::string& p) {
+    const bool network = p.compare(0, 2, "//") == 0;
     std::vector<std::string> parts;
-    for (size_t i = 0; i <= p.size();) {
+    for (size_t i = network ? 2 : 0; i <= p.size();) {
         size_t j = std::min(p.find('/', i), p.size());
         std::string seg = p.substr(i, j - i);
-        if (seg == "..") { if (!parts.empty()) parts.pop_back(); }
-        else if (seg != "." && !(seg.empty() && !parts.empty())) parts.push_back(seg);
+        if (seg == "..") {
+            const size_t start = network ? 2 : !parts.empty() && (parts[0].empty() || parts[0].back() == ':') ? 1 : 0;
+            if (parts.size() <= start) return "";
+            parts.pop_back();
+        } else if (seg != "." && !(seg.empty() && (network || !parts.empty()))) parts.push_back(seg);
         i = j + 1;
     }
-    std::string out;
+    std::string out = network ? "//" : "";
     for (size_t k = 0; k < parts.size(); k++) out += (k ? "/" : "") + parts[k];
     return out;
 }
@@ -90,8 +94,9 @@ inline bool plugin_file(const std::string& name) {
 }
 
 // The file that an import of `path` ("<folder>/x", collapsed) means, or "": the file itself, its TypeScript when it says
-// ".js", the name with an ending, or the index file of the folder.
+// ".js", the name with an ending, or the index file of the folder. path "": an import that means none, and is_file isn't asked.
 inline std::string resolve(const std::string& path, const std::function<bool(const std::string&)>& is_file) {
+    if (path.empty()) return "";
     const std::string e = ending_of(path);
     if (!e.empty() && is_file(path)) return path;
     if (e == ".js" || e == ".jsx")
@@ -107,8 +112,12 @@ inline std::string resolve(const std::string& path, const std::function<bool(con
 inline bool relative(const std::string& name) {
     return name == "." || name == ".." || name.compare(0, 2, "./") == 0 || name.compare(0, 3, "../") == 0;
 }
+// An import is written with "/" on every system. With a "\\" or a ":" it is no path next to the plugin.
+inline bool plain_import(const std::string& name) { return name.find_first_of("\\:") == std::string::npos; }
 // The path of such a name in a file of `dir` (with its slash), for resolve(). One that ends in a folder means its index file.
+// "" for one that is left out: it is no path next to the plugin.
 inline std::string neighbour(const std::string& dir, const std::string& name) {
+    if (!plain_import(name)) return "";
     const std::string last = name.substr(name.rfind('/') + 1);
     return collapse(dir + name + (last.empty() || last == "." || last == ".." ? "/index" : ""));
 }
@@ -162,7 +171,7 @@ inline std::string own_folder(const std::string& folder, const std::string& entr
 // The file of a library that a plugin imports by its name, or "": it lies beside the plugin's index file, as gifenc.js or
 // gifenc/index.js. Cinder has none of its own for people's plugins. (tools/plugin_syntax.mjs does the same for the build)
 inline std::string library(const std::string& own, const std::string& name, const std::function<bool(const std::string&)>& is_file) {
-    if (own.empty() || name.empty()) return "";
+    if (own.empty() || name.empty() || !plain_import(name)) return "";
     const std::string path = collapse(own + "/" + name);
     return path.rfind(own + "/", 0) == 0 ? resolve(path, is_file) : "";
 }
@@ -180,14 +189,20 @@ inline std::string node_module(std::string name) {
         if (first == n) return "This plugin uses Node's \"" + name + "\", which Cinder doesn't have.";
     return "";
 }
+// For the plugin's page, when neighbour() leaves an import out.
+inline std::string left_out(const std::string& name) {
+    return plugin_notes::short_name(name.substr(name.find_last_of("/\\") + 1)) + " can't be imported like this. Use a path next to the plugin, as \"./x\".";
+}
 inline std::string library_missing(const std::string& own, const std::string& name) {
     if (std::string why = node_module(name); !why.empty()) return why;
+    if (!plain_import(name)) return left_out(name);
     return "it needs the library \"" + name + "\", which isn't there. " +
         (own.empty() ? "Make a folder for the plugin with its file as index.tsx, and put the library's file beside it as "
                      : "Put the library's file into the plugin's folder as ") + name + ".js";
 }
 
 using Reader = std::function<bool(const std::string& path, std::string& out)>;
+using Size = std::function<uint64_t(const std::string& path)>;   // in bytes, 0 for no file
 
 // The TypeScript of one of Cinder's own plugins (core/plugin_sources.h): path in its folder -> text.
 struct Ours {
@@ -222,11 +237,25 @@ struct Plugin {
     const Ours* ours = nullptr;     // its folder is called like this one's of Cinder's, which gives it the files that it doesn't have
     std::set<std::string> filled;   // ... those, by their path in the folder. None: a plugin of its own, or a whole copy
     bool cpp = false;               // it has a native.cpp of its own
+    std::string big{};              // the path of a file that is too big for a plugin all by itself: then there is no hash
 };
-// The path of one of its files in the plugin's folder, or the file's name when it has none.
+// The path of one of its files as seen from the plugin's folder: "ui/Button.tsx", and "../lib/utils.ts" for one outside of it.
+// No two files have the same: a path has no ".." in it (collapse()), so nothing inside the folder is ever called "../...".
 inline std::string path_in(const Plugin& p, const std::string& path) {
     const std::string dir = p.entry.substr(0, p.entry.rfind('/') + 1);
-    return path.compare(0, dir.size(), dir) == 0 ? path.substr(dir.size()) : path.substr(path.rfind('/') + 1);
+    size_t same = 0;   // the folders that both are in
+    for (size_t i = 0; i < dir.size() && i < path.size() && dir[i] == path[i]; i++) if (dir[i] == '/') same = i + 1;
+    std::string up;
+    for (size_t i = same; i < dir.size(); i++) if (dir[i] == '/') up += "../";
+    return up + path.substr(same);
+}
+inline bool outside(const std::string& path_in_folder) { return path_in_folder.compare(0, 3, "../") == 0; }
+// The same for the user to read. From outside of the plugins folder only the file's name: the path can have the user's in it.
+inline std::string shown_path(const Plugin& p, const std::string& path) {
+    const std::string name = path_in(p, path);
+    size_t up = 0;
+    while (name.compare(up * 3, 3, "../") == 0) up++;
+    return up <= (size_t)std::count(p.key.begin(), p.key.end(), '/') ? name : path.substr(path.rfind('/') + 1) + " (not in the plugins folder)";
 }
 
 // A plugin that a file defines, as far as it stands there as plain text: definePlugin({ name: "Text", version: "1.2.0", ... }).
@@ -247,11 +276,17 @@ inline std::vector<Written> written_plugins(const std::string& src) {
     };
     // The end of the text that starts at i. One in ' or " ends in its line: else it is an apostrophe between two JSX tags, and
     // only that one is skipped.
+    size_t open_to[2] = {0, 0};   // for ' and ": up to here none of them has an end, so a long line is looked through once
     auto quoted = [&](size_t i) {
         const size_t start = i;
         const char q = src[i++];
+        size_t* open = q == '`' ? nullptr : &open_to[q == '"'];
+        if (open && start < *open) return start + 1;
         while (i < n && src[i] != q && (q == '`' || src[i] != '\n')) i += src[i] == '\\' ? 2 : 1;
-        return i < n && src[i] == q ? i + 1 : q == '`' ? n : start + 1;
+        if (i < n && src[i] == q) return i + 1;
+        if (!open) return n;
+        *open = i;
+        return start + 1;
     };
     // At the start of an expression a slash can open a pattern. Skip its
     // quotes, brackets and commas without swallowing division after a value.
@@ -365,8 +400,9 @@ inline constexpr size_t kMaxFiles = 4000, kMaxBytes = 64u << 20;
 // Reads the plugin's files once. They run from here and not from the disk again: what was hashed is
 // what runs. ours: the plugin of Cinder's with the same folder name. A file that isn't in the user's folder comes from there, and
 // the user's always goes first, whatever it ends in. The hash is only over the user's: an update of Cinder's others asks nothing.
-// part: the user has no index file, so that one is Cinder's.
-inline Plugin collect(const std::string& folder, const std::string& key, const Reader& read, const Ours* ours = nullptr, bool part = false) {
+// part: the user has no index file, so that one is Cinder's. size: asked before a file is read. What is over the limits isn't
+// read, and nothing after it, so a plugin that is too big takes no more memory than one that fits.
+inline Plugin collect(const std::string& folder, const std::string& key, const Reader& read, const Ours* ours = nullptr, bool part = false, const Size& size = nullptr) {
     Plugin p{key, folder + "/" + key, {}, ""};
     const std::string own = own_folder(folder, p.entry);
     if (own.empty()) ours = nullptr;
@@ -374,11 +410,20 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
     std::vector<std::string> todo;
     std::map<std::string, std::string> found;   // read, and not in p.files yet
     std::set<std::string> gone;
+    size_t bytes = 0;
+    bool full = false;
+    // Whether the plugin can have one more file with so many bytes.
+    auto fits = [&](const std::string& path, uint64_t more) {
+        if (more > kMaxBytes) p.big = path;
+        return !(full = full || more > kMaxBytes - bytes || p.files.size() + found.size() >= kMaxFiles);
+    };
     auto is_file = [&](const std::string& path) {
         if (p.files.count(path) || found.count(path)) return true;
-        if (gone.count(path)) return false;
+        if (full || gone.count(path) || (size && !fits(path, size(path)))) return false;
         std::string src;
         if (!read(path, src)) { gone.insert(path); return false; }
+        if (!fits(path, src.size())) return false;
+        bytes += src.size();
         found.emplace(path, std::move(src));
         todo.push_back(path);
         return true;
@@ -389,6 +434,8 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
         const auto it = ours->files.find(name);
         if (it == ours->files.end()) return false;
         if (p.files.count(path) || found.count(path)) return true;
+        if (!fits(path, it->second.size())) return false;
+        bytes += it->second.size();
         found.emplace(path, it->second);
         todo.push_back(path);
         p.filled.insert(name);
@@ -402,21 +449,19 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
         for (const auto& there : {std::function<bool(const std::string&)>(is_file), std::function<bool(const std::string&)>(cinders)})
             for (const char* e : kEndings)
                 if (const auto path = own + "/native" + e; p.native.empty() && there(path)) p.native = path;
-    size_t bytes = 0;
-    while (!todo.empty()) {
+    while (!full && !todo.empty()) {
         std::string path = todo.back();
         todo.pop_back();
         std::string src = std::move(found[path]);
         found.erase(path);
-        bytes += src.size();
-        if (p.files.size() >= kMaxFiles || bytes > kMaxBytes) return p;
         std::string dir = path.substr(0, path.rfind('/') + 1);
         const std::vector<std::string> names = relative_names(src), libraries = library_names(src);
         p.files.emplace(path, std::move(src));
         for (const std::string& n : names) look(neighbour(dir, n));
         for (const std::string& n : libraries) if (library(own, n, is_file).empty() && ours) library(own, n, cinders);
     }
-    if (!p.files.count(p.entry)) return p;
+    p.files.merge(found);   // (only when it is full: what was read is still shown)
+    if (full || !p.files.count(p.entry)) return p;
     std::string all;
     for (const auto& [path, src] : p.files) {
         if (!p.filled.empty() && p.filled.count(path_in(p, path))) continue;
@@ -470,7 +515,7 @@ inline bool unchanged(const Plugin& p) {
 // `const Native = VencordNative.pluginHelpers.<plugin>`, of `Native.fn(`. One that the file asks for first (`Native?.fn`,
 // `Native.fn?.(`, `if (Native.fn)`) isn't one of them. A name that is put together while it runs can't be seen here.
 inline std::set<std::string> helper_calls(const std::string& src, const std::string& plugin) {
-    std::set<std::string> calls, tested;
+    std::set<std::string> calls, tested, objects;
     const size_t n = src.size();
     auto word = [](char c) { return isalnum((unsigned char)c) || c == '_' || c == '$'; };
     auto skip = [&](size_t i) { while (i < n && isspace((unsigned char)src[i])) i++; return i; };
@@ -514,10 +559,13 @@ inline std::set<std::string> helper_calls(const std::string& src, const std::str
         b--, back();
         const size_t end = b;
         while (b && word(src[b - 1])) b--;
-        const std::string object = src.substr(b, end - b);
-        if (object.empty()) continue;
-        for (size_t o = 0; (o = src.find(object, o)) != std::string::npos; o += object.size())
-            if ((!o || (!word(src[o - 1]) && src[o - 1] != '.')) && o + object.size() < n && !word(src[o + object.size()])) member(o + object.size());
+        if (b < end) objects.insert(src.substr(b, end - b));
+    }
+    // Where each of those is used: one way through the text for all of them.
+    for (size_t o = 0; !objects.empty() && o < n;) {
+        if (!word(src[o])) { o++; continue; }
+        const size_t from = o;
+        if (const std::string name = name_at(o); (!from || src[from - 1] != '.') && objects.count(name)) member(o);
     }
     for (const std::string& t : tested) calls.erase(t);
     return calls;
@@ -676,9 +724,13 @@ inline bool only_file_card(const nlohmann::json& e) {
 // The user's answer was for these files, or for more than these.
 inline bool same_files(const nlohmann::json& e, const Plugin& p) {
     if (p.hash.empty()) return false;
+    const auto mine = p.ours ? own_files(p) : std::map<std::string, std::string>();
+    // A file outside of such a folder has to be in the list by its path. Without that the entry may be from a Cinder that only
+    // wrote down the file's name, and doesn't say which file it was for.
+    const bool listed = e.is_object() && e.contains("files");
+    for (const auto& [name, sha] : mine) if (outside(name) && !(listed && text_of(e["files"], name.c_str()) == sha)) return false;
     if (text_of(e, "sha256") == p.hash) return true;
-    if (!p.ours || !e.is_object() || !e.contains("files") || p.files.size() == p.filled.size()) return false;
-    const auto mine = own_files(p);
+    if (!p.ours || !listed || p.files.size() == p.filled.size()) return false;
     return std::all_of(mine.begin(), mine.end(), [&](const auto& f) { return text_of(e["files"], f.first.c_str()) == f.second; });
 }
 // From now on the entry is about these files.
@@ -715,6 +767,7 @@ inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     const nlohmann::json was = entry_of(r, p.key);
     nlohmann::json now = {{"sha256", p.hash}, {"allowed", true}, {"about", std::move(about)}};
     if (text_of(was, "sha256") == p.hash) for (const char* k : {"cut", "quiet", "replaces", "files", "base", "ours"}) if (was.contains(k)) now[k] = was[k];
+    if (p.ours && !now.contains("files")) now["files"] = own_files(p);
     for (const char* k : {"live", "link"}) if (was.is_object() && was.contains(k)) now[k] = was[k];
     r.plugins[p.key] = std::move(now);
 }
@@ -797,6 +850,7 @@ struct Disk {
     bool note_unreadable = false;
     bool ask = true;                   // false: Cinder's own JavaScript is being worked on (CINDER_JS_DIR)
     Reader read;
+    Size size;                         // of what read would read, null: not known before
     std::function<const Ours*(const std::string& folder)> ours;   // Cinder's plugin whose folder has this name, or null
     std::set<std::string> parts;       // the keys of folders like that without an index file of their own
     std::vector<Broken> broken;
@@ -821,7 +875,7 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
     int number = 0;
     for (const std::string& key : d.keys) {
         const bool folder = key.find('/') != std::string::npos, zip = folder && d.problem && !d.problem(d.folder + "/" + key).first.empty();
-        Plugin p = collect(d.folder, key, d.read, folder && !zip && d.ours ? d.ours(key.substr(0, key.find('/'))) : nullptr, d.parts.count(key) > 0);
+        Plugin p = collect(d.folder, key, d.read, folder && !zip && d.ours ? d.ours(key.substr(0, key.find('/'))) : nullptr, d.parts.count(key) > 0, d.size);
         if (std::string unused; folder && !zip) p.cpp = d.read(d.folder + "/" + key.substr(0, key.find('/')) + "/native.cpp", unused);
         p.number = ++number;   // (a file that can't be read has one too)
         if (d.problem) {
@@ -835,9 +889,7 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
         }
         if (p.item.empty()) p.item = key.substr(0, key.find('/'));
         if (!p.files.count(p.entry)) {
-            std::string unused;
-            const bool big = d.read(p.entry, unused);
-            s.broken.push_back({key, key, big ? "This file is too big." : "Cinder can't read this file. Check its permissions.", false, p.number});
+            s.broken.push_back({key, key, !p.big.empty() ? "This file is too big." : "Cinder can't read this file. Check its permissions.", false, p.number});
             continue;
         }
         Load what = decide(s.record, p, on);
@@ -1104,9 +1156,8 @@ public:
         if (s.mine || u.aside != Item::Aside::Misfit) s.button = s.mine ? "Use Cinder's" : "Use Mine";
         std::string yours, cinders;
         for (const auto& [path, src] : u.files.files) {
-            const std::string file = path_in(u.files, path);
-            std::string& to = u.files.filled.count(file) ? cinders : yours;
-            to += (to.empty() ? "" : ", ") + plugin_notes::short_name(file);
+            std::string& to = u.files.filled.count(path_in(u.files, path)) ? cinders : yours;
+            to += (to.empty() ? "" : ", ") + plugin_notes::short_name(shown_path(u.files, path));
         }
         auto line = [&](const std::string& text) { if (!text.empty()) s.details += (s.details.empty() ? "" : "\n") + text; };
         line(u.why);
@@ -1646,9 +1697,10 @@ public:
             if (names.size() > 5) shown += " and " + std::to_string(names.size() - 5) + " more";
             nlohmann::json replaces = nlohmann::json::array();
             for (const auto& [n, version] : u.files.replaces) replaces.push_back(n);
-            out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"replaces", std::move(replaces)}, {"file", file}, {"name", shown.empty() ? file : shown},
+            out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"replaces", std::move(replaces)}, {"names", names}, {"file", file}, {"name", shown.empty() ? file : shown},
                            {"multiple", names.size() > 1}, {"changed", ran && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
-                           {"aside", u.aside != Item::Aside::No}, {"problem", !u.question.open ? u.crashed : u.files.hash.empty() ? "big" : ""}});
+                           {"aside", u.aside != Item::Aside::No}, {"problem", !u.question.open ? u.crashed : u.files.hash.empty() ? "big" : ""},
+                           {"bigFile", u.files.big.empty() ? "" : plugin_notes::short_name(shown_path(u.files, u.files.big))}});
             // Identical bytes can come from different items. Switching back must not revive an earlier click either.
             if (u.question.open) out.back()["source"] = std::to_string(&u - items.data()) + "/" + std::to_string(u.source_change);
         }
@@ -1774,6 +1826,7 @@ private:
     // Why these files can't be used in the place of Cinder's, as far as it can be seen before they run, or "". What an import
     // can't find the engine says itself, before anything of the plugin runs (run()).
     std::string misfit(const Plugin& p) const {
+        if (!p.big.empty()) return plugin_notes::short_name(shown_path(p, p.big)) + " is too big.";
         if (p.hash.empty()) return "The plugin is too big.";
         if (p.ours && p.files.size() == p.filled.size()) return "Cinder's plugin uses none of your files. Each needs the name and the place that it has in Cinder's folder.";
         if (!host.helper || !p.native.empty() || p.cpp) return "";
@@ -1785,7 +1838,7 @@ private:
                     if (host.helper(name, fn)) continue;
                     // (one that Cinder's own files name too is one that only this system doesn't have)
                     if (ours && std::any_of(ours->files.begin(), ours->files.end(), [&](const auto& f) { return f.second.find(fn) != std::string::npos; })) continue;
-                    return path_in(p, path) + " calls " + plugin_notes::short_name(fn) + "(), which " + plugin_notes::short_name(name) + "'s C++ doesn't have.";
+                    return shown_path(p, path) + " calls " + plugin_notes::short_name(fn) + "(), which " + plugin_notes::short_name(name) + "'s C++ doesn't have.";
                 }
             }
         }

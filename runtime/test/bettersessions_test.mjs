@@ -50,7 +50,7 @@ check("first run: no check before 30 s", requests, []);
 await wait(C, 1_000);
 check("first run: one startup check, backgroundCheck off", requests, ["GET /auth/sessions"]);
 check("first run: no notifications (the sessions are the baseline)", notes, []);
-await wait(C, 1_000);   // DataStore saves 250 ms after a change
+await wait(C, 1_000);
 check("first run: the sessions are saved", data != null && data.includes('"a"') && data.includes('"b"'), true);
 await wait(C, 60 * 60_000);
 check("backgroundCheck off: no more checks", requests.length, 1);

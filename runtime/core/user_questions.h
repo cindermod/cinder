@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 #include "json.hpp"
 #include "core/json_get.h"
@@ -19,9 +20,10 @@ struct Shown {
     std::string title;
     std::vector<std::string> intro, important, can;
     std::string trust;
+    std::vector<std::string> names;  // the plugins that it is about, as far as known: their pages show it too
     bool replaces = false;           // it is for a plugin of Cinder's: the buttons are "Use Mine" and "Use Cinder's"
     bool question = true;            // false: only says why something doesn't run, title is all of it
-    bool operator==(const Shown& o) const { return id == o.id && title == o.title && important == o.important; }
+    bool operator==(const Shown& o) const { return id == o.id && title == o.title && important == o.important && names == o.names; }
 };
 
 // A yes counts only when the question has been on the screen for this long: a click may have been meant for what was there before.
@@ -40,11 +42,15 @@ template <class Protects> Shown shown_question(const nlohmann::json& q, Protects
             return s;
         }
         const std::string source = multiple ? file + " (" + name + ")" : name;
-        s.title = problem == "big" ? source + " is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run."
+        const std::string big = json_str(q, "bigFile", "");
+        s.title = problem == "big" && !big.empty() ? source + " doesn't run: " + big + " is too big. A plugin can have up to 64 MB."
+                : problem == "big" ? source + " is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run."
                                    : source + " is switched off: Discord crashed " + (problem == "start" ? "while it was starting" : "soon after it started, so it may be the reason") +
                                          ". You can switch it on again in Cinder's settings.";
         return s;
     }
+    if (q.contains("names") && q["names"].is_array())
+        for (const auto& n : q["names"]) if (n.is_string()) s.names.push_back(n.template get<std::string>());
     const nlohmann::json none = nlohmann::json::array(), &replaces = q.contains("replaces") && q["replaces"].is_array() ? q["replaces"] : none;
     if (!replaces.empty()) {
         // The same question for a file, a folder or a zip. The plugin's page has the details.
@@ -87,11 +93,11 @@ public:
         seen_.clear();   // (they stand in other places now: the second click of a double click is no yes to the next one)
         return true;
     }
-    // For the page, which draws them now.
-    std::vector<Shown> drawn(int64_t now_ms) {
+    // For the page, which draws them now. name: only those about this plugin, for its own page.
+    std::vector<Shown> drawn(int64_t now_ms, const std::string& name = "") {
         std::lock_guard<std::mutex> lk(mu_);
         std::vector<Shown> out;
-        for (const Shown& s : list_) if (s.question) {
+        for (const Shown& s : list_) if (s.question && (name.empty() || std::count(s.names.begin(), s.names.end(), name))) {
             seen_.emplace(s.id, now_ms);
             out.push_back(s);
         }
@@ -142,8 +148,25 @@ private:
     uint64_t last_ = 0;
 };
 
+// Since when an open plugin's page shows a question. Having seen it on the Plugins page before doesn't count there: the second
+// click of a double click that opens the page can be on its yes.
+class PageReads {
+public:
+    enum What { Question, Download };
+    void opened() { since_.clear(); }
+    // True the first time since the page was opened.
+    bool drawn(What what, uint64_t id, int64_t now_ms) { return since_.emplace(std::pair(what, id), now_ms).second; }
+    bool read(What what, uint64_t id, int64_t now_ms) const {
+        const auto it = since_.find({what, id});
+        return it != since_.end() && now_ms - it->second >= kReadMs;
+    }
+private:
+    std::map<std::pair<What, uint64_t>, int64_t> since_;
+};
+
 }  // namespace userplugins
 
-// core/js.cpp. The questions for the Plugins page, and the user's click on one of them (id: Shown's).
-std::vector<userplugins::Shown> cinder_user_questions();
+// core/js.cpp. The questions for the Plugins page, or for the page of the plugin with this name, and the user's click
+// on one of them (id: Shown's).
+std::vector<userplugins::Shown> cinder_user_questions(const std::string& name = "");
 void cinder_user_answer(uint64_t id, bool yes);
