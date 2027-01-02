@@ -2202,7 +2202,7 @@ void list_plugins(bool start) {
         if (!swap.button.empty()) d.swap_button = keep(swap.button);
         if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad, d.cpp_ask = cpp.asking;
         if (!cpp.button.empty()) d.cpp_button = keep(cpp.button);
-        d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
+        d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (test/plugin_descriptions_test.mjs)
         const bool user = p.value("user", true);
         ShownAuthors authors = read_authors(p, user);
         for (const std::string& name : authors.names) d.authors.push_back(keep(name));
