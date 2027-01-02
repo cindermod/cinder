@@ -84,9 +84,13 @@ A volume kept for the wrong person, slider or account would make somebody sudden
   Discord, and would come back louder than chosen.
   One case stays: the plugin was turned off while Discord was closed, or Discord ran without Cinder for a
   while, and somebody was set to exactly 200 then. The plugin can't see that, so the kept volume comes back.
-- Discord doesn't limit a volume that was put back for it: it syncs it as it is (seen live). So the plugin
-  limits what is sent to 200. From the first volume put back until Discord restarts it goes on with that,
-  also while the plugin is off.
+- Discord doesn't limit a volume that was put back for it: it syncs it as it is (seen live). The plugin's own
+  limit can miss a request: on a busy start a call was cut off by its time budget (seen live). So
+  `core/volume_limit.h` is the last step for every settings request, without JavaScript and also with the
+  plugin off. It only touches volumes over 200.
+- Discord's program has its own copy of the settings and a `user_settings_version` for its sign-in. On one
+  start READY was about 13 KB smaller than on others and nothing was put back, which fits settings left out of
+  it. Not seen directly yet. While volumes are kept, the plugin leaves that version out.
 - Answers to requests have no account in them, so a volume without its entry's own `modified_at` isn't put
   back from those.
 

@@ -27,7 +27,6 @@
 
 import * as DataStore from "@api/DataStore";
 import { addGatewayInterceptor, onlyChanged } from "@api/Gateway";
-import { addHttpInterceptor } from "@api/Http";
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -139,9 +138,10 @@ function lookAgain() {
 
 const mine = (account: string | undefined) => (account && records?.[account]) || null;
 function save() { if (records) DataStore.set(STORE_KEY, records); }
+const anyKept = () => !!records && Object.values(records).some(r => Object.keys(r).length);
 // READY is big: only read while some account has a volume kept.
 function watchReady() {
-    const any = records && Object.values(records).some(r => Object.keys(r).length);
+    const any = anyKept();
     if (any && !stopReady) stopReady = addGatewayInterceptor("READY", (d: any) => restore(d?.user_settings_proto, d?.user?.id, "all", "READY", v => {
         d.user_settings_proto = v;
         return onlyChanged([["user_settings_proto"]]);
@@ -181,18 +181,6 @@ function cap(body: any, req: { path: string; }) {
     return { ...body, settings: r.proto };
 }
 
-// Phoenix doesn't limit a volume that was put back for it: with the plugin turned off it would sync it
-// as it is. So from the first one put back until Discord restarts, this sends them as 200 as well.
-// Not only added in stop(): the core stops asking a plugin's own handlers at once when it is turned
-// off (core/js.cpp wanted_locked), and stop() runs later.
-let capping = false;
-// (unowned: a plugin's own interceptor isn't asked while the plugin is off)
-const capWhileOff = (globalThis as any).__cinder.unowned((body: any, req: { path: string; }) => {
-    if (!/\/settings-proto\/1$/.test(req.path) || typeof body?.settings !== "string") return;
-    const r = capOutgoing(body.settings);
-    if (r.proto !== null) return { ...body, settings: r.proto };
-});
-
 // The entries Phoenix sent as 200 that a volume was kept for get their own modified_at.
 function settle(rec: { [key: string]: Kept; }, at200: { key: string; modifiedAt: string | null; }[]) {
     let changed = false;
@@ -227,10 +215,6 @@ function restore<T>(proto: unknown, account: string | undefined, drop: Drop, wha
     if (drop === "all") for (const k of Object.keys(rec)) if (!r.seen!.has(k) && !rec[k].upTo) { delete rec[k]; changed = true; }
     if (changed) { save(); watchReady(); }
     logger.info(`${what}: put back ${back}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.length}` : ""}`);
-    if (r.restored.length && !capping) {
-        addHttpInterceptor("request", "PATCH /users/@me/settings-proto/:id", capWhileOff);
-        capping = true;
-    }
     return r.proto ? replace(r.proto) : undefined;
 }
 
@@ -279,6 +263,15 @@ export default definePlugin({
         LOGOUT: newLogin,
     },
 
+    gatewaySend: {
+        // Discord has its own copy of the settings, and READY leaves them out while that is current: nothing to put a volume
+        // back into. So while some are kept, it signs in as if it had none. (IDENTIFY waits for start(), core/js.cpp.)
+        IDENTIFY(d: any) {
+            if (!anyKept() || !d?.client_state || !("user_settings_version" in d.client_state)) return;
+            const { user_settings_version: _, ...client_state } = d.client_state;
+            return { ...d, client_state };
+        },
+    },
     gateway: {
         USER_SETTINGS_PROTO_UPDATE(d: any) {
             if (d?.settings?.type !== 1) return;

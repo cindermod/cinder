@@ -33,6 +33,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/token_guard.h"
+#include "core/volume_limit.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/log.h"
 #include "core/log_clean.h"
@@ -472,7 +473,8 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
         if (token_guard::key_is_logout(key, req->url)) cinder_js_http(key, req->url, 0, std::string());
         js = false;
     }
-    if (!js && !message) return r;
+    const bool volumes = volume_limit::is_settings(req->method, req->path);
+    if (!js && !message && !volumes) return r;
     if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
         if (js) cinder_js_http(key, req->url, 0, std::string(), {}, req->request_id);
         return r;
@@ -495,6 +497,16 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     if (message) {
         std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);
         if (!clean.empty()) res = std::move(clean);
+    }
+    // No volume over 200 reaches Discord, also when JavaScript was cut off or VolumeBooster is off (core/volume_limit.h).
+    if (volumes) {
+        volume_limit::Answer limited = volume_limit::last(req->method, req->path, text, res);
+        static std::atomic<int> told{0};
+        if ((limited.changed || limited.unread) && told++ < 20) {
+            if (limited.unread) vp_log("http: settings whose volumes can't be read, sent as they are");
+            else vp_log("http: %d volume(s) over 200%% sent as 200%%", limited.changed);
+        }
+        if (limited.changed) res = std::move(limited.body);
     }
     // (not replaced: the request goes as Phoenix built it. Rare (set_bytes logs why); an error in
     // the log, never silent.)

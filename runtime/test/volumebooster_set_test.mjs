@@ -110,31 +110,36 @@ for (const jump of [0, 3600_000, -3600_000]) {
     check("what is set there from then on is", kept(c, OTHER)[U]?.volume, 300);
 }
 
-// Phoenix has more than 200 itself once it was put back: it syncs that with the plugin off as well.
+// Turned off: nothing is touched here any longer. What is over 200 then is limited by the core (volume_limit_test.cpp).
 {
-    const c = await started(), at = clock + 1000, over = people(360, at, 57, at + 5);
-    await c.turn(false);
-    check("off, nothing put back before: what is sent isn't touched", c.patch(1, over), over);
-    await c.turn(true);
+    const c = await started(), at = clock + 1000;
     c.menu(U1); clock += 2000; c.sets([U1, false, 360, 1000]);
     c.patch(1, people(200, at, 200, T1)); await c.flush();
     check("(after a restart put back)", login(c, SELF, people(200, at, 200, T1)), people(360, at, 200, T1));
-    const count = () => c.C.httpInterceptors.get("req:PATCH /users/@me/settings-proto/:id")?.size ?? 0;
-    c.flip(false);
-    check("just switched off, stop() not run yet: nothing over 200 goes out", c.patch(1, over), people(200, at, 57, at + 5));
     await c.turn(false);
-    check("turned off, then another person's volume changed: nothing over 200 goes out", c.patch(1, over), people(200, at, 57, at + 5));
-    check("another settings proto isn't touched", c.patch(2, over), over);
-    check("nor what comes in", c.update(people(200, at, 57, at + 5)), people(200, at, 57, at + 5));
+    check("turned off: what comes in isn't touched", c.update(people(200, at, 57, at + 5)), people(200, at, 57, at + 5));
     await c.flush();
     check("and nothing is kept while off", kept(c), {});
-    await c.turn(true); await c.turn(false);
-    check("on and off once more: the same", c.patch(1, over), people(200, at, 57, at + 5));
-    login(c, SELF, people(200, at, 200, T1));
-    check("one handler for it, however often", count(), 1);
     await c.turn(true);
-    c.patch(1, over); await c.flush();
+    c.patch(1, people(360, at, 57, at + 5)); await c.flush();
     check("on again: kept as usual", kept(c)[U]?.volume, 360);
+}
+
+// Discord's own copy of the settings is current: READY would come without them.
+{
+    const asked = { token: "x", client_state: { guild_versions: {}, user_settings_version: 31, api_code_version: 0 } };
+    const c = await client({ [SELF]: { [U]: { volume: 360, modifiedAt: String(T1) } } }, false);
+    check("a volume is kept: the settings are asked for", c.identify(asked), { token: "x", client_state: { guild_versions: {}, api_code_version: 0 } });
+    check("no version in it, or no client_state: as it came", [c.identify({ token: "x", client_state: {} }), c.identify({ token: "x" })], [{ token: "x", client_state: {} }, { token: "x" }]);
+    await c.turn(false);
+    check("plugin off: as it came", c.identify(asked), asked);
+    for (const none of [undefined, {}, { [SELF]: {} }]) check("nothing kept: as it came", (await client(none, false)).identify(asked), asked);
+}
+
+// READY right after the last plugin has started.
+{
+    const c = await client({ [SELF]: { [U]: { volume: 360, modifiedAt: String(T1) } } }, false);
+    check("READY right after the start: put back", c.ready(SELF, people(200, T1, 57, T1)), people(360, T1, 57, T1));
 }
 
 // Set while another login begins (IDENTIFY sent, READY not in yet): it isn't sure whose it is.
