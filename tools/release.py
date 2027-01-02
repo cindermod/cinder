@@ -940,6 +940,7 @@ def override_problems(args):
 
 
 PIN_DAYS = 5   # a release whose Discord ends sooner would need the next one at once
+PIN_DAYS_OF = {"1.2.0": 3}   # releases that may go out with fewer days left: this one only, every other has PIN_DAYS
 
 
 def pin_problem(manifest, now=None):
@@ -952,10 +953,11 @@ def pin_problem(manifest, now=None):
     if pin is None:
         return []
     left = entry["builds"][pin]["built"] + linux_discord.LIFE - (time.time() if now is None else now)
-    if left >= PIN_DAYS * 86400:
+    days = PIN_DAYS_OF.get(manifest.get("version"), PIN_DAYS)
+    if left >= days * 86400:
         return []
     how = f"stops connecting in {left / 86400:.1f} days" if left > 0 else f"stopped connecting {-left / 86400:.1f} days ago"
-    return [f"the Linux pin in install/compat.json, Discord {pin}, {how}: test a newer build and pin that (at least {PIN_DAYS} days left)"]
+    return [f"the Linux pin in install/compat.json, Discord {pin}, {how}: test a newer build and pin that (at least {days} days left)"]
 
 
 def local_problems(plan, args):
