@@ -115,6 +115,16 @@ function keepRealTier() {
     const me: any = UserStore.getCurrentUser();
     if (me) me.premium_type = realPremiumType;
 }
+// The expression picker goes by the account's perks, not by its tier: bytes, the lowest bit first. Only what this
+// plugin sends as a link is added: 2 is animated emojis, 4 emojis and 8 stickers of other servers. Upload size,
+// streams and everything else stay as Discord sent them.
+const PICKER_PERKS = 2 | 4 | 8;
+function openPicker(user: any) {
+    const bits = user.perks?.active_perks_bitmask;
+    if (!Array.isArray(bits) || (bits[0] & PICKER_PERKS) === PICKER_PERKS) return false;
+    bits[0] = (bits[0] ?? 0) | PICKER_PERKS;
+    return true;
+}
 const getSticker = (id: string): Sticker | undefined => StickersStore.getStickerById(id);
 
 const parseUrl = (url: string) => { try { return new URL(url); } catch { return null; } };
@@ -413,13 +423,16 @@ export default definePlugin({
             realPremiumType = d?.user?.premium_type ?? 0;
             if (!d?.user || realPremiumType === 2) return;
             d.user.premium_type = 2;
+            openPicker(d.user);
             return onlyChanged([["user"]]);
         },
         USER_UPDATE(d: any) {
-            if (d?.id !== undefined && d.premium_type !== undefined) {
-                realPremiumType = d.premium_type ?? 0;
-                if (realPremiumType !== 2) { d.premium_type = 2; return d; }
-            }
+            if (d?.id === undefined) return;
+            const tier = d.premium_type !== undefined;
+            if (tier) realPremiumType = d.premium_type ?? 0;
+            if (realPremiumType === 2) return;
+            if (tier) d.premium_type = 2;
+            if (openPicker(d) || tier) return d;
         },
         MESSAGE_CREATE(d: any) { if (transformIncoming(d)) return d; },
         MESSAGE_UPDATE(d: any) { if (transformIncoming(d)) return d; },
