@@ -2799,7 +2799,7 @@ function Discord-StartupCommand([string]$Original) {
     $base = [regex]::Escape($script:DiscordDir)
     $app = $base + '\\Discord\.exe'
     $flag = '--start-(?:inactive|minimized)'
-    $direct = '^(?:"' + $app + '"|' + $app + ')(?: (?<start>' + $flag + '))?\z'
+    $direct = '^(?:"' + $app + '"|' + $app + ')(?: (?<start>--start-inactive --start-minimized|' + $flag + '))?\z'
     # (Discord 1.0.9275 writes this one, with its own Discord.exe where there is one, and both flags when it starts minimized)
     $squirrel = '^(?:"' + $base + '\\(?:Update|Discord)\.exe"|' + $base + '\\(?:Update|Discord)\.exe) --processStart (?:"Discord\.exe"|Discord\.exe)(?: --process-start-args (?:"(?<start>--start-inactive --start-minimized|' + $flag + ')"|(?<start>' + $flag + ')))?\z'
     if ($Original -match $direct -or $Original -match $squirrel) {

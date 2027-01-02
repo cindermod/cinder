@@ -32,6 +32,7 @@ foreach ($c in @(
     @(($base + '\Update.exe" --processStart Discord.exe --process-start-args "--start-inactive"'), ($own + ' -- --start-inactive')),
     @(($base + '\Update.exe" --processStart Discord.exe --process-start-args --start-inactive'), ($own + ' -- --start-inactive')),
     @(($base + '\Discord.exe"'), $own),
+    @(($base + '\Discord.exe" --start-inactive --start-minimized'), ($own + ' -- --start-inactive --start-minimized')),
     @(($base + '\Discord.exe" --start-minimized'), ($own + ' -- --start-minimized')),
     @(($base + '\Update.exe" --processStart Discord.exe'), $own),
     @(($base + '\Discord.exe" --processStart Discord.exe --process-start-args "--start-inactive"'), ($own + ' -- --start-inactive')),
@@ -48,7 +49,7 @@ foreach ($c in @(
     Set-DiscordStartup -Restore
     if ($script:entry -cne 'another choice') { throw 'overwrote a later preference' }
 }
-foreach ($original in $null,'', 'unrelated', ($base + '\Update.exe" --processStart Discord.exe --process-start-args "--start-inactive --other"'), ($base + '\Update.exe" --uninstall'), ($base + '\Discord.exe" --other'),
+foreach ($original in $null,'', 'unrelated', ($base + '\Update.exe" --processStart Discord.exe --process-start-args "--start-inactive --other"'), ($base + '\Update.exe" --uninstall'), ($base + '\Discord.exe" --other'), ($base + '\Discord.exe" --start-minimized --start-inactive'),
         ($base + '\phoenix-2.0.1\Discord.exe"'), ($base + '\Discord.exe" --processStart Other.exe'), ($base + '\Discord.exe" --processStart Discord.exe --process-start-args "--start-minimized --start-inactive"')) {
     $script:entry = $original
     Set-DiscordStartup
@@ -122,6 +123,8 @@ foreach ($flags in '', '--start-inactive', '--start-minimized', '--start-inactiv
         # Discord's new app without Cinder, which has only folders with versions
         $script:files = @(); $script:ownNow = @{ target = $script:DiscordDir + '\phoenix-2.0.3\Discord.exe'; args = '' }
         foreach ($to in 'Discord', 'Last') { Becomes $to @($null, $c) @($null, ($base + '\phoenix-2.0.3\Discord.exe"' + $direct)) }
+        # (and with Cinder again)
+        Startup-ToCinder; if ($script:run[$gpui] -cne "$own$passed") { throw "to Cinder again: $($script:run[$gpui])" }
         # no Discord
         $script:ownNow = $null
         Becomes 'Discord' @($c, $c) @($c, $c)

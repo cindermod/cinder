@@ -437,6 +437,11 @@ try {
         foreach ($f in $c[0] -split ' ' | Where-Object { $_ }) { Put "$script:DiscordDir\$f" 'discord' }
         Check "the change to Alongside, Discord has: $($c[0])" "$(Install '2.0.1' 'works' 0 'Alongside') | $(Both)" "done | $($c[1])"
     }
+    # there and back with both flags, where Discord has only folders with versions
+    Start-Pc 'Replace'; Sign-In '' "$cinders --start-minimized"; Remove-Item -LiteralPath $script:DiscordDir -Recurse -Force; Put "$script:DiscordDir\phoenix-2.0.10\Discord.exe" 'discord'
+    foreach ($c in @('Alongside', "${regular}phoenix-2.0.10\Discord.exe`" --start-inactive --start-minimized"), @('Replace', "$cinders --start-minimized")) {
+        Check "both flags, the change to $($c[0])" "$(Install '2.0.1' 'works' 0 $c[0]) | $(Both)" "done |  | $($c[1])"
+    }
     Start-Pc 'Replace'; Sign-In 'theirs' $cinders; $null = Install '2.0.1' 'works' 0 'Alongside'
     Check 'the change to Alongside with another entry of Discord''s own' (Both) 'theirs | '
     Start-Pc 'Replace'; Sign-In '' $cinders; $marks = "$reg\Explorer\StartupApproved\Run"; New-Item -Path $marks -Force | Out-Null
