@@ -73,6 +73,7 @@ extern char** environ;
 #include "ui/card_colors.h"
 #include "ui/page_gif.h"
 #include "ui/page_parts.h"
+#include "ui/plugin_search.h"
 #include "ui/option_number.h"
 #include "ui/option_state.h"
 #include "ui/slider_track.h"
@@ -105,6 +106,7 @@ extern char** environ;
 bool modal_ready();                                   // ui/modal.cpp
 bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
+void modal_look();                                    // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
 extern bool cinder_log_refused();                // something else is where cindercore.log should be (core/vpcore.cpp)
@@ -978,6 +980,7 @@ void open_author(size_t plugin, size_t author) {
 }
 
 void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
+    modal_look();
     uint64_t a = self->action;
     switch (kind_of(a)) {
     case K_TAB: {
@@ -2296,15 +2299,6 @@ void add_search(DivBuf& root) {
     memcpy(root.b, t.b, kDiv);
 }
 
-bool contains_ci(const char* hay, const std::string& needle) {
-    if (needle.empty()) return true;
-    if (!hay) return false;
-    std::string h(hay);
-    auto lower = [](std::string x) { for (auto& c : x) c = (char)tolower((unsigned char)c); return x; };
-    return lower(h).find(lower(needle)) != std::string::npos;
-}
-
-
 
 // Vencord's Quick Actions: a card holding a grid of grey pills (icon and label), three to a row
 // and each as wide as its column. The pills are Phoenix's secondary buttons, so their colours,
@@ -3042,6 +3036,7 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
         }
     }
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
+    if (p.state) add_label(c, p.state, 14, 600, g_look.text);
     if (p.note) {
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
@@ -3269,14 +3264,17 @@ void build_plugins(DivBuf& root) {
         add_div(root, sec);
     }
     std::string query = search_text();
-    std::vector<size_t> shown;
+    std::vector<std::pair<int, size_t>> found;
     for (size_t i : order) {
         const PluginDef& p = ps[i];
         bool enabled = switch_on(p);
         if ((filter == 1 && !enabled) || (filter == 2 && enabled) || (filter == 3 && p.options.empty() && p.components.empty())) continue;
-        if (!contains_ci(p.name, query) && !contains_ci(p.description, query)) continue;
-        shown.push_back(i);
+        const int place = plugin_search::place(p.name, p.description, query);
+        if (place >= 0) found.push_back({place, i});
     }
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<size_t> shown;
+    for (const auto& f : found) shown.push_back(f.second);
     space(root, 20);
     DivBuf sec;
     section(sec, "Plugins");

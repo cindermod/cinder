@@ -159,6 +159,7 @@
         ["menu.guild", "serverMenus", "Entries in the menu of a server"],
         ["menu.role", "", "Entries in the menu of a role (Vencord’s dev-context)"],
         ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
+        ["profile.open", "", "Open Discord’s own profile of somebody in a server from a menu entry"],
         ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
         ["modal", "modalOpen modalClose", "A plugin’s own window: an element tree, text fields, pictures"],
         ["commands", "", "Run plugin slash commands when you submit them"],
@@ -443,7 +444,8 @@
         const lines = lackLines(p);
         if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f)))
             lines.push(`Off here: it protects ${protects(p.name)}, and not all of what it needs for that is in on this platform yet`);
-        if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
+        const state = stateLine(p);
+        if (state) lines.push(state);
         // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
         if (p.protects && p.onBeforeMessageSend)
             lines.push("Not checked: a message's poll and embeds, a forum post's title and embeds, a command's suggestions while it is typed, and bots' forms");
@@ -541,6 +543,7 @@
     // What a file of the user's registers while it loads belongs to no plugin yet. When its plugin is taken away, or a newer
     // file takes its place, that goes too.
     let loadingFile = null;            // { fns, timers, load } between beginUser and endUser
+    let ending = null;                 // what endUser still has to do: { file, next, gone, commit }
     const fileOf = new Map();          // plugin -> { fns: WeakSet, timers }
     const isOf = (fn, name) => (ownerOf(fn) === name || !!fileOf.get(name)?.fns.has(fn));
     // A badge or an override can be added without a callback, or with a
@@ -569,12 +572,10 @@
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
     const timers = new Map();   // id -> { at, fn, args, every, owner, by }
-    // Plugins in their start() or stop() call (start hooks and stop hooks included).
-    const busy = new Set();
     // A plugin that is off sets no timers: code of it that still runs after its stop() (an async
     // start() still waiting, a fetch answer arriving later, a listener it forgot to remove) gets
     // an id that never fires. Only its stop() may set timers then (a last save, a cleanup).
-    const isOff = o => o !== null && byName.get(o)?.started === false && !busy.has(o);
+    const isOff = o => { const p = o !== null && byName.get(o); return !!p && p.started === false && !isBusy(p); };
     function addTimer(fn, ms, every, args, o) {
         const id = ++timerSeq;
         if (isOff(o)) { console.debug(`[Cinder] plugin ${o} is off: a timer it set after its stop() was not set`); return id; }
@@ -912,11 +913,18 @@
     // For Cinder's shared modules (cinder/timers re-exports these): timers of no plugin, never
     // cleared by a plugin's stop. set(fn, ms, { every, owner }) also takes an explicit owner, for a
     // timer a shared module keeps for one plugin's callback (sleep(), a notification's onClose).
+    // Nor does taking the plugin away that called the module: the module waits for its timer (cinder/ui draws nothing before).
+    const shared = id => {
+        const t = timers.get(id);
+        if (t) t.shared = true;
+        if (loadingFile?.timers.at(-1) === id) loadingFile.timers.pop();
+        return id;
+    };
     const timerApi = Object.freeze({
         set: (fn, ms = 0, { every = false, owner: o = null, args = [] } = {}) => addTimer(fn, ms, every, args, o),
         clear: clearTimer,
-        setTimeout: (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, null),
-        setInterval: (fn, ms = 0, ...args) => addTimer(fn, ms, true, args, null),
+        setTimeout: (fn, ms = 0, ...args) => shared(addTimer(fn, ms, false, args, null)),
+        setInterval: (fn, ms = 0, ...args) => shared(addTimer(fn, ms, true, args, null)),
         clearTimeout: clearTimer,
         clearInterval: clearTimer,
     });
@@ -1204,7 +1212,13 @@
     // Everything that it registered and didn't take away itself.
     function forget(name, replacing = false) {
         const p = byName.get(name);
-        if (p) stopPlugin(p);
+        if (p) { stopPlugin(p); lifeOf(p).said = ""; showState(p); }
+        takeOut(name, replacing);
+        clearOptionState(name);
+        fileOf.delete(name);
+        unread.delete(name); helperCache.delete(name);
+    }
+    function takeOut(name, replacing) {
         const sweep = (map, unwant) => { for (const [key, set] of map) for (const fn of [...set]) if (isOf(fn, name) && set.delete(fn)) unwant?.(key); };
         sweep(fluxListeners, N.fluxUnwant); sweep(httpInterceptors, N.gatewayUnwant); sweep(gatewayInterceptors, N.gatewayUnwant);
         for (const fn of [...messageClickListeners]) if (isOf(fn, name)) messageClickListeners.delete(fn);
@@ -1213,12 +1227,9 @@
         for (const [id, fn] of [...decorationsFactories]) if (isOf(fn, name)) drawn = decorationsFactories.delete(id);
         for (const [id, d] of [...memberListDecorators]) if (isOf(d.render, name)) drawn = memberListDecorators.delete(id);
         if (drawn) N.decorationsChanged?.();
-        for (const [id, t] of [...timers]) if (t.owner === name || t.by === name) timers.delete(id);
+        for (const [id, t] of [...timers]) if (t.owner === name || (t.by === name && !t.shared)) timers.delete(id);
         for (const id of fileOf.get(name)?.timers ?? []) timers.delete(id);
         for (const fn of removed) try { fn(name, replacing); } catch (e) { report("a plugin was taken away", e); }
-        clearOptionState(name);
-        fileOf.delete(name);
-        unread.delete(name); helperCache.delete(name);
     }
     function removeUser(name) {
         const p = byName.get(name);
@@ -1230,7 +1241,6 @@
         covered.delete(name);
         if (own) {
             if (native) nativeSides.set(name, native);
-            own.cinderFailed = own.cinderCut = false;
             plugins[plugins.indexOf(p)] = own;
             enlist(own, hideable(own));
             refreshPageOptions(name);
@@ -1390,7 +1400,7 @@
     const oddTypes = new Set();   // "plugin.setting": said in the log by describe()
     const unread = new Set();   // the names of plugins describe() couldn't describe: they don't start (syncOne)
     // The number of name's current start: 0 while it is off; -1 for what no plugin owns (the core).
-    const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? p.cinderRun : 0; };
+    const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? lifeOf(p).run : 0; };
     // The ids of Cinder's notices: whole numbers from 1 (what noticeShow and noticeClear take, core/notice_id.h), from one
     // counter for the core's own and the Notices API's (js/@api/Notices.js), so no two notices have one.
     let noticeSeq = 0;
@@ -1409,6 +1419,7 @@
             p.cinderDownNotice = realFn("noticeShow") && N.noticeShow(id, p.cinderDownText, "", 4) ? id : 0;
             if (!p.cinderDownNotice) downNotified(p);
         } catch { }
+        showState(p);
         noteGuarded();
     }
     const downNotified = p => { if (realFn("notify")) N.notify("Cinder", p.cinderDownText, ""); };
@@ -1426,87 +1437,160 @@
         const id = p.cinderDownNotice;
         p.cinderDownNotice = 0;
         try { if (id && realFn("noticeClear")) N.noticeClear(id); } catch { }
+        showState(p);
     }
-    // afterInterrupt: p's start was cut off. Its clean-up and the second try run from the next turn,
-    // with p still marked starting and in busy, so a cut in them is noticed the same way (and one in
-    // here, before the timer is set, is done again by the next afterInterrupt: nothing is marked
-    // before it).
-    function cutStart(p) {
-        const name = p.name, again = !!p.cinderCut;
-        if (again) {
-            console.warn(`plugin ${name}: its start was cut off by the time budget again; what it protects isn't protected until it is switched off and on`);
-            try { if (realFn("toast")) N.toast(`${shownName(name)} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
-        } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
-        p.cinderRedo = addTimer(() => {
-            busy.add(name);
-            if (p.started) { stopPlugin(p); busy.add(name); }
-            else {   // (start() itself was cut: its timers go too, as on a start that threw)
-                const left = timersOf(name);
-                try { runAs(name, p.stop ?? noop, p); } catch (e) { report(`${name} stop`, e); }
-                clearLeft(left);
-                globalThis.__cinder.dropNotices?.(name);
-            }
-            p.cinderStarting = false;
-            busy.delete(name);
-            if (again) { p.cinderFailed = true; downNotice(p, "couldn't start in time"); }
-            else globalThis.__cinder.syncOne(name);
-        }, 0, false, [], null);
-        p.cinderCut = true;
-        noteGuarded();   // (held back meanwhile: down())
+    // ---- where a plugin is between off and on ------------------------------------------------------
+    //   off -> starting (its start()) -> joining (the start hooks) -> running -> stopping -> off
+    //   starting -> stopping -> failed: its start() threw, and what it had done is undone
+    //   starting, joining, stopping -> cut: its time was up. QuickJS's interrupt can't be caught, so afterInterrupt finds it.
+    //       The JS thread's next turn undoes the rest (-> stopping). A plugin that protects something and is still switched on
+    //       then starts once more. Any other one whose start was cut off has failed.
+    //   failed -> off: switched off (also when it was on again before anybody looked: offs), or replaced
+    // A start() that returns a promise has got through: when that fails later, the plugin runs on and its page says so.
+    // When Discord quits, nothing moves: no stop() runs then.
+    // Only moveTo() writes the state and p.started, which says whether the plugin's handlers count.
+    const lives = new WeakMap();
+    // run: the number of this start (startOf). offs: how often it had been switched off by then. undo: what is left to undo.
+    // why: what was wrong with this start. cut: what was cut off, "start" or "stop". again: it has started once more.
+    // said, shown: for its page (stateLine, showState).
+    function lifeOf(p) {
+        let life = lives.get(p);
+        if (!life) lives.set(p, life = { state: "off", run: 0, offs: 0, undo: [], why: "", cut: "", again: false, said: "", shown: "" });
+        return life;
     }
+    function moveTo(p, state) {
+        lifeOf(p).state = state;
+        p.started = state === "joining" || state === "running";
+    }
+    const isBusy = p => ["starting", "joining", "stopping"].includes(lifeOf(p).state);
+    const offsOf = name => +N.pluginOffs?.(name) || 0;
+    // What its page says about it, or "".
+    const stateLine = p => p.cinderDown ? `Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on` : lifeOf(p).said;
+    function showState(p) {
+        const life = lifeOf(p), line = stateLine(p);
+        if (line === life.shown) return;
+        life.shown = line;
+        if (realFn("pluginState")) N.pluginState(p.name, line);
+    }
+    // The steps that undo a start. A step that is cut off is done again at most `tries - 1` times: never a stop() of the plugin's.
+    const undoOf = (p, joined) => [
+        { where: joined || lifeOf(p).cut ? "stop" : "", tries: 1, run: () => p.stop?.() },
+        ...(joined ? [() => retireMessageActions(p), ...[...pluginHooks].filter(h => h.stop).map(h => () => h.stop(p))]
+            : [() => globalThis.__cinder.dropNotices?.(p.name)]).map(run => ({ where: "stop hook", tries: 2, run })),   // (@api/Notices)
+    ];
     function startPlugin(p) {
-        if (p.started) return;
-        stopping.delete(p.name); unreadHeld.delete(p.name);
-        globalThis.__cinder.currentPlugin = p.name;
-        let failed = false;
-        busy.add(p.name);
-        try { reportAsync(runAs(p.name, p.start ?? noop, p), `${p.name} start`, p.name); } catch (e) { failed = true; report(`${p.name} start`, e); }
+        const life = lifeOf(p), { name } = p;
+        if (life.state !== "off") return;
+        stopping.delete(name); unreadHeld.delete(name);
+        Object.assign(life, { offs: offsOf(name), run: ++startSeq, why: "", cut: "", said: "" });
+        globalThis.__cinder.currentPlugin = name;
+        moveTo(p, "starting");
+        try { startLater(p, runAs(name, p.start ?? noop, p)); } catch (e) { life.why = "failed to start"; report(`${name} start`, e); }
         globalThis.__cinder.currentPlugin = undefined;
-        if (failed) {
+        if (life.why) {
             // As Vencord: a plugin whose start() threw is not started (no hooks, no handlers). Its
             // stop() undoes what start() did before it threw, and the timers start() left are
             // cleared as on any stop. Not tried again until it is turned off and on.
-            p.cinderFailed = true;
-            const left = timersOf(p.name);
-            try { runAs(p.name, p.stop ?? noop, p); } catch { }
-            busy.delete(p.name);
-            clearLeft(left);
-            globalThis.__cinder.dropNotices?.(p.name);   // (@api/Notices)
-            console.warn(`plugin ${p.name} failed to start`);
-            downNotice(p, "failed to start");
-            return;
+            life.undo = undoOf(p, false);
+            return finish(p);
         }
-        p.started = true;
-        p.cinderRun = ++startSeq;
-        for (const h of pluginHooks) try { if (h.start) runAs(p.name, h.start, h, p); } catch (e) { report(`${p.name} start hook`, e); }
-        busy.delete(p.name);
-        console.info(`plugin ${p.name} started`);
+        moveTo(p, "joining");
+        for (const h of pluginHooks) try { if (h.start) runAs(name, h.start, h, p); } catch (e) { report(`${name} start hook`, e); }
+        moveTo(p, "running");
+        console.info(`plugin ${name} started`);
         downCleared(p);
+        showState(p);
         noteGuarded();
+    }
+    // What start() returned can still fail. It counts only for the start that it came from.
+    function startLater(p, promise) {
+        if (!promise || typeof promise.catch !== "function") return;
+        const life = lifeOf(p), { run } = life;
+        promise.catch(e => {
+            if (!p.started || life.run !== run) return console.error(`${p.name} start:`, e);
+            report(`${p.name} start`, e, p.name);
+            life.said = "Its start ended with an error, so part of it may not work. Switch it off and on to try again";
+            showState(p);
+        });
+    }
+    // To "off", from wherever it is.
+    function stopPlugin(p) {
+        const life = lifeOf(p);
+        stopping.delete(p.name); unreadHeld.delete(p.name);
+        if (isBusy(p)) return;
+        life.again = false; life.why = "";
+        if (life.state === "running") life.undo = undoOf(p, true);
+        else if (life.state !== "cut") {
+            if (life.state === "off") return;
+            moveTo(p, "off");
+            life.said = "";
+            return p.cinderDown ? downCleared(p) : showState(p);
+        }
+        finish(p);
     }
     // After stop(), the plugin's timers that were running before it are cleared: an interval the
     // plugin forgot to clear no longer runs once it is off. Timers its stop() (or a stop hook)
     // sets are kept, so a cleanup it schedules still runs (but sets no further timer: see isOff).
     // Cleared timers are counted in the log line ("left 2 timer(s) running, cleared"), which
     // points at a plugin whose stop() forgets them.
-    function stopPlugin(p) {
-        stopping.delete(p.name); unreadHeld.delete(p.name);
-        if (!p.started) return;
-        p.started = false;
-        retireMessageActions(p);
-        const left = timersOf(p.name);
-        busy.add(p.name);
-        try { runAs(p.name, p.stop ?? noop, p); } catch (e) { report(`${p.name} stop`, e); }
-        for (const h of pluginHooks) try { if (h.stop) runAs(p.name, h.stop, h, p); } catch (e) { report(`${p.name} stop hook`, e); }
-        busy.delete(p.name);
-        const n = clearLeft(left);
-        console.info(`plugin ${p.name} stopped` + (n ? `; it left ${n} timer(s) running, cleared` : ""));
+    // Undoes what is left of a start, and then the plugin is off or has failed.
+    function finish(p) {
+        const life = lifeOf(p), { name } = p, left = timersOf(name);
+        moveTo(p, "stopping");
+        for (let step; (step = life.undo[0]); life.undo.shift()) {
+            if (step.tries-- > 0) try { runAs(name, step.run); } catch (e) { if (step.where) report(`${name} ${step.where}`, e); }
+        }
+        let n = 0;
+        for (const id of left) if (timers.delete(id)) n++;
+        if (life.cut) {   // (its stop() may not have come to what it takes away itself)
+            // What its file registered while it loaded stays. (life.file: this can be cut off too, and is done again then)
+            life.file ??= fileOf.get(name);
+            fileOf.delete(name);
+            takeOut(name, true);
+            if (life.file) fileOf.set(name, life.file);
+            life.file = undefined;
+            globalThis.__cinder.refreshSettingComponents?.(name);
+        }
+        const on = isEnabled(p) && life.offs === offsOf(name);
+        if (!life.why || !on) {
+            life.said = life.cut === "stop" ? "It took too long to stop, so Cinder ended it. If something of it is still there, restart Discord" : "";
+            moveTo(p, "off");
+            console.info(`plugin ${name} stopped` + (n ? `; it left ${n} timer(s) running, cleared` : ""));
+        } else if (life.cut && protects(name) && !life.again) {
+            life.again = true;
+            moveTo(p, "off");   // (cutOff's timer starts it again)
+            console.warn(`plugin ${name}: started again`);
+        } else {
+            life.said = `Not running: it ${life.why}. Switch it off and on to try again`;
+            moveTo(p, "failed");
+            console.warn(`plugin ${name} ${life.why}`);
+            if (life.cut && protects(name) && realFn("toast"))
+                try { N.toast(`${shownName(name)} ${life.why}, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
+            downNotice(p, life.why);   // (only for one that protects something)
+        }
+        showState(p);
         noteGuarded();
     }
-    function clearLeft(ids) {
-        let n = 0;
-        for (const id of ids) if (timers.delete(id)) n++;
-        return n;
+    // afterInterrupt: p was cut off in its start or its stop. The timer first: cut off in here, the next afterInterrupt still
+    // finds p where it was and does this again.
+    function cutOff(p) {
+        const life = lifeOf(p), start = life.state !== "stopping";
+        console.warn(`plugin ${p.name}: its ${start ? "start" : "stop"} was cut off by the time budget`);
+        addTimer(() => {
+            if (life.state !== "cut") return;
+            finish(p);
+            globalThis.__cinder.syncOne(p.name);
+        }, 0, false, [], null);
+        if (start) {
+            life.why = "couldn't start in time";
+            life.cut = "start";
+            life.undo = undoOf(p, life.state === "joining");
+        } else {
+            life.cut ||= "stop";
+            if (life.why) life.again = true;   // (a start that can't even be undone in time isn't tried again)
+        }
+        moveTo(p, "cut");
+        noteGuarded();   // (what it protects is held back meanwhile: down())
     }
 
     // ---- keybinds --------------------------------------------------------------------------------
@@ -3242,7 +3326,7 @@
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
         // protects, and what to do when it failed or ran out of time (true: don't send).
-        protects, protectFailed, startOf, shownName,
+        protects, protectFailed, startOf, lifeOf, shownName,
         // A wait inside a request or at Enter that lets the timers of the plugins waited for run.
         waitHere,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
@@ -3409,19 +3493,21 @@
             nativeLoad++;
             nativeOfFile = null;
             loadingFile = { fns: [], timers: [], load: nativeLoad };
+            ending = null;
         },
+        // The stop() of a plugin from before can use up the time for this. Called again then, it goes on from there.
         endUser(ok = "1", pending = "") {
-            const { fns, timers: ids, load } = loadingFile ?? { fns: [], timers: [] };
+            ending ??= { file: loadingFile ?? { fns: [], timers: [] }, next: staged, gone: [...olds] };
+            const { file: { fns, timers: ids, load }, next, gone } = ending;
             loadingFile = null;
-            const next = staged;
             staged = null;
             // An empty staged list is a valid result only when evaluation has finished. Decide before
             // replacing the old version, so a failed load uses the same cleanup as an exception.
-            const commit = ok === "1" && !(pending === "1" && next?.length === 0);
+            const commit = ending.commit ??= ok === "1" && !(pending === "1" && next?.length === 0);
             if (next && commit) {
-                for (const name of olds) if (next.some(([p]) => p.name === name)) forget(name, true); else removeUser(name);
-                for (const [p, hides] of next) {
-                    const known = olds.has(p.name);
+                for (; gone.length; gone.shift()) if (next.some(([p]) => p.name === gone[0])) forget(gone[0], true); else removeUser(gone[0]);
+                for (; next.length; next.shift()) {
+                    const [p, hides] = next[0], known = olds.has(p.name);
                     place(p, hides, !known && byName.has(p.name));
                     if (known) defining.push(p.name);
                 }
@@ -3438,7 +3524,7 @@
                 fileOf.set(nobody, file);
                 forget(nobody);
             }
-            defining = null;
+            defining = ending = null;
             declaredNative.clear();
             replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
@@ -3466,13 +3552,13 @@
         sync() {
             for (const p of plugins) globalThis.__cinder.syncOne(p.name);
         },
-        // One plugin; core/js.cpp calls this per plugin, each with its own time budget. A plugin whose
-        // start() was cut off by the budget (uncatchable) is left alone from then on.
+        // One plugin; core/js.cpp calls this per plugin, each with its own time budget.
         syncOne(name) {
             owner = null;   // as in tick()
             const p = byName.get(name);
             if (!p) return;
-            if (p.cinderStarting) return;
+            const life = lifeOf(p);
+            if (life.state === "cut" || isBusy(p)) return;   // (cutOff's timer comes here again)
             // Its hooks aren't known and its fields may throw: nothing of it runs, not even stop(). (One that runs already can be
             // switched off.)
             if (unread.has(name) && !p.started) {
@@ -3482,11 +3568,9 @@
             }
             // A backup restore or an external edit has no individual onChange event.
             if (optionGenerations.has(name) && optionGenerations.get(name) !== N.settingsGen?.()) refreshPageOptions(name);
-            if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; downCleared(p); if (!p.started) noteGuarded(); return stopPlugin(p); }
-            if (p.started || p.cinderFailed) return;
-            p.cinderStarting = true;
+            if (!isEnabled(p)) { downCleared(p); if (!p.started) noteGuarded(); return stopPlugin(p); }
+            if (life.offs !== offsOf(name)) stopPlugin(p);   // off and on again since the last look
             startPlugin(p);
-            p.cinderStarting = false;
         },
 
         // Also called from plugin code (FluxDispatcher.dispatch): the stores' part runs unowned,
@@ -4045,28 +4129,19 @@
 
         // core/js.cpp calls this first thing in its next call into JS after one was cut off by its
         // time budget. QuickJS's interrupt can't be caught, so no finally of the call ran: the owner
-        // it set, the plugins it had marked busy (in start() or stop()) and currentPlugin are stale.
+        // it set, the plugins in the middle of their start or stop and currentPlugin are stale.
         // At an entry from native code nothing runs yet, so none of them applies. A wait inside a
         // request (waitHere) that was cut off never got to its finally either: without this every
         // later wait would return at once, as if nested.
-        // Nothing here switches one of Cinder's plugins off. One that protects something (definePlugin({ protects }))
-        // whose start was cut off is started again, once, from the JS thread's next turn (its stop()
-        // first undoes what the cut start did): left half started, its checks would be missing while
-        // it shows as on. Cut off again (or in that clean-up), it is stopped the same way and counts as
-        // failed to start (as one whose start() threw): until it is switched off and on its routes are
-        // held back (down()), and the log, a toast and a notice that stays say so.
+        // Nothing here switches one of Cinder's plugins off. A start or a stop that was cut off is undone from the JS thread's
+        // next turn (cutOff). Until a protecting plugin runs again, its routes are held back (down()).
         afterInterrupt() {
             const slow = cutHandler = owner;   // the finally that puts it back didn't run
             owner = null;
             if (!takeCut()) wentWrong(slow, "It took too long, so Cinder stopped it.");
             waitDepth = 0;
             globalThis.__cinder.currentPlugin = undefined;
-            // (a name leaves busy only once its restart is set: cut off in here, the next call finds it)
-            for (const name of [...busy]) {
-                const p = byName.get(name);
-                if (p?.cinderStarting && !timers.has(p.cinderRedo) && protects(name)) cutStart(p);
-                busy.delete(name);
-            }
+            for (const p of [...plugins]) if (isBusy(p)) cutOff(p);
         },
 
         // Runs due timers; returns ms until the next one (-1: none).

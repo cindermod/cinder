@@ -605,9 +605,9 @@ def test_the_doctor_says_how_to_change_it(h, capsys):
 
 
 def test_a_command_never_starts_discord(h):
-    """Both lists of the launcher have every command that --help names (--safe, --stock and --retry do start it)."""
+    """Both lists of the launcher have every command that --help names, and the two scans (--safe, --stock and --retry do start Discord)."""
     install(h, "none")
-    commands = {"--rescan", *re.findall(r"^  cinder (--[a-z-]+)", linux.HELP, re.M)} - {"--safe", "--stock", "--retry"}
+    commands = {"--rescan", "--scan-only", *re.findall(r"^  cinder (--[a-z-]+)", linux.HELP, re.M)} - {"--safe", "--stock", "--retry"}
     lists = [set(m.split("|")) for m in re.findall(r"^ +(--status\|\S+)\)", launcher(h), re.M)]
     assert "--links" in commands and len(lists) == 2 and all(commands <= had and not {"--safe", "--stock"} & had for had in lists), (commands, lists)
 

@@ -436,15 +436,8 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
     const text = message.content
         ? Parser.parse(message.content, false, { guildId: channel.guild_id })
         : (message.attachments?.length ?? 0) <= pics.length || files.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
-    return (
-        <div style={{
-            display: "flex", flexDirection: "column", gap: 6, padding: 10, marginTop: 4, borderRadius: 4, width: 432,
-            background: settings.store.messageBackgroundColor ? "var(--background-base-lower)" : "var(--background-secondary)",
-        }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-muted)" }}>
-                {icon && <img src={icon} width={16} height={16} style={{ borderRadius: "50%" }} />}
-                <span>{label}</span>
-            </div>
+    const linked = (
+        <>
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <img src={avatarOf(author)} width={20} height={20} style={{ borderRadius: "50%" }} />
                 <NameAndTime author={author} message={message} guildId={channel.guild_id} size={12} />
@@ -461,6 +454,23 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
             ))}
             {!text && !pics.length && !files.length && !more.length && <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Open the message to see what it has.</span>}
             <Reactions message={message} />
+        </>
+    );
+    // The card has the colour of Discord's embeds. With the setting the message has a darker box of its own in it, and the
+    // card is wider by that box's padding, so the message keeps its 412 px.
+    const boxed = settings.store.messageBackgroundColor;
+    return (
+        <div style={{
+            display: "flex", flexDirection: "column", gap: 6, padding: 10, marginTop: 4, borderRadius: 4, width: boxed ? 448 : 432,
+            background: "var(--background-surface-high, #2b2d31)",
+        }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-muted)" }}>
+                {icon && <img src={icon} width={16} height={16} style={{ borderRadius: "50%" }} />}
+                <span>{label}</span>
+            </div>
+            {boxed
+                ? <div className="vc-mle-message" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8, borderRadius: 8, background: "var(--background-base-lower, #1e1f22)" }}>{linked}</div>
+                : linked}
         </div>
     );
 }

@@ -743,12 +743,13 @@ def test_nothing_is_downloaded_that_can_not_be_unpacked():
 
 
 def test_an_uninstall_during_the_download_leaves_nothing():
-    for when in ("download", "scan", "end"):
+    for when, keeps in ((w, k) for w in ("wait", "download", "scan", "end") for k in (False, True)):   # (keeps: the Discord stays)
         with home(mode="auto") as h:
             h.server.offer(NEW, fresh(NEW))
 
-            def uninstall():
-                shutil.rmtree(h.folder)
+            def uninstall(*_):
+                if not keeps:
+                    shutil.rmtree(h.folder)
                 shutil.rmtree(h.root)
 
             def opener(url, *a):
@@ -764,10 +765,11 @@ def test_an_uninstall_during_the_download_leaves_nothing():
             def spares(folder):
                 if when == "end":
                     uninstall()
-            with mock.patch.object(linux, "run_scanner", scan), mock.patch.object(LD, "drop_all_but_ready", spares):
+            with mock.patch.object(linux, "run_scanner", scan), mock.patch.object(LD, "drop_all_but_ready", spares), \
+                    mock.patch.object(LD.time, "sleep", uninstall if when == "wait" else lambda s: None):
                 h.look(opener=opener)
-            assert not os.path.lexists(h.folder) and h.beside() == [], when
-            assert not os.path.exists(LD.state_path(h.root)), when
+            assert os.path.lexists(h.folder) == keeps and h.beside() == [], (when, keeps, h.beside())
+            assert not os.path.exists(LD.state_path(h.root)) and h.said == [], (when, keeps, h.said)
 
 
 def test_what_happens_during_the_download_stops_it():
@@ -789,7 +791,11 @@ def test_what_happens_during_the_download_stops_it():
     def gone(h):
         shutil.rmtree(h.folder)
         shutil.rmtree(h.root)
-    for happens, stops in ((off, True), (gone, True), (lambda h: LD.LU.set_mode(h.root, "notify"), False)):
+
+    def kept(h):   # an uninstall that leaves the Discord and the settings
+        for name in ("linux.json", "install.conf"):
+            os.remove(os.path.join(h.root, name))
+    for happens, stops in ((off, True), (gone, True), (kept, True), (lambda h: LD.LU.set_mode(h.root, "notify"), False)):
         with home(mode="auto") as h:
             data = fresh(NEW)
             h.server.offer(NEW, data)
