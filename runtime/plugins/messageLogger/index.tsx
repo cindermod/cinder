@@ -46,6 +46,7 @@ const Native = VencordNative.pluginHelpers.MessageLogger as {
     entries(channelId: string): Record<string, Entry> | undefined;
     entriesVersion?(shownChannelId: string): string;   // another one when entries() may give something else, for any channel
     ownDelete(messageId: string): void;
+    ownDeleted?(messageId: string): void;
     remember(messages: any[], direct: boolean): void;
     guardOutgoing(method: string, path: string, body: string): any;
 };
@@ -415,6 +416,10 @@ export default definePlugin({
     httpResponse: {
         "GET /channels/:id/messages"(body: any, { status }: { status: number }) {
             if (status === 200 && Array.isArray(body)) Native.remember(body, !!(ChannelStore.getChannel(body[0]?.channel_id) as any)?.isPrivate());
+        },
+        // Phoenix drops its copy right after this.
+        "DELETE /channels/:id/messages/:id"(_: any, { status, path }: any) {
+            if (status >= 200 && status < 300) setTimeout(() => Native.ownDeleted?.(path.split("?")[0].split("/").pop()!), 300);
         },
     },
 

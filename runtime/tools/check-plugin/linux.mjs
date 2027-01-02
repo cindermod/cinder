@@ -29,6 +29,7 @@ export const FEATURE_SYMBOLS = {
     "menu.role": ["menu_role_item", "menu_role_open"],
     "menu.expression": ["menu_emoji_build"],
     "menu.element": ["context_menu_open"],
+    "profile.open": ["user_profile_open"],
     "commands": ["submit_classify"],
     "composer.refuse": ["submit_classify"],
     "composer.stickerToDraft": ["composer_sticker_draft"],

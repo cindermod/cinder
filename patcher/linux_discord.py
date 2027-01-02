@@ -1048,9 +1048,14 @@ def _refresh(root, lx, opener, now, say, question):
         say("Downloading a new Discord", "This takes a few minutes. You can go on using Discord meanwhile.")
     elif left > 0 and (not broken or in_use(folder)):   # (else no Discord opens that it could slow down)
         time.sleep(max(0, LET_START - running_for(folder)))
+
+    def ours():   # (an uninstall can leave this Discord where it is)
+        return own_folder(root, lx, lx.load_conf(root).get("phoenix")) == folder and marker(folder) == (current, channel)
+    if not ours():   # (before the lock, which would make the data folder again)
+        return 0
     with lock(root, timeout=60):   # (a yes isn't lost to another look, which takes a moment)
         st = load(root)
-        if st.get("state") in (READY, SWAPPING) or marker(folder) != (current, channel):   # changed while the question was open
+        if st.get("state") in (READY, SWAPPING) or not ours():   # changed while the question was open
             return 0
         if LU.mode_now(LU.config(U.Paths(root))) != mode:   # (another choice by now: the next look goes by that)
             return 0
@@ -1059,7 +1064,7 @@ def _refresh(root, lx, opener, now, say, question):
         save(root, st)
 
         def begins(whole):
-            if marker(folder) != (current, channel):   # (uninstalled meanwhile: the state isn't written again)
+            if not ours():   # (uninstalled meanwhile: the state isn't written again)
                 raise Gone
             if whole:
                 note_whole(root, st, offer["version"], now)
@@ -1068,7 +1073,7 @@ def _refresh(root, lx, opener, now, say, question):
                 say(_warning(end, now)[0], "Cinder downloads a new one now, which takes a few minutes. It tells you when it is ready.")
 
         def goes_on():
-            if marker(folder) != (current, channel):
+            if not ours():
                 raise Gone
             if LU.mode_now(LU.config(U.Paths(root))) == "off":
                 raise TurnedOff
@@ -1080,7 +1085,7 @@ def _refresh(root, lx, opener, now, say, question):
             _log(f"the download of Discord {offer['version']} was stopped: the updates are off now")
             return 0
         except Exception as e:   # (the network, the answer, the disk)
-            if isinstance(e, Gone) or marker(folder) != (current, channel):   # uninstalled: nothing of ours may come back
+            if isinstance(e, Gone) or not ours():   # uninstalled: nothing of ours may come back
                 drop(folder)
                 return 0
             if isinstance(e, Ended):
@@ -1095,7 +1100,7 @@ def _refresh(root, lx, opener, now, say, question):
             soon = not wait and (half or isinstance(e, (NoRoom, urllib.error.URLError)))
             return _failed(root, lx, st, end, now, say, due, error,
                            RETRY_EVERY if soon else CHECK_EVERY, room=isinstance(e, NoRoom))
-        if marker(folder) != (current, channel):
+        if not ours():
             drop(folder)
             return 0
         st.pop("wanted", None)

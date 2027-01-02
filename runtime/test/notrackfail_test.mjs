@@ -44,9 +44,9 @@ check("cut off after NoTrack: what it left (emptied); before it, refused", [nt.f
 check("a cut off call while NoTrack is due: refused (the core's fallback at the start)",
     (() => { NoTrack.httpRequest = { ...real, "POST /metrics/v2"() { nt.fb.push(fallback); } }; nt.fb.length = 0; call(METRICS, "/metrics/v2", { metrics: [] }); NoTrack.httpRequest = real; return nt.fb[0]; })(), "{}");
 // on but not running (as after a start that failed): held back as well
-NoTrack.started = false; NoTrack.cinderFailed = true;
+NoTrack.started = false;
 check("NoTrack on but not running: the metrics and /science go as \"{}\"",
     [call(METRICS, "/metrics/v2", { metrics: [{ name: "a" }] }), call(SCIENCE, "/science", { token: "t", events: [] })], ["{}", "{}"]);
-NoTrack.started = true; NoTrack.cinderFailed = false;
+NoTrack.started = true;
 check("crash reports go nowhere through here (the patcher switches Sentry off): no route of NoTrack's", Object.keys(guarded).filter(k => /sentry|crash/i.test(k)), []);
 done();

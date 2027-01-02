@@ -639,7 +639,8 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         limit.rlim_cur = all;       // and once there is room, the copy is made and the change is saved
         if (setrlimit(RLIMIT_FSIZE, &limit) != 0) { CHECK(false); return; }
         CHECK(cinder_settings_flush());     // (at once, not at the next look a second later)
-        CHECK(cinder_setting_set_bool("Test", "enabled", false) && cinder_settings_flush());
+        const unsigned offs = cinder_plugin_offs("Test");
+        CHECK(cinder_setting_set_bool("Test", "enabled", false) && cinder_settings_flush() && cinder_plugin_offs("Test") == offs + 1);
         CHECK(copies(file.parent_path()) == 1 && file_bytes(last) == backup && file_json(file).contains("_cinderRecoveryId"));
         CHECK(cinder_settings_warning().find("settings.json was gone") != std::string::npos);
 #endif

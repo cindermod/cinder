@@ -65,7 +65,7 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
     const [{ default: Mine }] = await bundle([{ ts: 'import definePlugin from "@utils/types"; export default definePlugin({ name: "Mine", description: "d", authors: [], start() { throw new Error("SECRET"); } });' }]);
     log.length = 0;
     C.sync();
-    ok("a plugin's own file is known once it is defined", Mine.cinderFailed && /^error Mine start: Error\n    at bundle\.mjs:\d+/.test(log[0]), log[0]);
+    ok("a plugin's own file is known once it is defined", globalThis.__cinder.lifeOf(Mine).state === "failed" && /^error Mine start: Error\n    at bundle\.mjs:\d+/.test(log[0]), log[0]);
     const limit = Error.stackTraceLimit;
     Error.stackTraceLimit = 0;
     const plugin = C.definePlugin({ name: "Nowhere", description: "d", authors: [] });
