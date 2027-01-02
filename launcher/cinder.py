@@ -3277,7 +3277,11 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
             if not ours():
                 continue
             try:
-                shutil.copyfile(keep.keep(path, folder, name), new)
+                os.makedirs(folder, exist_ok=True)
+                shutil.copyfile(path, new)
+                if sha(new) != digest:      # (somebody was quicker: that one isn't Discord's, so it isn't saved as Discord's)
+                    continue
+                keep.keep(new, folder, name)
                 write(new, exe, os.path.dirname(exe), "Discord with Cinder", f"{info['target']},0" if not icon or icon.startswith(",") else icon)
                 if not ours():
                     continue
