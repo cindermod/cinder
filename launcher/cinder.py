@@ -104,7 +104,8 @@ SHOW_SECS = 60      # and that window waits at most this long for Discord's own 
 READY_SECS = 3      # a Discord opened less long ago may not take a link yet (just_opened)
 CRASH_LIMIT = 2     # crashes at start in a row before Discord starts without Cinder
 ABORTED = 0xC0000409    # how Discord sometimes ends right after its start,
-AGAIN_SECS = 15         # and within so many seconds of it: Cinder then opens it again (closed_early),
+AGAIN_SECS = 90         # and within so many seconds of it: Cinder then opens it again (closed_early). The first start of a new build
+                        # is slow: there it closed after 22 and 33 seconds. No more than CONFIRM_SECS, nobody looks after that,
 AGAIN_TIMES = 3         # at most so often for one click: the next try can end the same way
 GONE_SECS = 3           # Windows can list the one that closed for a moment longer: so long Cinder waits for that
 TELL_EVERY = 18 * 3600   # "Discord started without Cinder" at most this often within one session
