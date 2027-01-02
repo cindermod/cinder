@@ -1754,6 +1754,38 @@ def open_discord(a, exe, first=None):
     return result["p"]
 
 
+def plugin_note():
+    """The runtime's note of the user's own plugins that run or started in the last 30 seconds (runtime/core/user_plugins.h,
+    "user-plugins-running.json"). It is beside settings.json, in one folder for all channels."""
+    return os.path.join(os.environ.get("CINDER_DATA_DIR") or os.path.join(LOCAL, "Cinder"), "user-plugins-running.json")
+
+
+def blame_nobody(a):
+    """Before Discord is opened again after an end that isn't counted (closed_early): the next start would switch off every plugin
+    in that note. Taken away only when no plugin's code was running, it is from this start, and no other Discord with Cinder is
+    open, whose note it could be. Anything else, or a failure, leaves it there, and never keeps Discord from opening."""
+    path = plugin_note()
+    try:
+        there = os.lstat(path)
+        if not stat.S_ISREG(there.st_mode) or there.st_size > 1 << 20 or there.st_mtime < a.asked_at:
+            return
+        with open(path, encoding="utf-8") as f:
+            note = json.load(f)
+        if not isinstance(note, dict) or note.get("running") != "" or not isinstance(note.get("recent"), list) or not note["recent"]:
+            return
+        names = {n.lower() for n in buildinfo.CHANNEL_EXES.values()}
+        if any(os.path.basename(p).lower() in names and os.path.exists(os.path.join(os.path.dirname(p), "cindercore.dll"))
+               for p in updater.process_paths(strict=True).values()):
+            log.info("another Discord with Cinder is open: %s stays", os.path.basename(path))
+            return
+        os.remove(path)
+        log.info("no plugin is blamed for it")
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError, RecursionError) as e:
+        log.warning("%s stays: %s: %s", os.path.basename(path), type(e).__name__, e)
+
+
 def _open_discord(a, exe, called=None, made=None):
     """Every start of Discord goes through here, one at a time over all launchers (open.lock). Opens
     exe, or none when Discord was opened meanwhile (opened_meanwhile) or only just: then False, and
@@ -1770,8 +1802,12 @@ def _open_discord(a, exe, called=None, made=None):
         if not there:
             if ours:    # (else the time of the one that hangs stays: it is over for that one)
                 update_state(lambda st: st.__setitem__("starting_at", time.time()))
+                if getattr(a, "uncounted", False):      # (under the lock: no other launcher opens one meanwhile)
+                    blame_nobody(a)
+            a.uncounted = False
             if called:
                 called.set()
+            a.asked_at = time.time()
             try:
                 p = start_detached(exe, a.discord_args)
                 a.began = time.monotonic()      # (after the call: Windows can hold it for minutes)
@@ -2268,6 +2304,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             log.warning("Discord closed right after its start (exit 0x%08x): opening it again (%d of %d), not counted",
                         rc & 0xFFFFFFFF, a.opened_again, AGAIN_TIMES)
             a.link_sent = False     # (it went to the Discord that closed)
+            a.uncounted = True
             proc = open_discord(a, exe) or None     # (None when another start opened it meanwhile)
             continue
 
