@@ -2294,22 +2294,47 @@ def entries_of_another(root, apps):
     return desktop_files(conf) if same_folder(str(conf.get("applications") or apps), apps) else ()
 
 
-def remove_desktop(root, names, conf_lost=False, folders=None, uninstalling=False):
+def starts_another(path, root):
+    """Does this entry, of the menu or for the login, start the `cinder` command of an install in another folder than root
+    that is still there?"""
+    m = re.search(r"""(?m)^Exec=(?:/bin/sh -c "\[ -x '([^'\n]*)'|"([^"\n]*)"|(\S+))""", content(os.path.realpath(path)))
+    launcher = (m[1] or m[2] or m[3] or "") if m else ""
+    folder, cli = launcher_value(launcher, "data"), launcher_value(launcher, "cli")
+    return bool(folder and cli and not same_folder(folder, root) and os.path.isfile(cli) and os.path.isdir(folder))
+
+
+def anothers_entries(root, names, folders):
+    """Where a Cinder in another folder has entries with these names. Its `cinder` command can become root's in an install:
+    look before."""
+    return {p for p in (os.path.join(d, n) for d in folders for n in names) if is_ours(p) and starts_another(p, root)}
+
+
+def autostart_entries():
+    """The entries of the programs that open at login."""
+    return glob.glob(os.path.join(glob.escape(linux_desktop.config_dir()), "autostart", "*.desktop"))
+
+
+def remove_desktop(root, names, conf_lost=False, folders=None, uninstalling=False, anothers=None):
     """Cinder's entries with these names go; the ones they replaced come back. conf_lost: linux.json,
     which knows the names, is gone or broken; then every one of Cinder's entries counts. uninstalling: the `cinder`
     command goes too, and with it what another Cinder's entries start (other_install stopped when it is that one's).
+    anothers: files that stay, another Cinder's (None: those it has now, anothers_entries).
     Returns the entries that could not be put back (their backup stays)."""
-    apps, *others = folders or apps_dirs(root, load_conf(root))
+    apps, *others = folders = folders or apps_dirs(root, load_conf(root))
     names, left = list(names), []
+    if anothers is None:
+        anothers = () if uninstalling else anothers_entries(root, names, folders)
     for folder in others:
         for name in {*names, *(our_entries(folder) if conf_lost else [])}.difference(() if uninstalling else entries_of_another(root, folder)):
             path = os.path.join(folder, name)
             with contextlib.suppress(OSError):
-                if is_ours(path):
+                if path not in anothers and is_ours(path):
                     os.remove(path)
     names += [n for n in our_entries(apps) if n not in names] if conf_lost else []
     for name in names:
         path, saved = os.path.join(apps, name), os.path.join(root, "backup", "applications", name)
+        if path in anothers:
+            continue
         drop_left(path, None)
         try:
             if is_ours(path):
@@ -2362,12 +2387,13 @@ def give_links_back(conf, names):
                 log(f"could not give discord:// links back: {e}. Choose the app for them in your desktop's settings.")
 
 
-def hand_over(root, conf, gone, folders=None):
+def hand_over(root, conf, gone, folders=None, anothers=None):
     """The entries called gone are not Cinder's any more: they go, and who has discord:// links now is settled. While
-    Cinder keeps the links under another name, who had them before stays noted. Returns what remove_desktop does."""
+    Cinder keeps the links under another name, who had them before stays noted. Returns what remove_desktop does.
+    anothers: what another Cinder had before this install (None: has now); that stays."""
     if links_handler(conf):
         linux_desktop.note_default(conf, lambda name: is_cinders_handler(conf, name))   # (before: a file that is gone is nobody's)
-    left = remove_desktop(root, gone, folders=folders)
+    left = remove_desktop(root, gone, folders=folders, anothers=anothers)
     if not links_handler(conf):
         give_links_back(conf, gone)
         return left
@@ -2493,10 +2519,13 @@ def take_autostart(conf, look=False):
     return changed
 
 
-def restore_autostart(launcher):
+def restore_autostart(launcher, anothers=()):
     """Discord's own program again in the entries that open Discord at login (runtime/platform/linux/autostart.cpp).
-    An Exec= that somebody changed since, so that it no longer starts Cinder's launcher, stays."""
-    for path in glob.glob(os.path.join(glob.escape(linux_desktop.config_dir()), "autostart", "*.desktop")):
+    An Exec= that somebody changed since, so that it no longer starts Cinder's launcher, stays. anothers: entries
+    that stay as they are, as they start another Cinder."""
+    for path in autostart_entries():
+        if path in anothers:
+            continue
         try:
             with open(path, encoding="utf-8") as f:
                 text = f.read()
@@ -2548,6 +2577,9 @@ def install(a, root):
         conf = {}
     old_desktop, had_id = desktop_files(conf), bool(desktop_id(conf))
     old_apps = apps_dirs(root, conf)[0] if conf else apps_dir()
+    # (before the `cinder` command is written: another Cinder's entries can start the one that becomes this install's)
+    anothers = anothers_entries(root, old_desktop, [old_apps, *apps_dirs(root, conf)])
+    anothers |= {p for p in autostart_entries() if starts_another(p, root)}
     # (an update that goes in when `cinder` starts Discord leaves them: that terminal's XDG_DATA_HOME can be one the desktop doesn't know)
     conf["applications"] = old_apps if os.environ.get("CINDER_SELF_UPDATE") else apps_dir()
     conf.update({"phoenix": phoenix, "python": python, "dev": bool(a.dev), "folder": root, "installed": int(time.time())})
@@ -2614,11 +2646,11 @@ def install(a, root):
                 os.remove(os.path.join(root, f))
                 log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
     if old_apps != conf["applications"]:
-        hand_over(root, conf, old_desktop, folders=[old_apps])
+        hand_over(root, conf, old_desktop, folders=[old_apps], anothers=anothers)
     else:
-        hand_over(root, conf, [n for n in old_desktop if n not in desktop_files(conf)])
+        hand_over(root, conf, [n for n in old_desktop if n not in desktop_files(conf)], anothers=anothers)
     if had_id and not desktop_id(conf):
-        restore_autostart(launcher)
+        restore_autostart(launcher, anothers)
     try:
         apps = apps_dirs(root, conf)[0]   # (the icon is where the entries are)
         if conf.get("icon") and conf["icon"] != linux_desktop.icon_path(os.path.dirname(apps)):
@@ -3276,7 +3308,7 @@ def uninstall(root, purge, force):
         left.append(launcher)
     linux_start.drop_preload_links(os.path.join(root, "runtime"))
     if not others:   # (else Discord opens at login with that other Cinder)
-        restore_autostart(launcher)   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
+        restore_autostart(launcher, {p for p in autostart_entries() if starts_another(p, root)})   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
     if proven:
         mark(root)   # (linux.json goes now, and the first try to write it can have failed)
     recorded = bool(owned) and not by_installer and (bool(keep) or keep_discord_record(root, owned))

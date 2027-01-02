@@ -560,6 +560,45 @@ def test_a_rollback_takes_the_failed_installs_menu_entry_along():
         assert sorted(os.listdir(apps)) == sorted([*before, "discord.desktop"])
 
 
+@contextlib.contextmanager
+def beside_another_cinder(h):
+    """Another Cinder has the usual entries, and h's is next to it with --desktop-id none. A check that they are as before."""
+    with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(h.t, "share"), "XDG_CONFIG_HOME": os.path.join(h.t, "config")}):
+        first = Home(desktop_id=None)
+        apps = linux.apps_dir()
+        linux.write_desktop(first.root, first.conf["launcher"], first.conf)
+
+        def entries():
+            return {n: open(os.path.join(apps, n)).read() for n in sorted(os.listdir(apps)) if n.endswith(".desktop")}
+        before = entries()
+        assert len(before) == 2 and all(first.conf["launcher"] in text for text in before.values())
+        yield lambda: entries() == before
+
+
+def test_a_rollback_leaves_another_cinders_entries():
+    """The failed install left a broken linux.json. That one names no entries, which says nothing about the usual ones."""
+    h = staged_home()
+    with beside_another_cinder(h) as as_before:
+        install = h.install
+
+        def fails(cmd, env):
+            install(cmd, env)
+            write(os.path.join(h.root, "linux.json"), "{")
+            return 1
+        h.install = fails
+        h.apply(now=2000)
+        assert h.read("app", "VERSION").strip() == OLD and linux.load_conf(h.root)["desktop_id"] == "none" and as_before()
+
+
+def test_taking_a_release_back_leaves_another_cinders_entries():
+    """The same when linux.json broke after the update: the old release can't write its launcher then."""
+    h = updated_home()
+    with beside_another_cinder(h) as as_before:
+        write(os.path.join(h.root, "linux.json"), "{")
+        LU._previous_back(h.root, h.lx(), OLD, run=lambda cmd, env: 1)
+        assert h.read("app", "VERSION").strip() == OLD and as_before()
+
+
 def test_a_rollback_keeps_who_had_the_links():
     """The failed release gave Cinder the links that the user had moved to another app. That is noted in the record it
     leaves, and an uninstall of the one before it gives them back."""

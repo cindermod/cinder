@@ -807,8 +807,9 @@ def _previous_back(root, lx, build, run=None):
         rc = e
     if rc != 0:   # (_put_back wrote the launcher from this release's template, which starts the same files)
         _log(f"Cinder {build} did not write its own launcher ({rc})")
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            lx.write_desktop(root, lx.launcher_path(conf), conf)
+        if lx.is_record(conf):   # (else nobody knows which entries are this install's: the usual ones can be another Cinder's)
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                lx.write_desktop(root, lx.launcher_path(conf), conf)
     elif lx.links_handler(conf) and "links_before" in conf:   # (one from before `cinder --links` takes no links next to another Discord)
         lx.give_links_back(conf, names)
         lx.save_conf(root, conf)
