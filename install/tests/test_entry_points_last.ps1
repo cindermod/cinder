@@ -332,13 +332,14 @@ try {
     # Every step of $Run fails once: what opens Cinder or Discord, and the mode in the record, are as before, and the next try works.
     function Test-EachStep([string]$What, [scriptblock]$Start, [scriptblock]$Run, [switch]$StillOne) {
         & $Start; $was = Entries; $modeWas = (To-Hash (Read-Json $script:RecordPath))['mode']
-        $ended = & $Run 0; $want = Entries; $count = $script:Now; $bad = @()
+        $ended = & $Run 0; $want = Entries; $wantBoth = if ($StillOne) { Both }; $count = $script:Now; $bad = @()
         for ($n = 1; $n -le $count; $n++) {
             & $Start; $done = (& $Run $n) -eq 'done'; $name = "$n ($($script:Names[$n - 1]))"
             # (one that can't be given back first is no failure: it goes on opening Cinder)
             if ($done -and $script:Names[$n - 1] -notmatch 'takeover\\shortcut-|\(Cinder made it\)') { $bad += "${name}: said done" }
-            # (StillOne: Discord's shortcut that couldn't go back opens Cinder until the next try)
+            # (StillOne: Discord's shortcut that couldn't go back opens Cinder until the next try. Only that one: what starts with Windows is right)
             if (-not ($StillOne -and $done -and $script:NotBack.Count) -and (Entries) -cne $(if ($done) { $want } else { $was })) { $bad += "${name}: $(Entries)" }
+            if ($StillOne -and $done -and (Both) -cne $wantBoth) { $bad += "${name}: starts with Windows: $(Both)" }
             if (-not $done -and "$((To-Hash (Read-Json $script:RecordPath))['mode'])" -ne "$modeWas") { $bad += "${name}: the record has another mode" }
             if ((& $Run 0) -ne 'done' -or (Entries) -cne $want) { $bad += "${name}: the next try" }
         }
@@ -457,7 +458,7 @@ try {
     Sign-In '' 'another choice'; $script:Linked = $true; $null = Undo-Install $was
     Check 'changed since: that stays' (Both) ' | another choice'
     Test-EachStep 'the new app''s entry, Replace' { Start-Pc 'Replace'; Sign-In '' "${inBuild}--start-inactive" } { param($nth) Install '2.0.0' 'works' $nth }
-    Test-EachStep 'the new app''s entry, to Alongside' { Start-Pc 'Replace'; Sign-In '' $cinders } { param($nth) Install '2.0.0' 'works' $nth 'Alongside' }
+    Test-EachStep 'the new app''s entry, to Alongside' { Start-Pc 'Replace'; Sign-In '' $cinders } { param($nth) Install '2.0.0' 'works' $nth 'Alongside' } -StillOne
 
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'one is made in the Start menu, read-only' "$(Opens) $((Get-Item -LiteralPath $menu).IsReadOnly)" 'programs\Discord.lnk True'
