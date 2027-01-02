@@ -20,7 +20,7 @@ out\settings_test.exe "%D%\held" held || goto failed
 out\settings_test.exe "%D%\held-flush" "held flush" || goto failed
 out\settings_test.exe "%D%\held-import" "held import" || goto failed
 for %%s in (unsaved unsaved) do out\settings_test.exe "%D%\unsaved" %%s || goto failed
-for %%s in (mixed missing linked hardlink collision stays unsafe guard odd) do out\settings_test.exe "%D%\%%s" %%s || goto failed
+for %%s in (mixed missing linked hardlink collision stays vanished unsafe guard odd) do out\settings_test.exe "%D%\%%s" %%s || goto failed
 for %%s in (named "named again") do out\settings_test.exe "%D%\named" %%s || goto failed
 for %%s in (truncated again) do out\settings_test.exe "%D%\recovery" %%s || goto failed
 out\settings_test.exe "%D%\deep" deep || goto failed
