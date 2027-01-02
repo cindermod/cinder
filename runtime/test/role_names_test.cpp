@@ -93,6 +93,24 @@ int main() {
     g_now += 1100;
     check("a new role in the open server: drawn again", frame("New"));
 
+    // The same server all the time: the list is drawn again long after the last answer, just when JS is busy.
+    frame("Admins");
+    g_now += 60000;
+    g_busy = true;
+    check("busy long after the last answer: another frame is asked for", frame("Admins") && g_rgb <= 0);
+    g_busy = false;
+    check("... which has the colour", (frame("Admins"), g_rgb == 0x112233));
+    check("... and is the last one", !frame("Admins"));
+    g_now += 5000;
+    g_busy = true;
+    check("busy soon after an answer: the colour stays, no other frame", !frame("Admins") && g_rgb == 0x112233);
+    g_now += 60000;
+    frames = 0;
+    while (frames < 1000 && frame("Admins")) frames++;
+    check("busy for long: those frames end too", frames > 10 && frames < 1000);
+    g_busy = false;
+    frame("Admins");
+
     g_list = "";
     g_now += 1100;
     frame("Admins");
