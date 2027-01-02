@@ -253,6 +253,16 @@ for (const build of [createActivity, previewActivity]) {
     check("disabled party size stays out of Watching", (await build({ ...game, type: 3 })).party, undefined);
 }
 
+// ---- the preview's picture: Discord's copy of a link, nothing before there is one
+{
+    const linked = { id: "l", label: "L", appID: "100000000000000001", appName: "Linked", imageBig: "https://i.imgur.com/preview.png", imageSmall: "https://i.imgur.com/none.png" };
+    const before = posts.length, pictures = async () => { const { assets } = await previewActivity(linked); return [assets.large_image, assets.small_image]; };
+    check("no picture from a link Discord hasn't taken yet", await pictures(), [null, null]);
+    Plugin.settings.store.externalAssets = { "100000000000000001 https://i.imgur.com/preview.png": "external/abc/https/i.imgur.com/preview.png" };
+    check("Discord's copy of the link", await pictures(), ["https://media.discordapp.net/external/abc/https/i.imgur.com/preview.png", null]);
+    check("the preview asks for nothing", posts.length, before);
+}
+
 // ---- the form: the preview stands below the fields, so typing never moves them
 Plugin.settings.store.profiles = [{ id: "p", label: "Mine", type: 0, appName: "My game", details: "Level 3" }];
 C.settingsExpanded("CustomRPC", true);
