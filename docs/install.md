@@ -982,7 +982,7 @@ size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, bu
 `install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
 API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run. A Linux build with a `url` also needs `built`, when Discord made it:
 `python3 patcher/linux_discord.py <binary>` prints it and the `release` id. tools/release.py makes no draft when the Linux pin
-stops connecting in less than 5 days.
+stops connecting in less than 5 days (1.2.0 alone: 3).
 
 `systems` names the systems the release has files for (in `manifest.txt` one line `system<tab>linux` each). On Linux the installer
 and the updater take only a release that names `linux`, because one key signs the releases of every system. Releases up to 1.0.1

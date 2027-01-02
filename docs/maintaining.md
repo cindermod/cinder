@@ -485,7 +485,7 @@ With another key, a Cinder that only knows the old one can't update by itself: p
 ### A new Discord for a released Cinder
 
 A Discord that Cinder downloaded on Linux stops connecting 14 days after Discord made it, and a release or renewal needs one with
-5 days left. So about every 9 days the list has to name a newer build. That needs no new Cinder: the list is in the two
+5 days left (1.2.0 alone: 3). So about every 9 days the list has to name a newer build. That needs no new Cinder: the list is in the two
 manifests, not in the bundle. An installed Cinder of the same version takes the new list at its next look, and the
 installer offers the new build.
 
