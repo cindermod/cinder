@@ -104,6 +104,37 @@ enabled = true; C.sync();
 Plugin.settings.store.idleTimeout = 0;
 check("never idle: nothing to hold", [op3("online"), op3("idle", AWAY, true), op3("online")], ["same", ["online", 0, true, 1], "same"]);
 
+// ---- the first time away after a start: signing in says "unknown", not the status you picked ----
+const fresh = async () => {
+    bootFresh = bootCinder({ now: () => 1000, pluginEnabled: () => true, settingGet: (_p, k) => ({ remainInIdle: true, idleTimeout: 1 })[k],
+        nativeHelpers: plugin => plugin === "CustomIdle" ? '["timerFound","canRemain","goOnline"]' : "[]", nativeCall: () => "true",
+        noticeShow: (id, text, button) => { asked.push(button); return true; }, noticeClear: () => {} });
+    await bundle("plugins/customIdle/index.ts");
+    bootFresh.sync();
+    asked.length = 0;
+};
+const asked = [];
+let bootFresh;
+const send = (op, status, since = 0, afk = false) => {
+    const p = { status, since, activities, afk };
+    const r = bootFresh.intercept(`send:${op}`, JSON.stringify({ op, d: op === 2 ? { token: "x", presence: p } : p }));
+    if (!r) return "same";
+    const d = JSON.parse(r).d, q = op === 2 ? d.presence : d;
+    return [q.status, q.since, q.afk];
+};
+const settled = async () => { for (let i = 0; i < 3; i++) { bootFresh.tick(); await new Promise(r => setImmediate(r)); } };
+await fresh();
+check("signed in, away, back: still idle to others", [send(2, "unknown"), send(3, "idle", AWAY, true), send(3, "online")], ["same", "same", ["idle", AWAY, false]]);
+await settled();
+check("and the notice asks", asked, ["Go online"]);
+check("signed in anew meanwhile: still idle", send(2, "unknown"), ["idle", AWAY, false]);
+await fresh();
+check("an idle you had picked: back is idle again, nothing held", [send(2, "unknown"), send(3, "idle", AWAY, true), send(3, "idle"), send(3, "online")], ["same", "same", "same", "same"]);
+await settled();
+check("and nothing asks", asked, []);
+await fresh();
+check("signing in anew keeps what is known", [send(3, "online"), send(2, "unknown"), send(3, "idle", AWAY, true), send(3, "online")], ["same", "same", "same", ["idle", AWAY, false]]);
+
 // ---- the setting only offers what works ----
 const option = async value => {
     found = value;

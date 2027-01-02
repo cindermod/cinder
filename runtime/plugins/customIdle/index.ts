@@ -67,7 +67,8 @@ const settings = definePluginSettings({
 const isAutoIdle = (p: any) => p?.status === "idle" && (p.afk === true || (typeof p.since === "number" && p.since > 0));
 
 // The status you picked: the last one Phoenix sent that was not an automatic idle. Not known until
-// it has sent one, so turning the plugin on never changes an idle you had picked before.
+// it has sent one, so turning the plugin on never changes an idle you had picked before. Signing in says
+// "unknown" (Discord's server then takes the status you saved), which tells nothing about it.
 let chosen: string | undefined;
 
 // "Remain in idle". away: since when Phoenix is idle by itself (0: it isn't). held: you are back, and others still see you
@@ -106,12 +107,14 @@ export function rewrite(p: any) {
     if (gen !== accountGeneration()) { gen = accountGeneration(); forget(); }
     if (isAutoIdle(p)) {
         if (settings.store.idleTimeout === 0 && chosen === "online") return { ...p, status: "online", since: 0 };
-        if (chosen === "online" && !leaving) {   // away (again): the next time you come back asks (again)
+        // (not known yet: what goes out when you come back tells, "online" only if that was picked)
+        if ((chosen === undefined || chosen === "online") && !leaving) {   // away (again): the next time you come back asks (again)
             forget();
             away = p.since > 0 ? p.since : Date.now();
         }
         return undefined;
     }
+    if (p.status === "unknown") return held ? { ...p, status: "idle", since: held, afk: false } : undefined;
     chosen = p.status;
     if (p.status !== "online" || leaving) { forget(); return undefined; }   // you picked a status, or said yes
     if (away && canRemain && (settings.store as any).remainInIdle) {
