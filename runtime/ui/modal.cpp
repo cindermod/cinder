@@ -699,7 +699,7 @@ std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "c
 std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
 std::atomic<bool> g_rail_due{false};
 SingleViews& g_redraw_views = *new SingleViews;
-std::unordered_set<uint64_t> g_fields;   // Cinder's text fields' entity ids (UI thread only)
+std::unordered_set<uint64_t>& g_fields = *new std::unordered_set<uint64_t>;   // Cinder's text fields' entity ids (UI thread only); never destroyed: the hook stays
 uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0, g_woken = 0;   // CINDER_DIAG
 
 // What waits for a frame or for the UI thread, and the wake for it. Never destroyed (its thread).
