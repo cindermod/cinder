@@ -1269,6 +1269,39 @@ def test_the_record_to_go_back_to_is_on_the_disk_before_the_app_moves():
         assert done[n - 1][0] == "on the disk" and name in done[n - 1][1], (name, done)
 
 
+def test_an_install_cut_short_at_its_end_is_put_back_whole():
+    """install.conf says the new version already, and nothing has recorded the install as done."""
+    write_conf = LU.set_install_conf
+
+    def cut(root, **kv):
+        write_conf(root, **kv)
+        raise KeyboardInterrupt
+    h = staged_home()
+    write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")   # (the new release works with it)
+    with mock.patch.object(LU, "set_install_conf", cut), contextlib.suppress(KeyboardInterrupt):
+        h.apply(now=2000)
+    assert h.state()["state"] == "applying" and f"version={NEW}" in h.read("install.conf")
+    assert h.apply(now=3000) == 0 and h.read("app", "VERSION").strip() == OLD
+    assert f"version={OLD}" in h.read("install.conf").splitlines() and "version=" + NEW not in h.read("install.conf")
+    assert os.path.exists(os.path.join(h.root, "paused"))             # the old one still doesn't
+    assert h.apply(now=3000 + LU.RETRY_EVERY + 1) == LU.EXIT_RELAUNCH and f"version={NEW}" in h.read("install.conf")
+    assert not os.path.exists(os.path.join(h.root, "paused"))
+
+
+def test_a_full_disk_for_install_sh_does_not_cost_the_install():
+    copy = LU.keep.copy
+
+    def full(a, b, *args, **kw):
+        if b.endswith("install.sh"):
+            raise OSError(28, "No space left on device")
+        return copy(a, b, *args, **kw)
+    h = staged_home()
+    with mock.patch.object(LU.keep, "copy", full):
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH
+    assert h.state()["last"]["result"] == "ok" and h.read("app", "VERSION").strip() == NEW
+    assert f"version={NEW}" in h.read("install.conf") and "# install.sh old" in h.read("install.sh")
+
+
 def test_an_install_cut_short_is_put_back():
     h = staged_home()
     # killed after app went aside and before the new one was in

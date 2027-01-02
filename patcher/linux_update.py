@@ -722,8 +722,8 @@ def _aside(root, lx):
 
 
 def _put_back(root, lx):
-    """The old app (app.prev) and its linux.json back in place, its launcher and menu entries
-    written again from this (the old) release's templates. app/ is never left missing."""
+    """The old app (app.prev), its linux.json and its version in install.conf back in place, its launcher and menu
+    entries written again from this (the old) release's templates. app/ is never left missing."""
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
     if os.path.isdir(prev):
         bad = _aside(root, lx)
@@ -734,8 +734,14 @@ def _put_back(root, lx):
             lx.tidy_up(root, bad)
         else:
             _log(f"the app that failed is in {os.path.join(root, bad)}: delete it yourself")
+    build = installed_build(root)
+    if build and lx.install_conf(root).get("version", build) != build:   # (the install was cut short after it had written it)
+        try:
+            set_install_conf(root, version=build)
+        except OSError as e:
+            _log(f"could not write Cinder {build} into install.conf: {e}")
     failed = lx.load_conf(root)
-    if os.path.isfile(_backup(root)):
+    if os.path.isfile(_backup(root)):   # (the steps above come first: _recover repeats them as long as this file is there)
         os.replace(_backup(root), os.path.join(root, "linux.json"))
     # The failed install's scan may have left the new runtime in <data>/runtime: the next start
     # scans again with the old one instead of trusting a stamp that may still match it.
@@ -1056,9 +1062,10 @@ def _apply(paths, root, lx, s, run, now, tell):
         _log(f"the new release's install did not run: {e}")
         rc = -1
     if rc == 0 and installed_build(root) == build:
-        set_install_conf(root, version=build)   # the manifest's build, as install.sh records it (--check-update compares)
-        keep.copy(os.path.join(paths.stage(version), "install.sh"), os.path.join(root, "install.sh"))
-        _unpause(root, s)
+        try:
+            keep.copy(os.path.join(paths.stage(version), "install.sh"), os.path.join(root, "install.sh"))
+        except OSError as e:   # (the one that is there works with this release too)
+            _log(f"could not save the new install.sh: {e}")
 
         def done(st):
             for k in ("applying", "stage_sha256", "attempts", "wanted", "wanted_for", "restart", "retry_after", "retry_for", "error"):
@@ -1066,11 +1073,18 @@ def _apply(paths, root, lx, s, run, now, tell):
             st.update(state="idle", current=installed_build(root) or build,
                       last={"version": version, "discord": discord, "result": "ok", "at": U.now_iso(now)})
             return True
-        if not U.update_state(paths, done):
+        try:
+            set_install_conf(root, version=build)   # the manifest's build, as install.sh records it (--check-update compares)
+            recorded = U.update_state(paths, done)
+        except OSError:
+            recorded = None
+        if not recorded:
             # The record still says "applying", so the next start puts the old one back and tries again: for that
             # its linux.json and the download stay.
             _log(f"could not record that Cinder {build} is installed: the next start puts Cinder {cur} back and tries again")
             return EXIT_RELAUNCH
+        with contextlib.suppress(OSError):   # (only now: the old release may not work with the Discord it was paused for)
+            _unpause(root, s)
         with contextlib.suppress(OSError):
             os.remove(_backup(root))
         _drop(lx, paths.stage(version))

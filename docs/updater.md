@@ -626,7 +626,7 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   only when the release that went in lists this Discord build as working, or lets builds run that it doesn't list. A build that the
   release calls `bad` stays paused.
 - roll back: an install that fails (its exit status, a scan that fails, the wrong app/VERSION, 3 minutes without an end)
-  puts `app.prev`, `linux.json` and the old launcher and menu entries back; the release is tried
+  puts `app.prev`, `linux.json`, the version in `install.conf` and the old launcher and menu entries back; the release is tried
   again after 30 minutes, 3 times, then given up for this Discord build (a notification and `cinder --status` say
   so). `--restart-for VERSION BUILD` (what a Restart button showed) tries at once, but only when
   that is exactly the staged release, looked at under `update.lock`. An install cut short (`update.json` "applying", `update.lock` free) is put back at the
