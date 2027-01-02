@@ -79,9 +79,29 @@ await settle();
 check("and no second notice", notices.length, 1);
 await press("button");
 check("the button asks Phoenix to send it again, and the notice goes", [wentOnline, cleared.includes(notices[0].id)], [1, true]);
-check("Phoenix's idle and online after it go out as they are", [op3("idle", AWAY + 9, true), op3("online"), op3("online")], ["same", "same", "same"]);
+check("which goes out as online at once, and so does what follows", [op3("online"), op3("online")], ["same", "same"]);
 await settle();
-check("without asking again", notices.length, 1);
+check("without asking again", [notices.length, wentOnline], [1, 1]);
+check("really away again and back: idle since then, as any other time", [op3("idle", AWAY + 9, true), op3("online")], ["same", ["idle", AWAY + 9, false, 1]]);
+await settle();
+check("and it asks again", notices.length, 2);
+await press("button");
+check("away again before Phoenix sent it: that idle goes out, and back asks", [wentOnline, op3("idle", AWAY + 20, true), op3("online")], [2, "same", ["idle", AWAY + 20, false, 1]]);
+await settle();
+await press("button");
+check("Do Not Disturb picked before Phoenix sent it: that goes out", [wentOnline, op3("dnd"), op3("dnd")], [3, "same", "same"]);
+for (const picked of ["dnd", "invisible", "idle"]) {
+    op3("online"); op3("idle", AWAY, true); op3("online"); await settle();
+    const old = notices.at(-1).id, was = wentOnline;
+    op3(picked);
+    C.noticeEvent(old, "button"); await settle();
+    Plugin.settings.store.remainInIdle = false; await settle();
+    Plugin.settings.store.remainInIdle = true;
+    enabled = false; C.sync(); await settle();
+    enabled = true; C.sync(); await settle();
+    check(`${picked} picked while it was held: neither the button nor switching off asks for anything`, wentOnline, was);
+}
+wentOnline = 1; notices.length = 1;
 op3("idle", AWAY, true); op3("online"); await settle();
 await press("close");
 check("dismissed: stays idle", op3("online"), ["idle", AWAY, false, 1]);
@@ -96,25 +116,31 @@ check("do not disturb, away and back: left alone", [op3("dnd"), op3("idle", AWAY
 op3("online"); op3("idle", AWAY, true); op3("online"); await settle();
 Plugin.settings.store.remainInIdle = false; await settle();
 check("the setting switched off while held: goes online", [wentOnline, op3("online")], [2, "same"]);
+check("and away and back after it goes out as it is", [op3("idle", AWAY + 60, true), op3("online")], ["same", "same"]);
 Plugin.settings.store.remainInIdle = true;
 op3("online"); op3("idle", AWAY, true); op3("online"); await settle();
 enabled = false; C.sync(); await settle();
 check("the plugin switched off while held: goes online", [wentOnline, op3("online")], [3, "same"]);
+check("and away and back after it goes out as it is", [op3("idle", AWAY + 70, true), op3("online")], ["same", "same"]);
 enabled = true; C.sync();
+check("on again: away and back is held again", [op3("online"), op3("idle", AWAY + 80, true), op3("online")], ["same", "same", ["idle", AWAY + 80, false, 1]]);
+op3("dnd"); await settle();
 Plugin.settings.store.idleTimeout = 0;
 check("never idle: nothing to hold", [op3("online"), op3("idle", AWAY, true), op3("online")], ["same", ["online", 0, true, 1], "same"]);
 
 // ---- the first time away after a start: signing in says "unknown", not the status you picked ----
-const fresh = async () => {
-    bootFresh = bootCinder({ now: () => 1000, pluginEnabled: () => true, settingGet: (_p, k) => ({ remainInIdle: true, idleTimeout: 1 })[k],
-        nativeHelpers: plugin => plugin === "CustomIdle" ? '["timerFound","canRemain","goOnline"]' : "[]", nativeCall: () => "true",
-        noticeShow: (id, text, button) => { asked.push(button); return true; }, noticeClear: () => {} });
-    await bundle("plugins/customIdle/index.ts");
+const fresh = async (idleTimeout = 1) => {
+    bootFresh = bootCinder({ now: () => 1000, pluginEnabled: () => true, settingGet: (_p, k) => ({ remainInIdle: true, idleTimeout })[k],
+        nativeHelpers: plugin => plugin === "CustomIdle" ? '["timerFound","canRemain","goOnline"]' : "[]",
+        nativeCall: (_p, name) => { if (name === "goOnline") went++; return "true"; },
+        noticeShow: (id, text, button) => { ids.push(id); asked.push(button); return true; }, noticeClear: () => {} });
+    const [{ default: P }, { accountGeneration }] = await bundle(["plugins/customIdle/index.ts", "cinder/stores"]);
+    Object.assign(bootFresh, { settings: P.settings.store, accountGeneration });
     bootFresh.sync();
     asked.length = 0;
 };
-const asked = [];
-let bootFresh;
+const asked = [], ids = [];
+let bootFresh, went = 0;
 const send = (op, status, since = 0, afk = false) => {
     const p = { status, since, activities, afk };
     const r = bootFresh.intercept(`send:${op}`, JSON.stringify({ op, d: op === 2 ? { token: "x", presence: p } : p }));
@@ -134,6 +160,40 @@ await settled();
 check("and nothing asks", asked, []);
 await fresh();
 check("signing in anew keeps what is known", [send(3, "online"), send(2, "unknown"), send(3, "idle", AWAY, true), send(3, "online")], ["same", "same", "same", ["idle", AWAY, false]]);
+
+// ---- another account: what was held was the other one's ----
+await fresh();
+const ready = id => bootFresh.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: `user${id}` }, session_id: `s${id}`,
+    users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] } }));
+ready("1"); await settled();
+send(3, "online"); send(3, "idle", AWAY, true); send(3, "online"); await settled();
+check("signed in and held", [asked, went], [["Go online"], 0]);
+const first = ids.at(-1), generation = bootFresh.accountGeneration();
+ready("1"); await settled();
+check("connected anew as the same account: still held", send(3, "online"), ["idle", AWAY, false]);
+ready("2");
+bootFresh.noticeEvent(first, "button"); await settled();
+check("a click that comes after the switch asks for nothing", [bootFresh.accountGeneration() > generation, went], [true, 0]);
+bootFresh.settings.remainInIdle = false; await settled();
+check("and the new account's status goes out as it is", [send(3, "online"), went], ["same", 0]);
+
+// The status picked in the first account says nothing about the second's: signing in only says "unknown".
+const switched = async (picked, idleTimeout) => {
+    await fresh(idleTimeout);
+    ready("1"); await settled();
+    send(3, picked); send(2, "unknown"); ready("2"); await settled();
+};
+await switched("online", 0);
+check("never idle, the first account online, the second idle: that one's idle stays idle", [send(3, "idle", AWAY, true), send(3, "idle")], ["same", "same"]);
+check("until it was seen online", [send(3, "online"), send(3, "idle", AWAY, true)], ["same", ["online", 0, true]]);
+send(2, "unknown"); ready("2"); await settled();
+check("the same account connecting anew keeps what it picked", send(3, "idle", AWAY, true), ["online", 0, true]);
+for (const picked of ["dnd", "invisible", "idle"]) {
+    await switched(picked);
+    check(`the first account ${picked}, the second online: back the first time is still idle to others`, [send(3, "idle", AWAY, true), send(3, "online")], ["same", ["idle", AWAY, false]]);
+    await settled();
+    check("... and it asks", asked, ["Go online"]);
+}
 
 // ---- the setting only offers what works ----
 const option = async value => {
@@ -161,12 +221,14 @@ const native = fs.readFileSync(path.join(R, "plugins/customIdle/native.cpp"), "u
 check("native side registered and gated under the plugin's name",
     [/static NativePatch reg\{"CustomIdle", start, true\}/.test(native), /cinder_plugin_enabled\("CustomIdle", false\)/.test(native)],
     [true, true]);
-check("goOnline: the next input counts as gone idle, once",
-    /state == 0 && reason == 1 && g_go_online\.exchange\(false\)\) \{[\s\S]*?state = 1;/.test(native), true);
+// What goOnline() does is in test/customidle_native_test.cpp.
+check("remain in idle needs both: what tells of it, and the way back online", /"canRemain", \[\][^\n]*idle_state_set\(\) && presence_send\(\)/.test(native), true);
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 const patcher = fs.readFileSync(path.join(R, "../patcher/phxpatch.py"), "utf8");
 check("idle_timer_poll: looked up by the plugin and declared for the patcher",
     [native.includes('cinder_symbol_opt("idle_timer_poll")'), decls.includes('("idle_timer_poll", "w", "")')], [true, true]);
+check("idle_state_set and presence_send too", ["idle_state_set", "presence_send"].map(n =>
+    native.includes(`cinder_symbol_opt("${n}")`) && decls.includes(`("${n}", "w", "")`) && patcher.includes(`SYMBOLS.append(("${n}", sym_${n},`)), [true, true]);
 check("idle_timer_ms: read by the plugin (off when absent) and derived by the patcher",
     [native.includes('cinder_field_opt("idle_timer_ms", kNoField)'), /"idle_timer_ms": lambda img: _idle_timer\(img\)\["off"\]/.test(patcher)], [true, true]);
 // The idle timer's own timeout is changed before each poll; threshold() (the AFK side) is not hooked.

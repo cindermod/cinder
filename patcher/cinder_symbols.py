@@ -391,6 +391,7 @@ GROUPS = [
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
         ("idle_state_set", "w", ""),                   # customIdle (remain in idle)
+        ("presence_send", "w", ""),                    # customIdle (its "Go online")
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),

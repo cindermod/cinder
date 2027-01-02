@@ -10004,6 +10004,43 @@ def sym_idle_state_set(img):
     return fn
 
 
+def sym_presence_send(img):
+    """CustomIdle's "Go online": presence.rs's send(out, &client, always, late), which sends the presence as it is now.
+    set_idle (idle_state_set) ends in the update of every account, that in the update of one, and that sends with
+    `xor r8d, r8d; xor r9d, r9d` right before the call: the one function called that way up to two calls below set_idle.
+    What `always` does is told by the handler of Discord's "RESUMED", which has to send the same presence again: it
+    compares the event's name and calls with `mov r8b, 1; xor r9d, r9d`. And the function must keep both flags.
+    0xc7b7850 on 2.0.102170, 0x104abba0 on 2.0.102335 and 0x105068b0 on 2.0.102348 (Canary)."""
+    import re
+
+    def ops(f):
+        try:
+            beg, end = img.func_of(f)
+        except PatchError:
+            return []      # a leaf without unwind data
+        return [(i.mnemonic, i.op_str) for i in img.disasm(f, end)] if f == beg and end - beg < 0x4000 else []
+
+    def calls(f):
+        return {int(o, 16) for m, o in ops(f) if m == "call" and o.startswith("0x")}
+
+    def called_with(f, r8):
+        code = ops(f)
+        return {int(o, 16) for k, (m, o) in enumerate(code) if m == "call" and o.startswith("0x")
+                and r8 in code[max(0, k - 5):k] and ("xor", "r9d, r9d") in code[max(0, k - 5):k]}
+
+    near = calls(sym_idle_state_set(img))
+    near |= {g for f in near for g in calls(f)}
+    fn = _one({g for f in near for g in called_with(f, ("xor", "r8d, r8d"))}, "presence_send: what the update of one account sends with")
+    head = ops(fn)[:40]
+    if not all(any(m == "mov" and re.fullmatch(r"byte ptr \[.+\], " + r, o) for m, o in head) for r in ("r8b", "r9b")):
+        raise PatchError(f"presence_send: {fn:#x} doesn't keep two flags")
+    for f in _callers(img, fn):
+        name = {o.split(", ")[-1] for _, o in ops(f)}
+        if {"0x55534552", "0x44454d55"} <= name and fn in called_with(f, ("mov", "r8b, 1")):   # "RESU", "UMED"
+            return fn
+    raise PatchError(f"presence_send: the handler of RESUMED doesn't call {fn:#x}")
+
+
 def _idle_timer(img):
     """CustomIdle: Phoenix's idle timer (libdiscord client ops/presence.rs). The presence update
     spawns a timer future holding the idle timeout in milliseconds, a fixed 10 minutes (600000;
@@ -11853,6 +11890,7 @@ SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe")
 # CustomIdle: the idle timer future's poll (its timeout field is DERIVED_FIELDS["idle_timer_ms"])
 SYMBOLS.append(("idle_timer_poll", lambda img: _idle_timer(img)["poll"], "discord.exe"))
 SYMBOLS.append(("idle_state_set", sym_idle_state_set, "discord.exe"))
+SYMBOLS.append(("presence_send", sym_presence_send, "discord.exe"))
 
 
 def _workspace_hooks(img):

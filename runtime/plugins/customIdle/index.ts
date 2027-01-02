@@ -17,8 +17,8 @@
  * Inactive Timeout") also starts notifications on your phone at the idle time.
  * "Remain in idle": when you come back, Phoenix sends "online" by itself. That goes out as idle instead,
  * without `afk`, so your phone stops getting notifications, and a notice asks whether to go online.
- * Its button makes Phoenix send its status again (native.cpp, goOnline). Your own Discord may show you as
- * online meanwhile. Only where the patcher finds what that needs, so not on Linux and macOS.
+ * Its button makes Phoenix send its status again at once (native.cpp, goOnline), which then goes out as it is. So does
+ * switching the setting or the plugin off. Your own Discord may show you as online meanwhile. Only where the patcher finds what that needs, so not on Linux and macOS.
  */
 
 import { removeNotices, showNotice } from "@api/Notices";
@@ -72,21 +72,29 @@ const isAutoIdle = (p: any) => p?.status === "idle" && (p.afk === true || (typeo
 let chosen: string | undefined;
 
 // "Remain in idle". away: since when Phoenix is idle by itself (0: it isn't). held: you are back, and others still see you
-// as idle since then (0: no). leaving: you asked to go online, so the idle that goOnline() makes Phoenix send doesn't count.
-let away = 0, held = 0, leaving = false;
+// as idle since then (0: no).
+let away = 0, held = 0;
 let gen = 0, unlisten: (() => void) | undefined;
 
 const isOurs = (n: any) => n?.id === "custom-idle-back";
 function forget() {
     if (held) setTimeout(() => { if (!held) removeNotices(isOurs); }, 0);
     away = held = 0;
-    leaving = false;
 }
-// Online again, for the others too.
+// Another account: what was held was the other one's, and so was the status picked. Signing in doesn't tell this one's.
+function sameAccount() {
+    if (gen === accountGeneration()) return;
+    gen = accountGeneration();
+    chosen = undefined;
+    forget();
+}
+// Online again, for the others too. Nothing is held any more when Phoenix sends its status, so that goes out as it is:
+// also when it is another one by then, or you are away again.
 function release() {
+    sameAccount();
     if (!held) return;
     forget();
-    leaving = ask("goOnline");
+    ask("goOnline");
 }
 // (later: this runs while Phoenix waits to send)
 function askToGoOnline() {
@@ -104,11 +112,11 @@ function askToGoOnline() {
 
 export function rewrite(p: any) {
     if (!p || typeof p.status !== "string") return undefined;
-    if (gen !== accountGeneration()) { gen = accountGeneration(); forget(); }
+    sameAccount();
     if (isAutoIdle(p)) {
         if (settings.store.idleTimeout === 0 && chosen === "online") return { ...p, status: "online", since: 0 };
         // (not known yet: what goes out when you come back tells, "online" only if that was picked)
-        if ((chosen === undefined || chosen === "online") && !leaving) {   // away (again): the next time you come back asks (again)
+        if (chosen === undefined || chosen === "online") {   // away (again): the next time you come back asks (again)
             forget();
             away = p.since > 0 ? p.since : Date.now();
         }
@@ -116,7 +124,7 @@ export function rewrite(p: any) {
     }
     if (p.status === "unknown") return held ? { ...p, status: "idle", since: held, afk: false } : undefined;
     chosen = p.status;
-    if (p.status !== "online" || leaving) { forget(); return undefined; }   // you picked a status, or said yes
+    if (p.status !== "online") { forget(); return undefined; }   // you picked a status
     if (away && canRemain && (settings.store as any).remainInIdle) {
         held = away;
         away = 0;
@@ -141,7 +149,7 @@ export default definePlugin({
         chosen = undefined;
         forget();
         gen = accountGeneration();
-        unlisten = onAccountsChange(() => { if (gen !== accountGeneration()) { gen = accountGeneration(); forget(); } });
+        unlisten = onAccountsChange(sameAccount);
     },
 
     stop() {
